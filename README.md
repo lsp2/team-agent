@@ -1,6 +1,6 @@
 # 智能体工作台
 
-面向 Ubuntu 服务端和内网 Windows 7 / Chrome 109.0.5415.120 客户端。前端 Vue 3、TypeScript、Vite，后端 FastAPI。模块范围见 docs/functional-scope.txt，设计边界见 docs/architecture.md。接口文档为同源 /api/v1/openapi.json，不依赖 CDN。
+面向 Ubuntu 服务端和内网 Windows 7 / Chrome 109.0.5415.120 客户端。前端 Vue 3、TypeScript、Vite、Tailwind CSS 3.4、shadcn-vue，后端 FastAPI。模块范围见 docs/functional-scope.txt，设计边界见 docs/architecture.md。接口文档为同源 /api/v1/openapi.json，不依赖 CDN。
 
 ## 开发态
 
@@ -14,22 +14,16 @@ npm start
 npm run status
 ```
 
-开发访问 5173 端口；Vite 将 /api 转发到回环地址的 8000 端口。开发容器内运行相同命令。本次远端工作容器名 agent-dev-workspace，挂载数据卷 agent-dev 到 /workspace/agent-dev。通过 docker exec -it agent-dev-workspace bash 进入工程。运行环境变量从父进程传入，修改后使用 node_modules/.bin/pm2 restart ecosystem.config.cjs --update-env。使用 npm stop 停止这两个开发进程。
+开发态从宿主机工程根目录运行，Vite 监听 5173 并将 /api 转发到回环地址的 8000 端口。通过 npm run status 查看 PM2 进程，npm stop 停止本项目进程。修改环境变量后执行 node_modules/.bin/pm2 restart ecosystem.config.cjs --update-env。当前主机环境的配置见 docs/ops.md。
 
 ## Compose 部署
 
 在宿主机工程目录按需复制 .env.example 为 .env。使用 docker compose up -d --build --wait 启动。仅前端发布端口（默认 8180）。运行期无需下载字体、脚本或依赖。离线安装可在可构建环境打包并在目标 Ubuntu 上载入。配合 compose.yaml 使用下列命令。
 
 ```sh
-docker image save agent-dev-api:0.1.0 agent-dev-web:0.1.0 -o agent-dev-images.tar
+docker image save agent-dev-api:0.1.0 agent-dev-web:0.1.1 -o agent-dev-images.tar
 docker image load -i agent-dev-images.tar
 docker compose up -d --no-build --pull never --wait
-```
-
-代码位于命名卷时，远端已构建的镜像可从宿主机这样启动：
-
-```sh
-docker exec agent-dev-workspace cat compose.yaml | docker compose -p agent-dev -f - up -d --no-build --pull never --wait
 ```
 
 ## 集成配置
@@ -47,3 +41,7 @@ backend/app/catalog.json 保存中文模块名称、分组、入口 ID 和本期
 npm run build --prefix frontend
 docker compose config --quiet
 ```
+
+## 前端组件
+
+前端使用 Tailwind CSS 3.4.17 和本地维护的 shadcn-vue 组件。样式由 PostCSS 在构建阶段生成。主题颜色在 frontend/tailwind.config.cjs 中设置，布局使用 Tailwind 工具类。基础组件位于 frontend/src/components/ui，来自 shadcn-vue v1.0.3 的 New York 注册表（MIT 许可证随源码提供）。页面通过 @/components/ui 导入组件，业务组合组件放在 frontend/src/components。浏览器目标为 Chrome 109，客户端运行不访问组件注册表或 CDN。
