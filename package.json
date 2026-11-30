@@ -1,0 +1,12 @@
+{
+  "name": "agent-workspace-dev",
+  "private": true,
+  "scripts": {
+    "start": "pm2 start ecosystem.config.cjs",
+    "status": "pm2 status",
+    "stop": "pm2 delete ecosystem.config.cjs"
+  },
+  "devDependencies": {
+    "pm2": "6.0.13"
+  }
+}

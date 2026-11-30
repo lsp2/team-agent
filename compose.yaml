@@ -1,0 +1,34 @@
+name: agent-dev
+services:
+  api:
+    image: agent-dev-api:0.1.0
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      MODEL_BASE_URL: ${MODEL_BASE_URL:-}
+      MODEL_API_KEY: ${MODEL_API_KEY:-}
+      KB_BASE_URL: ${KB_BASE_URL:-}
+      KB_API_KEY: ${KB_API_KEY:-}
+      INTEGRATION_TOKEN: ${INTEGRATION_TOKEN:-}
+      TENANT_ID: ${TENANT_ID:-workspace}
+      SERVICE_ACTOR: ${SERVICE_ACTOR:-integration-client}
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+  web:
+    image: agent-dev-web:0.1.0
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      - "${WEB_BIND:-0.0.0.0}:${WEB_PORT:-8180}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/v1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
