@@ -19,7 +19,7 @@ services:
       retries: 3
       start_period: 5s
   web:
-    image: agent-dev-web:0.1.1
+    image: agent-dev-web:0.1.2
     build: ./frontend
     restart: unless-stopped
     ports:

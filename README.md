@@ -9,7 +9,7 @@
 ```sh
 (cd backend && uv sync --frozen)
 npm ci
-npm ci --prefix frontend
+(cd frontend && corepack pnpm install --frozen-lockfile)
 npm start
 npm run status
 ```
@@ -21,7 +21,7 @@ npm run status
 在宿主机工程目录按需复制 .env.example 为 .env。使用 docker compose up -d --build --wait 启动。仅前端发布端口（默认 8180）。运行期无需下载字体、脚本或依赖。离线安装可在可构建环境打包并在目标 Ubuntu 上载入。配合 compose.yaml 使用下列命令。
 
 ```sh
-docker image save agent-dev-api:0.1.0 agent-dev-web:0.1.1 -o agent-dev-images.tar
+docker image save agent-dev-api:0.1.0 agent-dev-web:0.1.2 -o agent-dev-images.tar
 docker image load -i agent-dev-images.tar
 docker compose up -d --no-build --pull never --wait
 ```
@@ -34,13 +34,17 @@ MODEL_BASE_URL 为包含版本前缀的模型服务地址，KB_BASE_URL 为知�
 
 ## 扩展与验证
 
-backend/app/catalog.json 保存中文模块名称、分组、入口 ID 和本期状态。后端业务可新增独立 APIRouter，在 create_app 中注册；前端通过稳定 ID 绑定业务页面。未开发模块只展示范围。桌面与浏览器插件状态来自 /api/v1/connectors/local。真实服务不参与框架测试。
+backend/app/catalog.json 保存中文模块名称、分组、入口 ID 和本期状态。后端业务可新增独立 APIRouter，在 create_app 中注册；前端通过稳定 ID 绑定业务页面。业务模块提供任务对应的页面骨架、字段和空状态。桌面与浏览器插件状态来自 /api/v1/connectors/local。真实服务不参与框架测试。
 
 ```sh
 (cd backend && uv run --frozen pytest -q)
-npm run build --prefix frontend
+(cd frontend && corepack pnpm run build)
 docker compose config --quiet
 ```
+
+## 前端开发标准
+
+界面架构、工作区分组、alova 全局状态、Handsontable 表格、文件预览及验收流程见 [UI 开发标准](docs/ui-standard.md)。前端在 frontend/ 使用 pnpm 10.28.2；根目录的 npm 脚本用于 PM2。
 
 ## 前端组件
 
