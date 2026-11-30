@@ -12,6 +12,7 @@ module.exports = {
       name: 'agent-dev-web',
       cwd: path.join(__dirname, 'frontend'),
       script: './node_modules/vite/bin/vite.js',
+      args: '--host 127.0.0.1',
       interpreter: process.execPath
     }
   ]
