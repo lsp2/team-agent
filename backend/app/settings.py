@@ -17,6 +17,8 @@ class Settings:
     s3_secret_key: str = ""
     s3_bucket: str = "agent-dev"
     s3_secure: bool = False
+    skills_hub_url: str = ""
+    skills_url_allowlist: str = ""
 
     @classmethod
     def from_env(cls):
@@ -34,4 +36,6 @@ class Settings:
             s3_secret_key=os.getenv("S3_SECRET_KEY", ""),
             s3_bucket=os.getenv("S3_BUCKET", "agent-dev"),
             s3_secure=os.getenv("S3_SECURE", "").lower() in {"1", "true", "yes"},
+            skills_hub_url=os.getenv("SKILLS_HUB_URL", ""),
+            skills_url_allowlist=os.getenv("SKILLS_URL_ALLOWLIST", ""),
         )

@@ -1,0 +1,66 @@
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints
+from typing import Annotated
+
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
+
+
+class Payload(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+
+class UrlImport(Payload):
+    url: HttpUrl
+
+
+class HubImport(Payload):
+    id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
+
+
+class BindingUpdate(Payload):
+    enabled: bool
+
+
+class SkillSummary(Payload):
+    id: str
+    name: str
+    description: str
+    source: Literal["builtin", "tenant"]
+    visibility: Literal["private", "team"]
+    owner_id: str
+    used: bool
+    can_edit: bool
+
+
+class SkillView(SkillSummary):
+    content: str
+
+
+class SkillList(Payload):
+    items: list[SkillSummary]
+
+
+class AgentView(Payload):
+    id: str
+    name: str
+    visibility: str
+    bindings: int
+    enabled_bindings: int
+    can_edit: bool
+
+
+class AgentList(Payload):
+    items: list[AgentView]
+
+
+class SkillBindingView(Payload):
+    id: str
+    name: str
+    description: str
+    enabled: bool
+
+
+class AgentSkills(Payload):
+    agent_id: str
+    items: list[SkillBindingView]

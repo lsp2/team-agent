@@ -1,0 +1,503 @@
+import asyncio
+from datetime import datetime, timezone
+from io import BytesIO
+from pathlib import PurePosixPath
+import re
+import stat
+from urllib.parse import quote, unquote, urlsplit
+from uuid import uuid4
+from zipfile import BadZipFile, ZipFile
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy import and_, case, func, select
+from sqlalchemy.orm import Session
+
+from app.agents_domain.models import AgentRecord
+from app.identity import Principal, require
+from .models import SkillBinding, SkillRecord, now
+from .schemas import AgentList, AgentSkills, BindingUpdate, HubImport, SkillList, SkillSummary, SkillView, UrlImport
+
+router = APIRouter(prefix="/skills", tags=["skills"])
+Reader = Depends(require("agents.read"))
+Writer = Depends(require("agents.write"))
+MAX_SKILL_BYTES = 256 * 1024
+MAX_ZIP_BYTES = 5 * 1024 * 1024
+MAX_ZIP_ENTRIES = 128
+MAX_ZIP_EXPANDED_BYTES = 2 * 1024 * 1024
+MAX_ZIP_RATIO = 100
+MAX_HUB_RESPONSE_BYTES = 1024 * 1024
+URL_TIMEOUT = httpx.Timeout(8, connect=3)
+URL_TOTAL_TIMEOUT_SECONDS = 8
+
+
+async def _request_bytes(client, url: str, *, headers: dict[str, str], max_bytes: int, params=None):
+    try:
+        async with asyncio.timeout(URL_TOTAL_TIMEOUT_SECONDS):
+            async with client.stream("GET", url, headers=headers, params=params, timeout=URL_TIMEOUT,
+                                     follow_redirects=False) as response:
+                if response.is_redirect:
+                    return response.status_code, True, b""
+                chunks = []
+                size = 0
+                async for chunk in response.aiter_bytes():
+                    size += len(chunk)
+                    if size > max_bytes:
+                        raise HTTPException(413, "上游响应超过大小限制")
+                    chunks.append(chunk)
+                return response.status_code, False, b"".join(chunks)
+    except TimeoutError:
+        raise httpx.TimeoutException("upstream request deadline exceeded") from None
+
+
+def _db(request: Request):
+    db = request.app.state.db
+    if not db.available:
+        raise HTTPException(503, "数据库未配置或不可用")
+    return db
+
+
+def _session(db):
+    return db.session()
+
+
+def _principal_visible(principal: Principal):
+    return (
+        SkillRecord.tenant_id == principal.tenant_id,
+        (SkillRecord.owner_id == principal.user_id) | (SkillRecord.visibility == "team"),
+    )
+
+
+def _agent_visible(principal: Principal):
+    return (
+        AgentRecord.tenant_id == principal.tenant_id,
+        (AgentRecord.owner_id == principal.user_id) | AgentRecord.visibility.in_(("team", "template")),
+    )
+
+
+def _owned_agent(session: Session, principal: Principal, agent_id: str, *, write: bool = False):
+    query = select(AgentRecord).where(AgentRecord.id == agent_id, *_agent_visible(principal))
+    row = session.scalar(query.with_for_update() if write else query)
+    if row is None:
+        raise HTTPException(404, "智能体不存在")
+    if write and row.owner_id != principal.user_id:
+        raise HTTPException(403, "只有智能体创建者可修改技能绑定")
+    return row
+
+
+def _visible_skill(session: Session, principal: Principal, skill_id: str, *, write: bool = False,
+                   lock: bool = False):
+    query = select(SkillRecord).where(SkillRecord.id == skill_id, *_principal_visible(principal))
+    row = session.scalar(query.with_for_update() if write or lock else query)
+    if row is None:
+        raise HTTPException(404, "技能不存在")
+    if write and row.owner_id != principal.user_id:
+        raise HTTPException(403, "只有技能创建者可修改技能")
+    return row
+
+
+def _origin(value: str):
+    try:
+        parsed = urlsplit(value)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None or parsed.password is not None:
+            return None
+        if parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
+            return None
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        host = parsed.hostname.encode("idna").decode("ascii").lower().rstrip(".")
+        return parsed.scheme.lower(), host, port
+    except (ValueError, UnicodeError):
+        return None
+
+
+def _allowed_origins(request: Request):
+    configured = getattr(request.app.state.config, "skills_url_allowlist", "")
+    origins = set()
+    for entry in configured.split(","):
+        parsed = _origin(entry.strip())
+        if parsed:
+            origins.add(parsed)
+    return origins
+
+
+def _validated_skill_url(request: Request, value: str) -> str:
+    parsed = None
+    try:
+        parsed = urlsplit(value)
+        host = parsed.hostname or ""
+        requested_origin = _origin(f"{parsed.scheme}://{parsed.netloc}")
+    except ValueError:
+        requested_origin, host = None, ""
+    if (not requested_origin or parsed is None or parsed.scheme not in {"http", "https"} or parsed.username is not None
+            or parsed.password is not None or parsed.query or parsed.fragment or len(value) > 2048
+            or not host or not parsed.path.lower().endswith("/skill.md") and parsed.path.lower() != "skill.md"):
+        raise HTTPException(400, "仅支持无凭证、无查询参数的 SKILL.md URL")
+    if requested_origin not in _allowed_origins(request):
+        raise HTTPException(400, "该 URL 来源未由部署配置明确允许")
+    return value
+
+
+def _plain_frontmatter(content: str, fallback: str):
+    name = fallback
+    description = ""
+    lines = content.splitlines()
+    if lines and lines[0].strip() == "---":
+        try:
+            end = lines.index("---", 1)
+        except ValueError:
+            end = -1
+        if end >= 0:
+            for line in lines[1:end]:
+                match = re.fullmatch(r"\s*(name|description)\s*:\s*(.*?)\s*", line, re.IGNORECASE)
+                if match:
+                    value = match.group(2).strip().strip("\"'")
+                    if match.group(1).lower() == "name" and value:
+                        name = value
+                    elif match.group(1).lower() == "description":
+                        description = value
+    if name == fallback:
+        heading = re.search(r"(?m)^#\s+(.+?)\s*$", content)
+        if heading:
+            name = heading.group(1).strip()
+    name = " ".join(name.replace("\x00", " ").split())[:128] or "Imported Skill"
+    description = " ".join(description.replace("\x00", " ").split())[:512]
+    return name, description
+
+
+def _validate_content(raw: bytes, fallback: str):
+    if not raw or len(raw) > MAX_SKILL_BYTES:
+        raise HTTPException(400, "SKILL.md 为空或超过 256 KiB")
+    try:
+        content = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise HTTPException(400, "SKILL.md 必须为 UTF-8 文本") from None
+    if "\x00" in content:
+        raise HTTPException(400, "SKILL.md 包含无效二进制内容")
+    name, description = _plain_frontmatter(content, fallback)
+    return name, description, content
+
+
+def _skill_summary(row: SkillRecord, principal: Principal, used: bool):
+    return SkillSummary(id=row.id, name=row.name, description=row.description, source=row.source,
+                        visibility=row.visibility, owner_id=row.owner_id, used=used,
+                        can_edit=row.owner_id == principal.user_id)
+
+
+def _skill_view(row: SkillRecord, principal: Principal, used: bool):
+    return SkillView(**_skill_summary(row, principal, used).model_dump(), content=row.content)
+
+
+def _insert_skill(session: Session, principal: Principal, raw: bytes, fallback: str, source_url: str | None):
+    name, description, content = _validate_content(raw, fallback)
+    row = SkillRecord(id=uuid4().hex, tenant_id=principal.tenant_id, owner_id=principal.user_id,
+                      name=name, description=description, content=content, source="tenant",
+                      source_url=source_url, visibility="private")
+    session.add(row)
+    session.flush()
+    return row
+
+
+@router.get("", response_model=SkillList)
+def list_skills(request: Request, principal: Principal = Reader,
+                filter: str = Query(default="all", pattern="^(all|builtin|tenant|unused)$")):
+    with _session(_db(request)) as session:
+        query = select(SkillRecord).where(*_principal_visible(principal))
+        if filter == "builtin":
+            query = query.where(SkillRecord.source == "builtin")
+        elif filter == "tenant":
+            query = query.where(SkillRecord.source == "tenant")
+        rows = session.scalars(query.order_by(SkillRecord.updated_at.desc(), SkillRecord.id)).all()
+        used_ids = set(session.scalars(select(SkillBinding.skill_id).where(
+            SkillBinding.tenant_id == principal.tenant_id
+        )).all())
+        items = []
+        for row in rows:
+            used = row.id in used_ids
+            if filter == "unused" and used:
+                continue
+            items.append(_skill_summary(row, principal, used))
+        return SkillList(items=items)
+
+
+@router.post("/import/url", response_model=SkillView, status_code=201)
+async def import_url(payload: UrlImport, request: Request, principal: Principal = Writer):
+    source_url = _validated_skill_url(request, str(payload.url))
+    client = request.app.state.skills_client
+    try:
+        status, redirected, raw = await _request_bytes(
+            client, source_url, headers={"Accept": "text/markdown, text/plain"}, max_bytes=MAX_SKILL_BYTES
+        )
+    except httpx.TimeoutException:
+        raise HTTPException(504, "读取 SKILL.md 超时") from None
+    except HTTPException:
+        raise
+    except httpx.HTTPError:
+        raise HTTPException(502, "读取 SKILL.md 失败") from None
+    if redirected:
+        raise HTTPException(400, "SKILL.md 来源返回了重定向")
+    if status != 200:
+        raise HTTPException(502, "SKILL.md 来源返回错误状态")
+    fallback = PurePosixPath(urlsplit(source_url).path).parent.name or "Imported Skill"
+    with _session(_db(request)) as session:
+        row = _insert_skill(session, principal, raw, fallback, source_url)
+        session.commit()
+        used = False
+        return _skill_view(row, principal, used)
+
+
+def _hub_base(request: Request):
+    base = getattr(request.app.state.config, "skills_hub_url", "")
+    try:
+        parts = urlsplit(base)
+        origin = _origin(f"{parts.scheme}://{parts.netloc}")
+        path = unquote(parts.path).strip("/")
+        if (not origin or parts.username is not None or parts.password is not None
+                or parts.query or parts.fragment or "\\" in path
+                or any(part in {".", ".."} for part in path.split("/") if part)
+                or not re.fullmatch(r"[A-Za-z0-9._/-]*", path)):
+            raise ValueError
+    except ValueError:
+        raise HTTPException(503, "Skills Hub 配置无效") from None
+    if not base:
+        raise HTTPException(503, "Skills Hub 未配置")
+    normalized = f"{parts.scheme.lower()}://{parts.netloc}{('/' + path) if path else ''}"
+    return normalized, origin, path
+
+
+@router.get("/hub/search")
+async def search_hub(request: Request, principal: Principal = Reader,
+                     q: str = Query(min_length=1, max_length=120)):
+    base, _, prefix = _hub_base(request)
+    url = f"{base}/api/v1/skills/search"
+    try:
+        status, redirected, raw = await _request_bytes(
+            request.app.state.skills_client, url, params={"q": q, "limit": 20},
+            headers={"Accept": "application/json"}, max_bytes=MAX_HUB_RESPONSE_BYTES
+        )
+    except httpx.TimeoutException:
+        raise HTTPException(504, "Skills Hub 搜索超时") from None
+    except HTTPException:
+        raise
+    except httpx.HTTPError:
+        raise HTTPException(502, "Skills Hub 搜索失败") from None
+    if redirected:
+        raise HTTPException(502, "Skills Hub 搜索不允许重定向")
+    if status != 200:
+        raise HTTPException(502, "Skills Hub 搜索失败")
+    try:
+        payload = httpx.Response(status_code=200, content=raw).json()
+        items = payload.get("items", payload.get("skills", [])) if isinstance(payload, dict) else payload
+        clean = [{
+            "id": str(item["id"])[:256],
+            "name": str(item["name"])[:128],
+            "description": str(item.get("description", ""))[:512],
+        } for item in items[:20] if isinstance(item, dict) and item.get("id") and item.get("name")]
+    except (ValueError, TypeError, KeyError):
+        raise HTTPException(502, "Skills Hub 返回的数据格式无效") from None
+    return {"items": clean}
+
+
+@router.post("/hub/import", response_model=SkillView, status_code=201)
+async def import_hub(payload: HubImport, request: Request, principal: Principal = Writer):
+    base, _, prefix = _hub_base(request)
+    url = f"{base}/api/v1/skills/{quote(payload.id, safe='')}"
+    try:
+        status, redirected, raw_response = await _request_bytes(
+            request.app.state.skills_client, url, headers={"Accept": "application/json"},
+            max_bytes=MAX_SKILL_BYTES + 8192
+        )
+    except httpx.TimeoutException:
+        raise HTTPException(504, "Skills Hub 下载超时") from None
+    except HTTPException:
+        raise
+    except httpx.HTTPError:
+        raise HTTPException(502, "Skills Hub 下载失败") from None
+    if redirected:
+        raise HTTPException(502, "Skills Hub 下载不允许重定向")
+    if status != 200:
+        raise HTTPException(502, "Skills Hub 下载失败")
+    try:
+        data = httpx.Response(status_code=200, content=raw_response).json()
+        raw = data.get("content", data.get("skill_md", "")).encode("utf-8")
+        fallback = str(data.get("name") or payload.id)[:128]
+    except (ValueError, AttributeError, TypeError):
+        raise HTTPException(502, "Skills Hub 返回的数据格式无效") from None
+    with _session(_db(request)) as session:
+        row = _insert_skill(session, principal, raw, fallback, None)
+        session.commit()
+        return _skill_view(row, principal, False)
+
+
+async def _read_limited(request: Request):
+    chunks = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_ZIP_BYTES:
+            raise HTTPException(413, "ZIP 文件超过 5 MiB")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _zip_skill(raw: bytes, filename: str):
+    if len(raw) > MAX_ZIP_BYTES:
+        raise HTTPException(413, "ZIP 文件超过 5 MiB")
+    try:
+        with ZipFile(BytesIO(raw)) as archive:
+            entries = archive.infolist()
+            if not entries or len(entries) > MAX_ZIP_ENTRIES:
+                raise HTTPException(400, "ZIP 文件条目数量无效")
+            expanded = 0
+            candidates = []
+            for entry in entries:
+                name = entry.filename
+                normalized = name.replace("\\", "/")
+                parts = normalized.rstrip("/").split("/")
+                mode = (entry.external_attr >> 16) & 0xFFFF
+                file_type = stat.S_IFMT(mode)
+                allowed_file_types = {0, stat.S_IFREG, stat.S_IFDIR}
+                if (normalized.startswith("/") or re.match(r"^[A-Za-z]:", normalized)
+                        or any(part in {"", ".", ".."} for part in parts)
+                        or "\x00" in normalized or file_type not in allowed_file_types):
+                    raise HTTPException(400, "ZIP 路径或符号链接无效")
+                expanded += entry.file_size
+                if expanded > MAX_ZIP_EXPANDED_BYTES or entry.file_size > MAX_SKILL_BYTES:
+                    raise HTTPException(400, "ZIP 展开大小超过限制")
+                if entry.file_size and entry.compress_size == 0:
+                    raise HTTPException(400, "ZIP 压缩数据无效")
+                if entry.compress_size and entry.file_size / entry.compress_size > MAX_ZIP_RATIO:
+                    raise HTTPException(400, "ZIP 压缩比超过限制")
+                if not entry.is_dir() and PurePosixPath(normalized).name == "SKILL.md":
+                    candidates.append(entry)
+            if len(candidates) != 1:
+                raise HTTPException(400, "ZIP 必须包含且只包含一个 SKILL.md")
+            member = candidates[0]
+            if member.flag_bits & 1:
+                raise HTTPException(400, "不支持加密 ZIP 文件")
+            # Read only the selected SKILL.md; all other entries remain opaque.
+            with archive.open(member) as stream:
+                content = stream.read(MAX_SKILL_BYTES + 1)
+            if len(content) > MAX_SKILL_BYTES:
+                raise HTTPException(400, "SKILL.md 超过 256 KiB")
+            fallback = PurePosixPath(filename).stem[:128] or "Imported Skill"
+            return content, fallback
+    except (BadZipFile, RuntimeError, NotImplementedError):
+        raise HTTPException(400, "ZIP 文件无效或压缩格式不受支持") from None
+
+
+@router.post("/import/zip", response_model=SkillView, status_code=201)
+async def import_zip(request: Request, principal: Principal = Writer,
+                     filename: str = Query(default="Imported Skill", max_length=256)):
+    raw = await _read_limited(request)
+    content, fallback = _zip_skill(raw, filename)
+    with _session(_db(request)) as session:
+        row = _insert_skill(session, principal, content, fallback, None)
+        session.commit()
+        return _skill_view(row, principal, False)
+
+
+@router.post("/{skill_id}/publish", response_model=SkillView)
+def publish_skill(skill_id: str, request: Request, principal: Principal = Writer,
+                  shared: bool = Query(default=True)):
+    with _session(_db(request)) as session:
+        row = _visible_skill(session, principal, skill_id, write=True)
+        row.visibility = "team" if shared else "private"
+        row.updated_at = now()
+        if not shared:
+            bindings = session.scalars(select(SkillBinding).where(
+                SkillBinding.tenant_id == principal.tenant_id, SkillBinding.skill_id == row.id
+            )).all()
+            for binding in bindings:
+                agent = session.get(AgentRecord, binding.agent_id)
+                if agent is not None and agent.owner_id != principal.user_id:
+                    binding.enabled = False
+                    binding.updated_at = now()
+                    capabilities = dict(agent.capabilities or {})
+                    capabilities["skills"] = [
+                        value for value in (capabilities.get("skills") or []) if value != row.id
+                    ]
+                    agent.capabilities = capabilities
+                    agent.version += 1
+                    agent.updated_at = now()
+        session.commit()
+        return _skill_view(row, principal, False)
+
+
+@router.get("/agents", response_model=AgentList)
+def list_agents(request: Request, principal: Principal = Reader,
+                filter: str = Query(default="all", pattern="^(all|enabled|disabled)$")):
+    with _session(_db(request)) as session:
+        counts = select(
+            SkillBinding.agent_id.label("agent_id"),
+            func.count(SkillBinding.skill_id).label("bindings"),
+            func.sum(case((SkillBinding.enabled.is_(True), 1), else_=0)).label("enabled_bindings"),
+        ).where(SkillBinding.tenant_id == principal.tenant_id).group_by(SkillBinding.agent_id).subquery()
+        rows = session.execute(select(
+            AgentRecord,
+            func.coalesce(counts.c.bindings, 0),
+            func.coalesce(counts.c.enabled_bindings, 0),
+        ).outerjoin(counts, counts.c.agent_id == AgentRecord.id)
+         .where(*_agent_visible(principal)).order_by(AgentRecord.name, AgentRecord.id)).all()
+        items = []
+        for agent, binding_count, enabled_count in rows:
+            if (filter == "enabled" and enabled_count == 0) or (filter == "disabled" and enabled_count != 0):
+                continue
+            items.append({"id": agent.id, "name": agent.name, "visibility": agent.visibility,
+                          "bindings": binding_count, "enabled_bindings": enabled_count,
+                          "can_edit": agent.owner_id == principal.user_id})
+        return AgentList(items=items)
+
+
+@router.get("/agents/{agent_id}", response_model=AgentSkills)
+def agent_skills(agent_id: str, request: Request, principal: Principal = Reader):
+    with _session(_db(request)) as session:
+        _owned_agent(session, principal, agent_id)
+        rows = session.execute(select(SkillRecord, SkillBinding.enabled).join(
+            SkillBinding, and_(SkillBinding.skill_id == SkillRecord.id,
+                               SkillBinding.tenant_id == SkillRecord.tenant_id)
+        ).where(SkillBinding.tenant_id == principal.tenant_id, SkillBinding.agent_id == agent_id,
+                *_principal_visible(principal)).order_by(SkillRecord.name)).all()
+        return AgentSkills(agent_id=agent_id, items=[
+            {"id": skill.id, "name": skill.name, "description": skill.description, "enabled": enabled}
+            for skill, enabled in rows
+        ])
+
+
+@router.put("/agents/{agent_id}/{skill_id}")
+def set_binding(agent_id: str, skill_id: str, payload: BindingUpdate, request: Request,
+                principal: Principal = Writer):
+    with _session(_db(request)) as session:
+        skill = _visible_skill(session, principal, skill_id, lock=True)
+        _owned_agent(session, principal, agent_id, write=True)
+        if skill.owner_id != principal.user_id and skill.visibility != "team":
+            raise HTTPException(404, "技能不存在")
+        binding = session.get(SkillBinding, (principal.tenant_id, agent_id, skill_id))
+        if binding is None:
+            binding = SkillBinding(tenant_id=principal.tenant_id, agent_id=agent_id,
+                                   skill_id=skill_id, enabled=payload.enabled, updated_at=now())
+            session.add(binding)
+        else:
+            binding.enabled = payload.enabled
+            binding.updated_at = now()
+        capabilities = dict(_owned_agent(session, principal, agent_id).capabilities or {})
+        skill_ids = list(capabilities.get("skills") or [])
+        if payload.enabled and skill_id not in skill_ids:
+            skill_ids.append(skill_id)
+        elif not payload.enabled:
+            skill_ids = [value for value in skill_ids if value != skill_id]
+        capabilities["skills"] = skill_ids
+        agent = session.get(AgentRecord, agent_id)
+        agent.capabilities = capabilities
+        agent.version += 1
+        agent.updated_at = now()
+        session.commit()
+        return {"agent_id": agent_id, "skill_id": skill_id, "enabled": binding.enabled}
+
+
+@router.get("/{skill_id}", response_model=SkillView)
+def skill_detail(skill_id: str, request: Request, principal: Principal = Reader):
+    with _session(_db(request)) as session:
+        row = _visible_skill(session, principal, skill_id)
+        used = bool(session.scalar(select(SkillBinding.skill_id).where(
+            SkillBinding.tenant_id == principal.tenant_id, SkillBinding.skill_id == row.id).limit(1)))
+        return _skill_view(row, principal, used)

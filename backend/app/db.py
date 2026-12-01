@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import json
 from typing import Iterator
 
-from sqlalchemy import DateTime, Integer, String, Text, create_engine, func, inspect, select
+from sqlalchemy import DateTime, Integer, String, Text, create_engine, func, inspect, select, update
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
@@ -59,6 +59,8 @@ class Database:
                 if engine.dialect.name == "postgresql":
                     connection.exec_driver_sql("SELECT pg_advisory_xact_lock(7305173)")
                 Base.metadata.create_all(connection)
+                if inspect(connection).has_table("modules"):
+                    connection.execute(update(Module).where(Module.id == "skills").values(stage="已接入"))
                 if engine.dialect.name == "postgresql" and inspect(connection).has_table("identity_users"):
                     self._migrate_identity_users(connection)
             self._factory = sessionmaker(engine, expire_on_commit=False)

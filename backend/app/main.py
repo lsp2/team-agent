@@ -19,6 +19,7 @@ from .identity.directory import router as user_directory
 from .identity.roles import router as role_directory
 from .integrations import router as integrations
 from .providers import KnowledgeProvider, ModelProvider
+from .skills_domain import router as skills
 from .settings import Settings
 from .storage import ObjectStore
 from .uploads import router as uploads, sweep_expired_uploads
@@ -74,6 +75,7 @@ def create_app(config=None, transport=None):
                                      follow_redirects=False, trust_env=False) as client:
             app.state.model = ModelProvider(client, config.model_url, config.model_key)
             app.state.kb = KnowledgeProvider(client, config.kb_url, config.kb_key)
+            app.state.skills_client = client
             app.state.db = Database(config.database_url)
             app.state.db.connect()
             app.state.db.seed_modules(MODULES)
@@ -109,7 +111,7 @@ def create_app(config=None, transport=None):
     async def invalid(request, exc):
         return JSONResponse({"detail": "请求参数无效", "request_id": request.state.request_id}, status_code=422)
 
-    for router in (core, integrations, identity, user_directory, role_directory, document_routes, uploads, agents, expert_teams):
+    for router in (core, integrations, identity, user_directory, role_directory, document_routes, uploads, agents, expert_teams, skills):
         app.include_router(router, prefix="/api/v1")
     return app
 

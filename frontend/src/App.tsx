@@ -13,6 +13,7 @@ import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { LayoutProvider } from '@/context/layout-provider'
 import { AgentsPage } from '@/features/agents'
+import { SkillsPage } from '@/features/skills'
 import { ExpertTeamsPage } from '@/features/expert-teams'
 import { hasPermission, type IdentitySession, SessionGate, SignOutButton } from '@/features/identity'
 import { UploadPanel } from '@/features/uploads/upload-panel'
@@ -130,6 +131,10 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     if (route === 'agents') {
       return can('agents.read') ? <AgentsPage scope={scope} canWrite={can('agents.write')} />
         : <Alert><AlertDescription>当前角色无法查看智能体</AlertDescription></Alert>
+    }
+    if (route === 'skills') {
+      return can('agents.read') ? <SkillsPage scope={scope} canWrite={can('agents.write')} />
+        : <Alert><AlertDescription>当前角色无法查看技能库</AlertDescription></Alert>
     }
     if (route === 'chat') return <ChatPage />
     if (route === 'workflow') return <WorkflowPage />

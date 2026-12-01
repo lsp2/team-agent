@@ -1,0 +1,213 @@
+import os
+from contextlib import contextmanager
+from types import SimpleNamespace
+from uuid import uuid4
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+from io import BytesIO
+
+import httpx
+import pytest
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.agents_domain.models import AgentRecord
+from app.identity import Principal, get_principal
+from app.skills_domain import router
+from app.skills_domain.models import SkillBinding, SkillRecord
+
+
+PREFIX = "/api/v1/skills"
+SKILL = "---\nname: Example Skill\ndescription: retained as text\n---\n# Example\nDo not execute.\n"
+
+
+@pytest.fixture
+def client(tmp_path):
+    engine = create_engine(os.getenv("SKILLS_TEST_DATABASE_URL") or f"sqlite:///{tmp_path / 'skills.db'}")
+    SkillRecord.__table__.create(engine, checkfirst=True)
+    SkillBinding.__table__.create(engine, checkfirst=True)
+    AgentRecord.__table__.create(engine, checkfirst=True)
+    session_factory = sessionmaker(engine, expire_on_commit=False)
+
+    @contextmanager
+    def session():
+        with session_factory() as value:
+            yield value
+
+    tenants = {"a": "tenant-a", "b": "tenant-a", "outsider": "tenant-b"}
+    actors = {name: uuid4().hex for name in tenants}
+    app = FastAPI()
+    app.state.db = SimpleNamespace(available=True, session=session)
+    app.state.config = SimpleNamespace(skills_hub_url="https://hub.example/service", skills_url_allowlist="https://skills.example")
+    app.state.skills_client = httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, text=SKILL, headers={"content-type": "text/markdown"})
+    ))
+
+    def principal(request: Request):
+        user = request.headers.get("x-test-user", "a")
+        return Principal(
+            role="owner", display_name=user, session_id=user,
+            tenant_id=tenants[user], user_id=actors[user],
+            permissions=frozenset({"agents.read", "agents.write"}),
+        )
+
+    app.dependency_overrides[get_principal] = principal
+    app.include_router(router, prefix="/api/v1")
+    try:
+        with TestClient(app) as api:
+            yield api, session_factory, actors
+    finally:
+        import asyncio
+        asyncio.run(app.state.skills_client.aclose())
+        engine.dispose()
+
+
+def test_url_import_restricts_origin_and_never_follows_redirect(client):
+    api, _, _ = client
+    blocked = api.post(PREFIX + "/import/url", json={"url": "https://127.0.0.1/private"})
+    assert blocked.status_code == 400
+
+    redirect_client = httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda request: httpx.Response(302, headers={"location": "http://127.0.0.1/secret"})
+    ))
+    api.app.state.skills_client = redirect_client
+    redirected = api.post(PREFIX + "/import/url", json={"url": "https://skills.example/skill/SKILL.md"})
+    assert redirected.status_code == 400
+    import asyncio
+    asyncio.run(redirect_client.aclose())
+
+
+def test_url_import_stores_text_and_is_tenant_scoped(client):
+    api, session_factory, _ = client
+    imported = api.post(PREFIX + "/import/url", json={"url": "https://skills.example/example/SKILL.md"})
+    assert imported.status_code == 201, imported.text
+    skill = imported.json()
+    assert skill["name"] == "Example Skill"
+    assert skill["content"] == SKILL
+    assert api.get(PREFIX).json()["items"][0]["id"] == skill["id"]
+    assert api.get(PREFIX, headers={"x-test-user": "outsider"}).json()["items"] == []
+    with session_factory() as db:
+        assert db.get(SkillRecord, skill["id"]).content == SKILL
+
+
+def make_zip(entries):
+    buffer = BytesIO()
+    with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
+        for name, content in entries:
+            archive.writestr(name, content)
+    return buffer.getvalue()
+
+
+def test_zip_import_reads_only_root_skill_file(client):
+    api, _, _ = client
+    archive = make_zip([("SKILL.md", SKILL), ("notes.txt", "ignored")])
+    response = api.post(PREFIX + "/import/zip?filename=bundle.zip", content=archive,
+                        headers={"content-type": "application/zip"})
+    assert response.status_code == 201, response.text
+    assert response.json()["content"] == SKILL
+
+
+@pytest.mark.parametrize("name", ["../SKILL.md", "/SKILL.md"])
+def test_zip_import_rejects_traversal(client, name):
+    api, _, _ = client
+    response = api.post(PREFIX + "/import/zip?filename=upload.zip",
+                        content=make_zip([(name, SKILL)]), headers={"content-type": "application/zip"})
+    assert response.status_code == 400
+
+
+def test_zip_import_accepts_nested_skill_file(client):
+    api, _, _ = client
+    response = api.post(PREFIX + "/import/zip?filename=upload.zip",
+                        content=make_zip([("bundle/SKILL.md", SKILL), ("bundle/readme.txt", "ignored")]),
+                        headers={"content-type": "application/zip"})
+    assert response.status_code == 201, response.text
+    assert response.json()["content"] == SKILL
+
+
+def test_zip_import_rejects_symlink(client):
+    api, _, _ = client
+    buffer = BytesIO()
+    with ZipFile(buffer, "w") as archive:
+        entry = ZipInfo("bundle/SKILL.md")
+        entry.external_attr = (0o120777 << 16)
+        archive.writestr(entry, "elsewhere")
+    response = api.post(PREFIX + "/import/zip?filename=upload.zip", content=buffer.getvalue(),
+                        headers={"content-type": "application/zip"})
+    assert response.status_code == 400
+
+
+def test_hub_search_and_import_use_configured_hub_only(client):
+    api, _, _ = client
+    requests = []
+    def handle(request):
+        requests.append(request)
+        if request.url.path.endswith("/search"):
+            return httpx.Response(200, json={"items": [{"id": "skill-1", "name": "Hub Skill", "description": "text", "url": "https://evil.example/"}]})
+        return httpx.Response(200, json={"name": "Hub Skill", "content": SKILL})
+    api.app.state.skills_client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    results = api.get(PREFIX + "/hub/search", params={"q": "hub"})
+    assert results.status_code == 200
+    assert results.json()["items"] == [{"id": "skill-1", "name": "Hub Skill", "description": "text"}]
+    imported = api.post(PREFIX + "/hub/import", json={"id": "skill-1"})
+    assert imported.status_code == 201, imported.text
+    assert imported.json()["content"] == SKILL
+    assert all(request.url.host == "hub.example" for request in requests)
+    assert all(request.url.path.startswith("/service/api/v1/skills/") for request in requests)
+    assert all("authorization" not in request.headers for request in requests)
+    import asyncio
+    asyncio.run(api.app.state.skills_client.aclose())
+
+
+def test_publish_and_agent_binding_are_tenant_scoped_and_update_agent_capabilities(client):
+    api, session_factory, actors = client
+    imported = api.post(PREFIX + "/import/url", json={"url": "https://skills.example/example/SKILL.md"}).json()
+    shared = api.post(PREFIX + f"/{imported['id']}/publish?shared=true")
+    assert shared.status_code == 200
+    assert api.get(PREFIX, headers={"x-test-user": "b"}).json()["items"][0]["id"] == imported["id"]
+    agent_id = uuid4().hex
+    with session_factory() as db:
+        db.add(AgentRecord(id=agent_id, tenant_id="tenant-a", owner_id=actors["a"], name="Agent",
+            description="", visibility="private", runtime="agent", tags=[], status="draft", version=1,
+            model={}, model_secret=None, capabilities={"skills": []}, profiles={}))
+        db.commit()
+    enabled = api.put(PREFIX + f"/agents/{agent_id}/{imported['id']}", json={"enabled": True})
+    assert enabled.status_code == 200, enabled.text
+    assert api.get(PREFIX + "/agents?filter=enabled").json()["items"][0]["enabled_bindings"] == 1
+    assert api.get(PREFIX + f"/agents/{agent_id}").json()["items"][0]["enabled"] is True
+    with session_factory() as db:
+        assert imported["id"] in db.get(AgentRecord, agent_id).capabilities["skills"]
+    disabled = api.put(PREFIX + f"/agents/{agent_id}/{imported['id']}", json={"enabled": False})
+    assert disabled.status_code == 200
+    assert api.get(PREFIX + "?filter=unused").json()["items"] == []
+    assert api.get(PREFIX).json()["items"][0]["used"] is True
+    assert api.put(PREFIX + f"/agents/{agent_id}/{imported['id']}", json={"enabled": False},
+                   headers={"x-test-user": "b"}).status_code == 404
+
+
+def test_unpublish_revokes_bindings_owned_by_other_members(client):
+    api, session_factory, actors = client
+    imported = api.post(PREFIX + "/import/url", json={"url": "https://skills.example/example/SKILL.md"}).json()
+    assert api.post(PREFIX + f"/{imported['id']}/publish?shared=true").status_code == 200
+    agent_id = uuid4().hex
+    with session_factory() as db:
+        db.add(AgentRecord(id=agent_id, tenant_id="tenant-a", owner_id=actors["b"], name="Member Agent",
+            description="", visibility="private", runtime="agent", tags=[], status="draft", version=1,
+            model={}, model_secret=None, capabilities={"skills": []}, profiles={}))
+        db.commit()
+    bound = api.put(PREFIX + f"/agents/{agent_id}/{imported['id']}", json={"enabled": True},
+                    headers={"x-test-user": "b"})
+    assert bound.status_code == 200, bound.text
+    assert api.post(PREFIX + f"/{imported['id']}/publish?shared=false").status_code == 200
+    with session_factory() as db:
+        binding = db.get(SkillBinding, ("tenant-a", agent_id, imported["id"]))
+        agent = db.get(AgentRecord, agent_id)
+        assert binding is not None and not binding.enabled
+        assert imported["id"] not in agent.capabilities["skills"]
+    assert api.get(PREFIX, headers={"x-test-user": "b"}).json()["items"] == []
+
+
+def test_url_import_rejects_query_credentials(client):
+    api, _, _ = client
+    response = api.post(PREFIX + "/import/url", json={"url": "https://skills.example/skill/SKILL.md?token=secret"})
+    assert response.status_code == 400
