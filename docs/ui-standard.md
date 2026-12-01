@@ -32,9 +32,10 @@ Lucide 图标使用本地依赖。行内图标 16px，面板入口约 20px。字
 
 ## 组件与样式优先级
 
-1. 优先复用仓库的 shadcn/ui 组件与现有变体。导航使用 Sidebar 与 SidebarMenuButton，全局搜索使用 Dialog，页内分页使用 Tabs，内容分块使用 Card。焦点管理、键盘关闭、遮罩与选中态交给组件。
-2. 使用 Tailwind 的布局、间距、断点、状态类和语义颜色完成页面样式。共享页面结构封装成 React 组件，例如 ModuleTabs 只组合 Tabs 与 TabsTrigger。动效由 tailwindcss-animate 提供，Dialog、Sheet 自带的进入与退出类直接生效，页面不另写过渡样式。
-3. 仅在第三方组件内部样式或工具类无法合理表达的效果上添加定制 CSS，限定作用域并记录用途。当前仅有 Handsontable 的表格单元格样式属于此类。新增页面沿用公共 Header、菜单和内容容器。
+1. 所有前端任务先查仓库和官方注册表的 shadcn/ui 组件。普通弹窗用 Dialog，危险操作用 Alert Dialog，局部自定义滚动用 Scroll Area，抽屉用 Sheet。层级、焦点、遮罩与键盘操作交给组件。
+2. 智能体交互和对话优先用 [shadcn AI Elements](https://ui.shadcn.com/docs/ai-elements)。消息、提示词输入、附件、来源、工具调用状态和会话滚动按业务需要选用现成组件，并复用平台状态和后端 API。
+3. 用 Tailwind 工具类处理布局、间距和响应式，组件及其资源随前端在内网发布。官方组件需要更高浏览器版本时，保留组件结构，适配不兼容语法并核对 Chrome 109。确需自建组件或定制 CSS 时，在变更说明记录对应场景和原因。
+
 
 ## 按任务选择页面结构
 
