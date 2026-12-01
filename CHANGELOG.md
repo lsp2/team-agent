@@ -5,6 +5,12 @@
 ## [未发布]
 
 ### 新增
+- 智能体与模板能力配置新增工具集、技能、MCP、知识库四个子标签；工具集使用统一目录和可勾选卡片，保留未知旧标识并允许显式移除。工具配置通过现有 capabilities.tools 字段持久化，不表示工具执行或连接状态。
+
+### 验证
+- 后端 pytest：49 项通过、8 项跳过（1 条 Starlette 弃用警告）；Node 20.19.2 / pnpm 10.28.2 前端构建通过（有既有大 chunk 警告）。PM2 API 与 Web 均 online，API health 和 5173 返回 HTTP 200；未启动页面测试。
+
+### 新增
 - 接入租户隔离的技能库 API 与页面：支持 SKILL.md URL、自部署 Skills Hub 和 ZIP 导入、私有/租户共享、来源与使用筛选，以及智能体技能绑定启停。
 - 导入内容按 UTF-8 文本资料保存并按需查看，不解析或运行其中的指令；URL 来源默认关闭，需用 SKILLS_URL_ALLOWLIST 配置精确 origin，Skills Hub 需单独配置 SKILLS_HUB_URL。
 - URL 与 Hub 请求使用固定目标、8 秒超时、字节上限且禁止重定向；Hub 请求不带平台凭证。ZIP 只读取唯一的 SKILL.md，拒绝路径穿越、符号链接、过量条目、过量展开字节及高压缩比。

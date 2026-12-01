@@ -98,3 +98,35 @@ def test_concurrent_edits_and_stale_delete(client):
     assert api.get(path).json()["name"] == winner["name"]
     assert api.delete(path, params={"version": record["version"]}).status_code == 409
     assert api.delete(path, params={"version": winner["version"]}).status_code == 204
+
+
+def test_toolset_configuration_persists_to_templates_and_preserves_unknown_references(client):
+    api, session = client
+    record = api.post(PREFIX, json={
+        "name": "toolsets", "visibility": "template", "status": "published",
+        "capabilities": {
+            "tools": ["calculator", "legacy_custom_tool"],
+            "skills": ["skill-a"], "mcp": ["server-a"], "knowledge_bases": ["kb-a"],
+        },
+    }).json()
+    path = f"{PREFIX}/{record['id']}"
+    response = api.put(path, json={
+        "version": record["version"],
+        "capabilities": {"tools": ["platform.files", "documents.process", "legacy_custom_tool"]},
+    })
+    assert response.status_code == 200, response.text
+    updated = response.json()["capabilities"]
+    assert updated == {
+        "tools": ["platform.files", "documents.process", "legacy_custom_tool"],
+        "skills": ["skill-a"], "mcp": ["server-a"], "knowledge_bases": ["kb-a"],
+    }
+    with session() as conn:
+        stored = conn.scalar(select(AgentRecord).where(AgentRecord.id == record["id"]))
+        assert stored.capabilities == updated
+    assert api.get(path).json()["capabilities"] == updated
+
+    copy_response = api.post(f"{path}/instantiate", json={
+        "version": 2, "name": "toolsets copy",
+    })
+    assert copy_response.status_code == 201, copy_response.text
+    assert copy_response.json()["capabilities"] == updated

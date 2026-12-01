@@ -1,9 +1,11 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { TOOLSETS } from './toolsets'
 import { AgentRequestError, type AgentDetail, type AgentInput, type Capabilities, type Profiles, type Visibility } from './api'
 
 export const visibilityLabels: Record<Visibility, string> = { private: '私有', team: '团队', template: '模板' }
@@ -16,6 +18,7 @@ const profileLabels: Record<keyof Profiles, string> = {
 }
 const emptyModel = { provider: '', name: '', url: null, multimodal: false, long_term_memory: false }
 const emptyCapabilities = { tools: [], skills: [], mcp: [], knowledge_bases: [] }
+const knownToolsetIds = new Set(TOOLSETS.map((toolset) => toolset.id))
 const emptyProfiles = { soul: '', user: '', memory: '', agents: '' }
 const fieldStyle = 'border-input bg-background rounded-md border px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
@@ -57,9 +60,11 @@ export function AgentEditor({ detail, newVisibility, copying, readOnly, busy, er
 }) {
   const [input, setInput] = useState(() => initialInput(detail, newVisibility, copying))
   const [tab, setTab] = useState('general')
+  const [toolsTab, setToolsTab] = useState('tools')
+  const [selectedTools, setSelectedTools] = useState(() => [...new Set(input.capabilities.tools)])
   const [tags, setTags] = useState(() => input.tags.join('，'))
   const [references, setReferences] = useState(() => ({
-    tools: input.capabilities.tools.join('\n'), skills: input.capabilities.skills.join('\n'),
+    skills: input.capabilities.skills.join('\n'),
     mcp: input.capabilities.mcp.join('\n'), knowledge_bases: input.capabilities.knowledge_bases.join('\n'),
   }))
   const [key, setKey] = useState('')
@@ -67,6 +72,7 @@ export function AgentEditor({ detail, newVisibility, copying, readOnly, busy, er
   const [invalid, setInvalid] = useState('')
   const keyConfigured = !copying && detail?.model.api_key_configured
   const conflict = error instanceof AgentRequestError && error.status === 409
+  const unknownTools = [...new Set(input.capabilities.tools.filter((tool) => !knownToolsetIds.has(tool)))]
 
   function update<K extends keyof AgentInput>(field: K, value: AgentInput[K]) {
     setInput((current) => ({ ...current, [field]: value }))
@@ -95,7 +101,7 @@ export function AgentEditor({ detail, newVisibility, copying, readOnly, busy, er
       }
     }
     const capabilities = {
-      tools: parseReferences(references.tools), skills: parseReferences(references.skills),
+      tools: selectedTools, skills: parseReferences(references.skills),
       mcp: parseReferences(references.mcp), knowledge_bases: parseReferences(references.knowledge_bases),
     }
     onSave({
@@ -113,7 +119,7 @@ export function AgentEditor({ detail, newVisibility, copying, readOnly, busy, er
         <TabsList className='flex h-auto flex-wrap justify-start'>
           <TabsTrigger value='general'>基本设置</TabsTrigger>
           <TabsTrigger value='model'>模型</TabsTrigger>
-          <TabsTrigger value='capabilities'>能力</TabsTrigger>
+          <TabsTrigger value='capabilities'>能力配置</TabsTrigger>
           <TabsTrigger value='profiles'>画像文件</TabsTrigger>
         </TabsList>
 
@@ -174,15 +180,57 @@ export function AgentEditor({ detail, newVisibility, copying, readOnly, busy, er
         </TabsContent>
 
         <TabsContent value='capabilities'>
-          <fieldset disabled={readOnly || busy} className='mt-3 grid min-w-0 gap-4 sm:grid-cols-2'>
-            {!readOnly && <p className='text-sm text-muted-foreground sm:col-span-2'>每行填写一个已有资源的标识。</p>}
-            {(Object.keys(capabilityLabels) as (keyof Capabilities)[]).map((field) => (
-              <Field key={field} label={capabilityLabels[field]}>
-                <textarea className={fieldStyle} rows={3} value={references[field]}
-                  onChange={(event) => setReferences((current) => ({ ...current, [field]: event.target.value }))} />
-              </Field>
+          <Tabs value={toolsTab} onValueChange={setToolsTab}>
+            <TabsList className='mt-3 flex h-auto flex-wrap justify-start' onKeyDown={(event) => event.stopPropagation()}>
+              <TabsTrigger value='tools'>工具集</TabsTrigger><TabsTrigger value='skills'>技能</TabsTrigger>
+              <TabsTrigger value='mcp'>MCP</TabsTrigger><TabsTrigger value='knowledge_bases'>知识库</TabsTrigger>
+            </TabsList>
+            <TabsContent value='tools' className='mt-3 space-y-4'>
+              <div className='flex flex-wrap justify-between gap-2 text-sm text-muted-foreground'>
+                <p>勾选此智能体可配置的工具集。配置不表示工具已连接或正在运行。</p><span>已选择 {selectedTools.length} 组</span>
+              </div>
+              <fieldset disabled={readOnly || busy} className='grid gap-3 sm:grid-cols-2'>
+                {TOOLSETS.map((toolset) => (
+                  <label key={toolset.id} className='cursor-pointer'>
+                    <Card className={selectedTools.includes(toolset.id) ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'}>
+                      <CardContent className='flex gap-3 pt-6'>
+                        <input type='checkbox' className='mt-1 size-4 shrink-0 accent-primary' checked={selectedTools.includes(toolset.id)}
+                          onChange={(event) => setSelectedTools((current) => event.target.checked
+                            ? [...new Set([...current, toolset.id])] : current.filter((tool) => tool !== toolset.id))} />
+                        <span className='min-w-0 space-y-1'>
+                          <span className='block font-medium'>{toolset.name}</span>
+                          <span className='block text-sm text-muted-foreground'>{toolset.description}</span>
+                          <span className='block text-xs text-muted-foreground'>包含：{toolset.capabilities.join('、')}</span>
+                          <span className='block font-mono text-xs text-muted-foreground'>{toolset.id}</span>
+                        </span>
+                      </CardContent>
+                    </Card>
+                  </label>
+                ))}
+              </fieldset>
+              {unknownTools.length > 0 && <section className='space-y-2 rounded-lg border border-dashed p-4'>
+                <div><h3 className='text-sm font-medium'>未收录的已有工具</h3><p className='text-xs text-muted-foreground'>旧配置会保留。取消勾选并保存后将移除。</p></div>
+                <fieldset disabled={readOnly || busy} className='flex flex-wrap gap-3'>
+                  {unknownTools.map((tool) => <label key={tool} className='flex items-center gap-2 rounded-md border px-3 py-2 text-sm'>
+                    <input type='checkbox' className='size-4 accent-primary' checked={selectedTools.includes(tool)}
+                      onChange={() => setSelectedTools((current) => current.filter((item) => item !== tool))} />
+                    <span className='font-mono'>{tool}</span>
+                  </label>)}
+                </fieldset>
+              </section>}
+            </TabsContent>
+            {(['skills', 'mcp', 'knowledge_bases'] as const).map((field) => (
+              <TabsContent key={field} value={field} className='mt-3'>
+                <fieldset disabled={readOnly || busy}>
+                  {!readOnly && <p className='mb-3 text-sm text-muted-foreground'>每行填写一个已有{capabilityLabels[field]}标识。</p>}
+                  <Field label={capabilityLabels[field]}>
+                    <textarea className={fieldStyle + ' w-full'} rows={6} value={references[field]}
+                      onChange={(event) => setReferences((current) => ({ ...current, [field]: event.target.value }))} />
+                  </Field>
+                </fieldset>
+              </TabsContent>
             ))}
-          </fieldset>
+          </Tabs>
         </TabsContent>
 
         <TabsContent value='profiles'>
