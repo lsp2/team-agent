@@ -1,0 +1,119 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { Search, Plus, ChevronRight, RotateCw } from 'lucide-react'
+import { toast } from 'sonner'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { EmptyView } from '@/components/empty-view'
+import { createLibrary, getLibraries, searchLibraries, type Library, type SearchHit, type Visibility } from './api'
+
+const labels: Record<Visibility, string> = { private: '私有', shared: '被授权共享', tenant: '租户可见' }
+const errorText = (failure: unknown) => failure instanceof Error ? failure.message : '请求失败，请重试。'
+
+export function LibraryList({ onOpen }: { onOpen: (library: Library) => void }) {
+  const [items, setItems] = useState<Library[]>([])
+  const [filter, setFilter] = useState('all')
+  const [query, setQuery] = useState('')
+  const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
+  const [newVisibility, setNewVisibility] = useState<Visibility>('private')
+  const [createOpen, setCreateOpen] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const [globalQuery, setGlobalQuery] = useState('')
+  const [hits, setHits] = useState<SearchHit[]>([])
+  const [partial, setPartial] = useState(false)
+  const [searchDone, setSearchDone] = useState(false)
+  const [searching, setSearching] = useState(false)
+  const [searchFailed, setSearchFailed] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [loadFailed, setLoadFailed] = useState(false)
+
+  const refresh = useCallback(async () => {
+    setLoading(true); setLoadFailed(false)
+    try {
+      const result = await getLibraries({ visibility: filter, q: query })
+      setItems(result.items)
+    } catch (failure) {
+      setLoadFailed(true); toast.error('资料库加载失败，请重试。', { description: errorText(failure) })
+    } finally { setLoading(false) }
+  }, [filter, query])
+  useEffect(() => { void refresh() }, [refresh])
+
+  async function submitLibrary(event: FormEvent) {
+    event.preventDefault(); setCreating(true)
+    try {
+      await createLibrary({ name, description, visibility: newVisibility })
+      setName(''); setDescription(''); setCreateOpen(false); toast.success('资料库已创建')
+      await refresh()
+    } catch (failure) {
+      toast.error('创建资料库失败，请重试。', { description: errorText(failure) })
+    } finally { setCreating(false) }
+  }
+
+  async function submitSearch(event: FormEvent) {
+    event.preventDefault(); setSearchDone(false); setSearching(true); setSearchFailed(false)
+    try {
+      const result = await searchLibraries(globalQuery)
+      setHits(result.items); setPartial(Boolean(result.partial)); setSearchDone(true)
+    } catch (failure) {
+      setSearchFailed(true); toast.error('全局检索失败，请重试。', { description: errorText(failure) })
+    } finally { setSearching(false) }
+  }
+
+  return <div className='space-y-5'>
+    <header className='flex flex-wrap items-end justify-between gap-3'>
+      <div className='space-y-1'><h2 className='text-lg font-semibold'>资料库</h2><p className='text-sm text-muted-foreground'>按可见性查看资料库。私有资料库仅创建者可见，共享资料库按授权开放。</p></div>
+      <Button onClick={() => setCreateOpen(true)}><Plus className='mr-2 size-4' />创建资料库</Button>
+    </header>
+
+    <section aria-labelledby='global-search-heading' className='space-y-3 rounded-lg border p-4'>
+      <div><h3 id='global-search-heading' className='text-sm font-semibold'>全局检索</h3><p className='text-xs text-muted-foreground'>结果仅来自当前账号获权的资料库。</p></div>
+      <form className='flex gap-2' onSubmit={submitSearch}>
+        <Input aria-label='全局检索词' placeholder='搜索所有可访问资料库' value={globalQuery} onChange={(event) => setGlobalQuery(event.target.value)} required />
+        <Button type='submit' disabled={searching}>{searching ? '检索中…' : <><Search className='mr-2 size-4' />检索</>}</Button>
+        {searchFailed && <Button type='button' variant='outline' onClick={(event) => { event.preventDefault(); const form = event.currentTarget.form; form?.requestSubmit() }}><RotateCw className='mr-2 size-4' />重试</Button>}
+      </form>
+      {hits.length > 0 && <ScrollArea className='max-h-64 rounded-md border'><ul className='divide-y'>{hits.map((hit, index) => <li key={hit.document_id + '-' + index} className='p-3'><p className='text-xs text-muted-foreground'>文档 {hit.document_id} · 得分 {hit.score}</p><p className='mt-1 text-sm'>{hit.text}</p></li>)}</ul></ScrollArea>}
+      {partial && <p className='text-xs text-muted-foreground'>本地检索已到扫描上限，结果可能不完整。</p>}
+      {searchDone && hits.length === 0 && <EmptyView text='没有命中内容' />}
+    </section>
+
+    <section className='space-y-3'>
+      <div className='flex flex-wrap items-end justify-between gap-3'>
+        <div><h3 className='text-sm font-semibold'>可访问的资料库</h3><p className='text-xs text-muted-foreground'>选择资料库以管理文档、授权和设置。</p></div>
+        <div className='flex gap-2'>
+          <Input aria-label='筛选资料库名称' placeholder='搜索名称或描述' value={query} onChange={(event) => setQuery(event.target.value)} />
+          <select className='h-9 rounded-md border bg-background px-3 text-sm' aria-label='按可见性筛选' value={filter} onChange={(event) => setFilter(event.target.value)}>
+            <option value='all'>全部</option><option value='private'>私有</option><option value='shared'>被授权共享</option><option value='tenant'>租户可见</option>
+          </select>
+        </div>
+      </div>
+      {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载资料库…</p> : loadFailed ? <div className='flex items-center gap-2 text-sm text-muted-foreground'><span>无法加载资料库。</span><Button variant='outline' size='sm' onClick={() => void refresh()}><RotateCw className='mr-2 size-4' />重试</Button></div> : items.length ? (
+        <Table>
+          <TableHeader><TableRow><TableHead>名称</TableHead><TableHead>描述</TableHead><TableHead>可见性</TableHead><TableHead>权限</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
+          <TableBody>{items.map((item) => <TableRow key={item.id}>
+            <TableCell className='font-medium'>{item.name}</TableCell><TableCell className='max-w-[28rem] truncate'>{item.description || '—'}</TableCell>
+            <TableCell><Badge variant='secondary'>{labels[item.visibility]}</Badge></TableCell><TableCell>{item.access}</TableCell>
+            <TableCell className='text-right'><Button size='sm' variant='outline' onClick={() => onOpen(item)}>打开<ChevronRight className='ml-1 size-4' /></Button></TableCell>
+          </TableRow>)}</TableBody>
+        </Table>
+      ) : <EmptyView text='没有符合条件的资料库' />}
+    </section>
+
+    <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>创建资料库</DialogTitle><DialogDescription>设置名称、描述和初始可见性。</DialogDescription></DialogHeader>
+        <form id='create-library-form' className='grid gap-3' onSubmit={submitLibrary}>
+          <label className='grid gap-1 text-sm'>名称<Input value={name} onChange={(event) => setName(event.target.value)} required maxLength={128} autoFocus /></label>
+          <label className='grid gap-1 text-sm'>描述<Input value={description} onChange={(event) => setDescription(event.target.value)} maxLength={2000} /></label>
+          <label className='grid gap-1 text-sm'>初始可见性<select className='h-9 rounded-md border bg-background px-3' value={newVisibility} onChange={(event) => setNewVisibility(event.target.value as Visibility)}><option value='private'>私有</option><option value='shared'>授权共享</option><option value='tenant'>租户可见</option></select></label>
+        </form>
+        <DialogFooter><Button type='button' variant='outline' onClick={() => setCreateOpen(false)}>取消</Button><Button type='submit' form='create-library-form' disabled={creating}>{creating ? '正在创建…' : '创建资料库'}</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+  </div>
+}
+

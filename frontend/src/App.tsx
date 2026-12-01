@@ -16,7 +16,6 @@ import { AgentsPage } from '@/features/agents'
 import { SkillsPage } from '@/features/skills'
 import { ExpertTeamsPage } from '@/features/expert-teams'
 import { hasPermission, type IdentitySession, SessionGate, SignOutButton } from '@/features/identity'
-import { UploadPanel } from '@/features/uploads/upload-panel'
 import { Link, useRoute } from '@/lib/router'
 import { ChatPage } from '@/pages/chat'
 import { ConnectorsPage } from '@/pages/connectors'
@@ -141,8 +140,8 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     if (route === 'collaboration' || route === 'automation')
       return <OperationsPage board={route === 'collaboration'} />
     if (route === 'knowledge') {
-      return <KnowledgePage configured={integrations.data!.knowledge_configured}
-        documentUpload={can('uploads.write') && can('uploads.read') ? <UploadPanel scope={scope} /> : undefined} />
+      return <KnowledgePage configured={integrations.data!.knowledge_configured} scope={scope}
+        canUpload={can('uploads.write') && can('uploads.read')} />
     }
     if (route === 'connectors') return <ConnectorsPage plugin={connectors.data!} />
     if (route === 'users') {

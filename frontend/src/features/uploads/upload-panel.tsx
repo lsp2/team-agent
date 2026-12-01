@@ -84,6 +84,7 @@ function UploadSession({ scope, onComplete }: UploadPanelProps) {
       toast.success(`已上传 ${upload.name}`)
     },
     onError: (failure) => {
+      if (!operation.current?.signal.aborted) toast.error('上传未完成，请重试。', { description: failure.message })
       if (operation.current?.signal.aborted) {
         toast.info('上传已暂停，可继续上传。')
       } else {

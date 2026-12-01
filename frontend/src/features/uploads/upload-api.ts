@@ -57,7 +57,7 @@ async function uploadRequest<T>(path: string, options: RequestInit = {}): Promis
   })
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { detail?: unknown } | null
-    const detail = typeof body?.detail === 'string' ? body.detail : '上传请求失败（' + response.status + '）'
+    const detail = response.status >= 500 ? '上传服务暂时不可用，请重试。' : typeof body?.detail === 'string' ? body.detail : '上传请求未完成，请检查后重试。'
     throw new UploadError(response.status, detail)
   }
   return await response.json() as T

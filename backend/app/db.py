@@ -63,12 +63,26 @@ class Database:
                     connection.execute(update(Module).where(Module.id == "skills").values(stage="已接入"))
                 if engine.dialect.name == "postgresql" and inspect(connection).has_table("identity_users"):
                     self._migrate_identity_users(connection)
+                if engine.dialect.name == "postgresql":
+                    self._migrate_knowledge(connection)
             self._factory = sessionmaker(engine, expire_on_commit=False)
             self.available = True
         except Exception as error:  # 网络、认证或权限问题都退化为不可用
             print(f"[db] 初始化失败，模块目录回退到 catalog.json：{error}", flush=True)
             self.available = False
         return self.available
+
+    @staticmethod
+    def _migrate_knowledge(connection: Connection) -> None:
+        """Apply additive knowledge-library migrations while startup holds the advisory lock."""
+        inspector = inspect(connection)
+        if not inspector.has_table("knowledge_libraries"):
+            return
+        columns = {column["name"] for column in inspector.get_columns("knowledge_libraries")}
+        if "sync_destination" not in columns:
+            connection.exec_driver_sql(
+                "ALTER TABLE knowledge_libraries ADD COLUMN sync_destination VARCHAR(255)"
+            )
 
     @staticmethod
     def _migrate_identity_users(connection: Connection) -> None:

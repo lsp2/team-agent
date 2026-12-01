@@ -18,6 +18,7 @@ from .identity import router as identity
 from .identity.directory import router as user_directory
 from .identity.roles import router as role_directory
 from .integrations import router as integrations
+from .knowledge import agent_router as agent_knowledge, router as knowledge
 from .providers import KnowledgeProvider, ModelProvider
 from .skills_domain import router as skills
 from .settings import Settings
@@ -111,8 +112,9 @@ def create_app(config=None, transport=None):
     async def invalid(request, exc):
         return JSONResponse({"detail": "请求参数无效", "request_id": request.state.request_id}, status_code=422)
 
-    for router in (core, integrations, identity, user_directory, role_directory, document_routes, uploads, agents, expert_teams, skills):
+    for router in (core, integrations, identity, user_directory, role_directory, document_routes, uploads, agents, expert_teams, skills, knowledge):
         app.include_router(router, prefix="/api/v1")
+    app.include_router(agent_knowledge, prefix="/api/v1")
     return app
 
 

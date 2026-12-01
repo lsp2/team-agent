@@ -1,7 +1,7 @@
 import { FileViewer } from '@file-viewer/react'
 import { imageRenderer } from '@file-viewer/renderer-image'
 import { textRenderer } from '@file-viewer/renderer-text'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 
 type ViewerOptions = NonNullable<React.ComponentProps<typeof FileViewer>['options']>
@@ -17,10 +17,12 @@ const options: ViewerOptions = {
   text: { markdownHighlight: false },
 }
 
-export function FilePreview() {
-  const [file, setFile] = useState<File | null>(null)
+export function FilePreview({ initialFile }: { initialFile?: File } = {}) {
+  const [file, setFile] = useState<File | null>(initialFile ?? null)
   const [error, setError] = useState('')
   const picker = useRef<HTMLInputElement>(null)
+
+  useEffect(() => { setFile(initialFile ?? null); setError('') }, [initialFile])
 
   function pick(event: React.ChangeEvent<HTMLInputElement>) {
     const selected = event.target.files?.[0]

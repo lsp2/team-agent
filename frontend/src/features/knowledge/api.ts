@@ -1,0 +1,88 @@
+export type Visibility = 'private' | 'shared' | 'tenant'
+export type GrantPermission = 'read' | 'write' | 'manage'
+export type Library = {
+  id: string
+  name: string
+  description: string
+  visibility: Visibility
+  access: GrantPermission
+  status: string
+  created_at: string
+  updated_at: string
+}
+export type Folder = { id: string; name: string; parent_id: string | null }
+export type LibraryDocument = {
+  id: string
+  name: string
+  size: number
+  content_type: string
+  folder_id: string | null
+  created_at: string
+}
+export type Grant = {
+  subject_type: 'user' | 'agent'
+  subject_id: string
+  permission: GrantPermission
+  expires_at: string | null
+}
+export type SearchHit = { document_id: string; text: string; score: number }
+export type SearchResult = { items: SearchHit[]; partial?: boolean }
+export type KnowledgeGraph = {
+  configured: boolean
+  nodes: { id: string; name: string; type: 'folder' | 'document' }[]
+  edges: { from: string; to: string; relation: string }[]
+}
+export type Delivery = {
+  id: string
+  document_id: string
+  destination: string
+  status: 'waiting' | 'sending' | 'failed' | 'sent' | 'blocked'
+  attempts: number
+  last_error: string | null
+}
+export type ServiceStatus = {
+  graph_configured: boolean
+  sync_configured: boolean
+  destination_configured: boolean
+}
+
+const root = '/api/v1'
+const enc = encodeURIComponent
+
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(root + path, {
+    credentials: 'same-origin',
+    cache: 'no-store',
+    ...init,
+    headers: {
+      Accept: 'application/json',
+      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...init?.headers,
+    },
+  })
+  if (!response.ok) {
+    if (response.status >= 500) throw new Error('服务暂时不可用，请重试。')
+    const body = await response.json().catch(() => null) as { detail?: string } | null
+    throw new Error(body?.detail || '请求未完成，请检查输入后重试。')
+  }
+  return response.status === 204 ? undefined as T : await response.json() as T
+}
+
+export function getLibraries(filters: { visibility: string; q: string; offset?: number }) {
+  const params = new URLSearchParams({ limit: '100', offset: String(filters.offset ?? 0) })
+  if (filters.visibility !== 'all') params.set('visibility', filters.visibility)
+  if (filters.q.trim()) params.set('q', filters.q.trim())
+  return request<{ items: Library[]; total: number; offset: number; limit: number }>(`/libraries?${params}`)
+}
+
+export function createLibrary(input: { name: string; description: string; visibility: Visibility }) {
+  return request<Library>('/libraries', { method: 'POST', body: JSON.stringify(input) })
+}
+
+export function searchLibraries(q: string, libraryId?: string) {
+  const params = new URLSearchParams({ q, limit: '30' })
+  if (libraryId) params.set('library_id', libraryId)
+  return request<SearchResult>(`/libraries/search?${params}`)
+}
+
+export function libraryPath(id: string) { return `/libraries/${enc(id)}` }
