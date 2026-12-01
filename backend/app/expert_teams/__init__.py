@@ -33,7 +33,7 @@ class TeamInput(Payload):
     visibility: Literal["private", "tenant", "platform_template"] = "private"
     concurrency: int = Field(default=1, ge=1, le=100)
     auto_dispatch: bool = False
-    members: list[Reference] = Field(max_length=100)
+    members: list[Reference] = Field(min_length=1, max_length=100)
 
 
 class TeamUpdate(TeamInput):
@@ -65,30 +65,51 @@ def _team(session, team_id, principal):
 
 
 def _view(row, principal):
-    return TeamView(id=row.id, version=row.version,
-                    can_edit=row.owner_id == principal.user_id and principal.allows("agents.write"),
-                    **row.definition)
+    return TeamView(
+        id=row.id,
+        version=row.version,
+        can_edit=row.owner_id == principal.user_id and principal.allows("agents.write"),
+        **row.definition,
+    )
 
 
 def _members(session, principal, payload):
     members = payload.members
     if len(members) != len(set(members)):
         raise HTTPException(422, "同一位专家只能添加一次")
-    rows = session.scalars(select(AgentRecord).where(
-        AgentRecord.id.in_(members), AgentRecord.visibility != "template",
-        AgentRecord.status == "published", *_visible(principal),
-    ).order_by(AgentRecord.id).with_for_update()).all()
+    rows = session.scalars(
+        select(AgentRecord)
+        .where(
+            AgentRecord.id.in_(members),
+            AgentRecord.visibility != "template",
+            AgentRecord.status == "published",
+            *_visible(principal),
+        )
+        .order_by(AgentRecord.id)
+        .with_for_update()
+    ).all()
     if len(rows) != len(members):
         raise HTTPException(422, "成员须为当前租户内可见且已发布的智能体")
     if payload.visibility != "private" and any(row.visibility == "private" for row in rows):
         raise HTTPException(422, "共享专家团的成员须对团队可见")
 
 
-def _owned_version(row, principal, version):
+def _owned(row, principal):
     if row.owner_id != principal.user_id:
         raise HTTPException(403, "只有创建者可修改专家团")
-    return and_(Team.id == row.id, Team.tenant_id == principal.tenant_id,
-                Team.owner_id == principal.user_id, Team.version == version)
+
+
+def _owned_version(row, principal, version):
+    return and_(
+        Team.id == row.id,
+        Team.tenant_id == principal.tenant_id,
+        Team.owner_id == principal.user_id,
+        Team.version == version,
+    )
+
+
+def _conflict():
+    return HTTPException(409, "专家团已更新，请重新加载")
 
 
 @router.get("", response_model=TeamList)
@@ -102,8 +123,12 @@ def list_teams(request: Request, principal: Reader):
 def create_team(request: Request, payload: TeamInput, principal: Writer):
     with _db(request).session() as session:
         _members(session, principal, payload)
-        row = Team(id=uuid4().hex, tenant_id=principal.tenant_id, owner_id=principal.user_id,
-                   definition=payload.model_dump(mode="json"))
+        row = Team(
+            id=uuid4().hex,
+            tenant_id=principal.tenant_id,
+            owner_id=principal.user_id,
+            definition=payload.model_dump(mode="json"),
+        )
         session.add(row)
         session.commit()
         return _view(row, principal)
@@ -119,24 +144,38 @@ def read_team(team_id: str, request: Request, principal: Reader):
 def edit_team(team_id: str, request: Request, payload: TeamUpdate, principal: Writer):
     with _db(request).session() as session:
         row = _team(session, team_id, principal)
-        condition = _owned_version(row, principal, payload.version)
+        _owned(row, principal)
         _members(session, principal, payload)
-        result = session.scalars(update(Team).where(condition).values(
-            version=payload.version + 1, definition=payload.model_dump(mode="json", exclude={"version"}),
-        ).returning(Team).execution_options(populate_existing=True)).one_or_none()
+        result = session.scalars(
+            update(Team)
+            .where(_owned_version(row, principal, payload.version))
+            .values(
+                version=payload.version + 1,
+                definition=payload.model_dump(mode="json", exclude={"version"}),
+            )
+            .returning(Team)
+            .execution_options(populate_existing=True)
+        ).one_or_none()
         if result is None:
-            raise HTTPException(409, "专家团已更新，请重新加载")
+            raise _conflict()
         view = _view(result, principal)
         session.commit()
         return view
 
 
 @router.delete("/{team_id}", status_code=204)
-def remove_team(team_id: str, request: Request, principal: Writer, version: Annotated[Version, Query()]):
+def remove_team(
+    team_id: str, request: Request, principal: Writer, version: Annotated[Version, Query()]
+):
     with _db(request).session() as session:
         row = _team(session, team_id, principal)
-        removed = session.scalar(delete(Team).where(_owned_version(row, principal, version)).returning(Team.id))
+        _owned(row, principal)
+        removed = session.scalar(
+            delete(Team)
+            .where(_owned_version(row, principal, version))
+            .returning(Team.id)
+        )
         if removed is None:
-            raise HTTPException(409, "专家团已更新，请重新加载")
+            raise _conflict()
         session.commit()
         return Response(status_code=204)

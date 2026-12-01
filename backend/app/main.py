@@ -13,7 +13,7 @@ import httpx
 from .agents_domain import router as agents
 from .db import Database
 from .documents import router as document_routes
-from .expert_teams import Team as _ExpertTeam  # Register its table in Base.metadata before create_all.
+from .expert_teams import Team as _ExpertTeam, router as expert_teams  # Register its table before create_all.
 from .identity import router as identity
 from .identity.directory import router as user_directory
 from .identity.roles import router as role_directory
@@ -109,7 +109,7 @@ def create_app(config=None, transport=None):
     async def invalid(request, exc):
         return JSONResponse({"detail": "请求参数无效", "request_id": request.state.request_id}, status_code=422)
 
-    for router in (core, integrations, identity, user_directory, role_directory, document_routes, uploads, agents):
+    for router in (core, integrations, identity, user_directory, role_directory, document_routes, uploads, agents, expert_teams):
         app.include_router(router, prefix="/api/v1")
     return app
 

@@ -1,10 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { RefreshCw } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
+import { toast } from 'sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { agentApi, type AgentSummary } from '@/features/agents/api'
 import { platformRequest } from '@/features/platform/api'
 
@@ -42,10 +45,11 @@ export function ExpertTeamsPage({ scope, canWrite }: { scope: string; canWrite: 
       if (team) return platformRequest<Team>(path + '/' + team.id, 'PUT', { ...input, version: team.version })
       return platformRequest<Team>(path, 'POST', input)
     },
-    onSuccess: () => {
+    onSuccess: (_result, variables) => {
       setSelected(null)
       setRemove(null)
       void client.invalidateQueries({ queryKey: key })
+      toast.success(variables.team && !variables.input ? '已删除专家团' : variables.team ? '已保存专家团' : '已新建专家团')
     },
   })
   function close() {
@@ -56,36 +60,67 @@ export function ExpertTeamsPage({ scope, canWrite }: { scope: string; canWrite: 
   }
   const experts = (agents.data?.items ?? []).filter((agent) => agent.status === 'published' && agent.visibility !== 'template')
   return (
-    <section className='flex flex-col gap-4'>
-      <div className='flex items-center justify-between gap-3'>
-        <h2 className='font-semibold'>专家团</h2>
-        {canWrite && <Button onClick={() => setSelected('create')}>新建专家团</Button>}
+    <section className='flex min-w-0 flex-col gap-4'>
+      <div className='flex flex-wrap items-center justify-between gap-3'>
+        <div>
+          <h2 className='text-lg font-semibold'>专家团目录</h2>
+          <p className='text-sm text-muted-foreground'>将已发布的专家组合起来，配置可见范围和协作方式。</p>
+        </div>
+        <div className='flex items-center gap-2'>
+          <Button variant='outline' size='sm' disabled={teams.isFetching} onClick={() => void teams.refetch()}>
+            <RefreshCw className={teams.isFetching ? 'animate-spin' : undefined} />
+            {teams.isFetching ? '刷新中' : '刷新'}
+          </Button>
+          {canWrite && <Button onClick={() => setSelected('create')}>新建专家团</Button>}
+        </div>
       </div>
       {teams.isPending && <p role='status'>正在加载专家团…</p>}
       {teams.isError && <Alert variant='destructive'><AlertDescription>
         {teams.error.message} <Button variant='outline' onClick={() => void teams.refetch()}>重新加载</Button>
       </AlertDescription></Alert>}
       {teams.isSuccess && (teams.data.items.length ? (
-        <ul className='divide-y rounded-xl border bg-card'>
-          {teams.data.items.map((team) => (
-            <li key={team.id} className='flex flex-wrap items-center gap-2 px-4 py-3'>
-              <Button variant='link' className='px-0' onClick={() => setSelected(team)}>{team.name}</Button>
-              {team.badge && <Badge>{team.badge}</Badge>}
-              <Badge variant='outline'>{visibilityLabels[team.visibility]}</Badge>
-              <span className='text-sm text-muted-foreground'>{team.members.length} 位成员</span>
-              {team.category && <span className='text-sm text-muted-foreground'>{team.category}</span>}
-              {canWrite && team.can_edit && <Button variant='ghost' size='sm' className='ms-auto' onClick={() => setRemove(team)}>删除</Button>}
-            </li>
-          ))}
-        </ul>
-      ) : <p className='rounded-xl border border-dashed p-6 text-sm text-muted-foreground'>暂无专家团</p>)}
+        <div className='overflow-x-auto rounded-xl border bg-card'>
+          <Table aria-label='专家团列表'>
+            <TableHeader><TableRow>
+              <TableHead>名称</TableHead><TableHead>分类</TableHead><TableHead>可见性</TableHead>
+              <TableHead>标签</TableHead><TableHead>成员专家</TableHead><TableHead>协作配置</TableHead><TableHead className='text-right'>操作</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>
+              {teams.data.items.map((team) => (
+                <TableRow key={team.id}>
+                  <TableCell>
+                    <div className='font-medium'>{team.name}</div>
+                    {team.description && <div className='mt-1 max-w-sm truncate text-xs text-muted-foreground'>{team.description}</div>}
+                  </TableCell>
+                  <TableCell>{team.category || <span className='text-muted-foreground'>未分类</span>}</TableCell>
+                  <TableCell><Badge variant='outline'>{visibilityLabels[team.visibility]}</Badge></TableCell>
+                  <TableCell>{team.tags.length ? <div className='flex flex-wrap gap-1'>{team.tags.map((tag) => <Badge key={tag} variant='secondary'>{tag}</Badge>)}</div> : <span className='text-muted-foreground'>—</span>}</TableCell>
+                  <TableCell>{team.members.length} 位专家</TableCell>
+                  <TableCell className='text-sm text-muted-foreground'>
+                    并发 {team.concurrency} · {team.auto_dispatch ? '自动调度' : '手动调度'}
+                    {team.badge && <Badge className='ms-2'>{team.badge}</Badge>}
+                  </TableCell>
+                  <TableCell className='text-right'>
+                    <div className='flex justify-end gap-1'>
+                      <Button variant='ghost' size='sm' aria-label={(team.can_edit && canWrite ? '编辑' : '查看') + '专家团 ' + team.name}
+                        onClick={() => setSelected(team)}>{team.can_edit && canWrite ? '编辑' : '查看'}</Button>
+                      {canWrite && team.can_edit && <Button variant='ghost' size='sm' aria-label={'删除专家团 ' + team.name}
+                        onClick={() => setRemove(team)}>删除</Button>}
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      ) : <p className='rounded-xl border border-dashed bg-muted/30 p-6 text-sm text-muted-foreground'>当前租户还没有专家团。新建后可在此管理成员与协作配置。</p>)}
       {selected && (
         <Dialog open onOpenChange={(open) => { if (!open) close() }}>
           <DialogContent className='max-h-[88vh] overflow-y-auto sm:max-w-2xl' showCloseButton={!mutation.isPending}>
-            <DialogTitle>{selected === 'create' ? '新建专家团' : selected.name}</DialogTitle>
+            <DialogTitle>{selected === 'create' ? '新建专家团' : selected.can_edit && canWrite ? '编辑专家团' : '查看专家团'}</DialogTitle>
             <DialogDescription>配置已发布的专家成员及协作方式。</DialogDescription>
-            <TeamForm team={selected === 'create' ? undefined : selected} experts={experts}
-              loadingExperts={agents.isPending} expertsError={agents.error}
+            <TeamForm key={selected === 'create' ? 'create' : selected.id} team={selected === 'create' ? undefined : selected} experts={experts}
+              loadingExperts={agents.isPending} expertsError={agents.error} retryExperts={() => void agents.refetch()}
               readOnly={!canWrite || (selected !== 'create' && !selected.can_edit)}
               busy={mutation.isPending} error={mutation.error} onClose={close}
               onSave={(input) => mutation.mutate({ team: selected === 'create' ? undefined : selected, input })} />
@@ -96,11 +131,11 @@ export function ExpertTeamsPage({ scope, canWrite }: { scope: string; canWrite: 
         <Dialog open onOpenChange={(open) => { if (!open) close() }}>
           <DialogContent showCloseButton={!mutation.isPending}>
             <DialogTitle>删除专家团</DialogTitle>
-            <DialogDescription>确认删除「{remove.name}」？</DialogDescription>
+            <DialogDescription>删除「{remove.name}」后将解除专家团配置，但不会删除其中的智能体。确认删除？</DialogDescription>
             {mutation.error && <Alert variant='destructive'><AlertDescription>{mutation.error.message}</AlertDescription></Alert>}
             <DialogFooter>
-              <Button variant='outline' disabled={mutation.isPending} onClick={close}>取消</Button>
-              <Button variant='destructive' disabled={mutation.isPending} onClick={() => mutation.mutate({ team: remove })}>删除</Button>
+              <Button variant='outline' autoFocus disabled={mutation.isPending} onClick={close}>取消</Button>
+              <Button variant='destructive' disabled={mutation.isPending} onClick={() => mutation.mutate({ team: remove })}>删除专家团</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
@@ -109,11 +144,12 @@ export function ExpertTeamsPage({ scope, canWrite }: { scope: string; canWrite: 
   )
 }
 
-function TeamForm({ team, experts, loadingExperts, expertsError, readOnly, busy, error, onSave, onClose }: {
+function TeamForm({ team, experts, loadingExperts, expertsError, retryExperts, readOnly, busy, error, onSave, onClose }: {
   team?: Team
   experts: AgentSummary[]
   loadingExperts: boolean
   expertsError: Error | null
+  retryExperts: () => void
   readOnly: boolean
   busy: boolean
   error: Error | null
@@ -159,7 +195,7 @@ function TeamForm({ team, experts, loadingExperts, expertsError, readOnly, busy,
         <fieldset className='min-w-0 rounded-lg border px-3 pb-3 sm:col-span-2' aria-busy={loadingExperts}>
           <legend className='px-1 text-sm font-medium'>成员专家</legend>
           {loadingExperts && <p className='text-sm text-muted-foreground'>正在加载专家…</p>}
-          {expertsError && <p className='text-sm text-destructive'>{expertsError.message}</p>}
+          {expertsError && <div className='flex flex-wrap items-center gap-2 text-sm text-destructive' role='alert'><span>{expertsError.message}</span><Button type='button' size='sm' variant='outline' onClick={retryExperts}>重新加载专家</Button></div>}
           {!eligible.length && !loadingExperts && !expertsError && <p className='text-sm text-muted-foreground'>暂无符合可见性要求的已发布专家。</p>}
           <div className='grid max-h-40 gap-2 overflow-y-auto sm:grid-cols-2'>
             {[...eligible.map((agent) => agent.id), ...unavailable].map((id) => (
@@ -175,7 +211,7 @@ function TeamForm({ team, experts, loadingExperts, expertsError, readOnly, busy,
       {error && <Alert variant='destructive'><AlertDescription>{error.message}</AlertDescription></Alert>}
       <DialogFooter>
         <Button type='button' variant='outline' disabled={busy} onClick={onClose}>{readOnly ? '关闭' : '取消'}</Button>
-        {!readOnly && <Button disabled={busy || unavailable.length > 0 || loadingExperts}>{busy ? '保存中…' : '保存'}</Button>}
+        {!readOnly && <Button disabled={busy || unavailable.length > 0 || loadingExperts || input.members.length === 0}>{busy ? '保存中…' : '保存'}</Button>}
       </DialogFooter>
     </form>
   )
