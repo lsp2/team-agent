@@ -1,0 +1,100 @@
+import os
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+
+from app.agents_domain import AgentRecord, router
+from app.expert_teams import Team
+from app.identity import Principal, get_principal
+
+PREFIX = "/api/v1/agents"
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_SECRET_KEY", "test-key-agent-domain")
+    engine = create_engine(os.getenv("AGENTS_TEST_DATABASE_URL") or f"sqlite:///{tmp_path / 'agents.db'}")
+    AgentRecord.__table__.create(engine, checkfirst=True)
+    Team.__table__.create(engine, checkfirst=True)
+    session = sessionmaker(engine, expire_on_commit=False)
+    tenants = [uuid4().hex, uuid4().hex]
+    actors = {name: uuid4().hex for name in ["a", "b", "c"]}
+    app = FastAPI()
+    app.state.db = SimpleNamespace(available=True, session=session)
+
+    def principal(request: Request):
+        user = request.headers.get("x-test-user", "a")
+        return Principal(
+            role="owner", display_name=user, session_id=user,
+            tenant_id=tenants[user == "c"], user_id=actors[user],
+            permissions=frozenset({"agents.read", "agents.write"}),
+        )
+
+    app.dependency_overrides[get_principal] = principal
+    app.include_router(router, prefix="/api/v1")
+    try:
+        with TestClient(app) as test_client:
+            yield test_client, session
+    finally:
+        with session.begin() as connection:
+            connection.query(AgentRecord).filter(AgentRecord.tenant_id.in_(tenants)).delete()
+        engine.dispose()
+
+
+def test_visibility_template_copy_and_secret(client):
+    api, session = client
+    private = api.post(PREFIX, json={"name": "private"}).json()
+    template = api.post(PREFIX, json={
+        "name": "template", "visibility": "template", "status": "published",
+        "model": {"provider": "demo", "api_key": "hidden-value"},
+        "capabilities": {"tools": ["calculator"]}, "profiles": {"soul": "Personality"},
+    })
+    assert template.status_code == 201, template.text
+    source = template.json()
+    assert source["model"]["api_key_configured"]
+    assert "hidden-value" not in template.text
+    with session() as conn:
+        stored = conn.scalar(select(AgentRecord).where(AgentRecord.id == source["id"]))
+        assert stored.model_secret and "hidden-value" not in stored.model_secret
+
+    teammate = {"x-test-user": "b"}
+    outsider = {"x-test-user": "c"}
+    assert [item["id"] for item in api.get(PREFIX, headers=teammate).json()["items"]] == [source["id"]]
+    assert api.get(f"{PREFIX}/{private['id']}", headers=teammate).status_code == 404
+    assert api.get(f"{PREFIX}/{source['id']}", headers=outsider).status_code == 404
+    assert api.get(PREFIX, headers=outsider).json()["items"] == []
+    assert api.put(f"{PREFIX}/{source['id']}", json={"version": 1, "name": "no"}, headers=teammate).status_code == 403
+    copy_path = f"{PREFIX}/{source['id']}/instantiate"
+    assert api.post(copy_path, json={"version": 2, "name": "copy"}, headers=teammate).status_code == 409
+    result = api.post(copy_path, json={"version": 1, "name": "copy"}, headers=teammate)
+    assert result.status_code == 201, result.text
+    copied = result.json()
+    assert copied["profiles"]["soul"] == "Personality"
+    assert copied["capabilities"]["tools"] == ["calculator"]
+    assert copied["status"] == "draft" and copied["visibility"] == "private"
+    assert not copied["model"]["api_key_configured"]
+    assert api.delete(f"{PREFIX}/{source['id']}", params={"version": 1}).status_code == 204
+    assert api.get(f"{PREFIX}/{copied['id']}", headers=teammate).status_code == 200
+
+
+def test_concurrent_edits_and_stale_delete(client):
+    api, _ = client
+    record = api.post(PREFIX, json={"name": "initial"}).json()
+    path = f"{PREFIX}/{record['id']}"
+
+    def update(name):
+        return api.put(path, json={"version": record["version"], "name": name})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(update, ["first", "second"]))
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    winner = next(response.json() for response in responses if response.status_code == 200)
+    assert api.get(path).json()["name"] == winner["name"]
+    assert api.delete(path, params={"version": record["version"]}).status_code == 409
+    assert api.delete(path, params={"version": winner["version"]}).status_code == 204

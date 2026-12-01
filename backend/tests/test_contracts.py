@@ -84,3 +84,12 @@ def test_path_validation_and_context():
         result = client.get("/api/v1/health", headers={"X-Request-Id":"from-caller",
                             "X-Tenant-Id":"untrusted"})
         assert result.headers["x-request-id"] == "from-caller"
+
+
+def test_storage_falls_back_without_configuration():
+    with make_client() as client:
+        assert client.get("/api/v1/storage/status").json() == {"database": False, "object_store": False}
+        assert len(client.get("/api/v1/modules").json()) == 23
+        created = client.post("/api/v1/documents", json={"name": "说明", "content": "正文"})
+        assert created.status_code == 401
+        assert client.get("/api/v1/documents").status_code == 401

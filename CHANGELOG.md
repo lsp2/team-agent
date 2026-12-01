@@ -1,0 +1,80 @@
+# 更新日志
+
+本项目所有值得记录的改动都写在此文件。格式参考 Keep a Changelog，版本号与前端镜像标签保持一致。
+
+## [未发布]
+
+### 新增
+- 建立租户身份基础：用户与角色目录、会话登录/退出和权限检查；会话凭证仅存摘要，角色权限变更和禁用用户的撤权对后续请求即时生效。
+- 增加智能体与模板领域 API、配置编辑与目录；上传支持分片续传及单文件 512 MiB 上限。
+- 增加表格目录页、浅色界面、Sonner 操作反馈、删除确认和用户/角色治理页面；登录代理需保留 Host/端口并正确传递可信 HTTPS 协议信息。
+
+### 文档
+- 更新身份代理与授权约定；保留 React UI 上游 shadcn-admin 及 Handsontable 的 MIT 许可和归属说明。
+- backend/tests/drafts 保存尚未挂载的知识库及治理扩展测试意图（含服务账号、审批和审计）；知识库测试依赖尚不存在的 app.knowledge，治理测试依赖尚未挂载的治理端点。草稿不代表功能已接入或完成。
+
+### 验证
+- 后端 pytest：31 项通过、8 项跳过；前端 TypeScript 检查与 Vite production build 通过（含大 chunk 警告）；服务器 127.0.0.1:5173 返回 HTTP 200。未执行页面浏览器验收，未重启 Compose。
+
+## [0.2.0] - 2026-11-30
+
+### 变更
+
+- 前端由 Vue 3 迁移到 React 19，界面基于 satnaing/shadcn-admin 2.2.1 改造，保留其侧栏、Header、页面容器与组件体系。参考仓库留在 `.reference/shadcn-admin`，不参与构建。
+- Tailwind 由 v4 降级到 3.4.17：`oklch()`、`color-mix()`、`w-(--var)`、`inset-s/e`、`*:` 等 v4 写法全部改为 v3 等价写法，主题色改为十六进制变量，保证 Chrome 109 正常渲染。
+- 数据层使用 TanStack Query，与参考项目一致；模块目录、集成状态、连接器状态共用查询缓存。
+- 保留 handsontable 6.2.2 作为数据表格，改用 React 生命周期直接实例化；文件预览改用 `@file-viewer/react` 3.3.7 与文本、图片 renderer。
+- 23 个模块、5 个工作区的目录与页面全部迁入新工程，深链接仍为 `#<模块 ID>`。
+- handsontable 与 file-viewer 改为按需加载，首屏主包由 1.83MB 降到约 428KB。
+- 删除旧 Vue 前端；恢复 `frontend/Dockerfile`、`nginx.conf`、`.dockerignore`，镜像构建链路保持可用。
+
+### 新增
+
+- 后端接入 PostgreSQL（SQLAlchemy 2 + psycopg3）：模块目录落库并在启动时从 catalog.json 播种；数据库不可用时自动回退到 catalog.json，不阻塞服务。
+- 接入 MinIO 对象存储保存文档正文，元数据写入 documents 表；新增存储状态与文档读写接口，未配置时统一返回 503。
+- compose 增加 postgres 与 minio 服务及健康检查，api 等待两者就绪；web 镜像标签升至 0.2.0。
+- MinIO 官方 Docker 镜像已从 Docker Hub 下线（官方改为源码构建），改为 `go install github.com/minio/minio@latest` 生成二进制并打包为本地镜像 `agent-dev-minio:local`，Dockerfile 放在 docker/minio。
+- 持久化服务仅绑定回环：PostgreSQL `127.0.0.1:55432`、MinIO `127.0.0.1:9000/9001`；容器与 PM2 开发态共用同一套库与桶。
+- 开发态由 ecosystem.config.cjs 读取工程根目录 .env，`pm2 restart ecosystem.config.cjs --update-env` 即可切换配置。
+- 新增 Chromium 109 前端回归脚本，覆盖 23 条路由、侧栏布局、查询缓存复用、全局搜索、表格、文件预览与 1024/390 响应式。
+
+### 验证
+
+- 后端 pytest 16 项通过，含存储未配置时的降级用例。
+- 前端 tsc 与 vite build 通过；Chromium 109 回归通过。
+
+### 修复
+
+- 开发进程统一用 PM2 启动。移除工程内 `PM2_HOME` 覆盖，改用默认 `~/.pm2`，使 `pm2 list` 与工程脚本看到同一守护进程。
+- 服务器 PATH 未包含 Node 20 与 pnpm，导致 `pm2`、`pnpm` 命令不可用。新增 `~/.local/bin/pm2` 与 `~/.local/bin/pnpm` 入口脚本，固定使用 Node 20；重新登录或 `source ~/.profile` 后生效。
+- 根 `package.json` 增加 `packageManager: pnpm@10.28.2`，避免 corepack 解析到参考仓库声明的版本。
+
+### 文档
+
+- README 与 docs/ops.md 的开发态命令改为 pnpm，并补充全局命令的 PATH 说明。
+
+## [0.1.3] - 2026-11-30
+
+### 变更
+
+- 页面外壳统一为顶部 Header、左侧菜单、右侧内容三区，概览页与业务页使用同一外壳，菜单与内容各自独立滚动。
+- 768px 以下收起左栏，Header 菜单按钮打开左侧 Sheet；全局搜索改用 Dialog，支持 Ctrl+K 打开、Escape 关闭。
+- 页内分页改用 shadcn Tabs，不再自建 tab 语义与选中样式。
+- 删除 `.workspace-page`、`.workspace-row`、`.field`、`.canvas-grid` 等自定义组件类，改用 Tailwind 工具类与组件变体。
+- 新增 tailwindcss-animate，Sheet 与 Dialog 的进入、退出动效直接使用组件自带动画类。
+- 全局滚动条收窄至 8px，Chrome 109 走 `::-webkit-scrollbar`，其余浏览器走 `scrollbar-width: thin`。
+
+### 修复
+
+- 开发进程改用 PM2 标准启动方式：`scripts/pm2.sh` 自行解析 Node 18 以上版本与 uv 的绝对路径。
+- 修正前端回归脚本：Tabs 需先派发 mousedown 才能激活，抽屉动画结束前不可点击，关闭态对话框需等待卸载。
+
+### 文档
+
+- README 与 docs/ops.md 补充开发态必须使用 PM2 启动，以及未明确要求时不重建镜像、不启动或重启 Compose 服务的边界。
+- docs/ui-standard.md 更新布局尺寸、组件与样式优先级、动效来源。
+
+### 验证
+
+- `corepack pnpm run build` 通过。
+- Chromium 109 回归通过：23 个深链接、5 个工作区、1366/1024/390 视口、全局搜索、表格、文件预览与错误重试。

@@ -1,0 +1,167 @@
+"""PostgreSQL 持久化：模块目录与平台文档元数据。
+
+数据库不可用时保持 available=False，调用方回退到 catalog.json 与 503 响应，
+不阻塞服务启动。
+"""
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import json
+from typing import Iterator
+
+from sqlalchemy import DateTime, Integer, String, Text, create_engine, func, inspect, select
+from sqlalchemy.engine import Connection
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Module(Base):
+    __tablename__ = "modules"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    title: Mapped[str] = mapped_column(String(128))
+    group: Mapped[str] = mapped_column(String(64))
+    entries: Mapped[str] = mapped_column(Text)
+    stage: Mapped[str] = mapped_column(String(32))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+
+class Document(Base):
+    __tablename__ = "documents"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(256))
+    object_key: Mapped[str] = mapped_column(String(256))
+    size: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+
+class Database:
+    def __init__(self, url: str):
+        self.url = url
+        self.available = False
+        self._factory: sessionmaker[Session] | None = None
+
+    def connect(self) -> bool:
+        if not self.url:
+            return False
+        try:
+            engine = create_engine(
+                self.url, pool_pre_ping=True, connect_args={"connect_timeout": 3}
+            )
+            with engine.begin() as connection:
+                if engine.dialect.name == "postgresql":
+                    connection.exec_driver_sql("SELECT pg_advisory_xact_lock(7305173)")
+                Base.metadata.create_all(connection)
+                if engine.dialect.name == "postgresql" and inspect(connection).has_table("identity_users"):
+                    self._migrate_identity_users(connection)
+            self._factory = sessionmaker(engine, expire_on_commit=False)
+            self.available = True
+        except Exception as error:  # 网络、认证或权限问题都退化为不可用
+            print(f"[db] 初始化失败，模块目录回退到 catalog.json：{error}", flush=True)
+            self.available = False
+        return self.available
+
+    @staticmethod
+    def _migrate_identity_users(connection: Connection) -> None:
+        identity = inspect(connection)
+        columns = {column["name"]: column for column in identity.get_columns("identity_users")}
+        if "deleted_at" not in columns:
+            connection.exec_driver_sql("ALTER TABLE identity_users ADD COLUMN deleted_at TIMESTAMPTZ")
+        if "archived_role" not in columns:
+            connection.exec_driver_sql("ALTER TABLE identity_users ADD COLUMN archived_role VARCHAR(64)")
+        if not columns["role"]["nullable"]:
+            connection.exec_driver_sql("ALTER TABLE identity_users ALTER COLUMN role DROP NOT NULL")
+        if not any(index["name"] == "uq_identity_users_active_username"
+                   for index in identity.get_indexes("identity_users")):
+            connection.exec_driver_sql(
+                "CREATE UNIQUE INDEX uq_identity_users_active_username "
+                "ON identity_users (tenant_id, username) WHERE deleted_at IS NULL"
+            )
+        for constraint in identity.get_unique_constraints("identity_users"):
+            if constraint["column_names"] == ["tenant_id", "username"]:
+                name = connection.dialect.identifier_preparer.quote(constraint["name"])
+                connection.exec_driver_sql(f"ALTER TABLE identity_users DROP CONSTRAINT {name}")
+
+    @contextmanager
+    def session(self) -> Iterator[Session]:
+        if self._factory is None:
+            raise RuntimeError("数据库未连接")
+        with self._factory() as session:
+            yield session
+
+    def seed_modules(self, catalog: list[dict]) -> None:
+        if not self.available:
+            return
+        try:
+            with self.session() as session:
+                existing = session.scalar(select(func.count()).select_from(Module))
+                if existing:
+                    return
+                for item in catalog:
+                    session.add(
+                        Module(
+                            id=item["id"],
+                            title=item["title"],
+                            group=item["group"],
+                            entries=json.dumps(item["entries"], ensure_ascii=False),
+                            stage=item["stage"],
+                        )
+                    )
+                session.commit()
+        except Exception as error:
+            print(f"[db] 写入模块目录失败：{error}", flush=True)
+            self.available = False
+
+    def list_modules(self) -> list[dict] | None:
+        if not self.available:
+            return None
+        try:
+            with self.session() as session:
+                rows = session.scalars(select(Module).order_by(Module.id)).all()
+                return [
+                    {
+                        "id": row.id,
+                        "title": row.title,
+                        "group": row.group,
+                        "entries": json.loads(row.entries),
+                        "stage": row.stage,
+                    }
+                    for row in rows
+                ]
+        except Exception as error:
+            print(f"[db] 读取模块目录失败：{error}", flush=True)
+            return None
+
+    def add_document(self, document_id: str, name: str, object_key: str, size: int) -> None:
+        with self.session() as session:
+            session.add(
+                Document(id=document_id, name=name, object_key=object_key, size=size)
+            )
+            session.commit()
+
+    def list_documents(self) -> list[dict]:
+        with self.session() as session:
+            rows = session.scalars(select(Document).order_by(Document.created_at.desc())).all()
+            return [
+                {
+                    "id": row.id,
+                    "name": row.name,
+                    "size": row.size,
+                    "created_at": row.created_at.isoformat(),
+                }
+                for row in rows
+            ]
+
+    def document(self, document_id: str) -> dict | None:
+        with self.session() as session:
+            row = session.get(Document, document_id)
+            if row is None:
+                return None
+            return {"id": row.id, "name": row.name, "object_key": row.object_key}

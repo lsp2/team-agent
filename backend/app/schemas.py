@@ -66,3 +66,8 @@ class Health(BaseModel):
 
 class Created(BaseModel):
     id: str
+
+
+class DocumentPayload(BaseModel):
+    name: str = Field(min_length=1, max_length=256)
+    content: str = Field(min_length=1)

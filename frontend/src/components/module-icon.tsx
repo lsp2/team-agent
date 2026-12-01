@@ -1,0 +1,58 @@
+import {
+  Activity,
+  BookOpen,
+  Bot,
+  Boxes,
+  BriefcaseBusiness,
+  Building2,
+  Cable,
+  ClipboardCheck,
+  Columns3,
+  KeyRound,
+  LayoutGrid,
+  ListChecks,
+  MessageSquare,
+  Network,
+  Puzzle,
+  ScrollText,
+  Server,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  Timer,
+  UserRound,
+  Users,
+  Workflow,
+  type LucideIcon,
+} from 'lucide-react'
+
+const icons: Record<string, LucideIcon> = {
+  overview: LayoutGrid,
+  agents: Bot,
+  teams: Users,
+  platform: SlidersHorizontal,
+  chat: MessageSquare,
+  skills: Puzzle,
+  connectors: Cable,
+  knowledge: BookOpen,
+  collaboration: Columns3,
+  automation: Timer,
+  workflow: Workflow,
+  business: BriefcaseBusiness,
+  tasks: ListChecks,
+  evolution: Sparkles,
+  tenants: Building2,
+  users: UserRound,
+  roles: ShieldCheck,
+  external: Network,
+  approvals: ClipboardCheck,
+  audit: ScrollText,
+  traces: Activity,
+  accounts: KeyRound,
+  runtimes: Server,
+}
+
+export function ModuleIcon({ id, className }: { id: string; className?: string }) {
+  const Icon = icons[id] ?? Boxes
+  return <Icon aria-hidden='true' strokeWidth={1.7} className={className} />
+}

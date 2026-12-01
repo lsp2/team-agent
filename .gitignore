@@ -10,3 +10,10 @@ __pycache__/
 release/
 
 .pnpm-store/
+.pm2/
+
+.tools/
+docker/minio/minio
+
+# Local upstream reference checkout; not part of application source.
+.reference/

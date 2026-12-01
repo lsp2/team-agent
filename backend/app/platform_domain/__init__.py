@@ -1,0 +1,359 @@
+from datetime import datetime
+from typing import Annotated, Literal
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import Field, SecretStr, field_validator, model_validator
+from sqlalchemy import JSON, Integer, String, Text, delete, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.agents_domain.models import AgentRecord, now
+from app.agents_domain.routes import _db, _detail, _visible
+from app.agents_domain.schemas import Detail, HttpUrl, ModelConfig, Name, Payload, Version
+from app.agents_domain.secrets import seal, unseal
+from app.db import Base
+from app.identity import Principal, require
+from app.providers import ModelProvider
+
+router = APIRouter(prefix="/platform", tags=["platform"])
+Reader = Annotated[Principal, Depends(require("platform.read"))]
+Writer = Annotated[Principal, Depends(require("platform.write"))]
+SearchEngine = Literal["searxng", "duckduckgo", "brave", "tavily", "firecrawl", "exa", "parallel"]
+
+
+class PlatformRecord(Base):
+    __tablename__ = "tenant_platform_settings"
+
+    tenant_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(24), primary_key=True)
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    data: Mapped[dict] = mapped_column(JSON)
+    secret: Mapped[str | None] = mapped_column(Text)
+
+
+class ModelEntry(Payload):
+    name: Name
+    display_name: Name
+    kind: Literal["llm", "embedding"]
+    context_window: int | None = Field(default=None, ge=1, le=100_000_000)
+    multimodal: bool = False
+    enabled_by_default: bool = False
+
+
+class ProviderFields(Payload):
+    provider: Name
+    display_name: Name
+    url: HttpUrl
+    models: list[ModelEntry] = Field(default_factory=list, max_length=1000)
+
+    @field_validator("url")
+    @classmethod
+    def clean_base_url(cls, url):
+        ModelConfig.url_without_credentials(url)
+        if url.query or url.fragment:
+            raise ValueError("服务地址应为基础 URL")
+        return url
+
+    @field_validator("models")
+    @classmethod
+    def distinct_models(cls, models):
+        keys = {(item.name, item.kind) for item in models}
+        if len(keys) != len(models):
+            raise ValueError("模型名称和类型组合必须唯一")
+        return models
+
+
+class ProviderInput(ProviderFields):
+    api_key: SecretStr | None = Field(default=None, max_length=4096)
+
+
+class ProviderEdit(ProviderInput):
+    version: Version
+
+
+class Change(Payload):
+    action: Literal["created", "edited", "synced"]
+    at: datetime
+    actor: str
+
+
+class ProviderView(ProviderFields):
+    id: str
+    version: int
+    api_key_configured: bool
+    changes: list[Change]
+    agents: list[dict[str, str]]
+
+
+class ConfigFields(Payload):
+    url: HttpUrl | None = None
+    engine: SearchEngine | None = None
+
+    @field_validator("url")
+    @classmethod
+    def clean_url(cls, value):
+        return ProviderFields.clean_base_url(value) if value else value
+
+
+class ConfigInput(ConfigFields):
+    api_key: SecretStr | None = Field(default=None, max_length=4096)
+    version: int = Field(ge=0)
+
+
+class ConfigView(ConfigFields):
+    version: int
+    api_key_configured: bool
+
+
+class CredentialInput(Payload):
+    name: Name
+    scope: Literal["tenant", "agent"]
+    agent_id: str | None = Field(default=None, max_length=64)
+    value: SecretStr = Field(min_length=1, max_length=4096)
+
+    @model_validator(mode="after")
+    def check_scope(self):
+        if bool(self.agent_id) != (self.scope == "agent"):
+            raise ValueError("智能体级凭证必须指定智能体")
+        return self
+
+
+class CredentialView(Payload):
+    id: str
+    name: Name
+    scope: Literal["tenant", "agent"]
+    agent_id: str | None
+
+
+def _criteria(principal, kind, resource_id):
+    return (PlatformRecord.tenant_id == principal.tenant_id, PlatformRecord.kind == kind,
+            PlatformRecord.id == resource_id)
+
+
+def _find(session, principal, kind, resource_id):
+    return session.scalar(select(PlatformRecord).where(*_criteria(principal, kind, resource_id)))
+
+
+def _required(session, principal, kind, resource_id):
+    row = _find(session, principal, kind, resource_id)
+    if row is None:
+        raise HTTPException(404, "配置不存在")
+    return row
+
+
+def _context(row):
+    return f"platform:{row.tenant_id}:{row.kind}:{row.id}"
+
+
+def _write_key(row, payload):
+    if "api_key" not in payload.model_fields_set:
+        return row.secret
+    key = payload.api_key
+    if key is None:
+        return None
+    if not key.get_secret_value().strip():
+        raise HTTPException(422, "API Key 不能为空")
+    return seal(key.get_secret_value(), context=_context(row))
+
+
+def _change(principal, action, previous=()):
+    return [{"action": action, "actor": principal.display_name, "at": now().isoformat()}, *previous][:25]
+
+
+def _provider_view(row, principal, session):
+    agents = session.scalars(select(AgentRecord).where(
+        *_visible(principal), AgentRecord.model["provider"].as_string() == row.data["provider"],
+    ).order_by(AgentRecord.name)).all()
+    return ProviderView(**row.data, id=row.id, version=row.version, api_key_configured=bool(row.secret),
+                        agents=[{"id": item.id, "name": item.name} for item in agents])
+
+
+def _save(session, row, principal, version, data, secret):
+    updated = session.scalars(update(PlatformRecord).where(
+        *_criteria(principal, row.kind, row.id), PlatformRecord.version == version,
+    ).values(data=data, secret=secret, version=version + 1).returning(PlatformRecord)
+      .execution_options(populate_existing=True)).one_or_none()
+    if updated is None:
+        raise HTTPException(409, "配置已更新，请重新加载后再试")
+    return updated
+
+
+@router.get("/providers")
+def providers(request: Request, principal: Reader) -> dict[str, list[ProviderView]]:
+    with _db(request).session() as session:
+        rows = session.scalars(select(PlatformRecord).where(
+            PlatformRecord.tenant_id == principal.tenant_id, PlatformRecord.kind == "provider",
+        ).order_by(PlatformRecord.id)).all()
+        return {"items": [_provider_view(row, principal, session) for row in rows]}
+
+
+@router.post("/providers", status_code=201)
+def create_provider(request: Request, payload: ProviderInput, principal: Writer) -> ProviderView:
+    data = payload.model_dump(mode="json", exclude={"api_key"})
+    data["changes"] = _change(principal, "created")
+    row = PlatformRecord(tenant_id=principal.tenant_id, kind="provider", id=uuid4().hex, data=data)
+    row.secret = _write_key(row, payload)
+    with _db(request).session() as session:
+        session.add(row)
+        session.commit()
+        return _provider_view(row, principal, session)
+
+
+@router.get("/providers/{provider_id}")
+def provider(provider_id: str, request: Request, principal: Reader) -> ProviderView:
+    with _db(request).session() as session:
+        return _provider_view(_required(session, principal, "provider", provider_id), principal, session)
+
+
+@router.put("/providers/{provider_id}")
+def edit_provider(provider_id: str, request: Request, payload: ProviderEdit, principal: Writer) -> ProviderView:
+    with _db(request).session() as session:
+        row = _required(session, principal, "provider", provider_id)
+        data = payload.model_dump(mode="json", exclude={"api_key", "version"})
+        data["changes"] = _change(principal, "edited", row.data["changes"])
+        new = _save(session, row, principal, payload.version, data, _write_key(row, payload))
+        view = _provider_view(new, principal, session)
+        session.commit()
+        return view
+
+
+@router.delete("/providers/{provider_id}", status_code=204)
+def remove_provider(provider_id: str, request: Request, principal: Writer, version: Annotated[Version, Query()]):
+    with _db(request).session() as session:
+        _required(session, principal, "provider", provider_id)
+        removed = session.scalar(delete(PlatformRecord).where(
+            *_criteria(principal, "provider", provider_id), PlatformRecord.version == version,
+        ).returning(PlatformRecord.id))
+        if removed is None:
+            raise HTTPException(409, "配置已更新，请重新加载后再试")
+        session.commit()
+    return Response(status_code=204)
+
+
+async def _discover(request, principal, provider_id):
+    with _db(request).session() as session:
+        row = _required(session, principal, "provider", provider_id)
+        try:
+            key = unseal(row.secret, context=_context(row)) if row.secret else ""
+        except ValueError:
+            raise HTTPException(503, "无法读取供应商密钥") from None
+        url = row.data["url"]
+        version = row.version
+    client = getattr(request.app.state, "platform_http", None)
+    if client is None:
+        client = request.app.state.model.client
+    result = await ModelProvider(client, url, key).list_models()
+    items = list(dict.fromkeys(entry.id for entry in result.data if entry.id.strip() and len(entry.id) <= 128))
+    return version, items[:1000]
+
+
+@router.post("/providers/{provider_id}/test")
+async def test_provider(provider_id: str, request: Request, principal: Writer):
+    await _discover(request, principal, provider_id)
+    return {"status": "ok"}
+
+
+@router.post("/providers/{provider_id}/discover")
+async def discover_provider(provider_id: str, request: Request, principal: Writer):
+    _, items = await _discover(request, principal, provider_id)
+    return {"items": items}
+
+
+@router.post("/providers/{provider_id}/sync")
+async def sync_provider(provider_id: str, request: Request, principal: Writer) -> ProviderView:
+    version, items = await _discover(request, principal, provider_id)
+    with _db(request).session() as session:
+        row = _required(session, principal, "provider", provider_id)
+        existing = row.data["models"]
+        names = {entry["name"] for entry in existing}
+        available = 1000 - len(existing)
+        additions = [
+            ModelEntry(name=name, display_name=name, kind="embedding" if "embed" in name.lower() else "llm").model_dump()
+            for name in items if name not in names
+        ]
+        data = {**row.data, "models": [*existing, *additions[:available]],
+                "changes": _change(principal, "synced", row.data["changes"])}
+        new = _save(session, row, principal, version, data, row.secret)
+        view = _provider_view(new, principal, session)
+        session.commit()
+        return view
+
+
+@router.get("/configuration/{kind}")
+def read_configuration(kind: Literal["memory", "search"], request: Request, principal: Reader) -> ConfigView:
+    with _db(request).session() as session:
+        row = _find(session, principal, kind, "settings")
+        return (ConfigView(**row.data, version=row.version, api_key_configured=bool(row.secret))
+                if row else ConfigView(version=0, api_key_configured=False))
+
+
+@router.put("/configuration/{kind}")
+def edit_configuration(kind: Literal["memory", "search"], request: Request, payload: ConfigInput, principal: Writer) -> ConfigView:
+    if kind == "memory" and (not payload.url or payload.engine):
+        raise HTTPException(422, "长期记忆须填写服务地址")
+    if kind == "search" and (not payload.engine or (payload.engine == "searxng") != bool(payload.url)):
+        raise HTTPException(422, "请选择搜索引擎，自托管 SearXNG 须填写服务地址")
+    with _db(request).session() as session:
+        row = _find(session, principal, kind, "settings")
+        data = payload.model_dump(mode="json", exclude={"api_key", "version"})
+        if row is None and payload.version == 0:
+            row = PlatformRecord(tenant_id=principal.tenant_id, kind=kind, id="settings", data=data)
+            row.secret = _write_key(row, payload)
+            session.add(row)
+            try:
+                session.flush()
+            except IntegrityError:
+                raise HTTPException(409, "配置已创建，请重新加载后再试") from None
+        elif row is None:
+            raise HTTPException(409, "配置已更新，请重新加载后再试")
+        else:
+            if row.data.get("engine") != data["engine"] and "api_key" not in payload.model_fields_set:
+                # A credential for one search engine must not be reused with another.
+                row = _save(session, row, principal, payload.version, data, None)
+            else:
+                row = _save(session, row, principal, payload.version, data, _write_key(row, payload))
+        view = ConfigView(**row.data, version=row.version, api_key_configured=bool(row.secret))
+        session.commit()
+        return view
+
+
+@router.get("/contexts")
+def contexts(request: Request, principal: Reader) -> dict[str, list[Detail]]:
+    with _db(request).session() as session:
+        rows = session.scalars(select(AgentRecord).where(*_visible(principal)).order_by(AgentRecord.name))
+        return {"items": [_detail(row, principal) for row in rows]}
+
+
+@router.get("/credentials")
+def credentials(request: Request, principal: Reader) -> dict[str, list[CredentialView]]:
+    with _db(request).session() as session:
+        rows = session.scalars(select(PlatformRecord).where(
+            PlatformRecord.tenant_id == principal.tenant_id, PlatformRecord.kind == "credential",
+        ).order_by(PlatformRecord.id))
+        return {"items": [CredentialView(id=row.id, **row.data) for row in rows]}
+
+
+@router.post("/credentials", status_code=201)
+def create_credential(request: Request, payload: CredentialInput, principal: Writer) -> CredentialView:
+    with _db(request).session() as session:
+        if payload.agent_id:
+            agent = session.scalar(select(AgentRecord.id).where(AgentRecord.id == payload.agent_id, *_visible(principal)))
+            if agent is None:
+                raise HTTPException(422, "当前租户内无此可见智能体")
+        row = PlatformRecord(tenant_id=principal.tenant_id, kind="credential", id=uuid4().hex,
+                             data=payload.model_dump(mode="json", exclude={"value"}))
+        row.secret = seal(payload.value.get_secret_value(), context=_context(row))
+        session.add(row)
+        session.commit()
+        return CredentialView(id=row.id, **row.data)
+
+
+@router.delete("/credentials/{credential_id}", status_code=204)
+def remove_credential(credential_id: str, request: Request, principal: Writer):
+    with _db(request).session() as session:
+        row = _required(session, principal, "credential", credential_id)
+        session.delete(row)
+        session.commit()
+    return Response(status_code=204)

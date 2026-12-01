@@ -2,11 +2,14 @@
   "name": "agent-workspace-dev",
   "private": true,
   "scripts": {
-    "start": "pm2 start ecosystem.config.cjs",
-    "status": "pm2 status",
-    "stop": "pm2 delete ecosystem.config.cjs"
+    "start": "sh scripts/pm2.sh start ecosystem.config.cjs",
+    "status": "sh scripts/pm2.sh status",
+    "stop": "sh scripts/pm2.sh delete ecosystem.config.cjs",
+    "restart": "sh scripts/pm2.sh restart ecosystem.config.cjs --update-env",
+    "logs": "sh scripts/pm2.sh logs --lines 50"
   },
   "devDependencies": {
     "pm2": "6.0.13"
-  }
+  },
+  "packageManager": "pnpm@10.28.2"
 }

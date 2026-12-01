@@ -1,0 +1,182 @@
+import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
+import { RefreshCw } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { AppSidebar } from '@/components/layout/app-sidebar'
+import { Header } from '@/components/layout/header'
+import { Main } from '@/components/layout/main'
+import { SearchDialog } from '@/components/search-dialog'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
+import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
+import { TooltipProvider } from '@/components/ui/tooltip'
+import { LayoutProvider } from '@/context/layout-provider'
+import { AgentsPage } from '@/features/agents'
+import { hasPermission, type IdentitySession, SessionGate, SignOutButton } from '@/features/identity'
+import { UploadPanel } from '@/features/uploads/upload-panel'
+import { Link, useRoute } from '@/lib/router'
+import { ChatPage } from '@/pages/chat'
+import { ConnectorsPage } from '@/pages/connectors'
+import { KnowledgePage } from '@/pages/knowledge'
+import { OperationsPage } from '@/pages/operations'
+import { OverviewPage } from '@/pages/overview'
+import { PlatformSettingsPage } from '@/pages/platform-settings'
+import { ResourceListPage } from '@/pages/resource-list'
+import { RolePermissionsPage } from '@/pages/role-permissions'
+import { UserDirectoryPage } from '@/pages/user-directory'
+import { WorkflowPage } from '@/pages/workflow'
+import { useConnectors, useIntegrationStatus, useModules } from '@/state/queries'
+
+export function App() {
+  const sessionClient = useQueryClient()
+  return (
+    <SessionGate>
+      {(session) => {
+        const scope = JSON.stringify([session.tenant_id, session.user_id])
+        const accessScope = JSON.stringify([scope, session.role, session.permissions])
+        return <ScopedWorkspace key={accessScope} scope={scope} session={session} sessionClient={sessionClient} />
+      }}
+    </SessionGate>
+  )
+}
+
+type WorkspaceProps = {
+  scope: string
+  session: IdentitySession
+  sessionClient: QueryClient
+}
+
+function ScopedWorkspace(props: WorkspaceProps) {
+  const [client] = useState(() => new QueryClient({
+    defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, staleTime: 30_000 } },
+  }))
+
+  useEffect(() => () => { client.clear() }, [client])
+
+  return (
+    <QueryClientProvider client={client}>
+      <Workspace {...props} />
+    </QueryClientProvider>
+  )
+}
+
+function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
+  const route = useRoute()
+  const queryClient = useQueryClient()
+  const modules = useModules()
+  const integrations = useIntegrationStatus()
+  const connectors = useConnectors()
+
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [route])
+
+  const list = modules.data ?? []
+  const current = list.find((item) => item.id === route)
+  const loading = modules.isPending || integrations.isPending || connectors.isPending
+  const failure = modules.error ?? integrations.error ?? connectors.error
+  const busy = modules.isFetching || integrations.isFetching || connectors.isFetching
+
+  function refresh() {
+    void queryClient.invalidateQueries()
+  }
+
+  function can(permission: string) {
+    return hasPermission(session, permission)
+  }
+
+  function content() {
+    if (loading) {
+      return (
+        <div className='flex flex-col gap-4' role='status' aria-label='正在加载工作台'>
+          <Skeleton className='h-24 w-full' />
+          <Skeleton className='h-64 w-full' />
+        </div>
+      )
+    }
+
+    if (failure) {
+      return (
+        <Alert variant='destructive'>
+          <AlertTitle>无法加载工作台</AlertTitle>
+          <AlertDescription className='flex flex-col items-start gap-3'>
+            {failure.message}
+            <Button variant='outline' size='sm' onClick={refresh}>
+              重新连接
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )
+    }
+
+    if (!current) {
+      return (
+        <div className='flex flex-col items-start gap-3'>
+          <p className='text-muted-foreground'>模块不存在</p>
+          <Button asChild>
+            <Link to='/overview'>返回工作台概览</Link>
+          </Button>
+        </div>
+      )
+    }
+
+    if (route === 'overview') return <OverviewPage services={integrations.data!} />
+    if (route === 'agents') {
+      return can('agents.read') ? <AgentsPage scope={scope} canWrite={can('agents.write')} />
+        : <Alert><AlertDescription>当前角色无法查看智能体</AlertDescription></Alert>
+    }
+    if (route === 'chat') return <ChatPage />
+    if (route === 'workflow') return <WorkflowPage />
+    if (route === 'collaboration' || route === 'automation')
+      return <OperationsPage board={route === 'collaboration'} />
+    if (route === 'knowledge') {
+      return <KnowledgePage configured={integrations.data!.knowledge_configured}
+        documentUpload={can('uploads.write') && can('uploads.read') ? <UploadPanel scope={scope} /> : undefined} />
+    }
+    if (route === 'connectors') return <ConnectorsPage plugin={connectors.data!} />
+    if (route === 'users') {
+      return can('identity.manage') ? <UserDirectoryPage session={session} sessionClient={sessionClient} />
+        : <Alert><AlertDescription>当前角色无法管理用户目录</AlertDescription></Alert>
+    }
+    if (route === 'roles') {
+      return can('identity.manage') ? <RolePermissionsPage session={session} sessionClient={sessionClient} />
+        : <Alert><AlertDescription>当前角色无法管理角色权限</AlertDescription></Alert>
+    }
+    if (route === 'platform')
+      return <PlatformSettingsPage configured={integrations.data!.model_configured} />
+    return <ResourceListPage key={current.id} item={current} />
+  }
+
+  return (
+    <LayoutProvider>
+      <TooltipProvider delayDuration={0}>
+        <SidebarProvider>
+          <AppSidebar />
+          <SidebarInset>
+            <Header fixed>
+              <div className='flex min-w-0 items-center gap-2'>
+                <h1 className='truncate text-base font-semibold'>{current?.title ?? '工作台'}</h1>
+                {current && route !== 'overview' && route !== 'users' && route !== 'roles' && (
+                  <Badge variant='secondary'>{current.stage}</Badge>
+                )}
+              </div>
+              <div className='ms-auto flex shrink-0 items-center gap-2'>
+                {route === 'overview' && (
+                  <Button variant='outline' size='sm' disabled={busy} onClick={refresh}>
+                    <RefreshCw className={busy ? 'animate-spin' : undefined} />
+                    {busy ? '刷新中' : '刷新'}
+                  </Button>
+                )}
+                <SearchDialog modules={list} />
+                <span className='hidden max-w-28 truncate text-sm text-muted-foreground lg:block'>{session.display_name}</span>
+                <SignOutButton sessionClient={sessionClient} />
+              </div>
+            </Header>
+            <Main>{content()}</Main>
+          </SidebarInset>
+        </SidebarProvider>
+      </TooltipProvider>
+    </LayoutProvider>
+  )
+}

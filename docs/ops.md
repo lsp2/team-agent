@@ -6,19 +6,18 @@
 
 ## 开发态
 
-在 ubuntu 用户终端设置项目使用的解释器路径。PM2_HOME 独立于其他项目。首次安装依赖后，依赖锁定文件应保留在 Git 中。
+在工程根目录用 npm 脚本经 PM2 启动，不需要预先导出 PATH 或 PM2_HOME。scripts/pm2.sh 从 nvm 目录选取 Node 18 以上的版本，缺失时报错退出；ecosystem.config.cjs 解析 uv 与 Node 的绝对路径，未找到时打印提示。PM2 主目录为工程内的 .pm2，已在 .gitignore 中忽略。首次安装依赖后，依赖锁定文件应保留在 Git 中。
 
 ```sh
 cd /srv/agent-dev
-export PATH="$HOME/.local/share/agent-dev-tools/bin:$HOME/.nvm/versions/node/v20.19.2/bin:$PATH"
-export UV_PYTHON_INSTALL_DIR="$HOME/.local/share/agent-dev-tools/python"
-export PM2_HOME="$HOME/.local/share/agent-dev-tools/pm2"
-(cd backend && uv sync --frozen --python 3.11)
-npm ci
-(cd frontend && corepack pnpm install --frozen-lockfile)
-npm start
-npm run status
+(cd backend && $HOME/.local/share/agent-dev-tools/bin/uv sync --frozen --python 3.11)
+pnpm install
+(cd frontend && pnpm install --frozen-lockfile)
+pnpm start
+pnpm run status
 ```
+
+开发环境只使用 PM2。除明确要求外，不执行 docker compose build、up 或 restart，也不重启已运行的容器；容器仅用于内网交付验收。
 
 ## Compose 部署
 
@@ -33,3 +32,34 @@ sha256sum -c SHA256SUMS
 docker image load -i agent-dev-images.tar.gz
 docker compose up -d --no-build --pull never --wait
 ```
+
+## 持久化服务
+
+Compose 提供 postgres 与 minio 两个服务，仅绑定回环地址，供容器与宿主机开发态共用：
+
+| 服务 | 容器内地址 | 宿主机地址 |
+| --- | --- | --- |
+| PostgreSQL | postgres:5432 | 127.0.0.1:55432 |
+| MinIO S3 | minio:9000 | 127.0.0.1:9000 |
+| MinIO 控制台 | minio:9001 | 127.0.0.1:9001 |
+
+MinIO 官方 Docker 镜像已从 Docker Hub 下线，官方改为从源码构建。本仓库在 docker/minio 内用 go install github.com/minio/minio@latest 得到的二进制打包为 agent-dev-minio:local，Dockerfile 与二进制分离，升级时重新生成二进制即可。
+
+开发态由 ecosystem.config.cjs 读取工程根目录 .env，DATABASE_URL 与 S3_ENDPOINT 指向上述宿主机端口，因此 pm2 启动的接口与容器共用同一套数据库和对象存储。
+
+## 身份初始化与加密
+
+开发环境的 .env 由 PM2 读取，保持文件权限为 0600。AGENT_SECRET_KEY 由运维生成一次并在各 API 进程使用相同值，随其他环境密钥一起备份。可在新主机的终端中运行以下命令，把生成值直接写入 .env。已有值时继续使用该值，已保存的智能体 API Key 需要原值解密。
+
+```sh
+cd /srv/agent-dev
+chmod 600 .env
+if ! grep -Eq '^AGENT_SECRET_KEY=.+$' .env; then
+  sed -i '/^AGENT_SECRET_KEY=$/d' .env
+  python3 -c 'import secrets; print("\nAGENT_SECRET_KEY=" + secrets.token_urlsafe(48))' >> .env
+fi
+```
+
+首次使用时按 [身份初始化说明](../backend/app/identity/README.md) 在受控终端创建租户和所有者。登录后可从知识库的文档页发起分片上传，单文件上限为 512 MiB。内网入口经代理时保留原请求的 Host 与端口，单个分片的请求体上限为 5 MiB。新的文本文档元数据与对象路径均按租户区分。旧文档仅对 TENANT_ID 对应租户内持有 documents.legacy 权限的用户可见。
+
+更改 .env 后需要让对应 API 进程重新读取环境变量。开发环境可执行 `sh scripts/pm2.sh restart ecosystem.config.cjs --only agent-dev-api --update-env` 前先确认进程的定义，或从工程根目录使用 `npm run restart` 重新加载 ecosystem.config.cjs。

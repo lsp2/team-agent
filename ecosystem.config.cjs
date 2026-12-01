@@ -1,19 +1,70 @@
+const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
+
+const home = os.homedir()
+const toolRoot = path.join(home, '.local', 'share', 'agent-dev-tools')
+
+function firstExisting(candidates, label) {
+  const found = candidates.find(candidate => candidate && fs.existsSync(candidate))
+  if (!found) {
+    console.error(`[agent-dev] 未找到${label}。安装后重试，或把实际路径加入 ecosystem.config.cjs 的候选列表。`)
+  }
+  return found
+}
+
+function nvmNodes() {
+  const versions = path.join(home, '.nvm', 'versions', 'node')
+  try {
+    return fs.readdirSync(versions)
+      .filter(name => /^v(18|20|22|24)\./.test(name))
+      .sort((left, right) => right.localeCompare(left, undefined, { numeric: true }))
+      .map(name => path.join(versions, name, 'bin', 'node'))
+      .filter(candidate => fs.existsSync(candidate))
+  } catch {
+    return []
+  }
+}
+
+// 开发态复用 .env：数据库与对象存储指向 compose 暴露的本机端口。
+function loadEnv() {
+  const file = path.join(__dirname, '.env')
+  if (!fs.existsSync(file)) {
+    console.warn('[agent-dev] 未找到 .env，开发态使用默认配置')
+    return {}
+  }
+  const values = {}
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    const match = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line.trim())
+    if (match) values[match[1]] = match[2]
+  }
+  return values
+}
+
+const node = firstExisting([...nvmNodes(), process.execPath], ' Node.js 18 或更高版本') || process.execPath
+const uv = firstExisting([
+  path.join(toolRoot, 'bin', 'uv'),
+  path.join(home, '.local', 'bin', 'uv'),
+  '/usr/local/bin/uv',
+  '/usr/bin/uv',
+], ' uv')
+
 module.exports = {
   apps: [
     {
       name: 'agent-dev-api',
       cwd: path.join(__dirname, 'backend'),
-      script: 'uv',
+      script: uv || 'uv',
       args: 'run --frozen --offline uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload',
-      interpreter: 'none'
+      interpreter: 'none',
+      env: { UV_PYTHON_INSTALL_DIR: path.join(toolRoot, 'python'), ...loadEnv() },
     },
     {
       name: 'agent-dev-web',
       cwd: path.join(__dirname, 'frontend'),
       script: './node_modules/vite/bin/vite.js',
-      args: '--host 127.0.0.1',
-      interpreter: process.execPath
-    }
-  ]
+      args: '--host 0.0.0.0',
+      interpreter: node,
+    },
+  ],
 }

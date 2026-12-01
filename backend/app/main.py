@@ -10,9 +10,18 @@ from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 import httpx
 
+from .agents_domain import router as agents
+from .db import Database
+from .documents import router as document_routes
+from .expert_teams import Team as _ExpertTeam  # Register its table in Base.metadata before create_all.
+from .identity import router as identity
+from .identity.directory import router as user_directory
+from .identity.roles import router as role_directory
 from .integrations import router as integrations
 from .providers import KnowledgeProvider, ModelProvider
 from .settings import Settings
+from .storage import ObjectStore
+from .uploads import router as uploads, sweep_expired_uploads
 
 MODULES = json.loads(Path(__file__).with_name("catalog.json").read_text(encoding="utf-8"))
 BY_ID = {item["id"]: item for item in MODULES}
@@ -25,8 +34,9 @@ def health():
 
 
 @core.get("/modules")
-def modules():
-    return MODULES
+def modules(request: Request):
+    stored = request.app.state.db.list_modules()
+    return stored if stored else MODULES
 
 
 @core.get("/modules/{module_id}")
@@ -47,6 +57,14 @@ def integrations_status(request: Request):
     return {"model_configured": bool(config.model_url), "knowledge_configured": bool(config.kb_url)}
 
 
+@core.get("/storage/status")
+def storage_status(request: Request):
+    return {
+        "database": request.app.state.db.available,
+        "object_store": request.app.state.store.available,
+    }
+
+
 def create_app(config=None, transport=None):
     config = config or Settings.from_env()
 
@@ -56,11 +74,21 @@ def create_app(config=None, transport=None):
                                      follow_redirects=False, trust_env=False) as client:
             app.state.model = ModelProvider(client, config.model_url, config.model_key)
             app.state.kb = KnowledgeProvider(client, config.kb_url, config.kb_key)
-            yield
+            app.state.db = Database(config.database_url)
+            app.state.db.connect()
+            app.state.db.seed_modules(MODULES)
+            app.state.store = ObjectStore(config.s3_endpoint, config.s3_access_key,
+                                          config.s3_secret_key, config.s3_bucket, config.s3_secure)
+            app.state.store.connect()
+            async with sweep_expired_uploads(app.state.db, app.state.store):
+                yield
 
     app = FastAPI(title="智能体工作台 API", version="0.1.0", lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url="/api/v1/openapi.json")
     app.state.config = config
+    app.state.db = Database(config.database_url)
+    app.state.store = ObjectStore(config.s3_endpoint, config.s3_access_key,
+                                  config.s3_secret_key, config.s3_bucket, config.s3_secure)
 
     @app.middleware("http")
     async def request_context(request, call_next):
@@ -68,6 +96,8 @@ def create_app(config=None, transport=None):
         request.state.request_id = incoming if re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", incoming) else uuid4().hex
         response = await call_next(request)
         response.headers["X-Request-Id"] = request.state.request_id
+        if request.url.path.startswith("/api/v1/"):
+            response.headers.setdefault("Cache-Control", "no-store")
         return response
 
     @app.exception_handler(StarletteHTTPException)
@@ -79,7 +109,7 @@ def create_app(config=None, transport=None):
     async def invalid(request, exc):
         return JSONResponse({"detail": "请求参数无效", "request_id": request.state.request_id}, status_code=422)
 
-    for router in (core, integrations):
+    for router in (core, integrations, identity, user_directory, role_directory, document_routes, uploads, agents):
         app.include_router(router, prefix="/api/v1")
     return app
 
