@@ -13,6 +13,10 @@
 - 更新身份代理与授权约定；保留 React UI 上游 shadcn-admin 及 Handsontable 的 MIT 许可和归属说明。
 - backend/tests/drafts 保存尚未挂载的知识库及治理扩展测试意图（含服务账号、审批和审计）；知识库测试依赖尚不存在的 app.knowledge，治理测试依赖尚未挂载的治理端点。草稿不代表功能已接入或完成。
 
+### 计划
+
+- 记录两项后续工作：合并工作流与业务中心并采用 FlowGram.AI 编辑节点，使用 Open File Viewer 统一平台文件预览。详见 [开发计划](docs/implementation.md#后续开发计划)。
+
 ### 验证
 - 后端 pytest：31 项通过、8 项跳过；前端 TypeScript 检查与 Vite production build 通过（含大 chunk 警告）；服务器 127.0.0.1:5173 返回 HTTP 200。未执行页面浏览器验收，未重启 Compose。
 
