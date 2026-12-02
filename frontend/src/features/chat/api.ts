@@ -1,0 +1,136 @@
+export type ChatAgent = { id: string; name: string; description: string }
+export type Skill = { id: string; name: string }
+export type ChatModel = { name: string; display_name: string }
+export type Options = { default_model: string | null; models: ChatModel[]; skills: Skill[] }
+export type ChatSession = {
+  id: string
+  agent_id: string
+  agent_name: string
+  title: string
+  updated_at: string
+  running: boolean
+  unread_turn_id: string | null
+}
+export type ChatFile = { id: string; name: string; size: number; content_type: string }
+export type RunStep = {
+  id: string
+  kind: 'reasoning' | 'tool'
+  status: 'running' | 'completed' | 'failed' | 'interrupted'
+  title: string
+  name?: string
+  detail?: string
+  detail_kind?: 'summary' | 'reasoning' | null
+  duration_ms?: number
+  truncated?: boolean
+}
+export type ChatQuestion = {
+  id: string
+  prompt: string
+  options: string[]
+  selected: number | null
+  expires_at: string
+}
+export type Turn = {
+  id: string
+  text: string
+  answer: string
+  status: 'running' | 'completed' | 'interrupted' | 'failed'
+  model: string
+  created_at: string
+  files: ChatFile[]
+  skills: Skill[]
+  trace: RunStep[]
+  questions: ChatQuestion[]
+}
+export type History = ChatSession & { turns: Turn[]; before: string | null }
+export type SendInput = {
+  request_id: string
+  text: string
+  model: string | null
+  max_steps: number
+  skill_ids: string[]
+  upload_ids: string[]
+}
+type TurnEvent =
+  | { type: 'start'; turn: Turn }
+  | { type: 'delta'; text: string }
+  | { type: 'trace'; step: RunStep }
+  | { type: 'question'; question: ChatQuestion }
+  | { type: 'done' | 'stopped' }
+  | { type: 'error'; message: string }
+
+const base = '/api/v1/conversations'
+const jsonHeaders = { 'Content-Type': 'application/json' }
+
+async function request(path: string, options?: RequestInit) {
+  const response = await fetch(base + path, { credentials: 'same-origin', ...options })
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null) as { detail?: unknown } | null
+    throw new Error(typeof payload?.detail === 'string' ? payload.detail : '对话请求失败，请重试')
+  }
+  return response
+}
+
+async function json<T>(path: string, options?: RequestInit) {
+  return await (await request(path, options)).json() as T
+}
+
+export const chatApi = {
+  agents: (signal: AbortSignal) => json<{ items: ChatAgent[] }>('/agents', { signal }),
+  options: (agent: string, signal: AbortSignal) => json<Options>('/agents/' + encodeURIComponent(agent), { signal }),
+  sessions: (search: string, offset: number, signal: AbortSignal) =>
+    json<{ items: ChatSession[]; next_offset: number | null }>('?' + new URLSearchParams({ search, offset: String(offset) }), { signal }),
+  create: (agent_id: string, signal: AbortSignal) => json<ChatSession>('', {
+    method: 'POST', headers: jsonHeaders, body: JSON.stringify({ agent_id }), signal,
+  }),
+  history: (id: string, signal: AbortSignal, before?: string) =>
+    json<History>('/' + id + (before ? '?before=' + encodeURIComponent(before) : ''), { signal }),
+  async markRead(id: string, turn_id: string, signal: AbortSignal) {
+    await request('/' + id + '/read', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ turn_id }), signal })
+  },
+  turnState: (sessionId: string, turnId: string, signal: AbortSignal) =>
+    json<Turn>('/' + sessionId + '/turns/' + turnId + '/state', { signal }),
+  async stopTurn(sessionId: string, turnId: string) {
+    await request('/' + sessionId + '/turns/' + turnId + '/stop', { method: 'POST' })
+  },
+  async answerQuestion(sessionId: string, turnId: string, questionId: string, choice: number) {
+    await request('/' + sessionId + '/turns/' + turnId + '/questions/' + questionId + '/answer', {
+      method: 'POST', headers: jsonHeaders, body: JSON.stringify({ choice }),
+    })
+  },
+  fileUrl: (sessionId: string, turnId: string, fileId: string) =>
+    base + '/' + sessionId + '/turns/' + turnId + '/files/' + fileId,
+  async stream(id: string, input: SendInput, signal: AbortSignal, onEvent: (event: TurnEvent) => void) {
+    const response = await request('/' + id + '/turns', {
+      method: 'POST', headers: jsonHeaders, body: JSON.stringify(input), signal,
+    })
+    const reader = response.body?.getReader()
+    if (!reader) throw new Error('无法读取模型回复')
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let finished = false
+    function readLines(chunk: string) {
+      buffer += chunk
+      const lines = buffer.split('\n')
+      buffer = lines.pop() ?? ''
+      for (const line of lines) {
+        if (!line.trim()) continue
+        const event = JSON.parse(line) as TurnEvent
+        if (event.type === 'done' || event.type === 'stopped' || event.type === 'error') finished = true
+        onEvent(event)
+      }
+    }
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        readLines(decoder.decode(value, { stream: true }))
+      }
+      readLines(decoder.decode())
+      if (!finished) throw new Error('回复连接提前结束，请重试')
+    } finally {
+      await reader.cancel().catch(() => undefined)
+      reader.releaseLock()
+    }
+  },
+}

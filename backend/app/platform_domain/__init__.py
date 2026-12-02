@@ -68,8 +68,19 @@ class ProviderFields(Payload):
         return models
 
 
+def _has_operation_path(url):
+    return urlsplit(str(url)).path.rstrip("/").endswith(("/chat/completions", "/embeddings"))
+
+
 class ProviderInput(ProviderFields):
     api_key: SecretStr | None = Field(default=None, max_length=4096)
+
+    @field_validator("url")
+    @classmethod
+    def base_url_only(cls, url):
+        if _has_operation_path(url):
+            raise ValueError("请填写 API 基础地址，省略具体接口路径")
+        return url
 
 
 class ProviderEdit(ProviderInput):
@@ -271,6 +282,8 @@ def _model_service(request, row):
     origin = _provider_origin(url, allow_path=True)
     if not origin or origin not in _allowed_provider_origins(request):
         raise HTTPException(400, "该供应商来源未由部署配置明确允许")
+    if _has_operation_path(url):
+        raise HTTPException(422, "请在平台配置填写 API 基础地址，去掉 /chat/completions 或 /embeddings")
     try:
         key = unseal(row.secret, context=_context(row)) if row.secret else ""
     except ValueError:
@@ -313,6 +326,20 @@ async def _discover(request, principal, provider_id):
 @router.post("/providers/{provider_id}/test")
 async def test_provider(provider_id: str, request: Request, principal: Writer):
     await _discover(request, principal, provider_id)
+    return {"status": "ok"}
+
+
+class ModelProbeInput(Payload):
+    name: Name
+    kind: Literal["llm", "embedding"]
+
+
+@router.post("/providers/{provider_id}/models/test")
+async def test_provider_model(provider_id: str, payload: ModelProbeInput, request: Request, principal: Writer):
+    with _db(request).session() as session:
+        row = _required(session, principal, "provider", provider_id)
+        service = _model_service(request, row)
+    await service.test_model(payload.name, payload.kind)
     return {"status": "ok"}
 
 

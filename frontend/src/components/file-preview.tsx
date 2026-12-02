@@ -17,7 +17,7 @@ const options: ViewerOptions = {
   text: { markdownHighlight: false },
 }
 
-export function FilePreview({ initialFile }: { initialFile?: File } = {}) {
+export function FilePreview({ initialFile, readOnly = false }: { initialFile?: File; readOnly?: boolean } = {}) {
   const [file, setFile] = useState<File | null>(initialFile ?? null)
   const [error, setError] = useState('')
   const picker = useRef<HTMLInputElement>(null)
@@ -38,8 +38,8 @@ export function FilePreview({ initialFile }: { initialFile?: File } = {}) {
   }
 
   return (
-    <section aria-label='文件预览' className='min-w-0 p-4'>
-      <div className='flex flex-wrap items-center justify-between gap-2'>
+    <section aria-label='文件预览' className={readOnly ? 'min-w-0' : 'min-w-0 p-4'}>
+      {!readOnly && <div className='flex flex-wrap items-center justify-between gap-2'>
         <span className='break-all text-xs text-muted-foreground'>
           {file?.name || '在浏览器本地预览文本或图片'}
         </span>
@@ -54,7 +54,7 @@ export function FilePreview({ initialFile }: { initialFile?: File } = {}) {
         <Button size='sm' variant='outline' onClick={() => picker.current?.click()}>
           选择文件
         </Button>
-      </div>
+      </div>}
       {error && (
         <p role='alert' className='mt-3 text-sm text-destructive'>
           {error}

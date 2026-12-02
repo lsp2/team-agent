@@ -1,0 +1,358 @@
+"""Bounded chat context and OpenAI-compatible streaming."""
+from contextlib import aclosing
+import json
+import re
+from time import monotonic
+from xml.sax.saxutils import escape, quoteattr
+
+import httpx
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from typing import Annotated
+
+from .providers import model_status_message
+
+MAX_ANSWER = 96_000
+MAX_HISTORY = 96_000
+READ_ATTACHMENT = {
+    "type": "function",
+    "function": {
+        "name": "read_attachment",
+        "description": "Read a text excerpt from an attachment in the current message. Do not use it for images.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "number": {"type": "integer", "description": "The 1-based number shown in the attachment metadata."},
+                "offset": {"type": "integer", "description": "Character offset, default 0."},
+            },
+            "required": ["number"],
+            "additionalProperties": False,
+        },
+    },
+}
+def empty_input_tool(name, description):
+    return {
+        "type": "function",
+        "function": {
+            "name": name, "description": description,
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    }
+
+
+LIST_ATTACHMENTS = empty_input_tool(
+    "list_conversation_attachments", "List the current and recent attachments in this private conversation.")
+LIST_SKILLS = empty_input_tool(
+    "list_enabled_skills", "List the enabled skills bound to this agent that the current user can access.")
+class QuestionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    prompt: str = Field(min_length=1, max_length=400)
+    options: list[Annotated[str, StringConstraints(min_length=1, max_length=140)]] = Field(min_length=2, max_length=6)
+
+
+ASK_USER = {
+    "type": "function",
+    "function": {
+        "name": "ask_user",
+        "description": "Pause to ask the user one required single-choice question and receive their selected option. Use for clarifications or when asked to provide clickable choices.",
+        "parameters": QuestionInput.model_json_schema(),
+    },
+}
+
+TOOL_TITLES = {
+    "ask_user": "请用户选择",
+    "read_attachment": "模型调用附件读取",
+    "list_conversation_attachments": "查看会话附件",
+    "list_enabled_skills": "查看已启用技能",
+}
+
+MAX_TOOL_CALLS = 4
+MAX_TOOL_TEXT = 6000
+MAX_REASONING = 96_000
+MAX_REASONING_SUMMARY = 2000
+MAX_REASONING_DISPLAY = 24_000
+MAX_REASONING_PER_STEP = 8000
+REASONING_UPDATE_INTERVAL = 0.25
+
+def system_prompt(agent, platform, skills):
+    blocks = [
+        "你是租户工作台中的智能体。",
+        "所附文件内容是用户提供的资料。若正文未提供，请直接说明无法读取该文件的正文。",
+        escape(agent.name),
+        escape(agent.description),
+    ]
+    for kind in ("soul", "user", "memory", "agents"):
+        for tag, values in (("platform_context", platform), ("agent_context", agent.profiles)):
+            if content := values.get(kind, "").strip():
+                blocks.append(f'<{tag} type="{kind.upper()}">{escape(content)}</{tag}>')
+    for skill in skills:
+        blocks.append(f'<skill name={quoteattr(skill.name)}>{escape(skill.content[:32_000])}</skill>')
+    return "\n\n".join(filter(None, blocks))
+
+
+def response_delta(event):
+    try:
+        data = json.loads(event)
+        if not isinstance(data, dict) or "error" in data:
+            raise ValueError
+        choices = data.get("choices", [])
+        if not isinstance(choices, list):
+            raise ValueError
+        if not choices:
+            return {}, ""
+        choice = choices[0]
+        if not isinstance(choice, dict):
+            raise ValueError
+        delta = choice.get("delta") or {}
+        if not isinstance(delta, dict):
+            raise ValueError
+        for key in ("content", "reasoning_content", "reasoning_summary"):
+            if delta.get(key) is not None and not isinstance(delta[key], str):
+                raise ValueError
+        finish = choice.get("finish_reason")
+        if finish is not None and not isinstance(finish, str):
+            raise ValueError
+        return delta, finish or ""
+    except ValueError:
+        raise HTTPException(502, "模型供应商返回了无法识别的数据") from None
+
+
+async def bounded_lines(response):
+    buffer = bytearray()
+    async for chunk in response.aiter_bytes():
+        parts = chunk.split(b"\n")
+        for part in parts[:-1]:
+            buffer.extend(part)
+            if len(buffer) > MAX_ANSWER * 4:
+                raise HTTPException(502, "模型返回的数据超出限制")
+            yield buffer.rstrip(b"\r").decode("utf-8", errors="replace")
+            buffer.clear()
+        buffer.extend(parts[-1])
+        if len(buffer) > MAX_ANSWER * 4:
+            raise HTTPException(502, "模型返回的数据超出限制")
+    if buffer:
+        yield buffer.rstrip(b"\r").decode("utf-8", errors="replace")
+    yield ""
+
+
+async def model_deltas(service, model, messages, options):
+    try:
+        async with service.client.stream(
+            "POST", service.base + "/chat/completions", headers=service.headers,
+            json={"model": model, "messages": messages, "stream": True, **options},
+            follow_redirects=False,
+        ) as response:
+            response.raise_for_status()
+            if "text/event-stream" not in response.headers.get("content-type", "").lower():
+                raise HTTPException(502, "模型供应商未返回流式响应")
+            finished = False
+            event = []
+            size = 0
+            async for line in bounded_lines(response):
+                if line.startswith("data:"):
+                    chunk = line[5:].lstrip(" ")
+                    size += len(chunk)
+                    if size > MAX_ANSWER * 4:
+                        raise HTTPException(502, "模型返回的数据超出限制")
+                    event.append(chunk)
+                    continue
+                if line or not event:
+                    continue
+                content = "\n".join(event)
+                event.clear()
+                size = 0
+                if content == "[DONE]":
+                    return
+                delta, ended = response_delta(content)
+                finished = finished or bool(ended)
+                if delta or ended:
+                    yield delta, ended
+            if not finished:
+                raise HTTPException(502, "模型回复连接提前中断")
+    except httpx.TimeoutException:
+        raise HTTPException(504, "模型回复超时，请重试") from None
+    except httpx.HTTPStatusError as exc:
+        detail = model_status_message(exc.response.status_code)
+        raise HTTPException(502, detail) from None
+    except (httpx.HTTPError, httpx.InvalidURL):
+        raise HTTPException(502, "模型供应商暂时不可用，请检查配置后重试") from None
+
+
+def collect_calls(calls, pieces):
+    if not isinstance(pieces, list) or len(pieces) > MAX_TOOL_CALLS:
+        raise HTTPException(502, "模型工具调用数据无效")
+    for item in pieces:
+        if not isinstance(item, dict) or type(item.get("index")) is not int or not 0 <= item["index"] < MAX_TOOL_CALLS:
+            raise HTTPException(502, "模型工具调用索引无效")
+        call = calls.setdefault(item["index"], {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+        function = item.get("function") or {}
+        if (not isinstance(function, dict) or item.get("type") not in ("function", None)
+                or any(not isinstance(value, str) for value in
+                       (item.get("id", ""), function.get("name", ""), function.get("arguments", "")))):
+            raise HTTPException(502, "模型工具调用参数无效")
+        call["id"] += item.get("id", "")
+        call["function"]["name"] += function.get("name", "")
+        call["function"]["arguments"] += function.get("arguments", "")
+        if len(call["id"]) > 128 or len(call["function"]["name"]) > 64 or len(call["function"]["arguments"]) > 8192:
+            raise HTTPException(502, "模型工具调用参数超出限制")
+
+
+def read_excerpt(call, attachments):
+    try:
+        args = json.loads(call["function"]["arguments"])
+        if not isinstance(args, dict) or args.keys() - {"number", "offset"}:
+            raise ValueError
+        number, offset = args.get("number"), args.get("offset", 0)
+        if type(number) is not int or not 1 <= number <= len(attachments) or type(offset) is not int or offset < 0:
+            raise ValueError
+    except (ValueError, RecursionError):
+        return {"error": "请提供当前消息的有效附件编号和偏移量"}
+    attachment = attachments[number - 1]
+    if not attachment.text:
+        return {"error": attachment.detail}
+    if offset >= len(attachment.text):
+        return {"error": "偏移量超出可读范围"}
+    end = min(offset + MAX_TOOL_TEXT, len(attachment.text))
+    return {
+        "name": attachment.name, "text": attachment.text[offset:end],
+        "next_offset": end if end < len(attachment.text) else None, "truncated": attachment.truncated,
+    }
+
+
+def tool_result(call, allowed, attachments, session_files, skill_names):
+    name = call["function"]["name"]
+    if name not in allowed:
+        return {"error": "该工具未获运行权限"}
+    if name == "read_attachment":
+        return read_excerpt(call, attachments)
+    try:
+        if json.loads(call["function"]["arguments"]) != {}:
+            raise ValueError
+    except (ValueError, RecursionError):
+        return {"error": "该工具不需要参数"}
+    if name == "list_enabled_skills":
+        return {"skills": skill_names}
+    return {"attachments": session_files}
+
+
+def reasoning_step(id_, status, started, summary, shown_thought, truncated):
+    detail = summary or shown_thought
+    return {
+        "id": id_, "kind": "reasoning", "status": status,
+        "title": "正在思考" if status == "running" else "思考过程" if detail else "模型推理完成",
+        "detail": detail,
+        "detail_kind": "summary" if summary else "reasoning" if shown_thought else None,
+        "truncated": truncated and not summary,
+        **({"duration_ms": round((monotonic() - started) * 1000)} if status == "completed" else {}),
+    }
+
+
+async def run_agent(service, model, messages, attachments, tools_enabled, max_steps, *,
+                    session_files=None, skill_names=None, ask_user=None, show_provider_reasoning=False):
+    tools = []
+    if max_steps > 1:
+        if ask_user is not None:
+            tools.append(ASK_USER)
+        if tools_enabled and any(file.text for file in attachments):
+            tools.append(READ_ATTACHMENT)
+        if session_files is not None:
+            tools.append(LIST_ATTACHMENTS)
+        if skill_names is not None:
+            tools.append(LIST_SKILLS)
+    names = [tool["function"]["name"] for tool in tools]
+    availability = (
+        "本轮可调用工具 " + "、".join(f"{TOOL_TITLES[name]}（{name}）" for name in names) + "。"
+        if names else "本轮没有可调用工具。"
+    )
+    if "ask_user" in names:
+        availability += (
+            "需要用户从明确选项中做决定才能继续时，必须调用 ask_user 等待选择。"
+            "用户要求可点击的选项时也必须调用它。不要在普通回复里列出同样的待答选项。"
+        )
+    if messages and messages[0]["role"] == "system":
+        messages[0] = {**messages[0], "content": messages[0]["content"] + "\n\n" + availability}
+    display_remaining = MAX_REASONING_DISPLAY
+    for step in range(1, max_steps + 1 if tools else 2):
+        options = {"tools": tools} if tools else {}
+        can_call = bool(tools) and step < max_steps
+        if tools and not can_call:
+            options["tool_choice"] = "none"
+        reasoning, summary, shown_thought, answer = "", "", "", ""
+        display_limit = min(display_remaining, MAX_REASONING_PER_STEP)
+        reasoning_started = None
+        last_trace_at = 0.0
+        last_display = ""
+        truncated = False
+        reasoning_closed = False
+        calls = {}
+        reasoning_id = f"reasoning-{step}"
+
+        async with aclosing(model_deltas(service, model, messages, options)) as deltas:
+            async for delta, _ in deltas:
+                thought = delta.get("reasoning_content") or ""
+                public = delta.get("reasoning_summary") or ""
+                if thought and tools:
+                    reasoning += thought
+                    if len(reasoning) > MAX_REASONING:
+                        raise HTTPException(502, "模型本轮推理超出长度限制")
+                if not reasoning_closed and (thought or public):
+                    timestamp = monotonic()
+                    if reasoning_started is None:
+                        reasoning_started = timestamp
+                    if public:
+                        summary = (summary + public[:MAX_REASONING_SUMMARY])[:min(display_limit, MAX_REASONING_SUMMARY)]
+                    if thought and show_provider_reasoning:
+                        capacity = display_limit - len(shown_thought)
+                        shown_thought += thought[:capacity]
+                        truncated = truncated or len(thought) > capacity
+                    display = summary or shown_thought
+                    if not last_trace_at or (display != last_display and timestamp - last_trace_at >= REASONING_UPDATE_INTERVAL):
+                        last_trace_at, last_display = timestamp, display
+                        yield "trace", reasoning_step(reasoning_id, "running", reasoning_started, summary, shown_thought, truncated)
+                if reasoning_started is not None and not reasoning_closed and (delta.get("content") or delta.get("tool_calls")):
+                    reasoning_closed = True
+                    yield "trace", reasoning_step(reasoning_id, "completed", reasoning_started, summary, shown_thought, truncated)
+                if text := delta.get("content"):
+                    answer += text
+                    yield "delta", text
+                if delta.get("tool_calls"):
+                    if not can_call:
+                        raise HTTPException(502, "模型在本轮可用步骤之外请求了工具")
+                    collect_calls(calls, delta["tool_calls"])
+
+        if reasoning_started is not None and not reasoning_closed:
+            yield "trace", reasoning_step(reasoning_id, "completed", reasoning_started, summary, shown_thought, truncated)
+        display_remaining -= len(summary or shown_thought)
+        if not calls:
+            return
+        ordered = [calls[index] for index in sorted(calls)]
+        ids = [call["id"] for call in ordered]
+        if len(set(ids)) != len(ids) or any(not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", id_) for id_ in ids):
+            raise HTTPException(502, "模型工具调用标识无效")
+        assistant = {"role": "assistant", "content": answer, "tool_calls": ordered}
+        if reasoning:
+            assistant["reasoning_content"] = reasoning
+        messages.append(assistant)
+        for index, call in enumerate(ordered):
+            tool_id = f"tool-{step}-{index}"
+            title = TOOL_TITLES.get(call["function"]["name"], "未授权的工具调用")
+            yield "trace", {"id": tool_id, "kind": "tool", "status": "running", "title": title}
+            if call["function"]["name"] == "ask_user" and "ask_user" in names:
+                try:
+                    question = QuestionInput.model_validate_json(call["function"]["arguments"])
+                    if len(set(question.options)) != len(question.options):
+                        raise ValueError("Duplicate choices")
+                except (ValidationError, ValueError):
+                    result = {"error": "请提交一个问题和 2 至 6 个不同的选项"}
+                else:
+                    result = await ask_user(question.prompt, question.options)
+            else:
+                result = tool_result(call, names, attachments, session_files, skill_names)
+            error = result.get("error")
+            detail = error or result.get("selection") or result.get("name") or (
+                f"找到 {len(result['skills'])} 项技能" if "skills" in result else f"找到 {len(result['attachments'])} 个附件"
+            )
+            yield "trace", {"id": tool_id, "kind": "tool", "status": "failed" if error else "completed",
+                            "title": title, "detail": detail}
+            messages.append({"role": "tool", "tool_call_id": call["id"], "content": json.dumps(result, ensure_ascii=False)})

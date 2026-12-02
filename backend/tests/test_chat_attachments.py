@@ -1,0 +1,131 @@
+from io import BytesIO
+from types import SimpleNamespace
+
+import pytest
+from openpyxl import Workbook
+
+from app.chat_attachments import prepare_attachment
+
+
+def prepare(name, media, data, *, vision=False):
+    class ObjectBody(BytesIO):
+        def release_conn(self):
+            pass
+
+    sdk = SimpleNamespace(get_object=lambda bucket, key, length: ObjectBody(data[:length]))
+    store = SimpleNamespace(available=True, bucket="test", _client=sdk)
+    return prepare_attachment(store, {"id": "file-id", "name": name, "content_type": media,
+                                     "key": "f", "size": len(data)}, vision, 24000, 4000000)
+
+
+def test_reads_spreadsheet_and_utf16_csv():
+    file = BytesIO()
+    book = Workbook()
+    book.active.title = "预算"
+    book.active.append(["项目", "金额"])
+    book.active.append(["材料", 42])
+    book.save(file)
+    result = prepare("预算.xlsx", "application/octet-stream", file.getvalue())
+    assert "预算" in result.text and "材料\t42" in result.text
+    result = prepare("导出.csv", "text/csv", "名称,金额\n材料,42".encode("utf-16"))
+    assert "材料,42" in result.text
+
+
+def test_only_supported_vision_models_receive_recognized_image():
+    png = b"\x89PNG\r\n\x1a\n" + b"image data"
+    result = prepare("截图.png", "image/png", png, vision=True)
+    assert result.image.startswith("data:image/png;base64,")
+    assert not prepare("截图.png", "image/png", png).image
+    assert not prepare("截图.png", "image/png", b"unrecognized", vision=True).image
+
+
+@pytest.mark.parametrize("show_provider_reasoning", [False, True])
+def test_agent_streams_tool_events_and_controls_reasoning_display(show_provider_reasoning):
+    import asyncio
+    import json
+
+    import httpx
+    from app.chat_attachments import AttachmentContent
+    from app.chat_runtime import run_agent
+    from app.providers import ModelProvider
+
+    requests = []
+
+    def upstream(request):
+        requests.append(json.loads(request.content))
+        if len(requests) == 1:
+            chunks = [
+                {"delta": {"reasoning_content": "internal vendor reasoning"}},
+                {"delta": {"tool_calls": [{"index": 0, "id": "read-1", "type": "function",
+                                          "function": {"name": "read_attachment", "arguments": '{"num'}}]}},
+                {"delta": {"tool_calls": [{"index": 0, "function": {"arguments": 'ber":1}'}}]},
+                 "finish_reason": "tool_calls"},
+            ]
+        else:
+            chunks = [{"delta": {"content": "结果 42"}, "finish_reason": "stop"}]
+        events = [f"data: {json.dumps({'choices': [chunk]})}\n\n" for chunk in chunks]
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, text="".join(events) + "data: [DONE]\n\n")
+
+    async def collect():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+            service = ModelProvider(client, "https://models.example", "")
+            attachments = [AttachmentContent("a", "预算.xlsx", "已读取", text="金额 42")]
+            return [event async for event in run_agent(service, "tool-model",
+                    [{"role": "user", "content": "请查附件"}], attachments, True, 2,
+                    show_provider_reasoning=show_provider_reasoning)]
+
+    result = asyncio.run(collect())
+    assert ("delta", "结果 42") in result
+    steps = [step for kind, step in result if kind == "trace"]
+    assert [(step["kind"], step["status"]) for step in steps] == [
+        ("reasoning", "running"), ("reasoning", "completed"), ("tool", "running"), ("tool", "completed"),
+    ]
+    if show_provider_reasoning:
+        assert steps[0]["detail"] == "internal vendor reasoning"
+        assert steps[1]["detail"] == "internal vendor reasoning"
+        assert steps[1]["duration_ms"] >= 0
+    else:
+        assert "internal vendor reasoning" not in json.dumps(result)
+    assert requests[1]["tool_choice"] == "none"
+    assert requests[1]["messages"][-2]["reasoning_content"] == "internal vendor reasoning"
+    answer = requests[1]["messages"][-1]
+    assert answer["tool_call_id"] == "read-1"
+    assert json.loads(answer["content"])["text"] == "金额 42"
+
+
+def test_agent_can_call_skill_tool_without_attachments():
+    import asyncio
+    import json
+    import httpx
+
+    from app.chat_runtime import run_agent
+    from app.providers import ModelProvider
+
+    calls = []
+
+    def upstream(request):
+        body = json.loads(request.content)
+        calls.append(body)
+        if len(calls) == 1:
+            choice = {"delta": {"tool_calls": [{"index": 0, "id": "skills-1", "type": "function",
+                                               "function": {"name": "list_enabled_skills", "arguments": "{}"}}]},
+                      "finish_reason": "tool_calls"}
+        else:
+            choice = {"delta": {"content": "已启用报表分析"}, "finish_reason": "stop"}
+        event = json.dumps({"choices": [choice]})
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, text=f"data: {event}\n\ndata: [DONE]\n\n")
+
+    async def collect():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+            model = ModelProvider(client, "https://models.example", "")
+            return [event async for event in run_agent(model, "example", [{"role": "system", "content": "Agent"}],
+                    [], True, 2, session_files=[], skill_names=["报表分析"])]
+
+    events = asyncio.run(collect())
+    assert {tool["function"]["name"] for tool in calls[0]["tools"]} == {
+        "list_conversation_attachments", "list_enabled_skills",
+    }
+    assert json.loads(calls[1]["messages"][-1]["content"]) == {"skills": ["报表分析"]}
+    assert ("delta", "已启用报表分析") in events
+    assert any(kind == "trace" and step["title"] == "查看已启用技能" and step["status"] == "completed"
+               for kind, step in events)

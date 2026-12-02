@@ -11,6 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 import httpx
 
 from .agents_domain import router as agents
+from .chat import router as chat, shutdown_chat_tasks
 from .db import Database
 from .documents import router as document_routes
 from .expert_teams import Team as _ExpertTeam, router as expert_teams  # Register its table before create_all.
@@ -85,7 +86,10 @@ def create_app(config=None, transport=None):
                                           config.s3_secret_key, config.s3_bucket, config.s3_secure)
             app.state.store.connect()
             async with sweep_expired_uploads(app.state.db, app.state.store):
-                yield
+                try:
+                    yield
+                finally:
+                    await shutdown_chat_tasks(app)
 
     app = FastAPI(title="智能体工作台 API", version="0.1.0", lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url="/api/v1/openapi.json")
@@ -113,7 +117,7 @@ def create_app(config=None, transport=None):
     async def invalid(request, exc):
         return JSONResponse({"detail": "请求参数无效", "request_id": request.state.request_id}, status_code=422)
 
-    for router in (core, integrations, identity, user_directory, role_directory, document_routes, uploads, agents, expert_teams, skills, knowledge, platform):
+    for router in (core, integrations, identity, user_directory, role_directory, document_routes, uploads, agents, expert_teams, skills, knowledge, platform, chat):
         app.include_router(router, prefix="/api/v1")
     app.include_router(agent_knowledge, prefix="/api/v1")
     return app

@@ -1,0 +1,691 @@
+"""Private conversations and single-writer streamed turns."""
+import asyncio
+from collections import deque
+from contextlib import aclosing
+from datetime import datetime, timedelta
+import json
+import logging
+from typing import Annotated
+from urllib.parse import quote
+from uuid import UUID, uuid4
+
+import anyio
+from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field, field_validator, model_validator
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, and_, case, false, or_, select, update
+from sqlalchemy.orm import Mapped, mapped_column
+
+from .agents_domain.models import AgentRecord, now
+from .agents_domain.routes import Reader, _db, _visible
+from .chat_attachments import AttachmentContent, MAX_ATTACHMENT_TEXT, MAX_IMAGE_BYTES, attachment_text, open_attachment, prepare_attachment
+from .chat_runtime import MAX_ANSWER, MAX_HISTORY, run_agent, system_prompt
+from .db import Base
+from .platform_domain import PlatformRecord, _model_service, _provider_origin, default_agent_model
+from .skills_domain.models import SkillBinding, SkillRecord
+from .uploads.service import Upload
+
+router = APIRouter(prefix="/conversations", tags=["conversations"])
+RUN_TIMEOUT = 180
+LEASE_SECONDS = RUN_TIMEOUT + 60
+QUESTION_WAIT_SECONDS = 15 * 60
+logger = logging.getLogger(__name__)
+
+
+class ChatSession(Base):
+    __tablename__ = "chat_sessions"
+    __table_args__ = (Index("ix_chat_owner_activity", "tenant_id", "owner_id", "updated_at"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64))
+    owner_id: Mapped[str] = mapped_column(String(64))
+    agent_id: Mapped[str] = mapped_column(String(64))
+    agent_name: Mapped[str] = mapped_column(String(128))
+    title: Mapped[str] = mapped_column(String(128), default="新会话")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    unread_turn_id: Mapped[str | None] = mapped_column(String(32))
+
+
+class ChatTurn(Base):
+    __tablename__ = "chat_turns"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "request_id"),
+        Index("ix_chat_turn_order", "conversation_id", "created_at", "id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(ForeignKey("chat_sessions.id", ondelete="CASCADE"))
+    request_id: Mapped[str] = mapped_column(String(36))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    status: Mapped[str] = mapped_column(String(16), default="running")
+    text: Mapped[str] = mapped_column(Text)
+    answer: Mapped[str] = mapped_column(Text, default="")
+    model: Mapped[str] = mapped_column(String(128))
+    max_steps: Mapped[int] = mapped_column(Integer)
+    skills: Mapped[list] = mapped_column(JSON)
+    attachments: Mapped[list] = mapped_column(JSON)
+    model_text: Mapped[str] = mapped_column(Text, default="")
+    run_trace: Mapped[list] = mapped_column(JSON, default=list)
+    questions: Mapped[list] = mapped_column(JSON, default=list)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    stop_requested: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+
+
+class NewSession(BaseModel):
+    agent_id: str = Field(min_length=1, max_length=64)
+
+
+class ReadTurn(BaseModel):
+    turn_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
+class QuestionAnswer(BaseModel):
+    choice: int = Field(ge=0, le=5, strict=True)
+
+
+class NewTurn(BaseModel):
+    request_id: UUID
+    text: str = Field(default="", max_length=24_000)
+    model: str | None = Field(default=None, min_length=1, max_length=128)
+    max_steps: int = Field(default=8, ge=1, le=32)
+    skill_ids: list[Annotated[str, Field(min_length=1, max_length=32)]] = Field(default_factory=list, max_length=8)
+    upload_ids: list[UUID] = Field(default_factory=list, max_length=8)
+
+    @field_validator("text")
+    @classmethod
+    def valid_text(cls, value):
+        if "\x00" in value:
+            raise ValueError("消息含无效字符")
+        return value.strip()
+
+    @model_validator(mode="after")
+    def has_content(self):
+        if not (self.text or self.upload_ids):
+            raise ValueError("请输入消息或添加文件")
+        return self
+
+
+def agent_access(principal):
+    return (*_visible(principal), AgentRecord.status == "published", AgentRecord.visibility != "template")
+
+
+def get_agent(db, principal, agent_id):
+    agent = db.scalar(select(AgentRecord).where(AgentRecord.id == agent_id, *agent_access(principal)))
+    if agent is None:
+        raise HTTPException(404, "该智能体不可用")
+    return agent
+
+
+def bound_skills(db, agent, principal):
+    return select(SkillRecord).join(SkillBinding, and_(
+        SkillBinding.skill_id == SkillRecord.id, SkillBinding.tenant_id == SkillRecord.tenant_id,
+    )).where(
+        SkillRecord.tenant_id == agent.tenant_id,
+        SkillBinding.agent_id == agent.id,
+        SkillBinding.enabled.is_(True),
+        or_(SkillRecord.visibility == "team", SkillRecord.owner_id == principal.user_id),
+    )
+
+
+def configured_provider(db, agent):
+    provider_id = agent.model.get("provider_id")
+    return db.get(PlatformRecord, (agent.tenant_id, "provider", provider_id)) if provider_id else None
+
+
+def owned_session(db, principal, session_id, *, lock=False):
+    stmt = select(ChatSession).where(
+        ChatSession.id == session_id, ChatSession.tenant_id == principal.tenant_id,
+        ChatSession.owner_id == principal.user_id,
+    )
+    row = db.scalar(stmt.with_for_update() if lock else stmt)
+    if row is None:
+        raise HTTPException(404, "会话不存在")
+    return row
+
+
+def active_lease(cutoff):
+    return or_(ChatTurn.lease_until >= cutoff + timedelta(seconds=LEASE_SECONDS),
+               and_(ChatTurn.lease_until.is_(None), ChatTurn.created_at >= cutoff))
+
+
+def running_turns(session_id, cutoff):
+    return select(ChatTurn.id).where(
+        ChatTurn.conversation_id == session_id, ChatTurn.status == "running", active_lease(cutoff),
+    )
+
+
+def session_view(row, running=False):
+    return {
+        **{key: getattr(row, key) for key in ("id", "agent_id", "agent_name", "title", "updated_at", "unread_turn_id")},
+        "running": running,
+    }
+
+
+def turn_view(row):
+    data = {key: getattr(row, key) for key in ("id", "text", "answer", "status", "model", "skills", "created_at")}
+    lease = row.lease_until or row.created_at + timedelta(seconds=LEASE_SECONDS)
+    if row.status == "running" and lease.replace(tzinfo=now().tzinfo) < now():
+        data["status"] = "interrupted"
+    data["files"] = [{k: file[k] for k in ("id", "name", "size", "content_type")} for file in row.attachments]
+    data["questions"] = row.questions
+    data["trace"] = [
+        {**step, "status": "interrupted"} if data["status"] == "interrupted" and step["status"] == "running" else step
+        for step in row.run_trace
+    ]
+    return data
+
+
+@router.get("/agents")
+def agents(request: Request, principal: Reader):
+    with _db(request).session() as db:
+        rows = db.scalars(select(AgentRecord).where(*agent_access(principal)).order_by(AgentRecord.name)).all()
+        return {"items": [{"id": agent.id, "name": agent.name, "description": agent.description} for agent in rows]}
+
+
+@router.get("/agents/{agent_id}")
+def agent_options(agent_id: str, request: Request, principal: Reader):
+    with _db(request).session() as db:
+        agent = get_agent(db, principal, agent_id)
+        provider = configured_provider(db, agent)
+        default = default_agent_model(provider) if provider else None
+        skills = db.scalars(bound_skills(db, agent, principal).order_by(SkillRecord.name, SkillRecord.id)).all()
+        return {
+            "default_model": default["name"] if default else None,
+            "models": [
+                {"name": item["name"], "display_name": item["display_name"]}
+                for item in provider.data.get("models", []) if item["kind"] == "llm"
+            ] if provider else [],
+            "skills": [{"id": item.id, "name": item.name} for item in skills],
+        }
+
+
+@router.get("")
+def list_conversations(request: Request, principal: Reader, search: Annotated[str, Query(max_length=128)] = "",
+                       offset: Annotated[int, Query(ge=0)] = 0):
+    with _db(request).session() as db:
+        running = running_turns(ChatSession.id, now() - timedelta(seconds=LEASE_SECONDS)).exists()
+        stmt = select(ChatSession, running).where(ChatSession.tenant_id == principal.tenant_id,
+                                                  ChatSession.owner_id == principal.user_id)
+        if term := search.strip():
+            stmt = stmt.where(or_(ChatSession.title.icontains(term, autoescape=True),
+                                  ChatSession.agent_name.icontains(term, autoescape=True)))
+        rows = db.execute(stmt.order_by(ChatSession.updated_at.desc(), ChatSession.id.desc()).offset(offset).limit(51)).all()
+        return {"items": [session_view(item, active) for item, active in rows[:50]],
+                "next_offset": offset + 50 if len(rows) > 50 else None}
+
+
+@router.post("", status_code=201)
+def create_conversation(payload: NewSession, request: Request, principal: Reader):
+    with _db(request).session() as db:
+        agent = get_agent(db, principal, payload.agent_id)
+        row = ChatSession(id=uuid4().hex, tenant_id=principal.tenant_id, owner_id=principal.user_id,
+                          agent_id=agent.id, agent_name=agent.name)
+        db.add(row)
+        db.flush()
+        data = session_view(row)
+        db.commit()
+        return data
+
+
+@router.get("/{session_id}")
+def conversation(session_id: str, request: Request, principal: Reader,
+                 before: Annotated[str | None, Query(max_length=32)] = None):
+    with _db(request).session() as db:
+        row = owned_session(db, principal, session_id)
+        stmt = select(ChatTurn).where(ChatTurn.conversation_id == row.id)
+        if before:
+            cursor = db.get(ChatTurn, before)
+            if cursor is None or cursor.conversation_id != row.id:
+                raise HTTPException(404, "会话消息不存在")
+            stmt = stmt.where(or_(ChatTurn.created_at < cursor.created_at,
+                                  and_(ChatTurn.created_at == cursor.created_at, ChatTurn.id < cursor.id)))
+        turns = db.scalars(stmt.order_by(ChatTurn.created_at.desc(), ChatTurn.id.desc()).limit(31)).all()
+        active = bool(db.scalar(select(running_turns(row.id, now() - timedelta(seconds=LEASE_SECONDS)).exists())))
+        return {**session_view(row, active), "turns": [turn_view(turn) for turn in reversed(turns[:30])],
+                "before": turns[29].id if len(turns) > 30 else None}
+
+
+@router.post("/{session_id}/read", status_code=204)
+def read_conversation(session_id: str, payload: ReadTurn, request: Request, principal: Reader):
+    with _db(request).session() as db:
+        row = owned_session(db, principal, session_id)
+        db.execute(update(ChatSession).where(
+            ChatSession.id == row.id, ChatSession.unread_turn_id == payload.turn_id,
+        ).values(unread_turn_id=None))
+        db.commit()
+    return Response(status_code=204)
+
+
+def read_uploads(db, principal, ids):
+    if not ids:
+        return []
+    if not principal.allows("uploads.write"):
+        raise HTTPException(403, "没有使用上传文件的权限")
+    ids = list(dict.fromkeys(ids))
+    uploads = db.scalars(select(Upload).where(
+        Upload.id.in_(ids), Upload.tenant_id == principal.tenant_id, Upload.user_id == principal.user_id,
+        Upload.status == "completed",
+    )).all()
+    by_id = {upload.id: upload for upload in uploads}
+    if len(by_id) != len(ids):
+        raise HTTPException(422, "附件未上传完成或不可用")
+    return [{"id": str(id_), "name": by_id[id_].name, "content_type": by_id[id_].content_type,
+             "size": by_id[id_].size, "key": by_id[id_].object_key} for id_ in ids]
+
+
+def recent_attachment_metadata(db, conversation_id, current):
+    previous = db.scalars(select(ChatTurn.attachments).where(
+        ChatTurn.conversation_id == conversation_id,
+    ).order_by(ChatTurn.created_at.desc(), ChatTurn.id.desc()).limit(12))
+    entries = {}
+    for files in (current, *previous):
+        for file in files:
+            entries.setdefault(file["id"], {key: file[key] for key in ("name", "size", "content_type")})
+            if len(entries) >= 16:
+                return list(entries.values())
+    return list(entries.values())
+
+
+def reserve_turn(request, principal, session_id, payload):
+    cutoff = now() - timedelta(seconds=LEASE_SECONDS)
+    with _db(request).session() as db:
+        session = owned_session(db, principal, session_id, lock=True)
+        agent = get_agent(db, principal, session.agent_id)
+        provider = configured_provider(db, agent)
+        if provider is None:
+            raise HTTPException(409, "请为智能体选择平台模型供应商")
+        selected = default_agent_model(provider)
+        if payload.model is not None:
+            selected = next((item for item in provider.data.get("models", [])
+                             if item["kind"] == "llm" and item["name"] == payload.model), None)
+            if selected is None:
+                raise HTTPException(422, "此模型已不在智能体供应商的模型列表中")
+        if selected is None:
+            raise HTTPException(409, "请在平台配置为该供应商指定默认 LLM，或选择一个可用模型")
+        model, service = selected["name"], _model_service(request, provider)
+        if db.scalar(select(ChatTurn.id).where(ChatTurn.conversation_id == session_id,
+                                             ChatTurn.request_id == str(payload.request_id))):
+            raise HTTPException(409, "该消息已接收，请查看会话记录")
+        if db.scalar(running_turns(session_id, cutoff).limit(1)):
+            raise HTTPException(409, "该会话正在生成回复，请稍候")
+        db.execute(update(ChatTurn).where(
+            ChatTurn.conversation_id == session_id, ChatTurn.status == "running", ~active_lease(cutoff),
+        ).values(status="interrupted"))
+
+        ids = list(dict.fromkeys(payload.skill_ids))
+        skills = {skill.id: skill for skill in db.scalars(bound_skills(db, agent, principal).where(SkillRecord.id.in_(ids)))} if ids else {}
+        if len(skills) != len(ids):
+            raise HTTPException(422, "有技能已停用或解绑，请更新技能选择")
+        skill_rows = [skills[id_] for id_ in ids]
+        context = db.get(PlatformRecord, (principal.tenant_id, "context", "settings"))
+        instructions = system_prompt(agent, context.data if context else {}, skill_rows)
+        files = read_uploads(db, principal, payload.upload_ids)
+        toolsets = set(agent.capabilities.get("tools", ()))
+        tools_enabled = bool({"documents.process", "platform.files"} & toolsets)
+        session_files = recent_attachment_metadata(db, session_id, files) if tools_enabled and principal.allows("uploads.read") else None
+        skill_names = None
+        if "skills.manage" in toolsets:
+            skill_names = list(db.scalars(bound_skills(db, agent, principal).with_only_columns(
+                SkillRecord.name,
+            ).order_by(SkillRecord.name, SkillRecord.id).limit(100)))
+        history = []
+        remaining = MAX_HISTORY
+        for old in db.scalars(select(ChatTurn).where(
+            ChatTurn.conversation_id == session_id, ChatTurn.status == "completed",
+        ).order_by(ChatTurn.created_at.desc(), ChatTurn.id.desc()).limit(20)):
+            source = old.model_text or old.text
+            remaining -= len(source) + len(old.answer)
+            if remaining < 0:
+                break
+            history.extend([{"role": "assistant", "content": old.answer}, {"role": "user", "content": source}])
+        history.reverse()
+        turn = ChatTurn(id=uuid4().hex, conversation_id=session_id, request_id=str(payload.request_id),
+                        text=payload.text, model=model, max_steps=payload.max_steps,
+                        skills=[{"id": skill.id, "name": skill.name} for skill in skill_rows], attachments=files)
+        db.add(turn)
+        session.updated_at = now()
+        if session.title == "新会话":
+            session.title = (" ".join(payload.text.split()) or files[0]["name"])[:64]
+        db.flush()
+        view = turn_view(turn)
+        db.commit()
+        show_provider_reasoning = _provider_origin(provider.data["url"], allow_path=True) == ("https", "api.deepseek.com", 443)
+        return (service, model, files, [{"role": "system", "content": instructions}, *history], view,
+                bool(selected.get("multimodal")), tools_enabled, session_files, skill_names, show_provider_reasoning)
+
+
+def complete_turn(db, turn_id, status, answer, source, trace=None):
+    with db.session() as session:
+        conversation = None
+        if status == "completed":
+            # Match reserve_turn's lock order before updating the turn and conversation.
+            conversation = session.scalar(select(ChatSession).join(
+                ChatTurn, ChatTurn.conversation_id == ChatSession.id,
+            ).where(ChatTurn.id == turn_id).with_for_update(of=ChatSession))
+        final_status = session.scalar(update(ChatTurn).where(
+            ChatTurn.id == turn_id, ChatTurn.status == "running",
+        ).values(
+            status=case((ChatTurn.stop_requested, "interrupted"), else_=status),
+            answer=answer, model_text=source, run_trace=trace or [],
+        ).returning(ChatTurn.status))
+        if final_status == "completed" and conversation is not None:
+            conversation.unread_turn_id = turn_id
+            conversation.updated_at = now()
+        session.commit()
+        return final_status or "interrupted"
+
+
+def event(type_, **data):
+    return json.dumps(jsonable_encoder({"type": type_, **data}), ensure_ascii=False) + "\n"
+
+
+class TurnFeed:
+    """A single live listener to a job that can finish with no listener."""
+
+    def __init__(self):
+        self.pieces = []
+        self.trace = {}
+        self.revision = 0
+        self.pending = deque()
+        self.changed = asyncio.Event()
+        self.listening = True
+        self.finished = False
+        self.waiting_for = None
+        self.question_answer = None
+        self.answered = asyncio.Event()
+
+    def publish(self, kind, **data):
+        if kind == "delta":
+            self.pieces.append(data["text"])
+            self.revision += 1
+        elif kind == "trace":
+            step = data["step"]
+            self.trace[step["id"]] = step
+            self.revision += 1
+        if kind in ("error", "done", "stopped"):
+            self.finished = True
+        if self.listening:
+            self.pending.append((kind, data))
+            self.changed.set()
+
+    async def stream(self, view):
+        try:
+            yield event("start", turn=view)
+            while True:
+                self.changed.clear()
+                while self.pending:
+                    kind, data = self.pending.popleft()
+                    yield event(kind, **data)
+                if self.finished:
+                    return
+                try:
+                    await asyncio.wait_for(self.changed.wait(), timeout=15)
+                except TimeoutError:
+                    yield "\n"
+        finally:
+            self.listening = False
+            self.pending.clear()
+
+
+def checkpoint(database, turn_id, progress, waiting_for):
+    with database.session() as db:
+        criteria = (ChatTurn.id == turn_id, ChatTurn.status == "running")
+        fields = (ChatTurn.stop_requested, ChatTurn.questions) if waiting_for else (ChatTurn.stop_requested,)
+        if progress is None:
+            row = db.execute(select(*fields).where(*criteria)).one_or_none()
+        else:
+            answer, trace = progress
+            row = db.execute(update(ChatTurn).where(*criteria).values(
+                answer=answer, run_trace=trace,
+            ).returning(*fields)).one_or_none()
+            db.commit()
+        if row is None or row[0]:
+            return True, None
+        question = next((item for item in row[1] if item["id"] == waiting_for), None) if waiting_for else None
+        return False, question
+
+
+async def monitor_turn(database, turn_id, feed, worker):
+    saved_revision = 0
+    while True:
+        await asyncio.sleep(1)
+        revision = feed.revision
+        progress = None if revision == saved_revision else ("".join(feed.pieces), list(feed.trace.values()))
+        try:
+            stopped, question = await anyio.to_thread.run_sync(checkpoint, database, turn_id, progress, feed.waiting_for)
+            if stopped:
+                worker.cancel()
+                return
+            if question and question["id"] == feed.waiting_for and question["selected"] is not None:
+                feed.question_answer = question
+                feed.answered.set()
+        except Exception:
+            logger.exception("Failed to checkpoint chat turn %s", turn_id)
+            continue
+        saved_revision = revision
+
+
+def open_question(database, turn_id, question):
+    with database.session() as db:
+        turn = db.scalar(select(ChatTurn).where(ChatTurn.id == turn_id).with_for_update())
+        if turn is None or turn.status != "running" or turn.stop_requested:
+            return False
+        turn.questions = [*turn.questions, question]
+        turn.lease_until = now() + timedelta(seconds=QUESTION_WAIT_SECONDS + LEASE_SECONDS)
+        db.commit()
+        return True
+
+
+async def wait_for_choice(database, turn_id, feed, deadline, prompt, options):
+    remaining = deadline.when() - asyncio.get_running_loop().time()
+    if remaining <= 0:
+        raise TimeoutError
+    deadline.reschedule(None)
+    question = {"id": uuid4().hex, "prompt": prompt, "options": options, "selected": None,
+                "expires_at": (now() + timedelta(seconds=QUESTION_WAIT_SECONDS)).isoformat()}
+    try:
+        if not await anyio.to_thread.run_sync(open_question, database, turn_id, question):
+            raise asyncio.CancelledError
+        feed.waiting_for = question["id"]
+        feed.question_answer = None
+        feed.answered.clear()
+        feed.publish("question", question=question)
+        try:
+            async with asyncio.timeout(QUESTION_WAIT_SECONDS):
+                await feed.answered.wait()
+        except TimeoutError:
+            raise HTTPException(408, "等待用户选择超时，请重新发起本轮") from None
+        answered = feed.question_answer
+        feed.publish("question", question=answered)
+        index = answered["selected"]
+        return {"selection": options[index], "choice": index}
+    finally:
+        feed.waiting_for = None
+        deadline.reschedule(asyncio.get_running_loop().time() + remaining)
+
+
+async def generate_turn(database, store, payload, reservation, feed):
+    (service, model, files, messages, view, vision, tools_enabled, session_files, skill_names,
+     show_provider_reasoning) = reservation
+    turn_id = view["id"]
+    monitor = asyncio.create_task(monitor_turn(database, turn_id, feed, asyncio.current_task()))
+    status, source, error = "interrupted", "", None
+    try:
+        async with asyncio.timeout(RUN_TIMEOUT) as deadline:
+            async def ask_user(prompt, options):
+                return await wait_for_choice(database, turn_id, feed, deadline, prompt, options)
+
+            attachments = []
+            text_budget, image_budget = MAX_ATTACHMENT_TEXT * 2, MAX_IMAGE_BYTES * 2
+            for index, file in enumerate(files):
+                item = {"id": f"attachment-{index}", "kind": "tool", "title": "准备附件", "name": file["name"]}
+                feed.publish("trace", step={**item, "status": "running"})
+                try:
+                    attachment = await anyio.to_thread.run_sync(
+                        prepare_attachment, store, file, vision, text_budget, image_budget, abandon_on_cancel=True,
+                    )
+                except HTTPException as exc:
+                    attachment = AttachmentContent(file["id"], file["name"], exc.detail)
+                attachments.append(attachment)
+                text_budget -= len(attachment.text)
+                image_budget -= attachment.image_bytes
+                feed.publish("trace", step={
+                    **item, "status": "completed" if attachment.text or attachment.image else "failed",
+                    "detail": attachment.detail,
+                })
+            source = attachment_text(payload.text, attachments)
+            send_text = attachment_text(payload.text, attachments, preview=4000) if tools_enabled and payload.max_steps > 1 else source
+            images = [{"type": "image_url", "image_url": {"url": attachment.image}}
+                      for attachment in attachments if attachment.image]
+            if images:
+                content = [{"type": "text", "text": send_text}, *images]
+                source += "\n\n图片只在原消息发送时提供，历史上下文保留文件名。"
+            else:
+                content = send_text
+            messages.append({"role": "user", "content": content})
+            size = 0
+            async with aclosing(run_agent(
+                service, model, messages, attachments, tools_enabled, payload.max_steps,
+                session_files=session_files, skill_names=skill_names, ask_user=ask_user,
+                show_provider_reasoning=show_provider_reasoning,
+            )) as updates:
+                async for kind, update in updates:
+                    if kind == "trace":
+                        feed.publish("trace", step=update)
+                    else:
+                        size += len(update)
+                        if size > MAX_ANSWER:
+                            raise HTTPException(502, "模型回复超出长度限制")
+                        feed.publish("delta", text=update)
+            if not "".join(feed.pieces).strip():
+                raise HTTPException(502, "模型未返回文本回复")
+            status = "completed"
+    except HTTPException as exc:
+        status, error = "failed", exc.detail
+    except TimeoutError:
+        status, error = "failed", "本轮回复超时，请重试"
+    except asyncio.CancelledError:
+        pass
+    except Exception:
+        logger.exception("Failed to generate chat turn %s", turn_id)
+        status, error = "failed", "回复生成失败，请重试"
+    finally:
+        monitor.cancel()
+        await asyncio.gather(monitor, return_exceptions=True)
+        steps = [{**step, "status": "interrupted"} if step["status"] == "running" else step
+                 for step in feed.trace.values()]
+        try:
+            final_status = await anyio.to_thread.run_sync(
+                complete_turn, database, turn_id, status, "".join(feed.pieces), source, steps,
+            )
+        except Exception:
+            logger.exception("Failed to finish chat turn %s", turn_id)
+            feed.publish("error", message="暂时无法保存回复，请重新打开会话")
+        else:
+            if final_status == "interrupted":
+                feed.publish("stopped")
+            elif error:
+                feed.publish("error", message=error)
+            else:
+                feed.publish("done")
+
+
+async def shutdown_chat_tasks(app):
+    tasks = tuple(getattr(app.state, "chat_tasks", ()))
+    for task in tasks:
+        if not task.cancelling():
+            task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@router.post("/{session_id}/turns")
+async def send_turn(session_id: str, payload: NewTurn, request: Request, principal: Reader):
+    reservation = await anyio.to_thread.run_sync(reserve_turn, request, principal, session_id, payload)
+    state = request.app.state
+    tasks = getattr(state, "chat_tasks", None)
+    if tasks is None:
+        tasks = state.chat_tasks = set()
+    feed = TurnFeed()
+    task = asyncio.create_task(generate_turn(_db(request), state.store, payload, reservation, feed))
+    tasks.add(task)
+    task.add_done_callback(tasks.discard)
+    return StreamingResponse(feed.stream(reservation[4]), media_type="application/x-ndjson",
+                             headers={"X-Accel-Buffering": "no"})
+
+
+@router.get("/{session_id}/turns/{turn_id}/state")
+def turn_state(session_id: str, turn_id: str, request: Request, principal: Reader):
+    with _db(request).session() as db:
+        owned_session(db, principal, session_id)
+        turn = db.get(ChatTurn, turn_id)
+        if not turn or turn.conversation_id != session_id:
+            raise HTTPException(404, "会话消息不存在")
+        return turn_view(turn)
+
+
+@router.post("/{session_id}/turns/{turn_id}/stop", status_code=204)
+def stop_turn(session_id: str, turn_id: str, request: Request, principal: Reader):
+    with _db(request).session() as db:
+        owned_session(db, principal, session_id)
+        turn = db.get(ChatTurn, turn_id)
+        if not turn or turn.conversation_id != session_id:
+            raise HTTPException(404, "会话消息不存在")
+        db.execute(update(ChatTurn).where(
+            ChatTurn.id == turn_id, ChatTurn.status == "running",
+        ).values(stop_requested=True))
+        db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/{session_id}/turns/{turn_id}/questions/{question_id}/answer", status_code=204)
+def answer_question(session_id: str, turn_id: str, question_id: str, payload: QuestionAnswer,
+                    request: Request, principal: Reader):
+    with _db(request).session() as db:
+        owned_session(db, principal, session_id)
+        turn = db.scalar(select(ChatTurn).where(
+            ChatTurn.id == turn_id, ChatTurn.conversation_id == session_id,
+        ).with_for_update())
+        question = next((item for item in turn.questions if item["id"] == question_id), None) if turn else None
+        if not question:
+            raise HTTPException(404, "问题不存在")
+        if question["selected"] == payload.choice:
+            return Response(status_code=204)
+        if turn.status != "running" or turn.stop_requested or question["selected"] is not None:
+            raise HTTPException(409, "该问题已提交或会话已结束")
+        if datetime.fromisoformat(question["expires_at"]) <= now():
+            raise HTTPException(409, "该问题已超时")
+        if payload.choice >= len(question["options"]):
+            raise HTTPException(422, "选项无效")
+        turn.questions = [
+            {**item, "selected": payload.choice} if item["id"] == question_id else item for item in turn.questions
+        ]
+        db.commit()
+    return Response(status_code=204)
+
+
+@router.get("/{session_id}/turns/{turn_id}/files/{file_id}")
+def attachment(session_id: str, turn_id: str, file_id: UUID, request: Request, principal: Reader):
+    if not principal.allows("uploads.read"):
+        raise HTTPException(403, "没有查看附件的权限")
+    with _db(request).session() as db:
+        owned_session(db, principal, session_id)
+        turn = db.get(ChatTurn, turn_id)
+        file = next((item for item in turn.attachments if item["id"] == str(file_id)), None) if (
+            turn and turn.conversation_id == session_id
+        ) else None
+        if file is None:
+            raise HTTPException(404, "消息附件不存在")
+    response = open_attachment(request.app.state.store, file["key"])
+
+    def chunks():
+        try:
+            yield from response.stream(256 * 1024)
+        finally:
+            response.close()
+            response.release_conn()
+
+    return StreamingResponse(chunks(), media_type="application/octet-stream", headers={
+        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(file["name"], safe=""),
+        "Content-Length": str(file["size"]), "X-Content-Type-Options": "nosniff", "X-Accel-Buffering": "no",
+    })

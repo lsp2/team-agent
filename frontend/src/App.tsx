@@ -1,7 +1,7 @@
 import { UsernameAvatar } from '@/components/username-avatar'
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { AppSidebar } from '@/components/layout/app-sidebar'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
@@ -18,7 +18,6 @@ import { SkillsPage } from '@/features/skills'
 import { ExpertTeamsPage } from '@/features/expert-teams'
 import { hasPermission, type IdentitySession, SessionGate, SignOutButton } from '@/features/identity'
 import { Link, useRoute } from '@/lib/router'
-import { ChatPage } from '@/pages/chat'
 import { ConnectorsPage } from '@/pages/connectors'
 import { KnowledgePage } from '@/pages/knowledge'
 import { OperationsPage } from '@/pages/operations'
@@ -29,6 +28,8 @@ import { RolePermissionsPage } from '@/pages/role-permissions'
 import { UserDirectoryPage } from '@/pages/user-directory'
 import { WorkflowPage } from '@/pages/workflow'
 import { useConnectors, useIntegrationStatus, useModules } from '@/state/queries'
+
+const ChatPage = lazy(() => import('@/pages/chat').then((module) => ({ default: module.ChatPage })))
 
 export function App() {
   const sessionClient = useQueryClient()
@@ -136,7 +137,11 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
       return can('agents.read') ? <SkillsPage scope={scope} canWrite={can('agents.write')} />
         : <Alert><AlertDescription>当前角色无法查看技能库</AlertDescription></Alert>
     }
-    if (route === 'chat') return <ChatPage />
+    if (route === 'chat') return can('agents.read')
+      ? <Suspense fallback={<Skeleton className='h-40 w-full' />}>
+        <ChatPage key={scope} scope={scope} canUpload={can('uploads.write')} canReadFiles={can('uploads.read')} />
+      </Suspense>
+      : <Alert><AlertDescription>当前角色无法使用智能体对话</AlertDescription></Alert>
     if (route === 'workflow') return <WorkflowPage />
     if (route === 'collaboration' || route === 'automation')
       return <OperationsPage board={route === 'collaboration'} />
@@ -187,7 +192,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
                 <SignOutButton sessionClient={sessionClient} />
               </div>
             </Header>
-            <Main>{content()}</Main>
+            <Main fluid={route === 'chat'}>{content()}</Main>
           </SidebarInset>
         </SidebarProvider>
       </TooltipProvider>

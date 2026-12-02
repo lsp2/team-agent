@@ -53,6 +53,11 @@ def test_provider_list_redacts_api_key_and_is_tenant_scoped(tmp_path):
                 'provider': 'compatible', 'display_name': 'Compatible', 'url': 'https://models.example/v1',
                 'api_key': 'secret-value', 'models': []})
             assert created.status_code == 201, created.text
+            invalid = api.post('/api/v1/platform/providers', json={
+                'provider': 'compatible', 'display_name': 'Invalid',
+                'url': 'https://models.example/v1/chat/completions/',
+            })
+            assert invalid.status_code == 422
             assert 'secret-value' not in created.text
             assert created.json()['changes'][0]['action'] == 'created'
             assert api.get('/api/v1/platform/providers').json()['items'][0]['api_key_configured'] is True
@@ -155,5 +160,43 @@ def test_platform_context_is_tenant_scoped_and_rejects_stale_writes(tmp_path):
             assert api.get("/api/v1/platform/contexts").status_code == 200
     finally:
         import asyncio
+        asyncio.run(app.state.platform_http.aclose())
+        engine.dispose()
+
+
+def test_test_model_calls_selected_operation_without_saving_model(tmp_path):
+    import asyncio
+    import json
+
+    app, _, engine = make_client(tmp_path)
+    asyncio.run(app.state.platform_http.aclose())
+    calls = []
+
+    def respond(request):
+        calls.append((request.url.path, json.loads(request.content)))
+        if request.url.path == "/v1/chat/completions":
+            return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "OK"}}]})
+        return httpx.Response(200, json={"data": [{"embedding": [0.1]}]})
+
+    app.state.platform_http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    try:
+        with TestClient(app) as api:
+            provider = api.post("/api/v1/platform/providers", json={
+                "provider": "compatible", "display_name": "Provider", "url": "https://models.example/v1",
+            }).json()
+            url = f"/api/v1/platform/providers/{provider['id']}/models/test"
+            model = {"name": "draft-llm", "kind": "llm"}
+            assert api.post(url, json=model, headers={"x-test-user": "reader"}).status_code == 403
+            assert api.post(url, json=model, headers={"x-test-user": "outsider"}).status_code == 404
+            assert api.post(url, json=model).status_code == 200
+            assert api.post(url, json={"name": "draft-vector", "kind": "embedding"}).status_code == 200
+            assert [(path, body["model"]) for path, body in calls] == [
+                ("/v1/chat/completions", "draft-llm"), ("/v1/embeddings", "draft-vector"),
+            ]
+            assert calls[0][1]["max_tokens"] == 8
+            stored = api.get(f"/api/v1/platform/providers/{provider['id']}").json()
+            assert stored["models"] == []
+            assert stored["version"] == provider["version"]
+    finally:
         asyncio.run(app.state.platform_http.aclose())
         engine.dispose()

@@ -1,12 +1,40 @@
 """HTTP contracts shared by API handlers and future agent runtimes."""
 import httpx
 from fastapi import HTTPException
-from pydantic import TypeAdapter, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
-from .schemas import ChatResult, Created, EmbeddingResult, Health, Hits, Items, ModelList
+from .schemas import Chat, ChatResult, Created, Embedding, EmbeddingResult, Health, Hits, Items, ModelList
+
+
+UPSTREAM_STATUS_MESSAGES = {
+    400: "模型供应商拒绝了请求，请检查模型标识和接口配置",
+    401: "模型供应商拒绝认证，请检查平台配置中的 API Key",
+    402: "模型供应商账户余额不足，请检查账户状态",
+    403: "模型供应商拒绝访问，请检查 API Key 和模型权限",
+    404: "模型供应商未找到接口或模型，请检查 API 基础地址和模型标识",
+    422: "模型供应商无法处理请求，请检查模型和接口兼容性",
+    429: "模型供应商请求过于频繁，请稍后重试",
+}
+
+
+def model_status_message(status):
+    return UPSTREAM_STATUS_MESSAGES.get(status, "模型供应商暂时不可用，请检查配置后重试")
+
+
+class ChatProbe(Chat):
+    max_tokens: int = 8
+    stream: bool = False
+
+
+class ChatProbeResult(BaseModel):
+    choices: list[dict] = Field(min_length=1)
 
 
 class HttpService:
+    @staticmethod
+    def status_message(status):
+        return "上游服务请求失败"
+
     def __init__(self, client: httpx.AsyncClient, base: str, key: str):
         self.client = client
         self.base = base.rstrip("/")
@@ -22,6 +50,8 @@ class HttpService:
             result.raise_for_status()
         except httpx.TimeoutException:
             raise HTTPException(504, "上游服务响应超时") from None
+        except httpx.HTTPStatusError as exc:
+            raise HTTPException(502, self.status_message(exc.response.status_code)) from None
         except (httpx.HTTPError, httpx.InvalidURL):
             raise HTTPException(502, "上游服务请求失败") from None
         if schema is None:
@@ -33,6 +63,8 @@ class HttpService:
 
 
 class ModelProvider(HttpService):
+    status_message = staticmethod(model_status_message)
+
     async def list_models(self):
         return await self.call("GET", "/models", ModelList)
 
@@ -41,6 +73,16 @@ class ModelProvider(HttpService):
 
     async def embed(self, payload):
         return await self.call("POST", "/embeddings", EmbeddingResult, payload)
+
+    async def test_model(self, name, kind):
+        if kind == "embedding":
+            result = await self.embed(Embedding(model=name, input=["Connection test"]))
+            if not result.data or not result.data[0].embedding:
+                raise HTTPException(502, "模型供应商未返回有效向量")
+            return
+        await self.call("POST", "/chat/completions", ChatProbeResult, ChatProbe(
+            model=name, messages=[{"role": "user", "content": "Reply OK."}],
+        ))
 
 
 class KnowledgeProvider(HttpService):

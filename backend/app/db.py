@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import json
 from typing import Iterator
 
-from sqlalchemy import DateTime, Integer, String, Text, create_engine, func, inspect, select, update
+from sqlalchemy import DateTime, Integer, String, Text, create_engine, func, inspect, or_, select, update
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
@@ -65,6 +65,21 @@ class Database:
                     self._migrate_identity_users(connection)
                 if engine.dialect.name == "postgresql":
                     self._migrate_knowledge(connection)
+                    inspector = inspect(connection)
+                    if inspector.has_table("chat_sessions") and not any(
+                        column["name"] == "unread_turn_id" for column in inspector.get_columns("chat_sessions")
+                    ):
+                        connection.exec_driver_sql("ALTER TABLE chat_sessions ADD COLUMN unread_turn_id VARCHAR(32)")
+                    if inspector.has_table("chat_turns"):
+                        turn_columns = {column["name"] for column in inspector.get_columns("chat_turns")}
+                        if "run_trace" not in turn_columns:
+                            connection.exec_driver_sql("ALTER TABLE chat_turns ADD COLUMN run_trace JSON NOT NULL DEFAULT '[]'")
+                        if "stop_requested" not in turn_columns:
+                            connection.exec_driver_sql("ALTER TABLE chat_turns ADD COLUMN stop_requested BOOLEAN NOT NULL DEFAULT false")
+                        if "questions" not in turn_columns:
+                            connection.exec_driver_sql("ALTER TABLE chat_turns ADD COLUMN questions JSON NOT NULL DEFAULT '[]'")
+                        if "lease_until" not in turn_columns:
+                            connection.exec_driver_sql("ALTER TABLE chat_turns ADD COLUMN lease_until TIMESTAMPTZ")
                     self._backfill_skill_bindings(connection)
             self._factory = sessionmaker(engine, expire_on_commit=False)
             self.available = True
@@ -138,6 +153,13 @@ class Database:
             with self.session() as session:
                 existing = session.scalar(select(func.count()).select_from(Module))
                 if existing:
+                    chat = next((item for item in catalog if item["id"] == "chat"), None)
+                    if chat:
+                        entries = json.dumps(chat["entries"], ensure_ascii=False)
+                        session.execute(update(Module).where(
+                            Module.id == "chat", or_(Module.stage != chat["stage"], Module.entries != entries),
+                        ).values(stage=chat["stage"], entries=entries, updated_at=datetime.now(timezone.utc)))
+                        session.commit()
                     return
                 for item in catalog:
                     session.add(

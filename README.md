@@ -18,6 +18,8 @@ pnpm run status
 
 开发环境只使用 PM2，不重建镜像：除明确要求外，不执行 docker compose build、up 或 restart，也不重启已运行的容器。容器仅用于内网交付验收。
 
+自定义模型供应商的出站白名单、内网地址示例和配置生效步骤见[模型供应商部署说明](docs/ops.md#模型供应商出站白名单)。
+
 ## Compose 部署
 
 在宿主机工程目录按需复制 .env.example 为 .env。使用 docker compose up -d --build --wait 启动。仅前端发布端口（默认 8180）。运行期无需下载字体、脚本或依赖。离线安装可在可构建环境打包并在目标 Ubuntu 上载入。配合 compose.yaml 使用下列命令。

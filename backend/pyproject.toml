@@ -2,7 +2,17 @@
 name = "agent-workspace-api"
 version = "0.1.0"
 requires-python = ">=3.11,<3.13"
-dependencies = ["fastapi>=0.115,<0.117", "httpx>=0.28,<0.29", "uvicorn>=0.35,<0.36", "pydantic>=2.10,<3", "sqlalchemy>=2.0,<2.1", "psycopg[binary]>=3.2,<3.3", "minio>=7.2,<7.3"]
+dependencies = [
+    "fastapi>=0.115,<0.117",
+    "httpx>=0.28,<0.29",
+    "uvicorn>=0.35,<0.36",
+    "pydantic>=2.10,<3",
+    "sqlalchemy>=2.0,<2.1",
+    "psycopg[binary]>=3.2,<3.3",
+    "minio>=7.2,<7.3",
+    "openpyxl>=3.1,<4",
+    "defusedxml>=0.7,<1",
+]
 
 [dependency-groups]
 dev = ["pytest>=8.3,<9"]

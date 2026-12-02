@@ -1,0 +1,305 @@
+from dataclasses import replace
+from datetime import timedelta
+import io
+import json
+from types import SimpleNamespace
+from uuid import uuid4
+
+import httpx
+from fastapi import Request
+from fastapi.testclient import TestClient
+
+from app.chat import ChatSession, ChatTurn, complete_turn, router
+from app.identity.http import get_principal
+from app.uploads.service import Upload, now
+from app.skills_domain.models import SkillBinding, SkillRecord
+from test_platform_providers import make_client
+
+
+def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path):
+    app, _, engine = make_client(tmp_path)
+    ChatSession.__table__.create(engine)
+    ChatTurn.__table__.create(engine)
+    app.include_router(router, prefix="/api/v1")
+    calls = []
+    upstream_status = 200
+    upload_id, other_upload_id = uuid4(), uuid4()
+    text_data = "附件正文".encode()
+
+    class ObjectBody(io.BytesIO):
+        def release_conn(self):
+            pass
+
+        def stream(self, size):
+            while part := self.read(size):
+                yield part
+
+    def get_object(bucket, key, length=0):
+        assert bucket == "test" and key == "upload/fixture"
+        return ObjectBody(text_data[:length] if length else text_data)
+
+    app.state.store = SimpleNamespace(available=True, bucket="test", _client=SimpleNamespace(get_object=get_object))
+    Upload.__table__.create(engine)
+    base_principal = app.dependency_overrides[get_principal]
+
+    def upload_principal(request: Request):
+        actor = base_principal(request)
+        return replace(actor, permissions=actor.permissions | {"uploads.read", "uploads.write"})
+
+    app.dependency_overrides[get_principal] = upload_principal
+
+    def respond(request):
+        calls.append(json.loads(request.content))
+        if upstream_status != 200:
+            return httpx.Response(upstream_status, json={"error": "upstream failure"})
+        return httpx.Response(
+            200, headers={"Content-Type": "text/event-stream"},
+            text='data: {"choices":[{"delta":{"content":"回答"},"finish_reason":null}]}\n\n'
+                 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        )
+
+    app.state.platform_http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    with TestClient(app) as api:
+        provider = api.post("/api/v1/platform/providers", json={
+            "provider": "compatible", "display_name": "Provider", "url": "https://models.example/v1",
+            "models": [
+                {"name": "default", "display_name": "Default", "kind": "llm", "enabled_by_default": True},
+                {"name": "alternate", "display_name": "Alternate", "kind": "llm"},
+                {"name": "embedding", "display_name": "Embedding", "kind": "embedding"},
+            ],
+        }).json()
+        api.put("/api/v1/platform/contexts/defaults", json={"version": 0, "soul": "tenant profile"})
+        agent = api.post("/api/v1/agents", json={
+            "name": "Assistant", "status": "published", "model": {"provider_id": provider["id"]},
+            "profiles": {"soul": "agent profile"},
+            "capabilities": {"tools": ["skills.manage", "platform.files"]},
+        }).json()
+        with app.state.db.session() as db:
+            for upload, owner in ((upload_id, "owner"), (other_upload_id, "reader")):
+                db.add(Upload(id=upload, tenant_id="tenant-a", user_id=owner, request_id=uuid4(),
+                              name="附件.txt", size=len(text_data), status="completed",
+                              content_type="text/plain", object_key="upload/fixture",
+                              expires_at=now() + timedelta(hours=1)))
+            db.add_all([
+                SkillRecord(id="active", tenant_id="tenant-a", owner_id="owner", name="文件分析", content="Analyze files"),
+                SkillRecord(id="unbound", tenant_id="tenant-a", owner_id="owner", name="其他", content="Unbound"),
+                SkillRecord(id="disabled", tenant_id="tenant-a", owner_id="owner", name="禁用", content="Disabled"),
+            ])
+            db.flush()
+            db.add_all([
+                SkillBinding(tenant_id="tenant-a", agent_id=agent["id"], skill_id="active"),
+                SkillBinding(tenant_id="tenant-a", agent_id=agent["id"], skill_id="disabled", enabled=False),
+            ])
+            db.commit()
+        options = api.get(f"/api/v1/conversations/agents/{agent['id']}").json()
+        assert [skill["id"] for skill in options["skills"]] == ["active"]
+        assert [model["name"] for model in options["models"]] == ["default", "alternate"]
+        created = api.post("/api/v1/conversations", json={"agent_id": agent["id"]})
+        assert created.status_code == 201, created.text
+        endpoint = "/api/v1/conversations/" + created.json()["id"]
+        assert api.get(endpoint, headers={"x-test-user": "reader"}).status_code == 404
+        assert api.get(endpoint, headers={"x-test-user": "outsider"}).status_code == 404
+        body = {"request_id": "fa30a283-d21b-49e4-a99a-866ab93bf350", "text": "第一条消息",
+                "model": "alternate", "skill_ids": ["active"], "upload_ids": [str(upload_id)]}
+        assert api.post(endpoint + "/turns", json={**body, "upload_ids": [str(other_upload_id)]}).status_code == 422
+        response = api.post(endpoint + "/turns", json=body)
+        assert response.status_code == 200, response.text
+        assert [line["type"] for line in map(json.loads, response.iter_lines())] == ["start", "trace", "trace", "delta", "done"]
+        turn = api.get(endpoint).json()["turns"][0]
+        assert turn["answer"] == "回答"
+        assert [(step["title"], step["status"]) for step in turn["trace"]] == [("准备附件", "completed")]
+        listing = "/api/v1/conversations"
+        assert api.get(listing).json()["items"][0]["running"] is False
+        assert api.get(listing).json()["items"][0]["unread_turn_id"] == turn["id"]
+        read = endpoint + "/read"
+        assert api.post(read, json={"turn_id": turn["id"]}, headers={"x-test-user": "reader"}).status_code == 404
+
+        running_id = uuid4().hex
+        with app.state.db.session() as db:
+            db.add(ChatTurn(id=running_id, conversation_id=created.json()["id"], request_id=str(uuid4()),
+                            text="background task", model="default", max_steps=8, skills=[], attachments=[]))
+            db.commit()
+        assert api.get(listing).json()["items"][0]["running"] is True
+        complete_turn(app.state.db, running_id, "completed", "新结果", "background task")
+        assert api.post(read, json={"turn_id": turn["id"]}).status_code == 204
+        assert api.get(endpoint).json()["unread_turn_id"] == running_id
+        assert api.post(read, json={"turn_id": running_id}).status_code == 204
+        assert api.get(listing).json()["items"][0]["unread_turn_id"] is None
+        assert "key" not in turn["files"][0]
+        file_endpoint = f'{endpoint}/turns/{turn["id"]}/files/{upload_id}'
+        assert api.get(file_endpoint).content == text_data
+        assert api.get(file_endpoint, headers={"x-test-user": "reader"}).status_code == 404
+        assert "附件正文" in calls[0]["messages"][-1]["content"]
+        assert calls[0]["model"] == "alternate"
+        assert {tool["function"]["name"] for tool in calls[0]["tools"]} == {
+            "read_attachment", "list_conversation_attachments", "list_enabled_skills", "ask_user",
+        }
+        instructions = calls[0]["messages"][0]["content"]
+        assert instructions.index("tenant profile") < instructions.index("agent profile") < instructions.index("Analyze files")
+
+        assert api.post(endpoint + "/turns", json=body).status_code == 409
+        assert len(calls) == 1
+        assert api.post(endpoint + "/turns", json={
+            **body, "request_id": "c97eeacd-e070-4bc3-bbd9-8d5c1c9dffd1", "model": "embedding",
+        }).status_code == 422
+        with app.state.db.session() as db:
+            db.get(SkillBinding, ("tenant-a", agent["id"], "active")).enabled = False
+            db.commit()
+        assert api.post(endpoint + "/turns", json={
+            **body, "request_id": "c97eeacd-e070-4bc3-bbd9-8d5c1c9dffd1",
+        }).status_code == 422
+        assert len(calls) == 1
+        upstream_status = 404
+        failure = api.post(endpoint + "/turns", json={"request_id": str(uuid4()), "text": "新问题"})
+        events = list(map(json.loads, failure.iter_lines()))
+        assert [line["type"] for line in events] == ["start", "error"]
+        assert "API 基础地址和模型标识" in events[-1]["message"]
+        assert "upstream failure" not in events[-1]["message"]
+        assert api.get(endpoint).json()["turns"][-1]["status"] == "failed"
+        assert calls[-1]["model"] == "default"
+        assert {tool["function"]["name"] for tool in calls[-1]["tools"]} == {
+            "list_conversation_attachments", "list_enabled_skills", "ask_user",
+        }
+        assert calls[-1]["messages"][-2]["content"] == "新结果"
+        assert "Analyze files" not in calls[-1]["messages"][0]["content"]
+    engine.dispose()
+
+
+def test_refresh_disconnect_preserves_checkpoint_and_explicit_stop(tmp_path):
+    import asyncio
+    from time import monotonic, sleep
+
+    app, _, engine = make_client(tmp_path)
+    ChatSession.__table__.create(engine)
+    ChatTurn.__table__.create(engine)
+    app.include_router(router, prefix="/api/v1")
+    app.state.store = None
+    gates = [asyncio.Event(), asyncio.Event()]
+    calls = []
+
+    class SlowReply(httpx.AsyncByteStream):
+        def __init__(self, gate):
+            self.gate = gate
+
+        async def __aiter__(self):
+            yield b'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n'
+            await self.gate.wait()
+            yield b'data: {"choices":[{"delta":{"content":" answer"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+
+    upstream = app.state.platform_http
+
+    def respond(request):
+        calls.append(request)
+        headers = {"content-type": "text/event-stream"}
+        messages = json.loads(request.content)["messages"]
+        if messages[-1]["role"] == "tool":
+            selected = json.loads(messages[-1]["content"])
+            assert selected == {"selection": "详细报告", "choice": 1}
+            assert messages[-1]["tool_call_id"] == "choice-1"
+            delta = {"content": "继续生成详细报告"}
+        elif messages[-1]["content"] == "test questionnaire":
+            assert "ask_user" in [tool["function"]["name"] for tool in json.loads(request.content)["tools"]]
+            delta = {"tool_calls": [{"index": 0, "id": "choice-1", "type": "function",
+                                     "function": {"name": "ask_user", "arguments": json.dumps({
+                                         "prompt": "选择报告格式", "options": ["简报", "详细报告"],
+                                     }, ensure_ascii=False)}}]}
+        else:
+            return httpx.Response(200, headers=headers, stream=SlowReply(gates[len(calls) - 1]))
+        event = {"choices": [{"delta": delta, "finish_reason": "tool_calls" if "tool_calls" in delta else "stop"}]}
+        return httpx.Response(200, headers=headers, text=f"data: {json.dumps(event)}\n\ndata: [DONE]\n\n")
+
+    app.state.platform_http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+
+    def wait_for(api, url, predicate):
+        deadline = monotonic() + 5
+        while monotonic() < deadline:
+            result = api.get(url).json()
+            if predicate(result):
+                return result
+            sleep(0.05)
+        raise AssertionError(result)
+
+    try:
+        with TestClient(app) as api:
+            api.portal.call(upstream.aclose)
+            provider = api.post("/api/v1/platform/providers", json={
+                "provider": "compatible", "display_name": "Provider", "url": "https://models.example/v1",
+                "models": [{"name": "default", "display_name": "Default", "kind": "llm", "enabled_by_default": True}],
+            }).json()
+            agent = api.post("/api/v1/agents", json={
+                "name": "Agent", "status": "published", "model": {"provider_id": provider["id"]},
+            }).json()
+            session = api.post("/api/v1/conversations", json={"agent_id": agent["id"]}).json()
+            endpoint = "/api/v1/conversations/" + session["id"]
+
+            async def post_then_disconnect(text="test refresh"):
+                disconnected = asyncio.Event()
+                sent = False
+                turn = None
+
+                async def receive():
+                    nonlocal sent
+                    if not sent:
+                        sent = True
+                        body = json.dumps({"request_id": str(uuid4()), "text": text}).encode()
+                        return {"type": "http.request", "body": body}
+                    await disconnected.wait()
+                    return {"type": "http.disconnect"}
+
+                async def send(message):
+                    nonlocal turn
+                    if message["type"] == "http.response.start":
+                        assert message["status"] == 200
+                    elif message["type"] == "http.response.body" and message.get("body"):
+                        update = json.loads(message["body"])
+                        if update["type"] == "start":
+                            turn = update["turn"]
+                            disconnected.set()
+
+                path = endpoint + "/turns"
+                await app({"type": "http", "http_version": "1.1", "asgi": {"spec_version": "2.3"},
+                           "method": "POST", "scheme": "http", "path": path, "raw_path": path.encode(),
+                           "query_string": b"", "root_path": "", "headers": [(b"content-type", b"application/json")]},
+                          receive, send)
+                return turn["id"]
+
+            first = api.portal.call(post_then_disconnect)
+            first_url = f"{endpoint}/turns/{first}"
+            partial = wait_for(api, first_url + "/state", lambda turn: turn.get("answer") == "partial")
+            assert partial["status"] == "running"
+            restored = api.get(endpoint).json()["turns"][-1]
+            assert restored["id"] == first and restored["answer"] == "partial"
+            assert api.get(first_url + "/state", headers={"x-test-user": "reader"}).status_code == 404
+            api.portal.call(gates[0].set)
+            finished = wait_for(api, first_url + "/state", lambda turn: turn.get("status") == "completed")
+            assert finished["answer"] == "partial answer" and len(calls) == 1
+
+            second = api.portal.call(post_then_disconnect)
+            second_url = f"{endpoint}/turns/{second}"
+            assert api.post(second_url + "/stop", headers={"x-test-user": "reader"}).status_code == 404
+            assert api.post(second_url + "/stop").status_code == 204
+            stopped = wait_for(api, second_url + "/state", lambda turn: turn.get("status") == "interrupted")
+            assert stopped["answer"] == "partial" and not gates[1].is_set()
+            assert len(calls) == 2
+
+            third = api.portal.call(post_then_disconnect, "test questionnaire")
+            third_url = f"{endpoint}/turns/{third}"
+            pending = wait_for(api, third_url + "/state", lambda turn: bool(turn.get("questions")))
+            question = pending["questions"][0]
+            assert question["selected"] is None and pending["status"] == "running"
+            assert question["options"] == ["简报", "详细报告"]
+            assert len(calls) == 3
+            assert api.get(endpoint).json()["turns"][-1]["questions"][0] == question
+            answer_url = f"{third_url}/questions/{question['id']}/answer"
+            assert api.post(answer_url, json={"choice": 1}, headers={"x-test-user": "reader"}).status_code == 404
+            assert api.post(answer_url, json={"choice": 4}).status_code == 422
+            assert api.post(answer_url, json={"choice": 1}).status_code == 204
+            assert api.post(answer_url, json={"choice": 1}).status_code == 204
+            assert api.post(answer_url, json={"choice": 0}).status_code == 409
+            resumed = wait_for(api, third_url + "/state", lambda turn: turn.get("status") == "completed")
+            assert resumed["answer"] == "继续生成详细报告"
+            assert resumed["questions"][0]["selected"] == 1
+            assert len(calls) == 4
+            api.portal.call(app.state.platform_http.aclose)
+    finally:
+        engine.dispose()

@@ -1,0 +1,111 @@
+import { FileText, Loader2, MessageCircleDashed } from 'lucide-react'
+import { Fragment } from 'react'
+import { Streamdown } from 'streamdown'
+import { Attachment, AttachmentContent, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from '@/components/ui/attachment'
+import { Badge } from '@/components/ui/badge'
+import { Bubble, BubbleContent } from '@/components/ui/bubble'
+import { Button } from '@/components/ui/button'
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
+import { Message, MessageContent } from '@/components/ui/message'
+import {
+  MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem,
+  MessageScrollerProvider, MessageScrollerViewport,
+} from '@/components/ui/message-scroller'
+import { type ChatFile, type Turn } from './api'
+import { RunTrace } from './run-trace'
+import { ChatQuestionnaire } from './questionnaire'
+
+const markdownComponents = { img: ({ alt }: { alt?: string }) => <span>{alt || '图片链接'}</span> }
+
+type Props = {
+  turns: Turn[]
+  agentName?: string
+  description?: string
+  loading: boolean
+  loadingOlder: boolean
+  canLoadOlder: boolean
+  onLoadOlder: () => void
+  onPreview: (turnId: string, file: ChatFile) => void
+  onAnswer: (turnId: string, questionId: string, choice: number) => Promise<void>
+}
+
+export function ChatTranscript({ turns, agentName, description, loading, loadingOlder, canLoadOlder, onLoadOlder, onPreview, onAnswer }: Props) {
+  return (
+    <div className='min-h-0 flex-1'>
+      {loading ? (
+        <div role='status' aria-label='正在加载会话' className='grid h-full place-content-center'>
+          <Loader2 className='size-5 animate-spin text-muted-foreground' />
+        </div>
+      ) : !turns.length ? (
+        <Empty className='h-full border-0'>
+          <EmptyHeader>
+            <EmptyMedia variant='icon'><MessageCircleDashed /></EmptyMedia>
+            <EmptyTitle>{agentName || '开始新对话'}</EmptyTitle>
+            <EmptyDescription>{description || (agentName ? '发送一条消息开始对话。' : '选择智能体开始对话。')}</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      ) : (
+        <MessageScrollerProvider autoScroll>
+          <MessageScroller aria-label='会话消息'>
+            <MessageScrollerViewport>
+              <MessageScrollerContent className='mx-auto w-full max-w-3xl gap-6 px-4 py-6'>
+                {canLoadOlder && (
+                  <Button size='sm' variant='ghost' disabled={loadingOlder} onClick={onLoadOlder} className='self-center'>
+                    {loadingOlder ? '正在加载' : '加载更早的消息'}
+                  </Button>
+                )}
+                {turns.map((turn) => (
+                  <Fragment key={turn.id}>
+                    <MessageScrollerItem messageId={turn.id + '-user'} scrollAnchor>
+                      <Message align='end'>
+                        <MessageContent>
+                          <Bubble align='end' variant='muted'>
+                            <BubbleContent>
+                              {turn.skills.length > 0 && (
+                                <div className='mb-2 flex flex-wrap gap-1.5'>
+                                  {turn.skills.map((skill) => <Badge key={skill.id} variant='outline'>/{skill.name}</Badge>)}
+                                </div>
+                              )}
+                              {turn.text && <p className='whitespace-pre-wrap break-words'>{turn.text}</p>}
+                              {turn.files.length > 0 && (
+                                <div className='mt-2 flex flex-wrap gap-2'>
+                                  {turn.files.map((file) => (
+                                    <Attachment key={file.id} size='sm'>
+                                      <AttachmentMedia><FileText /></AttachmentMedia>
+                                      <AttachmentContent><AttachmentTitle>{file.name}</AttachmentTitle></AttachmentContent>
+                                      <AttachmentTrigger aria-label={'预览 ' + file.name} onClick={() => onPreview(turn.id, file)} />
+                                    </Attachment>
+                                  ))}
+                                </div>
+                              )}
+                            </BubbleContent>
+                          </Bubble>
+                        </MessageContent>
+                      </Message>
+                    </MessageScrollerItem>
+                    <MessageScrollerItem messageId={turn.id + '-assistant'}>
+                      <Message>
+                        <MessageContent>
+                          <RunTrace steps={turn.trace ?? []} />
+                          {turn.questions?.map((question) => (
+                            <ChatQuestionnaire key={question.id} question={question} active={turn.status === 'running'}
+                              onAnswer={(choice) => onAnswer(turn.id, question.id, choice)} />
+                          ))}
+                          {turn.answer && <Streamdown isAnimating={turn.status === 'running'} components={markdownComponents}>{turn.answer}</Streamdown>}
+                          {turn.status === 'running' && !turn.answer && !turn.trace?.some((step) => step.status === 'running') && <span role='status' className='text-muted-foreground'>正在生成…</span>}
+                          {turn.status === 'interrupted' && <Badge variant='outline' className='self-start'>已停止</Badge>}
+                          {turn.status === 'failed' && <Badge variant='outline' className='self-start'>回复未完成</Badge>}
+                        </MessageContent>
+                      </Message>
+                    </MessageScrollerItem>
+                  </Fragment>
+                ))}
+              </MessageScrollerContent>
+            </MessageScrollerViewport>
+            <MessageScrollerButton aria-label='滚动到最新消息' />
+          </MessageScroller>
+        </MessageScrollerProvider>
+      )}
+    </div>
+  )
+}

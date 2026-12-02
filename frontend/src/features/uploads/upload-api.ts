@@ -63,16 +63,19 @@ async function uploadRequest<T>(path: string, options: RequestInit = {}): Promis
   return await response.json() as T
 }
 
-export function createRecord(file: File): ResumeRecord {
+export function createRequestId() {
   // getRandomValues and the JS SHA implementation also work on intranet HTTP.
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16))
   bytes[6] = (bytes[6] & 0x0f) | 0x40
   bytes[8] = (bytes[8] & 0x3f) | 0x80
   const hex = bytesToHex(bytes)
-  const requestId = [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
+}
+
+export function createRecord(file: File): ResumeRecord {
   const mediaType = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i
   return {
-    requestId,
+    requestId: createRequestId(),
     name: file.name,
     size: file.size,
     lastModified: file.lastModified,

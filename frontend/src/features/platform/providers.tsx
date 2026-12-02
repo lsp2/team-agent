@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
-import { useId, useState, type FormEvent, type ReactNode } from 'react'
+import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -68,11 +68,14 @@ export function ModelProviders({ scope, canWrite }: { scope: string; canWrite: b
       }
       const target = path + '/' + operation.provider.id
       if (action === 'remove') return platformRequest<undefined>(target + '?version=' + operation.provider.version, 'DELETE')
-      if (action === 'test') return platformRequest<undefined>(target + '/test', 'POST')
+      if (action === 'test') {
+        await platformRequest<{ status: 'ok' }>(target + '/test', 'POST')
+        return
+      }
       return platformRequest<Provider>(target + '/sync', 'POST')
     },
     onSuccess: (result, operation) => {
-      const { action } = operation
+      if (operation.action === 'test') return
       if (result) {
         setActive(result.id)
         client.setQueryData<{ items: Provider[] }>(key, (previous) => {
@@ -87,10 +90,8 @@ export function ModelProviders({ scope, canWrite }: { scope: string; canWrite: b
           items: (previous?.items ?? []).filter((item) => item.id !== operation.provider.id),
         }))
       }
-      if (action !== 'test') {
-        void client.invalidateQueries({ queryKey: key })
-        void client.invalidateQueries({ queryKey: ['agent-model-providers'] })
-      }
+      void client.invalidateQueries({ queryKey: key })
+      void client.invalidateQueries({ queryKey: ['agent-model-providers'] })
     },
   })
 
@@ -274,37 +275,57 @@ function ModelTable({ models, kind, editable, busy, edit, remove }: {
   )
 }
 
-function EditorDialog({ title, description, close, submit, children }: {
+function EditorDialog({ title, description, close, submit, test, children }: {
   title: string; description: string; close: () => void
-  submit: (data: FormData) => Promise<void>; children: ReactNode
+  submit: (data: FormData) => Promise<void>; test?: (data: FormData) => Promise<unknown>; children: ReactNode
 }) {
   const id = useId()
-  const [busy, setBusy] = useState(false)
+  const form = useRef<HTMLFormElement>(null)
+  const [pending, setPending] = useState<'save' | 'test'>()
   const [error, setError] = useState('')
+  const busy = Boolean(pending)
+
+  async function testConnection() {
+    if (!test || !form.current || busy) return
+    const data = new FormData(form.current)
+    setPending('test')
+    try {
+      await test(data)
+      toast.success('模型连通性测试通过')
+    } catch (failure) {
+      toast.error('模型连通性测试失败', { description: failure instanceof Error ? failure.message : undefined })
+    } finally {
+      setPending(undefined)
+    }
+  }
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
-    setBusy(true)
+    if (busy) return
+    setPending('save')
     setError('')
     try {
       await submit(data)
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : '保存失败，请重试')
     } finally {
-      setBusy(false)
+      setPending(undefined)
     }
   }
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busy) close() }}>
       <DialogContent showCloseButton={!busy}>
         <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>{description}</DialogDescription></DialogHeader>
-        <form id={id} onSubmit={(event) => void save(event)}>
+        <form id={id} ref={form} onSubmit={(event) => void save(event)}>
           <fieldset className='grid gap-3' disabled={busy}>{children}</fieldset>
         </form>
         {error && <Alert variant='destructive'><AlertDescription>{error}</AlertDescription></Alert>}
         <DialogFooter>
+          {test && <Button type='button' variant='outline' className='sm:me-auto' disabled={busy}
+            onClick={() => void testConnection()}>{pending === 'test' ? '测试中…' : '测试连通性'}</Button>}
           <Button type='button' variant='outline' disabled={busy} onClick={close}>取消</Button>
-          <Button type='submit' form={id} disabled={busy}>{busy ? '保存中…' : '保存'}</Button>
+          <Button type='submit' form={id} disabled={busy}>{pending === 'save' ? '保存中…' : '保存'}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -320,9 +341,13 @@ function ProviderEditor({ provider, close, save }: {
     <EditorDialog title={provider ? '编辑供应商' : '新增供应商'} description='配置模型供应商的服务地址和访问凭证。' close={close}
       submit={(data) => {
         const secret = String(data.get('api_key') ?? '')
+        const url = String(data.get('url') ?? '').trim()
+        if (/\/(?:chat\/completions|embeddings)\/*$/u.test(new URL(url).pathname)) {
+          return Promise.reject(new Error('请填写 API 基础 URL，去掉 /chat/completions 或 /embeddings'))
+        }
         return save({
           provider: String(data.get('provider') ?? '').trim(), display_name: String(data.get('display_name') ?? '').trim(),
-          url: String(data.get('url') ?? '').trim(), models: provider?.models ?? [],
+          url, models: provider?.models ?? [],
           ...(clear ? { api_key: null } : secret ? { api_key: secret } : {}),
         }, provider)
       }}>
@@ -330,8 +355,10 @@ function ProviderEditor({ provider, close, save }: {
         <Input id={id + '-provider'} name='provider' defaultValue={provider?.provider} maxLength={128} required /></div>
       <div className='grid gap-1.5'><Label htmlFor={id + '-name'}>显示名称</Label>
         <Input id={id + '-name'} name='display_name' defaultValue={provider?.display_name} maxLength={128} required /></div>
-      <div className='grid gap-1.5'><Label htmlFor={id + '-url'}>服务 URL</Label>
-        <Input id={id + '-url'} name='url' type='url' defaultValue={provider?.url} required /></div>
+      <div className='grid gap-1.5'><Label htmlFor={id + '-url'}>API 基础 URL</Label>
+        <Input id={id + '-url'} name='url' type='url' defaultValue={provider?.url} placeholder='https://api.example.com/v1'
+          aria-describedby={id + '-url-help'} required />
+        <p id={id + '-url-help'} className='text-xs text-muted-foreground'>填写供应商给出的基础地址，例如 /v1，省略 /chat/completions。</p></div>
       <div className='grid gap-1.5'><Label htmlFor={id + '-key'}>API Key</Label>
         <Input id={id + '-key'} name='api_key' type='password' autoComplete='new-password' maxLength={4096}
           disabled={clear} placeholder={provider?.api_key_configured ? '已配置，留空保留' : undefined} /></div>
@@ -351,6 +378,11 @@ function ModelEditor({ editor, close, save }: {
   const [enabled, setEnabled] = useState(existing?.enabled_by_default ?? false)
   return (
     <EditorDialog title={existing ? '编辑模型' : '新增模型'} description={'供应商：' + editor.provider.display_name} close={close}
+      test={async (data) => {
+        const name = String(data.get('name') ?? '').trim()
+        if (!name) throw new Error('请先填写模型标识')
+        await platformRequest(path + '/' + editor.provider.id + '/models/test', 'POST', { name, kind })
+      }}
       submit={(data) => {
         const context = String(data.get('context') ?? '')
         return save({
