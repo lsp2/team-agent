@@ -1,4 +1,4 @@
-import { ArrowUp, ChevronDown, FileText, Plus, RotateCw, Settings2, Slash, Square, X } from 'lucide-react'
+import { ArrowUp, BookOpen, ChevronDown, FileText, Plus, RotateCw, Settings2, Sparkles, Square, X } from 'lucide-react'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment'
@@ -13,14 +13,18 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { createRequestId } from '@/features/uploads/upload-api'
-import { type Options, type SendInput, type Skill } from './api'
-import { matchSkills, slashTerm } from './skill-match'
+import { type Options, type SendInput, type SessionFile } from './api'
+import { matchNames, referenceTerm, slashTerm } from './skill-match'
 import { useChatAttachments } from './use-chat-attachments'
 
 const defaultModelValue = 'default'
 
 type Props = {
   options?: Options
+  sessionFiles: SessionFile[]
+  canLoadOlderFiles: boolean
+  loadingOlderFiles: boolean
+  onLoadOlderFiles: () => void
   disabled: boolean
   busy: boolean
   waiting: boolean
@@ -30,12 +34,20 @@ type Props = {
   onSend: (message: SendInput, accepted: () => void) => Promise<void>
 }
 
-export function ChatComposer({ options, disabled, busy, waiting, canUpload, canStop, onStop, onSend }: Props) {
+type Choice =
+  | { kind: 'skill' | 'library'; id: string; name: string }
+  | { kind: 'file'; id: string; name: string; turn_id: string }
+
+const choicesLabel = { skill: '已绑定技能', library: '知识库', file: '会话附件' }
+const choiceIcons = { skill: Sparkles, library: BookOpen, file: FileText }
+const choiceKey = (item: Choice) => item.kind + ':' + item.id
+
+export function ChatComposer({ options, sessionFiles, canLoadOlderFiles, loadingOlderFiles, onLoadOlderFiles, disabled, busy, waiting, canUpload, canStop, onStop, onSend }: Props) {
   const [text, setText] = useState('')
   const [caret, setCaret] = useState(0)
   const [closed, setClosed] = useState(false)
   const [activeId, setActiveId] = useState('')
-  const [selectedSkills, setSelectedSkills] = useState<Skill[]>([])
+  const [selected, setSelected] = useState<Choice[]>([])
   const [model, setModel] = useState<string | null>(null)
   const [steps, setSteps] = useState('8')
   const textarea = useRef<HTMLTextAreaElement>(null)
@@ -46,14 +58,29 @@ export function ChatComposer({ options, disabled, busy, waiting, canUpload, canS
   const listId = useId()
   const attachments = useChatAttachments()
 
-  const term = slashTerm(text, caret)
+  const mention = referenceTerm(text, caret)
+  const slash = slashTerm(text, caret)
+  const isReference = Boolean(mention && (!slash || mention.from > slash.from))
+  const term = isReference ? mention : slash
   const open = Boolean(term && !closed && !disabled && !busy && !waiting)
-  const skills = matchSkills((options?.skills ?? []).filter((skill) => !selectedSkills.some((picked) => picked.id === skill.id)), term?.query ?? '')
-  const active = skills.find((skill) => skill.id === activeId) ?? skills[0]
+  const groups: { kind: Choice['kind']; items: Choice[] }[] = isReference ? [
+    { kind: 'library', items: (options?.libraries ?? []).map((item) => ({ ...item, kind: 'library' })) },
+    { kind: 'file', items: sessionFiles.map((item) => ({ ...item, kind: 'file' })) },
+  ] : [{ kind: 'skill', items: (options?.skills ?? []).map((item) => ({ ...item, kind: 'skill' })) }]
+  const matched = groups.map((group) => ({
+    ...group, items: matchNames(group.items.filter((item) => !selected.some((picked) =>
+      choiceKey(picked) === choiceKey(item))), term?.query ?? ''),
+  }))
+  const choices = matched.flatMap((group) => group.items)
+  const active = choices.find((item) => choiceKey(item) === activeId) ?? choices[0]
   const effectiveModel = model && options?.models.some((item) => item.name === model) ? model : null
   const modelLabel = options?.models.find((item) => item.name === (effectiveModel ?? options.default_model))?.display_name || '默认模型'
   const filesReady = attachments.files.every((item) => item.status === 'ready')
-  const canSend = !disabled && !waiting && filesReady && Boolean(text.trim() || attachments.files.length)
+  const hasLibrary = selected.some((item) => item.kind === 'library')
+  const referencedFiles = selected.filter((item) => item.kind === 'file')
+  const canSend = !disabled && !waiting && filesReady && Boolean(
+    text.trim() || (!hasLibrary && (attachments.files.length || referencedFiles.length)),
+  )
 
   useLayoutEffect(() => {
     if (restoreCaret.current === null) return
@@ -66,17 +93,19 @@ export function ChatComposer({ options, disabled, busy, waiting, canUpload, canS
     if (open && active) menu.current?.querySelector('[data-selected="true"]')?.scrollIntoView({ block: 'nearest' })
   }, [open, active])
 
-  function choose(skill: Skill) {
+  function choose(item: Choice) {
     if (!term) return
-    if (selectedSkills.length >= 8) {
-      toast.error('每条消息最多选用 8 项技能')
+    const count = selected.filter((picked) => picked.kind === item.kind).length
+    if (item.kind === 'library' ? count >= 4 : count + (item.kind === 'file' ? attachments.files.length : 0) >= 8) {
+      toast.error(item.kind === 'library' ? '每条消息最多引用 4 个知识库' :
+        item.kind === 'file' ? '每条消息最多使用 8 个文件' : '每条消息最多选用 8 项技能')
       return
     }
     restoreCaret.current = term.from
     setText(text.slice(0, term.from) + text.slice(term.to))
     setCaret(term.from)
     setClosed(true)
-    setSelectedSkills((current) => [...current, skill])
+    setSelected((current) => [...current, item])
   }
 
   function keyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -88,7 +117,7 @@ export function ChatComposer({ options, disabled, busy, waiting, canUpload, canS
       if (!active) return
       event.preventDefault()
       const delta = event.key === 'ArrowDown' ? 1 : -1
-      setActiveId(skills[(skills.indexOf(active) + delta + skills.length) % skills.length].id)
+      setActiveId(choiceKey(choices[(choices.indexOf(active) + delta + choices.length) % choices.length]))
     } else if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
       if (open) {
@@ -106,19 +135,28 @@ export function ChatComposer({ options, disabled, busy, waiting, canUpload, canS
       toast.error('最大执行步数应为 1 至 32')
       return
     }
-    if (selectedSkills.some((skill) => !options?.skills.some((current) => current.id === skill.id))) {
-      toast.error('所选技能已停用或解绑，请移除后重试')
+    if (attachments.files.length + referencedFiles.length > 8) {
+      toast.error('每条消息最多使用 8 个文件')
+      return
+    }
+    if (selected.some((item) => {
+      const available = item.kind === 'skill' ? options?.skills : item.kind === 'library' ? options?.libraries : sessionFiles
+      return !available?.some((current) => current.id === item.id)
+    })) {
+      toast.error('有选中的技能或引用已不可用，请移除后重试')
       return
     }
     await onSend({
       request_id: createRequestId(), text: text.trim(), model: effectiveModel, max_steps: maxSteps,
-      skill_ids: selectedSkills.map((skill) => skill.id),
+      skill_ids: selected.filter((item) => item.kind === 'skill').map((item) => item.id),
+      library_ids: selected.filter((item) => item.kind === 'library').map((item) => item.id),
+      file_references: referencedFiles.map((file) => ({ turn_id: file.turn_id, file_id: file.id })),
       upload_ids: attachments.files.flatMap((file) => file.record.uploadId ? [file.record.uploadId] : []),
     }, () => {
       setText('')
       setCaret(0)
       setClosed(false)
-      setSelectedSkills([])
+      setSelected([])
       attachments.clear()
     })
   }
@@ -134,16 +172,20 @@ export function ChatComposer({ options, disabled, busy, waiting, canUpload, canS
           <div>
             <form onSubmit={(event) => { event.preventDefault(); void submit() }}>
               <InputGroup>
-                {(selectedSkills.length > 0 || attachments.files.length > 0) && (
+                {(selected.length > 0 || attachments.files.length > 0) && (
                   <InputGroupAddon align='block-start' className='flex-wrap'>
-                    {selectedSkills.map((skill) => (
-                      <Badge key={skill.id} variant='secondary' className='gap-1 ps-2 pe-1'>
-                        <Slash className='size-3' />{skill.name}
-                        <Button type='button' variant='ghost' size='icon' className='size-5' disabled={busy}
-                          aria-label={'移除技能 ' + skill.name}
-                          onClick={() => setSelectedSkills((items) => items.filter((item) => item.id !== skill.id))}><X className='size-3' /></Button>
-                      </Badge>
-                    ))}
+                    {selected.map((item) => {
+                      const Icon = choiceIcons[item.kind]
+                      return (
+                        <Badge key={choiceKey(item)} variant='secondary' className='max-w-full gap-1 ps-2 pe-1'>
+                          {item.kind !== 'skill' && <Icon className='size-3' />}
+                          <span className='truncate' title={item.name}>{item.name}</span>
+                          <Button type='button' variant='ghost' size='icon' className='size-5' disabled={busy}
+                            aria-label={'移除 ' + item.name}
+                            onClick={() => setSelected((items) => items.filter((picked) => choiceKey(picked) !== choiceKey(item)))}><X className='size-3' /></Button>
+                        </Badge>
+                      )
+                    })}
                     {attachments.files.map((item) => {
                       const progress = Math.floor(item.bytes / item.file.size * 100)
                       const detail = item.status === 'ready' ? '上传完成' : item.status === 'failed' ? '上传失败' :
@@ -172,7 +214,7 @@ export function ChatComposer({ options, disabled, busy, waiting, canUpload, canS
                 <InputGroupTextarea ref={textarea} value={text} rows={3} maxLength={24_000} className='p-3'
                     readOnly={busy || waiting} disabled={disabled}
                     aria-label='消息内容' aria-controls={open ? listId : undefined} aria-autocomplete='list'
-                    placeholder={disabled ? '选择智能体后开始对话' : '发消息，输入 / 选择技能'}
+                    placeholder={disabled ? '选择智能体后开始对话' : '发消息，/ 选择技能，@ 引用资料'}
                     onChange={(event) => {
                       setText(event.currentTarget.value)
                       setCaret(event.currentTarget.selectionStart)
@@ -241,23 +283,38 @@ export function ChatComposer({ options, disabled, busy, waiting, canUpload, canS
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}
           onInteractOutside={(event) => { if (event.target === textarea.current) event.preventDefault() }}
-          aria-label='选择已绑定技能'>
-          {skills.length ? (
-            <Command shouldFilter={false} value={active?.id ?? ''} onValueChange={setActiveId}>
+          aria-label={isReference ? '引用知识库或会话附件' : '选择已绑定技能'}>
+          {choices.length ? (
+            <Command shouldFilter={false} value={active ? choiceKey(active) : ''} onValueChange={setActiveId}>
               <CommandList ref={menu} id={listId} className='max-h-56'>
-                <CommandGroup heading='已绑定技能'>
-                  {skills.map((skill) => (
-                    <CommandItem key={skill.id} value={skill.id} onMouseDown={(event) => event.preventDefault()} onSelect={() => choose(skill)}>
-                      <Slash /> <span className='truncate'>{skill.name}</span>
-                    </CommandItem>
-                  ))}
-                </CommandGroup>
+                {matched.map(({ kind, items }) => items.length > 0 && (
+                  <CommandGroup key={kind} heading={choicesLabel[kind]}>
+                    {items.map((item) => {
+                      const Icon = choiceIcons[item.kind]
+                      return (
+                        <CommandItem key={choiceKey(item)} value={choiceKey(item)}
+                          onMouseDown={(event) => event.preventDefault()} onSelect={() => choose(item)}>
+                          <Icon /> <span className='truncate'>{item.name}</span>
+                        </CommandItem>
+                      )
+                    })}
+                  </CommandGroup>
+                ))}
               </CommandList>
             </Command>
           ) : (
             <p id={listId} role='status' className='px-3 py-2 text-sm text-muted-foreground'>
-              {options?.skills.length ? '没有匹配的技能' : '此智能体暂无可用技能'}
+              {isReference ? '没有可引用的知识库或会话附件' :
+                options?.skills.length ? '没有匹配的技能' : '此智能体暂无可用技能'}
             </p>
+          )}
+          {isReference && canLoadOlderFiles && (
+            <div className='border-t p-1'>
+              <Button type='button' variant='ghost' size='sm' className='w-full justify-start'
+                disabled={loadingOlderFiles} onMouseDown={(event) => event.preventDefault()} onClick={onLoadOlderFiles}>
+                {loadingOlderFiles ? '正在加载…' : '加载更早的会话附件'}
+              </Button>
+            </div>
           )}
         </PopoverContent>
       </Popover>

@@ -61,9 +61,10 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
                         <MessageContent>
                           <Bubble align='end' variant='muted'>
                             <BubbleContent>
-                              {turn.skills.length > 0 && (
+                              {(turn.skills.length > 0 || Boolean(turn.libraries?.length)) && (
                                 <div className='mb-2 flex flex-wrap gap-1.5'>
-                                  {turn.skills.map((skill) => <Badge key={skill.id} variant='outline'>/{skill.name}</Badge>)}
+                                  {turn.skills.map((skill) => <Badge key={skill.id} variant='outline'>{skill.name}</Badge>)}
+                                  {turn.libraries?.map((library) => <Badge key={library.id} variant='secondary'>{library.name}</Badge>)}
                                 </div>
                               )}
                               {turn.text && <p className='whitespace-pre-wrap break-words'>{turn.text}</p>}

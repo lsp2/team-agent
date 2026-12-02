@@ -81,11 +81,11 @@ def create_library(client, name, visibility):
     return response.json()["id"]
 
 
-def create_upload(database, data):
+def create_upload(database, data, name="plan.txt"):
     upload_id = uuid4()
     with database.session() as session, session.begin():
         session.add(Upload(
-            id=upload_id, tenant_id="alpha", user_id=OWNER, request_id=uuid4(), name="plan.txt", size=len(data),
+            id=upload_id, tenant_id="alpha", user_id=OWNER, request_id=uuid4(), name=name, size=len(data),
             content_type="text/plain", status="completed", object_key="upload/file", etag="fixture",
             expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
         ))
@@ -112,7 +112,7 @@ def test_library_visibility_acl_directory_preview_and_search(environment):
 
     directory = client.post(f"/libraries/{shared}/folders", json={"name": "Contracts"}).json()["id"]
     assert client.post(f"/libraries/{shared}/folders", json={"name": "Contracts"}).status_code == 409
-    upload = create_upload(database, data["upload/file"])
+    upload = create_upload(database, data["upload/file"], name="项目计划.txt")
     assert client.post(f"/libraries/{tenant}/documents", json={"upload_id": upload, "folder_id": directory}).status_code == 404
     attached = client.post(f"/libraries/{shared}/documents", json={"upload_id": upload, "folder_id": directory})
     assert attached.status_code == 201, attached.text
@@ -124,7 +124,7 @@ def test_library_visibility_acl_directory_preview_and_search(environment):
     assert client.get(f"{document_path}/preview").json()["text"] == data["upload/file"].decode()
     download = client.get(f"{document_path}/download")
     assert download.content == data["upload/file"]
-    assert download.headers["content-disposition"].startswith("attachment;")
+    assert "filename*=UTF-8''%E9%A1%B9%E7%9B%AE%E8%AE%A1%E5%88%92.txt" in download.headers["content-disposition"]
     graph = client.get(f"/libraries/{shared}/graph").json()
     assert {"from": directory, "to": document, "relation": "contains"} in graph["edges"]
     assert client.get("/libraries/search", params={"q": "roadmap"}).json()["items"][0]["document_id"] == document

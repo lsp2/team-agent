@@ -9,7 +9,13 @@ export function slashTerm(text: string, caret: number): SlashTerm | null {
   return { from: caret - match[1].length - 1, to: caret, query: match[1] }
 }
 
-export function matchSkills(skills: Skill[], query: string) {
+export function referenceTerm(text: string, caret: number): SlashTerm | null {
+  const match = /(?:^|[\s（(])@([^@/\n\r]*)$/u.exec(text.slice(0, caret))
+  if (!match) return null
+  return { from: caret - match[1].length - 1, to: caret, query: match[1] }
+}
+
+export function matchNames<T extends Skill>(skills: T[], query: string) {
   const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase().replace(/[\s_-]+/gu, '')
   const term = normalize(query)
   if (!term) return skills

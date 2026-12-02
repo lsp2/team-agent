@@ -1,7 +1,9 @@
 export type ChatAgent = { id: string; name: string; description: string }
 export type Skill = { id: string; name: string }
 export type ChatModel = { name: string; display_name: string }
-export type Options = { default_model: string | null; models: ChatModel[]; skills: Skill[] }
+export type ChatLibrary = { id: string; name: string }
+export type SessionFile = ChatFile & { turn_id: string }
+export type Options = { default_model: string | null; models: ChatModel[]; skills: Skill[]; libraries: ChatLibrary[] }
 export type ChatSession = {
   id: string
   agent_id: string
@@ -39,6 +41,7 @@ export type Turn = {
   created_at: string
   files: ChatFile[]
   skills: Skill[]
+  libraries?: ChatLibrary[]
   trace: RunStep[]
   questions: ChatQuestion[]
 }
@@ -50,6 +53,8 @@ export type SendInput = {
   max_steps: number
   skill_ids: string[]
   upload_ids: string[]
+  library_ids: string[]
+  file_references: { turn_id: string; file_id: string }[]
 }
 type TurnEvent =
   | { type: 'start'; turn: Turn }

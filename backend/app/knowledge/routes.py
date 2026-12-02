@@ -1,8 +1,10 @@
 """Tenant scoped document libraries, ACLs, and streaming object access."""
 from datetime import datetime, timezone
 from io import BytesIO
+from urllib.parse import quote
 from uuid import UUID, uuid4
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -172,11 +174,14 @@ async def search_libraries(request: Request, q: str, library_id: str | None = No
         if library_id and library_id not in allowed:
             raise HTTPException(404, "知识库不存在")
         docs = list(session.scalars(select(LibraryDocument).where(LibraryDocument.library_id.in_(allowed)))) if allowed else []
+    return await search_library_content(store, getattr(request.app.state, "kb", None), q, allowed, docs, limit)
+
+
+async def search_library_content(store, kb, q, allowed, docs, limit):
     if not allowed:
         return {"items": [], "partial": False}
     # Use the established adapter when an adapter implementation is present. The local streaming fallback
     # supports isolated tests and deployments without a configured upstream index.
-    kb = getattr(request.app.state, "kb", None)
     if kb is not None and callable(getattr(kb, "search", None)) and getattr(kb, "base", ""):
         result = await kb.search(Search(query=q.strip(), base_ids=allowed, limit=limit))
         upstream = result.get("hits", []) if isinstance(result, dict) else getattr(result, "hits", [])
@@ -193,6 +198,10 @@ async def search_libraries(request: Request, q: str, library_id: str | None = No
             if len(hits) >= limit:
                 break
         return {"items": hits, "partial": False}
+    return await anyio.to_thread.run_sync(search_local_documents, store, q, docs, limit)
+
+
+def search_local_documents(store, q, docs, limit):
     hits = []
     remaining = 8 * 1024 * 1024
     partial = False
@@ -387,9 +396,11 @@ def download_document(request: Request, library_id: str, document_id: str, princ
         raise HTTPException(503, "对象存储暂时不可用")
     with db.session() as session:
         doc = get_document(session, library_id, document_id, principal)
-        name, key, media = doc.name, doc.object_key, doc.content_type
-    return StreamingResponse(object_stream(store, key), media_type=media,
-                             headers={"Content-Disposition": f'attachment; filename="{name.replace(chr(34), "")}"', "Cache-Control": "no-store"})
+        name, key, media, size = doc.name, doc.object_key, doc.content_type, doc.size
+    return StreamingResponse(object_stream(store, key), media_type=media, headers={
+        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name, safe=""),
+        "Content-Length": str(size), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.get("/libraries/{library_id}/documents/{document_id}/preview")

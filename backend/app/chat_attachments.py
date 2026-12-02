@@ -160,10 +160,10 @@ def prepare_attachment(store, file, vision, text_budget, image_budget):
                              detail="已读取部分正文" if truncated else "已读取正文")
 
 
-def attachment_text(text, attachments, preview=None):
+def attachment_text(text, attachments, preview=None, *, full_text_ids=()):
     blocks = [text]
     for index, attachment in enumerate(attachments, start=1):
-        body = attachment.text if preview is None else attachment.text[:preview]
+        body = attachment.text if attachment.id in full_text_ids else attachment.text[:preview]
         note = attachment.detail
         if attachment.text and len(body) < len(attachment.text):
             note += "。这里是预览，可用 read_attachment 读取后续片段"

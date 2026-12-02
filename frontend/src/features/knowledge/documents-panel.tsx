@@ -26,11 +26,7 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
   const [folderName, setFolderName] = useState('')
   const [searchText, setSearchText] = useState('')
   const [hits, setHits] = useState<SearchHit[]>([])
-  const [previewOpen, setPreviewOpen] = useState(false)
-  const [previewFile, setPreviewFile] = useState<File>()
-  const [previewTitle, setPreviewTitle] = useState('')
-  const [previewMessage, setPreviewMessage] = useState('')
-  const [previewDownload, setPreviewDownload] = useState('')
+  const [previewSource, setPreviewSource] = useState<{ name: string; size: number; url: string }>()
   const [deleteFolder, setDeleteFolder] = useState<Folder>()
   const [folderOpen, setFolderOpen] = useState(false)
   const [folderSaving, setFolderSaving] = useState(false)
@@ -81,21 +77,11 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
     event.preventDefault(); setSearchDone(false); setSearchFailed(false)
     try { setHits((await searchLibraries(searchText, library.id)).items); setSearchDone(true) } catch (failure) { setSearchFailed(true); toast.error('文档检索失败，请重试。', { description: errText(failure) }) }
   }
-  async function preview(doc: LibraryDocument) {
-    setPreviewTitle(doc.name); setPreviewFile(undefined); setPreviewDownload(libraryPath(library.id) + '/documents/' + enc(doc.id) + '/download')
-    setPreviewMessage('正在载入预览…'); setPreviewOpen(true)
-    try {
-      const result = await request<{ text: string | null; truncated: boolean }>(libraryPath(library.id) + '/documents/' + enc(doc.id) + '/preview')
-      if (result.text !== null) {
-        setPreviewFile(new File([result.text], doc.name, { type: doc.content_type })); setPreviewMessage('')
-      } else if (doc.content_type.startsWith('image/') && doc.size <= 10 * 1024 * 1024) {
-        const response = await fetch('/api/v1' + previewDownload, { credentials: 'same-origin', cache: 'no-store' })
-        if (!response.ok) throw new Error(response.status >= 500 ? '文件无法预览，请重试。' : '没有权限预览该文件。')
-        setPreviewFile(new File([await response.blob()], doc.name, { type: doc.content_type })); setPreviewMessage('')
-      } else {
-        setPreviewMessage(result.truncated ? '文件超过在线预览上限，可下载查看。' : '此文件类型请下载后查看。')
-      }
-    } catch (failure) { setPreviewMessage('暂时无法预览，请重试或下载文件。'); toast.error('文件预览失败，请重试。', { description: errText(failure) }) }
+  function preview(doc: LibraryDocument) {
+    setPreviewSource({
+      name: doc.name, size: doc.size,
+      url: '/api/v1' + libraryPath(library.id) + '/documents/' + enc(doc.id) + '/download',
+    })
   }
   async function removeDocument() {
     if (!deleteDoc) return
@@ -128,7 +114,7 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
       {loadFailed && <div className='flex items-center gap-2 text-sm text-muted-foreground'><span>无法加载文档列表。</span><Button size='sm' variant='outline' onClick={() => void refresh().catch(() => { setLoadFailed(true); toast.error('文档列表加载失败，请重试。') })}><RotateCw className='mr-2 size-4' />重试</Button></div>}
       {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载文档…</p> : filteredDocs.length ? <Table>
         <TableHeader><TableRow><TableHead>文件名</TableHead><TableHead>类型</TableHead><TableHead>大小</TableHead><TableHead>上传时间</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
-        <TableBody>{filteredDocs.map((doc) => <TableRow key={doc.id}><TableCell className='max-w-[20rem] truncate font-medium'>{doc.name}</TableCell><TableCell>{doc.content_type}</TableCell><TableCell>{formatSize(doc.size)}</TableCell><TableCell>{new Date(doc.created_at).toLocaleString()}</TableCell><TableCell className='text-right'><div className='flex justify-end gap-2'><Button size='sm' variant='outline' onClick={() => void preview(doc)}>预览</Button><a className='inline-flex h-9 items-center rounded-md border px-3 text-sm' href={'/api/v1' + libraryPath(library.id) + '/documents/' + enc(doc.id) + '/download'}>下载</a>{library.access !== 'read' && <Button size='icon' variant='ghost' aria-label={'删除' + doc.name} onClick={() => setDeleteDoc(doc)}><Trash2 className='size-4' /></Button>}</div></TableCell></TableRow>)}</TableBody>
+        <TableBody>{filteredDocs.map((doc) => <TableRow key={doc.id}><TableCell className='max-w-[20rem] truncate font-medium'>{doc.name}</TableCell><TableCell>{doc.content_type}</TableCell><TableCell>{formatSize(doc.size)}</TableCell><TableCell>{new Date(doc.created_at).toLocaleString()}</TableCell><TableCell className='text-right'><div className='flex justify-end gap-2'><Button size='sm' variant='outline' onClick={() => preview(doc)}>预览</Button><a className='inline-flex h-9 items-center rounded-md border px-3 text-sm' href={'/api/v1' + libraryPath(library.id) + '/documents/' + enc(doc.id) + '/download'}>下载</a>{library.access !== 'read' && <Button size='icon' variant='ghost' aria-label={'删除' + doc.name} onClick={() => setDeleteDoc(doc)}><Trash2 className='size-4' /></Button>}</div></TableCell></TableRow>)}</TableBody>
       </Table> : !loadFailed ? <p className='rounded-md border p-4 text-sm text-muted-foreground'>当前条件下没有文档</p> : null}
 
       <section className='space-y-3 rounded-lg border p-3'>
@@ -153,13 +139,22 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
         <UploadPanel scope={scope + ':' + library.id} onComplete={async (upload) => { await attach(upload); setUploadOpen(false) }} />
       </DialogContent>
     </Dialog>
-    <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
+    <Dialog open={Boolean(previewSource)} onOpenChange={(open) => { if (!open) setPreviewSource(undefined) }}>
       <DialogContent className='flex max-h-[90vh] flex-col max-w-4xl'>
-        <DialogHeader><DialogTitle>{previewTitle || '文件预览'}</DialogTitle><DialogDescription>文件预览</DialogDescription></DialogHeader>
-        <ScrollArea className='pr-3' viewportClassName='!h-auto max-h-[calc(90dvh-9rem)]'>{previewMessage && <p role='status' className='text-sm text-muted-foreground'>{previewMessage}</p>}
-        {previewFile && <Suspense fallback={<p role='status'>正在加载预览…</p>}><FilePreview initialFile={previewFile} /></Suspense>}
-        </ScrollArea>
-        <DialogFooter><a className='text-sm underline' href={'/api/v1' + previewDownload}>下载原文件</a></DialogFooter>
+        <DialogHeader>
+          <DialogTitle className='truncate'>{previewSource?.name || '文件预览'}</DialogTitle>
+          <DialogDescription>知识库文档</DialogDescription>
+        </DialogHeader>
+        {previewSource && (
+          <>
+            <div className='min-h-0 min-w-0'>
+              <Suspense fallback={<p role='status'>正在加载预览…</p>}>
+                <FilePreview source={previewSource} />
+              </Suspense>
+            </div>
+            <DialogFooter><Button asChild variant='outline'><a href={previewSource.url}>下载原文件</a></Button></DialogFooter>
+          </>
+        )}
       </DialogContent>
     </Dialog>
     {deleteDoc && <DeleteConfirmation title='删除文档' name={deleteDoc.name} close={() => setDeleteDoc(undefined)} remove={removeDocument} />}

@@ -76,6 +76,8 @@ class Database:
                             connection.exec_driver_sql("ALTER TABLE chat_turns ADD COLUMN run_trace JSON NOT NULL DEFAULT '[]'")
                         if "stop_requested" not in turn_columns:
                             connection.exec_driver_sql("ALTER TABLE chat_turns ADD COLUMN stop_requested BOOLEAN NOT NULL DEFAULT false")
+                        if "libraries" not in turn_columns:
+                            connection.exec_driver_sql("ALTER TABLE chat_turns ADD COLUMN libraries JSON NOT NULL DEFAULT '[]'")
                         if "questions" not in turn_columns:
                             connection.exec_driver_sql("ALTER TABLE chat_turns ADD COLUMN questions JSON NOT NULL DEFAULT '[]'")
                         if "lease_until" not in turn_columns:

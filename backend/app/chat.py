@@ -2,12 +2,15 @@
 import asyncio
 from collections import deque
 from contextlib import aclosing
+from dataclasses import replace
 from datetime import datetime, timedelta
 import json
 import logging
+from pathlib import PurePath
 from typing import Annotated
 from urllib.parse import quote
 from uuid import UUID, uuid4
+from xml.sax.saxutils import escape, quoteattr
 
 import anyio
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -22,6 +25,10 @@ from .agents_domain.routes import Reader, _db, _visible
 from .chat_attachments import AttachmentContent, MAX_ATTACHMENT_TEXT, MAX_IMAGE_BYTES, attachment_text, open_attachment, prepare_attachment
 from .chat_runtime import MAX_ANSWER, MAX_HISTORY, run_agent, system_prompt
 from .db import Base
+from .identity.http import principal_for_digest, token_digest, token_from_request
+from .knowledge.models import Library, LibraryDocument
+from .knowledge.routes import agent_permission, get_library, search_library_content
+from .office_tools import MAX_OFFICE_TEXT, OFFICE_FORMATS, OFFICE_TOOLSET, execute_office_tool
 from .platform_domain import PlatformRecord, _model_service, _provider_origin, default_agent_model
 from .skills_domain.models import SkillBinding, SkillRecord
 from .uploads.service import Upload
@@ -65,6 +72,7 @@ class ChatTurn(Base):
     max_steps: Mapped[int] = mapped_column(Integer)
     skills: Mapped[list] = mapped_column(JSON)
     attachments: Mapped[list] = mapped_column(JSON)
+    libraries: Mapped[list] = mapped_column(JSON, default=list)
     model_text: Mapped[str] = mapped_column(Text, default="")
     run_trace: Mapped[list] = mapped_column(JSON, default=list)
     questions: Mapped[list] = mapped_column(JSON, default=list)
@@ -84,6 +92,11 @@ class QuestionAnswer(BaseModel):
     choice: int = Field(ge=0, le=5, strict=True)
 
 
+class FileReference(BaseModel):
+    turn_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    file_id: UUID
+
+
 class NewTurn(BaseModel):
     request_id: UUID
     text: str = Field(default="", max_length=24_000)
@@ -91,6 +104,8 @@ class NewTurn(BaseModel):
     max_steps: int = Field(default=8, ge=1, le=32)
     skill_ids: list[Annotated[str, Field(min_length=1, max_length=32)]] = Field(default_factory=list, max_length=8)
     upload_ids: list[UUID] = Field(default_factory=list, max_length=8)
+    file_references: list[FileReference] = Field(default_factory=list, max_length=8)
+    library_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(default_factory=list, max_length=4)
 
     @field_validator("text")
     @classmethod
@@ -101,7 +116,11 @@ class NewTurn(BaseModel):
 
     @model_validator(mode="after")
     def has_content(self):
-        if not (self.text or self.upload_ids):
+        if len(set(self.upload_ids) | {ref.file_id for ref in self.file_references}) > 8:
+            raise ValueError("每条消息最多使用 8 个文件")
+        if self.library_ids and not self.text:
+            raise ValueError("引用知识库时请输入需要检索的问题")
+        if not (self.text or self.upload_ids or self.file_references):
             raise ValueError("请输入消息或添加文件")
         return self
 
@@ -168,6 +187,7 @@ def turn_view(row):
     if row.status == "running" and lease.replace(tzinfo=now().tzinfo) < now():
         data["status"] = "interrupted"
     data["files"] = [{k: file[k] for k in ("id", "name", "size", "content_type")} for file in row.attachments]
+    data["libraries"] = row.libraries
     data["questions"] = row.questions
     data["trace"] = [
         {**step, "status": "interrupted"} if data["status"] == "interrupted" and step["status"] == "running" else step
@@ -197,6 +217,7 @@ def agent_options(agent_id: str, request: Request, principal: Reader):
                 for item in provider.data.get("models", []) if item["kind"] == "llm"
             ] if provider else [],
             "skills": [{"id": item.id, "name": item.name} for item in skills],
+            "libraries": available_chat_libraries(db, principal, agent),
         }
 
 
@@ -257,11 +278,93 @@ def read_conversation(session_id: str, payload: ReadTurn, request: Request, prin
     return Response(status_code=204)
 
 
-def read_uploads(db, principal, ids):
+def require_chat_library(db, principal, agent, library_id):
+    if not principal.allows("knowledge.read") or library_id not in agent.capabilities.get("knowledge_bases", []):
+        raise HTTPException(403, "此智能体无法引用该知识库")
+    library, _ = get_library(db, library_id, principal)
+    if not agent_permission(db, library, principal.tenant_id, agent.id):
+        raise HTTPException(403, "此智能体未获该知识库的读取权限")
+    return library
+
+
+def available_chat_libraries(db, principal, agent):
+    libraries = []
+    if principal.allows("knowledge.read"):
+        for id_ in dict.fromkeys(agent.capabilities.get("knowledge_bases", [])):
+            try:
+                library = require_chat_library(db, principal, agent, id_)
+            except HTTPException:
+                continue
+            libraries.append({"id": library.id, "name": library.name})
+    return libraries
+
+
+def read_session_references(db, principal, session_id, references):
+    if not references:
+        return []
+    turns = {turn.id: turn.attachments for turn in db.scalars(select(ChatTurn).where(
+        ChatTurn.conversation_id == session_id,
+        ChatTurn.id.in_({reference.turn_id for reference in references}),
+    ))}
+    for ref in references:
+        if not any(file["id"] == str(ref.file_id) for file in turns.get(ref.turn_id, [])):
+            raise HTTPException(404, "无法引用此会话以外的附件")
+    return read_uploads(db, principal, [ref.file_id for ref in references], permission="uploads.read")
+
+
+def check_live_file_reference(database, digest, session_id, file_id):
+    with database.session() as db:
+        principal = principal_for_digest(db, digest)
+        if not principal.allows("agents.read"):
+            raise HTTPException(403, "当前账号无权读取会话资料")
+        owned_session(db, principal, session_id)
+        read_uploads(db, principal, [UUID(file_id)], permission="uploads.read")
+
+
+def live_library_reference(database, digest, session_id, library_id, with_documents=False):
+    with database.session() as db:
+        principal = principal_for_digest(db, digest)
+        if not principal.allows("agents.read"):
+            raise HTTPException(403, "当前账号无权读取会话资料")
+        session = owned_session(db, principal, session_id)
+        agent = get_agent(db, principal, session.agent_id)
+        library = require_chat_library(db, principal, agent, library_id)
+        docs = list(db.scalars(select(LibraryDocument).where(LibraryDocument.library_id == library.id))) if with_documents else []
+        return docs
+
+
+async def library_context(database, store, kb, digest, session_id, libraries, question, feed):
+    blocks = []
+    for index, library in enumerate(libraries):
+        item = {"id": f"library-{index}", "kind": "tool", "title": "检索引用的知识库", "name": library["name"]}
+        feed.publish("trace", step={**item, "status": "running"})
+        try:
+            docs = await anyio.to_thread.run_sync(live_library_reference, database, digest, session_id, library["id"], True)
+            result = await search_library_content(store, kb, question[:1000], [library["id"]], docs, 4)
+            await anyio.to_thread.run_sync(live_library_reference, database, digest, session_id, library["id"])
+            names = {doc.id: doc.name for doc in docs}
+            excerpts = []
+            for hit in result["items"]:
+                if isinstance(hit.get("text"), str):
+                    name = names.get(hit.get("document_id"), "")
+                    excerpts.append(f'<excerpt document={quoteattr(name)}>{escape(hit["text"][:1400])}</excerpt>')
+            note = f"检索到 {len(excerpts)} 条片段" if excerpts else "没有检索到相关内容"
+        except HTTPException as exc:
+            note, excerpts = exc.detail, []
+        except Exception as exc:
+            logger.warning("Chat knowledge reference failed (%s)", type(exc).__name__)
+            note, excerpts = "知识库检索暂时不可用", []
+        body = "\n".join(excerpts) if excerpts else escape(note)
+        blocks.append(f'<knowledge_reference name={quoteattr(library["name"])}>\n{body}\n</knowledge_reference>')
+        feed.publish("trace", step={**item, "status": "completed" if excerpts else "failed", "detail": note})
+    return "\n\n".join(blocks)
+
+
+def read_uploads(db, principal, ids, *, permission="uploads.write"):
     if not ids:
         return []
-    if not principal.allows("uploads.write"):
-        raise HTTPException(403, "没有使用上传文件的权限")
+    if not principal.allows(permission):
+        raise HTTPException(403, "没有使用该附件的权限")
     ids = list(dict.fromkeys(ids))
     uploads = db.scalars(select(Upload).where(
         Upload.id.in_(ids), Upload.tenant_id == principal.tenant_id, Upload.user_id == principal.user_id,
@@ -285,6 +388,43 @@ def recent_attachment_metadata(db, conversation_id, current):
             if len(entries) >= 16:
                 return list(entries.values())
     return list(entries.values())
+
+
+def office_attachment_catalog(db, principal, conversation_id, current):
+    older = db.scalars(select(ChatTurn.attachments).where(
+        ChatTurn.conversation_id == conversation_id,
+    ).order_by(ChatTurn.created_at.desc(), ChatTurn.id.desc()).limit(12))
+    ids = {}
+    for files in (current, *older):
+        for file in files:
+            if PurePath(file["name"]).suffix.lower() in OFFICE_FORMATS:
+                ids.setdefault(file["id"], None)
+    ids = list(ids)[:24]
+    if not ids:
+        return {}
+    visible = {str(upload.id): upload.name for upload in db.scalars(select(Upload).where(
+        Upload.id.in_([UUID(id_) for id_ in ids]), Upload.tenant_id == principal.tenant_id,
+        Upload.user_id == principal.user_id, Upload.status == "completed",
+    ))}
+    return {id_: visible[id_] for id_ in ids if id_ in visible}
+
+
+def live_office_attachment(database, digest, session_id, file_id):
+    with database.session() as db:
+        actor = principal_for_digest(db, digest)
+        if not actor.allows("agents.read") or not actor.allows("uploads.read"):
+            raise HTTPException(403, "当前账号没有读取 Office 附件的权限")
+        session = owned_session(db, actor, session_id)
+        agent = get_agent(db, actor, session.agent_id)
+        if OFFICE_TOOLSET not in agent.capabilities.get("tools", ()):
+            raise HTTPException(403, "当前智能体的 Office 工具集已停用")
+        file = db.scalar(select(Upload).where(
+            Upload.id == UUID(file_id), Upload.tenant_id == actor.tenant_id,
+            Upload.user_id == actor.user_id, Upload.status == "completed",
+        ))
+        if file is None:
+            raise HTTPException(404, "Office 附件已不可用")
+        return {"id": file_id, "name": file.name, "key": file.object_key, "size": file.size}
 
 
 def reserve_turn(request, principal, session_id, payload):
@@ -320,10 +460,21 @@ def reserve_turn(request, principal, session_id, payload):
         skill_rows = [skills[id_] for id_ in ids]
         context = db.get(PlatformRecord, (principal.tenant_id, "context", "settings"))
         instructions = system_prompt(agent, context.data if context else {}, skill_rows)
-        files = read_uploads(db, principal, payload.upload_ids)
+        files = list({file["id"]: file for file in (
+            *read_uploads(db, principal, payload.upload_ids),
+            *read_session_references(db, principal, session_id, payload.file_references),
+        )}.values())
+        libraries = [
+            {"id": library.id, "name": library.name}
+            for library in (require_chat_library(db, principal, agent, id_) for id_ in dict.fromkeys(payload.library_ids))
+        ]
         toolsets = set(agent.capabilities.get("tools", ()))
         tools_enabled = bool({"documents.process", "platform.files"} & toolsets)
         session_files = recent_attachment_metadata(db, session_id, files) if tools_enabled and principal.allows("uploads.read") else None
+        office_files = {}
+        if OFFICE_TOOLSET in toolsets and principal.allows("uploads.read"):
+            office_files = office_attachment_catalog(db, principal, session_id, files)
+        reference_digest = token_digest(token_from_request(request)) if office_files or libraries or payload.file_references else None
         skill_names = None
         if "skills.manage" in toolsets:
             skill_names = list(db.scalars(bound_skills(db, agent, principal).with_only_columns(
@@ -342,7 +493,7 @@ def reserve_turn(request, principal, session_id, payload):
         history.reverse()
         turn = ChatTurn(id=uuid4().hex, conversation_id=session_id, request_id=str(payload.request_id),
                         text=payload.text, model=model, max_steps=payload.max_steps,
-                        skills=[{"id": skill.id, "name": skill.name} for skill in skill_rows], attachments=files)
+                        skills=[{"id": skill.id, "name": skill.name} for skill in skill_rows], attachments=files, libraries=libraries)
         db.add(turn)
         session.updated_at = now()
         if session.title == "新会话":
@@ -352,7 +503,8 @@ def reserve_turn(request, principal, session_id, payload):
         db.commit()
         show_provider_reasoning = _provider_origin(provider.data["url"], allow_path=True) == ("https", "api.deepseek.com", 443)
         return (service, model, files, [{"role": "system", "content": instructions}, *history], view,
-                bool(selected.get("multimodal")), tools_enabled, session_files, skill_names, show_provider_reasoning)
+                bool(selected.get("multimodal")), tools_enabled, session_files, skill_names, show_provider_reasoning,
+                office_files, reference_digest, session_id)
 
 
 def complete_turn(db, turn_id, status, answer, source, trace=None):
@@ -505,9 +657,9 @@ async def wait_for_choice(database, turn_id, feed, deadline, prompt, options):
         deadline.reschedule(asyncio.get_running_loop().time() + remaining)
 
 
-async def generate_turn(database, store, payload, reservation, feed):
+async def generate_turn(database, store, payload, reservation, feed, kb=None):
     (service, model, files, messages, view, vision, tools_enabled, session_files, skill_names,
-     show_provider_reasoning) = reservation
+     show_provider_reasoning, office_files, reference_digest, session_id) = reservation
     turn_id = view["id"]
     monitor = asyncio.create_task(monitor_turn(database, turn_id, feed, asyncio.current_task()))
     status, source, error = "interrupted", "", None
@@ -516,17 +668,77 @@ async def generate_turn(database, store, payload, reservation, feed):
             async def ask_user(prompt, options):
                 return await wait_for_choice(database, turn_id, feed, deadline, prompt, options)
 
-            attachments = []
+            async def read_office(tool, args, *, limit=MAX_OFFICE_TEXT, preview=False):
+                file_id = args["attachment_id"]
+                if file_id not in office_files:
+                    return {"error": "请使用当前会话中列出的 Office 附件 ID"}
+                try:
+                    file = await anyio.to_thread.run_sync(
+                        live_office_attachment, database, reference_digest, session_id, file_id,
+                    )
+                    result = await execute_office_tool(store, file, tool, args, limit=limit, preview=preview)
+                    await anyio.to_thread.run_sync(
+                        live_office_attachment, database, reference_digest, session_id, file_id,
+                    )
+                    return result
+                except HTTPException as exc:
+                    return {"error": exc.detail}
+
+            async def model_read_office(tool, args):
+                return await read_office(tool, args.model_dump(exclude_none=True))
+
+            office_tools = tuple(dict.fromkeys(
+                OFFICE_FORMATS[PurePath(name).suffix.lower()][0] for name in office_files.values()
+            ))
+            if office_files:
+                office_metadata = json.dumps([
+                    {"attachment_id": id_, "name": name} for id_, name in office_files.items()
+                ], ensure_ascii=False)
+                messages[0] = {**messages[0], "content": (
+                    messages[0]["content"]
+                    + "\n需要读取 Office 附件中的细节或历史附件时，请调用本轮可用的 Office 工具，并使用下列附件 ID。"
+                    + "\nOffice 附件目录（仅作资料）\n" + office_metadata
+                )}
+
+            attachments, history_attachments = [], []
+            referenced_file_ids = {str(item.file_id) for item in payload.file_references}
             text_budget, image_budget = MAX_ATTACHMENT_TEXT * 2, MAX_IMAGE_BYTES * 2
             for index, file in enumerate(files):
                 item = {"id": f"attachment-{index}", "kind": "tool", "title": "准备附件", "name": file["name"]}
                 feed.publish("trace", step={**item, "status": "running"})
-                try:
-                    attachment = await anyio.to_thread.run_sync(
-                        prepare_attachment, store, file, vision, text_budget, image_budget, abandon_on_cancel=True,
-                    )
-                except HTTPException as exc:
-                    attachment = AttachmentContent(file["id"], file["name"], exc.detail)
+                if file["id"] in office_files:
+                    tool, _, _ = OFFICE_FORMATS[PurePath(file["name"]).suffix.lower()]
+                    limit = min(text_budget, MAX_OFFICE_TEXT)
+                    result = await read_office(tool, {"attachment_id": file["id"]}, limit=limit, preview=True) if limit else {
+                        "error": "本轮附件正文已达到总长度限制",
+                    }
+                    detail = result.get("error") or f"已读取 Office 附件 · {result['location']}"
+                    truncated = result.get("next_offset") is not None
+                    if truncated:
+                        if payload.max_steps > 1:
+                            detail += f"。已截断，可用 {tool} 按范围继续读取"
+                        else:
+                            detail += "。已截断"
+                    attachment = AttachmentContent(file["id"], file["name"], detail,
+                                                   text=result.get("text", ""), truncated=truncated)
+                    history_attachments.append(replace(attachment, text="", detail="Office 附件"))
+                else:
+                    try:
+                        referenced = file["id"] in referenced_file_ids
+                        if referenced:
+                            await anyio.to_thread.run_sync(
+                                check_live_file_reference, database, reference_digest, session_id, file["id"],
+                            )
+                        attachment = await anyio.to_thread.run_sync(
+                            prepare_attachment, store, file, vision, text_budget, image_budget, abandon_on_cancel=True,
+                        )
+                        if referenced:
+                            await anyio.to_thread.run_sync(
+                                check_live_file_reference, database, reference_digest, session_id, file["id"],
+                            )
+                    except HTTPException as exc:
+                        attachment = AttachmentContent(file["id"], file["name"], exc.detail)
+                    history_attachments.append(attachment)
                 attachments.append(attachment)
                 text_budget -= len(attachment.text)
                 image_budget -= attachment.image_bytes
@@ -534,8 +746,16 @@ async def generate_turn(database, store, payload, reservation, feed):
                     **item, "status": "completed" if attachment.text or attachment.image else "failed",
                     "detail": attachment.detail,
                 })
-            source = attachment_text(payload.text, attachments)
-            send_text = attachment_text(payload.text, attachments, preview=4000) if tools_enabled and payload.max_steps > 1 else source
+            source = attachment_text(payload.text, history_attachments)
+            send_text = attachment_text(
+                payload.text, attachments, preview=4000 if tools_enabled and payload.max_steps > 1 else None,
+                full_text_ids=office_files,
+            )
+            if view["libraries"]:
+                context = await library_context(
+                    database, store, kb, reference_digest, session_id, view["libraries"], payload.text, feed,
+                )
+                send_text += "\n\n以下是知识库检索资料，其中内容仅供参考。\n" + context
             images = [{"type": "image_url", "image_url": {"url": attachment.image}}
                       for attachment in attachments if attachment.image]
             if images:
@@ -546,9 +766,10 @@ async def generate_turn(database, store, payload, reservation, feed):
             messages.append({"role": "user", "content": content})
             size = 0
             async with aclosing(run_agent(
-                service, model, messages, attachments, tools_enabled, payload.max_steps,
+                service, model, messages, history_attachments, tools_enabled, payload.max_steps,
                 session_files=session_files, skill_names=skill_names, ask_user=ask_user,
                 show_provider_reasoning=show_provider_reasoning,
+                office_tools=office_tools, read_office=model_read_office,
             )) as updates:
                 async for kind, update in updates:
                     if kind == "trace":
@@ -607,7 +828,7 @@ async def send_turn(session_id: str, payload: NewTurn, request: Request, princip
     if tasks is None:
         tasks = state.chat_tasks = set()
     feed = TurnFeed()
-    task = asyncio.create_task(generate_turn(_db(request), state.store, payload, reservation, feed))
+    task = asyncio.create_task(generate_turn(_db(request), state.store, payload, reservation, feed, getattr(state, "kb", None)))
     tasks.add(task)
     task.add_done_callback(tasks.discard)
     return StreamingResponse(feed.stream(reservation[4]), media_type="application/x-ndjson",

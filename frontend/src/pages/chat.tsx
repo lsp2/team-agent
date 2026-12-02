@@ -146,9 +146,9 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
 
   useEffect(() => {
     if (canReadFiles) return
-    client.removeQueries({ queryKey: ['chat-attachment'] })
+    client.removeQueries({ queryKey: ['protected-file-preview'] })
     setPreviewDocks((current) => Object.fromEntries(Object.entries(current).map(([key, state]) => {
-      const tabs = state.tabs.filter((tab) => tab.kind !== 'file')
+      const tabs = state.tabs.filter((tab) => tab.kind !== 'file' || tab.file.libraryId)
       const active = tabs.some((tab) => tab.id === state.active) ? state.active : tabs[0]?.id
       return [key, { ...state, tabs, active, open: state.open && Boolean(active) }]
     })))
@@ -297,9 +297,12 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
     void client.invalidateQueries({ queryKey: ['chat', scope, 'turn', sessionId, turnId] })
   }
 
-  const previewFiles = sessionId && canReadFiles && dock.open && dock.active === directoryTab.id ? [...new Map(turns.flatMap((turn) => turn.files.map((file) => [
-    file.id, { ...file, url: chatApi.fileUrl(sessionId, turn.id, file.id) },
-  ] as const))).values()] : []
+  const sessionFiles = sessionId && canReadFiles ? [...new Map(turns.flatMap((turn) => turn.files.map((file) => [
+    file.id, { ...file, turn_id: turn.id },
+  ] as const))).values()].reverse() : []
+  const previewFiles = dock.open && dock.active === directoryTab.id && sessionId ? sessionFiles.map((file) => ({
+    ...file, url: chatApi.fileUrl(sessionId, file.turn_id, file.id),
+  })) : []
 
   function updateDock(update: (current: DockState) => DockState) {
     setPreviewDocks((current) => ({ ...current, [dockKey]: update(current[dockKey] ?? emptyDock) }))
@@ -317,6 +320,8 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
   return (
     <ChatWorkspace
       preview={dock.open ? <PreviewDock dock={dock} files={previewFiles} canReadFiles={canReadFiles}
+        scope={scope} libraries={agentOptions.isError ? [] : agentOptions.data?.libraries ?? []}
+        librariesLoading={agentOptions.isFetching && !agentOptions.data}
         canLoadOlder={Boolean(before)} loadingOlder={loadingOlder} onLoadOlder={() => void loadOlder()} onChange={updateDock} onReturnFocus={() => previewToggle.current?.focus()} /> : undefined}
       sidebar={
         <section aria-label='会话列表' className='flex h-full min-h-0 min-w-0 flex-col'>
@@ -374,7 +379,9 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
           description={agent?.description || (agentList.isSuccess && !agents.length && !session ? '发布一个智能体后，即可在这里开始对话。' : undefined)}
           loading={Boolean(sessionId && history.isPending && !live)} loadingOlder={loadingOlder}
           canLoadOlder={Boolean(before)} onLoadOlder={() => void loadOlder()} onPreview={showFile} onAnswer={answer} />
-        <ChatComposer key={draftKey} options={agentOptions.data} disabled={!agent || history.isError || agentOptions.isError} busy={busy} waiting={waiting}
+        <ChatComposer key={draftKey} options={agentOptions.data} sessionFiles={sessionFiles}
+          canLoadOlderFiles={canReadFiles && Boolean(before)} loadingOlderFiles={loadingOlder}
+          onLoadOlderFiles={() => void loadOlder()} disabled={!agent || history.isError || agentOptions.isError} busy={busy} waiting={waiting}
           canUpload={canUpload} canStop={Boolean(runningTurn && stoppingTurn !== runningTurn.id)}
           onStop={() => void stop()} onSend={send} />
       </section>

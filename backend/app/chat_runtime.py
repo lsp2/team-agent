@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 from typing import Annotated
 
+from .office_tools import OFFICE_FORMATS, OFFICE_INPUTS, office_tool_definition
 from .providers import model_status_message
 
 MAX_ANSWER = 96_000
@@ -65,6 +66,7 @@ TOOL_TITLES = {
     "read_attachment": "模型调用附件读取",
     "list_conversation_attachments": "查看会话附件",
     "list_enabled_skills": "查看已启用技能",
+    **{name: title for name, _, title in OFFICE_FORMATS.values()},
 }
 
 MAX_TOOL_CALLS = 4
@@ -249,7 +251,8 @@ def reasoning_step(id_, status, started, summary, shown_thought, truncated):
 
 
 async def run_agent(service, model, messages, attachments, tools_enabled, max_steps, *,
-                    session_files=None, skill_names=None, ask_user=None, show_provider_reasoning=False):
+                    session_files=None, skill_names=None, ask_user=None, show_provider_reasoning=False,
+                    office_tools=(), read_office=None):
     tools = []
     if max_steps > 1:
         if ask_user is not None:
@@ -260,6 +263,8 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             tools.append(LIST_ATTACHMENTS)
         if skill_names is not None:
             tools.append(LIST_SKILLS)
+        if read_office is not None:
+            tools.extend(office_tool_definition(name) for name in office_tools)
     names = [tool["function"]["name"] for tool in tools]
     availability = (
         "本轮可调用工具 " + "、".join(f"{TOOL_TITLES[name]}（{name}）" for name in names) + "。"
@@ -347,12 +352,23 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                     result = {"error": "请提交一个问题和 2 至 6 个不同的选项"}
                 else:
                     result = await ask_user(question.prompt, question.options)
+            elif call["function"]["name"] in names and call["function"]["name"] in OFFICE_INPUTS:
+                name = call["function"]["name"]
+                schema, _ = OFFICE_INPUTS[name]
+                try:
+                    arguments = schema.model_validate_json(call["function"]["arguments"])
+                except ValidationError:
+                    result = {"error": "Office 工具参数无效，请检查附件 ID 和读取范围"}
+                else:
+                    result = await read_office(name, arguments)
             else:
                 result = tool_result(call, names, attachments, session_files, skill_names)
             error = result.get("error")
             detail = error or result.get("selection") or result.get("name") or (
                 f"找到 {len(result['skills'])} 项技能" if "skills" in result else f"找到 {len(result['attachments'])} 个附件"
             )
+            if result.get("location"):
+                detail = f"{detail} · {result['location']}"
             yield "trace", {"id": tool_id, "kind": "tool", "status": "failed" if error else "completed",
                             "title": title, "detail": detail}
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": json.dumps(result, ensure_ascii=False)})
