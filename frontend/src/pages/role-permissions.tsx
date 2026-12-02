@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { GovernanceError, governanceRequest, roleLabel, roleOptionsKey, rolesKey, usersKey } from '@/features/identity/governance'
 import { identitySessionKey, type IdentitySession } from '@/features/identity/session'
+import { ScrollArea } from '@/components/ui/scroll-area'
 
 const path = '/api/v1/governance/roles'
 const permissionsKey = ['governance', 'permissions'] as const
@@ -120,7 +121,7 @@ export function RolePermissionsPage({ session, sessionClient }: {
       {!loading && !failure && items.length > 0 && (
         <Table aria-label='角色目录'>
           <TableHeader><TableRow>
-            <TableHead>角色</TableHead><TableHead>类型</TableHead><TableHead>权限</TableHead><TableHead>操作</TableHead>
+            <TableHead>角色</TableHead><TableHead>类型</TableHead><TableHead>权限</TableHead><TableHead className='text-right'>操作</TableHead>
           </TableRow></TableHeader>
           <TableBody>{items.map((role) => (
             <TableRow key={role.slug}>
@@ -128,7 +129,7 @@ export function RolePermissionsPage({ session, sessionClient }: {
               <TableCell className='whitespace-nowrap'><Badge variant='outline'>{role.built_in ? '内置' : '自定义'}</Badge></TableCell>
               <TableCell className='whitespace-nowrap'>{role.permissions.includes('*') ? '全部权限' : role.permissions.length + ' 项权限'}</TableCell>
               <TableCell>
-                <div className='flex gap-1 whitespace-nowrap'>
+                <div className='flex justify-end gap-1 whitespace-nowrap'>
                   <Button variant='ghost' size='sm' aria-label={'查看权限 ' + roleLabel(role.slug)}
                     onClick={(event) => { trigger.current = event.currentTarget; setViewing(role) }}>查看</Button>
                   {role.can_edit && <Button variant='ghost' size='sm' aria-label={'编辑权限 ' + roleLabel(role.slug)}
@@ -143,12 +144,12 @@ export function RolePermissionsPage({ session, sessionClient }: {
       )}
       {viewing && (
         <Dialog open onOpenChange={(open) => { if (!open) setViewing(undefined) }}>
-          <DialogContent className='max-h-[88vh] overflow-y-auto' onCloseAutoFocus={(event) => { event.preventDefault(); restoreFocus() }}>
+          <DialogContent className='flex max-h-[88vh] flex-col' onCloseAutoFocus={(event) => { event.preventDefault(); restoreFocus() }}>
             <DialogHeader>
               <DialogTitle>{roleLabel(viewing.slug)}的权限</DialogTitle>
               <DialogDescription>角色标识 {viewing.slug}</DialogDescription>
             </DialogHeader>
-            <PermissionSummary role={viewing} catalog={catalog} />
+            <ScrollArea className='pr-3' viewportClassName='!h-auto max-h-[calc(88dvh-10rem)]'><PermissionSummary role={viewing} catalog={catalog} /></ScrollArea>
           </DialogContent>
         </Dialog>
       )}
@@ -242,7 +243,7 @@ function RoleDialog({ role, catalog, save, refresh, close, restoreFocus }: {
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !pending) close() }}>
-      <DialogContent showCloseButton={false} className='max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl'
+      <DialogContent showCloseButton={false} className='flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-xl'
         onCloseAutoFocus={(event) => { event.preventDefault(); restoreFocus() }}>
         <DialogHeader>
           <DialogTitle>{role ? '编辑权限 · ' + roleLabel(role.slug) : '新建角色'}</DialogTitle>
@@ -250,8 +251,8 @@ function RoleDialog({ role, catalog, save, refresh, close, restoreFocus }: {
             {role ? '权限在该角色用户的下一次请求中生效。' : '保存后可在用户目录分配此角色。'}
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} className='space-y-4' aria-busy={pending}>
-          <fieldset disabled={pending || stale} className='space-y-4'>
+        <form onSubmit={submit} className='flex min-h-0 flex-1 flex-col gap-4' aria-busy={pending}>
+          <ScrollArea className='pr-3' viewportClassName='!h-auto max-h-[calc(100dvh-14rem)]'><fieldset disabled={pending || stale} className='space-y-4'>
             {!role && (
               <div className='space-y-2'>
                 <Label htmlFor={id + '-slug'}>角色标识</Label>
@@ -293,7 +294,7 @@ function RoleDialog({ role, catalog, save, refresh, close, restoreFocus }: {
                 ))}
               </fieldset>
             )}
-          </fieldset>
+          </fieldset></ScrollArea>
           {error && <p role='alert' className='text-sm text-destructive'>{error}</p>}
           <DialogFooter>
             <Button type='button' variant='outline' onClick={close} disabled={pending}>取消</Button>

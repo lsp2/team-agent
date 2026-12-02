@@ -4,6 +4,7 @@ import { EmptyView } from '@/components/empty-view'
 import { ModuleTabs } from '@/components/module-tabs'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 const FilePreview = lazy(() =>
   import('@/components/file-preview').then((module) => ({ default: module.FilePreview }))
@@ -34,12 +35,9 @@ export function ChatPage() {
         <div className='flex flex-wrap items-center justify-between gap-2 border-b pb-2'>
           <label className='flex items-center gap-2 text-xs'>
             智能体
-            <select
-              disabled
-              className='h-8 rounded-md border border-input bg-transparent px-2 text-xs text-muted-foreground'
-            >
-              <option>未配置</option>
-            </select>
+            <Select disabled><SelectTrigger className='h-8 rounded-md border border-input bg-transparent px-2 text-xs text-muted-foreground' disabled><SelectValue/></SelectTrigger><SelectContent>
+              <SelectItem value='未配置'>未配置</SelectItem>
+            </SelectContent></Select>
           </label>
           <Button size='sm' variant='ghost' aria-expanded={preview} onClick={() => setPreview(!preview)}>
             <PanelRight />

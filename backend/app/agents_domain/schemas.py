@@ -17,6 +17,7 @@ class Payload(BaseModel):
 
 
 class ModelConfig(Payload):
+    provider_id: Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")] | None = None
     provider: str = Field(default="", max_length=128)
     name: str = Field(default="", max_length=128)
     url: HttpUrl | None = None
@@ -101,6 +102,7 @@ class Instantiate(EditFields):
 
 
 class Summary(AgentFields):
+    creator_username: str | None = None
     id: str
     version: int
     can_edit: bool

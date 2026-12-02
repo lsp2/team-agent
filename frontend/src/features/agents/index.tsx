@@ -1,13 +1,14 @@
+import { ResourceCreator } from '@/components/username-avatar'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { toast } from 'sonner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { agentApi, AgentRequestError, type AgentDetail, type AgentInput, type AgentSummary, type Visibility } from './api'
@@ -36,6 +37,9 @@ export function AgentsPage({ canWrite, scope }: { canWrite: boolean; scope: stri
       if (mode.kind === 'view' && result) queryClient.setQueryData(detailKey, result)
     }
     void queryClient.invalidateQueries({ queryKey: listKey, exact: true })
+    void queryClient.invalidateQueries({ queryKey: ['skill-agents', scope] })
+    void queryClient.invalidateQueries({ queryKey: ['skill-agent-bindings', scope] })
+    void queryClient.invalidateQueries({ queryKey: ['skills', scope] })
     const resource = (result?.visibility ?? (group === 'templates' ? 'template' : 'private')) === 'template' ? '模板' : '智能体'
     const action = mode?.kind === 'view' ? '保存' : '新建'
     toast.success('已' + action + resource)
@@ -88,7 +92,7 @@ export function AgentsPage({ canWrite, scope }: { canWrite: boolean; scope: stri
         rows.length ? (
           <Table aria-label={groupName}>
             <TableHeader><TableRow>
-              <TableHead>名称</TableHead><TableHead>可见性</TableHead><TableHead>状态</TableHead><TableHead>操作</TableHead>
+              <TableHead>名称</TableHead><TableHead>创建者</TableHead><TableHead>可见性</TableHead><TableHead>状态</TableHead><TableHead className='text-right'>操作</TableHead>
             </TableRow></TableHeader>
             <TableBody>{rows.map((row) => <AgentRow key={row.id} row={row} canWrite={canWrite} onOpen={setMode} onRemove={setRemoving} />)}</TableBody>
           </Table>
@@ -100,7 +104,7 @@ export function AgentsPage({ canWrite, scope }: { canWrite: boolean; scope: stri
         name={removing.name} consequence='删除后无法恢复。'
         close={() => setRemoving(undefined)} remove={() => remove(removing)} />}
       {mode && (
-        <AgentDialog mode={mode} scope={scope} canWrite={canWrite} onClose={() => setMode(null)} onSaved={saved} />
+        <AgentConfigSheet mode={mode} scope={scope} canWrite={canWrite} onClose={() => setMode(null)} onSaved={saved} />
       )}
     </section>
   )
@@ -119,12 +123,13 @@ function AgentRow({ row, canWrite, onOpen, onRemove }: {
         {row.description && <p className='truncate text-sm text-muted-foreground' title={row.description}>{row.description}</p>}
         {row.tags.length > 0 && <p className='truncate text-xs text-muted-foreground'>{row.tags.join('、')}</p>}
       </TableCell>
+      <TableCell><ResourceCreator username={row.creator_username} /></TableCell>
       <TableCell className='whitespace-nowrap'><Badge variant='outline'>{visibilityLabels[row.visibility]}</Badge></TableCell>
       <TableCell className='whitespace-nowrap'>
         <Badge variant={row.status === 'published' ? 'secondary' : 'outline'}>{row.status === 'published' ? '已发布' : '草稿'}</Badge>
       </TableCell>
       <TableCell>
-        <div className='flex gap-1 whitespace-nowrap'>
+        <div className='flex justify-end gap-1 whitespace-nowrap'>
           <Button variant='ghost' size='sm' aria-label={(canWrite && row.can_edit ? '编辑 ' : '查看 ') + row.name}
             onClick={() => onOpen({ kind: 'view', id: row.id })}>{canWrite && row.can_edit ? '编辑' : '查看'}</Button>
           {canWrite && row.visibility === 'template' &&
@@ -138,13 +143,14 @@ function AgentRow({ row, canWrite, onOpen, onRemove }: {
   )
 }
 
-function AgentDialog({ mode, scope, canWrite, onClose, onSaved }: {
+function AgentConfigSheet({ mode, scope, canWrite, onClose, onSaved }: {
   mode: Mode
   scope: string
   canWrite: boolean
   onClose: () => void
   onSaved: (result?: AgentDetail) => void
 }) {
+  const formId = useId()
   const id = mode.kind === 'new' ? null : mode.id
   const detail = useQuery({
     queryKey: ['agents', scope, id],
@@ -180,21 +186,21 @@ function AgentDialog({ mode, scope, canWrite, onClose, onSaved }: {
   }
 
   return (
-    <Dialog open onOpenChange={(open) => { if (!open && !mutation.isPending) onClose() }}>
-      <DialogContent showCloseButton={!mutation.isPending} className='max-h-[88vh] overflow-y-auto sm:max-w-3xl'
+    <Sheet open onOpenChange={(open) => { if (!open && !mutation.isPending) onClose() }}>
+      <SheetContent side='right' showCloseButton={!mutation.isPending} className='w-full gap-0 overflow-hidden sm:max-w-3xl'
         onCloseAutoFocus={(event) => {
           if (trigger instanceof HTMLElement && trigger.isConnected) {
             event.preventDefault()
             trigger.focus()
           }
         }}>
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
-        {id && (detail.isPending || reloading) && <p role='status' className='text-sm text-muted-foreground'>正在加载详情…</p>}
+        <SheetHeader className='shrink-0 border-b pe-12'>
+          <SheetTitle>{title}</SheetTitle>
+          <SheetDescription>{description}</SheetDescription>
+        </SheetHeader>
+        {id && (detail.isPending || reloading) && <p role='status' className='p-4 text-sm text-muted-foreground'>正在加载详情…</p>}
         {id && detail.isError && (
-          <Alert variant='destructive'><AlertDescription className='flex flex-wrap gap-3'>
+          <Alert variant='destructive' className='mx-4 mt-4 w-auto'><AlertDescription className='flex flex-wrap gap-3'>
             {detail.error.message}
             <Button size='sm' variant='outline' onClick={() => void reload()}>重新加载</Button>
           </AlertDescription></Alert>
@@ -208,10 +214,10 @@ function AgentDialog({ mode, scope, canWrite, onClose, onSaved }: {
             error={mutation.error}
             onCancel={onClose}
             onReload={() => void reload()}
-            onSave={(input, version) => mutation.mutate({ input, version })} />
+            onSave={(input, version) => mutation.mutate({ input, version })} formId={formId} />
         )}
-      </DialogContent>
-    </Dialog>
+      </SheetContent>
+    </Sheet>
   )
 }
 
@@ -224,6 +230,7 @@ function VersionedEditor({ detail, mode, canWrite, onSave, ...props }: {
   onCancel: () => void
   onReload: () => void
   onSave: (input: AgentInput, version?: number) => void
+  formId: string
 }) {
   const [snapshot] = useState(detail)
   return <AgentEditor {...props}

@@ -2,4 +2,5 @@
 
 - Update the top [未发布] section of CHANGELOG.md for every project change. Keep entries concise and record the actual change and verification scope; preserve released version sections.
 - Do not commit .reference/, local secrets, generated artifacts, or large built binaries.
-- For every UI change, first reuse the matching shadcn/ui component from the repo or official registry. For agent and chat UI, check the official AI Elements registry first. Preserve Chrome 109 and local assets. Document any custom component or styling fallback with the reason.
+- Use official shadcn/ui components wherever the registry provides a matching component. Reuse installed source or install from the official registry. Hand-written replacements for available components are prohibited. For agent and chat UI, use matching official AI Elements. Business code composes components and binds data. Keep assets local and preserve Chrome 109 compatibility.
+- Keep scroll boundaries minimal. Wrap only the overflowing content or list container in Scroll Area. Keep navigation, tab controls, headings and action bars outside.

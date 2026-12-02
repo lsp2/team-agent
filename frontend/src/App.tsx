@@ -1,3 +1,4 @@
+import { UsernameAvatar } from '@/components/username-avatar'
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -153,7 +154,8 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
         : <Alert><AlertDescription>当前角色无法管理角色权限</AlertDescription></Alert>
     }
     if (route === 'platform')
-      return <PlatformSettingsPage configured={integrations.data!.model_configured} />
+      return <PlatformSettingsPage scope={scope}
+        canRead={can('platform.read')} canWrite={can('platform.write')} />
     return <ResourceListPage key={current.id} item={current} />
   }
 
@@ -178,7 +180,10 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
                   </Button>
                 )}
                 <SearchDialog modules={list} />
-                <span className='hidden max-w-28 truncate text-sm text-muted-foreground lg:block'>{session.display_name}</span>
+                <div className='flex items-center gap-2' title={session.username || session.display_name} aria-label={'当前用户 ' + session.display_name}>
+                  <UsernameAvatar username={session.username || session.display_name} />
+                  <span className='hidden max-w-28 truncate text-sm text-muted-foreground lg:block'>{session.display_name}</span>
+                </div>
                 <SignOutButton sessionClient={sessionClient} />
               </div>
             </Header>

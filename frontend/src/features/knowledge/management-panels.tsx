@@ -9,6 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { libraryPath, request, type Delivery, type Grant, type KnowledgeGraph, type Library, type SearchHit, searchLibraries } from './api'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 const enc = encodeURIComponent
 const report = (title: string, failure: unknown) => toast.error(title, { description: failure instanceof Error ? failure.message : '请重试。' })
@@ -36,7 +37,7 @@ export function SearchPanel({ libraryId }: { libraryId?: string }) {
       {phase === 'failed' && <Button type='button' variant='outline' onClick={() => form.current?.requestSubmit()}>重试</Button>}
     </form>
     {partial && <p className='text-xs text-muted-foreground'>本地检索达到扫描上限，结果可能不完整。</p>}
-    {hits.length ? <ScrollArea className='max-h-[28rem] rounded-md border'><Table><TableHeader><TableRow><TableHead>文档</TableHead><TableHead>命中片段</TableHead><TableHead>得分</TableHead></TableRow></TableHeader><TableBody>{hits.map((hit, index) => <TableRow key={hit.document_id + '-' + index}><TableCell>{hit.document_id}</TableCell><TableCell className='max-w-[50rem] whitespace-normal'>{hit.text}</TableCell><TableCell>{hit.score}</TableCell></TableRow>)}</TableBody></Table></ScrollArea> : phase === 'done' ? <EmptyView text='没有命中内容' /> : null}
+    {hits.length ? <ScrollArea viewportClassName='!h-auto max-h-[28rem]'><Table><TableHeader><TableRow><TableHead>文档</TableHead><TableHead>命中片段</TableHead><TableHead>得分</TableHead></TableRow></TableHeader><TableBody>{hits.map((hit, index) => <TableRow key={hit.document_id + '-' + index}><TableCell>{hit.document_id}</TableCell><TableCell className='max-w-[50rem] whitespace-normal'>{hit.text}</TableCell><TableCell>{hit.score}</TableCell></TableRow>)}</TableBody></Table></ScrollArea> : phase === 'done' ? <EmptyView text='没有命中内容' /> : null}
   </section>
 }
 
@@ -98,9 +99,9 @@ export function GrantsPanel({ library }: { library: Library }) {
     {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载授权…</p> : items.length ? <Table><TableHeader><TableRow><TableHead>主体</TableHead><TableHead>权限</TableHead><TableHead>到期时间</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader><TableBody>{items.map((grant) => <TableRow key={grant.subject_type + ':' + grant.subject_id}><TableCell>{grant.subject_type === 'user' ? '用户' : '智能体'} · {grant.subject_id}</TableCell><TableCell>{grant.permission}</TableCell><TableCell>{grant.expires_at ? new Date(grant.expires_at).toLocaleString() : '永久'}</TableCell><TableCell className='text-right'><Button variant='outline' size='sm' onClick={() => void revoke(grant)}>撤销授权</Button></TableCell></TableRow>)}</TableBody></Table> : !failed ? <EmptyView text='暂无授权记录' /> : null}
     <Dialog open={dialogOpen} onOpenChange={setDialogOpen}><DialogContent><DialogHeader><DialogTitle>添加授权</DialogTitle><DialogDescription>到期时间按所选时区转换为 UTC 保存。</DialogDescription></DialogHeader>
       <form id='add-library-grant' className='grid gap-3' onSubmit={add}>
-        <label className='grid gap-1 text-sm'>授权对象<select className='h-9 rounded-md border bg-background px-3' value={subjectType} onChange={(event) => setSubjectType(event.target.value as 'user' | 'agent')}><option value='user'>用户</option><option value='agent'>智能体</option></select></label>
+        <label className='grid gap-1 text-sm'>授权对象<Select value={subjectType} onValueChange={(value) => setSubjectType(value as 'user' | 'agent')}><SelectTrigger className='h-9 rounded-md border bg-background px-3'><SelectValue/></SelectTrigger><SelectContent><SelectItem value='user'>用户</SelectItem><SelectItem value='agent'>智能体</SelectItem></SelectContent></Select></label>
         <label className='grid gap-1 text-sm'>对象 ID<Input placeholder='同租户用户或智能体 ID' value={subjectId} onChange={(event) => setSubjectId(event.target.value)} required /></label>
-        <label className='grid gap-1 text-sm'>权限<select className='h-9 rounded-md border bg-background px-3' value={permission} onChange={(event) => setPermission(event.target.value as Grant['permission'])}><option value='read'>读取</option><option value='write'>读写</option><option value='manage'>管理</option></select></label>
+        <label className='grid gap-1 text-sm'>权限<Select value={permission} onValueChange={(value) => setPermission(value as Grant['permission'])}><SelectTrigger className='h-9 rounded-md border bg-background px-3'><SelectValue/></SelectTrigger><SelectContent><SelectItem value='read'>读取</SelectItem><SelectItem value='write'>读写</SelectItem><SelectItem value='manage'>管理</SelectItem></SelectContent></Select></label>
         <label className='grid gap-1 text-sm'>到期时间<Input type='datetime-local' value={expiry} onChange={(event) => setExpiry(event.target.value)} /></label>
       </form>
       <DialogFooter><Button variant='outline' onClick={() => setDialogOpen(false)}>取消</Button><Button type='submit' form='add-library-grant' disabled={adding}>{adding ? '保存中…' : '添加授权'}</Button></DialogFooter>

@@ -5,12 +5,13 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { EmptyView } from '@/components/empty-view'
 import { UploadPanel, type CompletedUpload } from '@/features/uploads/upload-panel'
 const FilePreview = lazy(() => import('@/components/file-preview').then((module) => ({ default: module.FilePreview })))
 import { searchLibraries, libraryPath, request, type Folder, type Library, type LibraryDocument, type SearchHit } from './api'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 const enc = encodeURIComponent
 const errText = (failure: unknown) => failure instanceof Error ? failure.message : '请求失败'
@@ -122,7 +123,7 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
       {canUpload && library.access !== 'read' && <Button variant='outline' onClick={() => setUploadOpen(true)}>上传文件</Button>}
       <div className='flex flex-wrap gap-2'>
         <Input aria-label='筛选文档名称' placeholder='按文件名筛选' value={query} onChange={(event) => setQuery(event.target.value)} />
-        <select className='h-9 rounded-md border bg-background px-3 text-sm' aria-label='按文件类型筛选' value={type} onChange={(event) => setType(event.target.value)}><option value='all'>全部类型</option><option value='text'>文本</option><option value='image'>图片</option><option value='other'>其他</option></select>
+        <Select value={type} onValueChange={setType}><SelectTrigger className='h-9 rounded-md border bg-background px-3 text-sm' aria-label='按文件类型筛选'><SelectValue/></SelectTrigger><SelectContent><SelectItem value='all'>全部类型</SelectItem><SelectItem value='text'>文本</SelectItem><SelectItem value='image'>图片</SelectItem><SelectItem value='other'>其他</SelectItem></SelectContent></Select>
       </div>
       {loadFailed && <div className='flex items-center gap-2 text-sm text-muted-foreground'><span>无法加载文档列表。</span><Button size='sm' variant='outline' onClick={() => void refresh().catch(() => { setLoadFailed(true); toast.error('文档列表加载失败，请重试。') })}><RotateCw className='mr-2 size-4' />重试</Button></div>}
       {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载文档…</p> : filteredDocs.length ? <Table>
@@ -144,7 +145,7 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
         <form id="create-folder-form" className="grid gap-3" onSubmit={createFolder}>
           <Input aria-label="目录名称" placeholder="目录名称" value={folderName} onChange={(event) => setFolderName(event.target.value)} required maxLength={128} autoFocus />
         </form>
-        <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={() => setFolderOpen(false)}>取消</Button><Button type="submit" form="create-folder-form" disabled={folderSaving}>{folderSaving ? "正在创建…" : "创建目录"}</Button></div>
+        <DialogFooter><Button type="button" variant="outline" onClick={() => setFolderOpen(false)}>取消</Button><Button type="submit" form="create-folder-form" disabled={folderSaving}>{folderSaving ? "正在创建…" : "创建目录"}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
     <Dialog open={uploadOpen} onOpenChange={setUploadOpen}>
@@ -153,11 +154,12 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
       </DialogContent>
     </Dialog>
     <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
-      <DialogContent className='max-h-[90vh] max-w-4xl overflow-y-auto'>
+      <DialogContent className='flex max-h-[90vh] flex-col max-w-4xl'>
         <DialogHeader><DialogTitle>{previewTitle || '文件预览'}</DialogTitle><DialogDescription>文件预览</DialogDescription></DialogHeader>
-        {previewMessage && <p role='status' className='text-sm text-muted-foreground'>{previewMessage}</p>}
+        <ScrollArea className='pr-3' viewportClassName='!h-auto max-h-[calc(90dvh-9rem)]'>{previewMessage && <p role='status' className='text-sm text-muted-foreground'>{previewMessage}</p>}
         {previewFile && <Suspense fallback={<p role='status'>正在加载预览…</p>}><FilePreview initialFile={previewFile} /></Suspense>}
-        <a className='text-sm underline' href={'/api/v1' + previewDownload}>下载原文件</a>
+        </ScrollArea>
+        <DialogFooter><a className='text-sm underline' href={'/api/v1' + previewDownload}>下载原文件</a></DialogFooter>
       </DialogContent>
     </Dialog>
     {deleteDoc && <DeleteConfirmation title='删除文档' name={deleteDoc.name} close={() => setDeleteDoc(undefined)} remove={removeDocument} />}

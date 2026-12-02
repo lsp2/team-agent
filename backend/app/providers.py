@@ -17,7 +17,8 @@ class HttpService:
             raise HTTPException(503, "上游服务未配置")
         try:
             kwargs = {"json": body.model_dump()} if body is not None else {}
-            result = await self.client.request(method, self.base + path, headers=self.headers, **kwargs)
+            result = await self.client.request(method, self.base + path, headers=self.headers,
+                                               follow_redirects=False, **kwargs)
             result.raise_for_status()
         except httpx.TimeoutException:
             raise HTTPException(504, "上游服务响应超时") from None

@@ -80,3 +80,46 @@ def test_protected_routers_and_tenant_documents(database):
         }).status_code == 201
     assert signed_in("workspace", "archivist").get("/api/v1/documents/legacy").status_code == 200
     assert signed_in("other", "archivist").get("/api/v1/documents/legacy").status_code == 404
+
+
+def test_resource_lists_show_the_authorized_creators_username(database):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    app = create_app(Settings(tenant="workspace"))
+    app.state.db = database
+    with database.session() as db:
+        create_tenant(db, "workspace", "Workspace")
+        create_tenant(db, "other", "Other")
+        create_user(db, "workspace", "creator", "Display Name", "test-only-password", "admin")
+        create_user(db, "workspace", "reader", "Reader", "test-only-password", "viewer")
+        create_user(db, "other", "reader", "Other Reader", "test-only-password", "viewer")
+        db.commit()
+
+    def signed_in(tenant, username):
+        client = TestClient(app)
+        response = client.post("/api/v1/auth/login", json={
+            "tenant_id": tenant, "username": username, "password": "test-only-password",
+        })
+        assert response.status_code == 200, response.text
+        return client
+
+    creator = signed_in("workspace", "creator")
+    assert creator.get("/api/v1/auth/me").json()["username"] == "creator"
+    agent = creator.post("/api/v1/agents", json={"name": "Agent", "visibility": "team"})
+    assert agent.status_code == 201, agent.text
+    library = creator.post("/api/v1/libraries", json={"name": "Library", "visibility": "tenant"})
+    assert library.status_code == 201, library.text
+    archive = BytesIO()
+    with ZipFile(archive, "w") as bundle:
+        bundle.writestr("SKILL.md", "# Skill\nExample skill.")
+    skill = creator.post("/api/v1/skills/import/zip?filename=skill.zip", content=archive.getvalue())
+    assert skill.status_code == 201, skill.text
+    assert creator.post("/api/v1/skills/" + skill.json()["id"] + "/publish").status_code == 200
+
+    member = signed_in("workspace", "reader")
+    outsider = signed_in("other", "reader")
+    for path in ("/agents", "/skills", "/libraries"):
+        items = member.get("/api/v1" + path).json()["items"]
+        assert [row["creator_username"] for row in items] == ["creator"]
+        assert outsider.get("/api/v1" + path).json()["items"] == []

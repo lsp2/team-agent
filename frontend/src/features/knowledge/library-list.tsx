@@ -1,3 +1,4 @@
+import { ResourceCreator } from '@/components/username-avatar'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Search, Plus, ChevronRight, RotateCw } from 'lucide-react'
 import { toast } from 'sonner'
@@ -9,6 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { EmptyView } from '@/components/empty-view'
 import { createLibrary, getLibraries, searchLibraries, type Library, type SearchHit, type Visibility } from './api'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 const labels: Record<Visibility, string> = { private: '私有', shared: '被授权共享', tenant: '租户可见' }
 const errorText = (failure: unknown) => failure instanceof Error ? failure.message : '请求失败，请重试。'
@@ -86,16 +88,17 @@ export function LibraryList({ onOpen }: { onOpen: (library: Library) => void }) 
         <div><h3 className='text-sm font-semibold'>可访问的资料库</h3><p className='text-xs text-muted-foreground'>选择资料库以管理文档、授权和设置。</p></div>
         <div className='flex gap-2'>
           <Input aria-label='筛选资料库名称' placeholder='搜索名称或描述' value={query} onChange={(event) => setQuery(event.target.value)} />
-          <select className='h-9 rounded-md border bg-background px-3 text-sm' aria-label='按可见性筛选' value={filter} onChange={(event) => setFilter(event.target.value)}>
-            <option value='all'>全部</option><option value='private'>私有</option><option value='shared'>被授权共享</option><option value='tenant'>租户可见</option>
-          </select>
+          <Select value={filter} onValueChange={setFilter}><SelectTrigger className='h-9 rounded-md border bg-background px-3 text-sm' aria-label='按可见性筛选'><SelectValue/></SelectTrigger><SelectContent>
+            <SelectItem value='all'>全部</SelectItem><SelectItem value='private'>私有</SelectItem><SelectItem value='shared'>被授权共享</SelectItem><SelectItem value='tenant'>租户可见</SelectItem>
+          </SelectContent></Select>
         </div>
       </div>
       {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载资料库…</p> : loadFailed ? <div className='flex items-center gap-2 text-sm text-muted-foreground'><span>无法加载资料库。</span><Button variant='outline' size='sm' onClick={() => void refresh()}><RotateCw className='mr-2 size-4' />重试</Button></div> : items.length ? (
         <Table>
-          <TableHeader><TableRow><TableHead>名称</TableHead><TableHead>描述</TableHead><TableHead>可见性</TableHead><TableHead>权限</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
+          <TableHeader><TableRow><TableHead>名称</TableHead><TableHead>描述</TableHead><TableHead>创建者</TableHead><TableHead>可见性</TableHead><TableHead>权限</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
           <TableBody>{items.map((item) => <TableRow key={item.id}>
             <TableCell className='font-medium'>{item.name}</TableCell><TableCell className='max-w-[28rem] truncate'>{item.description || '—'}</TableCell>
+            <TableCell><ResourceCreator username={item.creator_username} /></TableCell>
             <TableCell><Badge variant='secondary'>{labels[item.visibility]}</Badge></TableCell><TableCell>{item.access}</TableCell>
             <TableCell className='text-right'><Button size='sm' variant='outline' onClick={() => onOpen(item)}>打开<ChevronRight className='ml-1 size-4' /></Button></TableCell>
           </TableRow>)}</TableBody>
@@ -109,7 +112,7 @@ export function LibraryList({ onOpen }: { onOpen: (library: Library) => void }) 
         <form id='create-library-form' className='grid gap-3' onSubmit={submitLibrary}>
           <label className='grid gap-1 text-sm'>名称<Input value={name} onChange={(event) => setName(event.target.value)} required maxLength={128} autoFocus /></label>
           <label className='grid gap-1 text-sm'>描述<Input value={description} onChange={(event) => setDescription(event.target.value)} maxLength={2000} /></label>
-          <label className='grid gap-1 text-sm'>初始可见性<select className='h-9 rounded-md border bg-background px-3' value={newVisibility} onChange={(event) => setNewVisibility(event.target.value as Visibility)}><option value='private'>私有</option><option value='shared'>授权共享</option><option value='tenant'>租户可见</option></select></label>
+          <label className='grid gap-1 text-sm'>初始可见性<Select value={newVisibility} onValueChange={(value) => setNewVisibility(value as Visibility)}><SelectTrigger className='h-9 rounded-md border bg-background px-3'><SelectValue/></SelectTrigger><SelectContent><SelectItem value='private'>私有</SelectItem><SelectItem value='shared'>授权共享</SelectItem><SelectItem value='tenant'>租户可见</SelectItem></SelectContent></Select></label>
         </form>
         <DialogFooter><Button type='button' variant='outline' onClick={() => setCreateOpen(false)}>取消</Button><Button type='submit' form='create-library-form' disabled={creating}>{creating ? '正在创建…' : '创建资料库'}</Button></DialogFooter>
       </DialogContent>

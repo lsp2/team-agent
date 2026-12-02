@@ -1,0 +1,99 @@
+import { useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { toast } from 'sonner'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { getLibraries } from '@/features/knowledge/api'
+import { skillsApi } from '@/features/skills/api'
+import { CapabilityCard } from './capability-card'
+
+type Resource = {
+  id: string
+  name: string
+  description: string
+  creator_username?: string | null
+  source?: string
+  visibility: string
+}
+const visibilityNames: Record<string, string> = { private: '私有', shared: '共享', tenant: '租户', team: '团队' }
+
+export function ResourcePicker({ kind, selected, disabled, onToggle }: {
+  kind: 'skills' | 'knowledge_bases'; selected: string[]; disabled: boolean
+  onToggle: (id: string, checked: boolean) => void
+}) {
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState('all')
+  const isSkills = kind === 'skills'
+  const skills = useQuery({ queryKey: ['agent-skill-directory'], queryFn: () => skillsApi.list('all'), enabled: isSkills })
+  const libraries = useQuery({
+    queryKey: ['agent-library-directory'], queryFn: () => getLibraries({ visibility: 'all', q: '' }), enabled: !isSkills,
+  })
+  const current = isSkills ? skills : libraries
+  const items: Resource[] = current.data?.items ?? []
+  const term = query.trim().toLocaleLowerCase()
+  const title = isSkills ? '技能' : '知识库'
+  const visible = items.filter((item) => {
+    const matchesText = !term || [item.name, item.description, item.id, item.creator_username]
+      .join(' ').toLocaleLowerCase().includes(term)
+    const matchesFilter = filter === 'all' || filter === item.visibility || filter === 'source:' + item.source
+    return matchesText && matchesFilter
+  })
+
+  useEffect(() => {
+    if (current.error) toast.error(title + '目录加载失败', { description: current.error.message })
+  }, [current.error, title])
+
+  return (
+    <div className='space-y-3'>
+      <div className='flex flex-wrap items-center gap-2'>
+        <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={'搜索' + title}
+          aria-label={'搜索' + title} className='min-w-32 flex-1' />
+        <Select value={filter} onValueChange={setFilter}>
+          <SelectTrigger aria-label={'筛选' + title}><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value='all'>{isSkills ? '全部来源与可见性' : '全部可见性'}</SelectItem>
+            {isSkills && <>
+              <SelectItem value='source:builtin'>内置</SelectItem>
+              <SelectItem value='source:tenant'>租户创建</SelectItem>
+            </>}
+            <SelectItem value='private'>私有</SelectItem>
+            {isSkills ? <SelectItem value='team'>团队</SelectItem> : <>
+              <SelectItem value='tenant'>租户</SelectItem>
+              <SelectItem value='shared'>共享</SelectItem>
+            </>}
+          </SelectContent>
+        </Select>
+        <span className='text-xs text-muted-foreground'>已选 {selected.length}</span>
+      </div>
+
+      {current.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载{title}…</p>}
+      {current.isError && <Button type='button' variant='outline' size='sm' onClick={() => void current.refetch()}>重新加载</Button>}
+      {current.isSuccess && (visible.length ? (
+        <div className='grid min-w-0 gap-3 sm:grid-cols-2'>
+          {visible.map((item) => (
+            <CapabilityCard key={item.id} title={item.name} description={item.description}
+              creator={item.creator_username ?? null} checked={selected.includes(item.id)}
+              disabled={disabled} onCheckedChange={(checked) => onToggle(item.id, checked)}>
+              <div className='flex flex-wrap gap-1.5'>
+                {item.source && <Badge variant='outline'>{item.source === 'builtin' ? '内置' : '租户创建'}</Badge>}
+                <Badge variant='secondary'>{visibilityNames[item.visibility] ?? item.visibility}</Badge>
+              </div>
+              <code className='mt-2 block break-all text-xs text-muted-foreground'>{item.id}</code>
+            </CapabilityCard>
+          ))}
+        </div>
+      ) : <p className='rounded-md border border-dashed p-4 text-sm text-muted-foreground'>
+        {items.length ? '没有匹配的资源' : '目录中暂无资源'}
+      </p>)}
+
+      {current.isSuccess && selected.filter((id) => !items.some((item) => item.id === id)).map((id) => (
+        <div key={id} className='flex items-center justify-between gap-2 rounded-md border border-dashed p-2 text-sm'>
+          <span className='min-w-0'><Badge variant='outline'>旧 / 不可见</Badge> <code className='break-all'>{id}</code></span>
+          <Button type='button' size='sm' variant='ghost' disabled={disabled} onClick={() => onToggle(id, false)}>移除</Button>
+        </div>
+      ))}
+    </div>
+  )
+}

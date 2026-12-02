@@ -65,12 +65,31 @@ class Database:
                     self._migrate_identity_users(connection)
                 if engine.dialect.name == "postgresql":
                     self._migrate_knowledge(connection)
+                    self._backfill_skill_bindings(connection)
             self._factory = sessionmaker(engine, expire_on_commit=False)
             self.available = True
         except Exception as error:  # 网络、认证或权限问题都退化为不可用
             print(f"[db] 初始化失败，模块目录回退到 catalog.json：{error}", flush=True)
             self.available = False
         return self.available
+
+    @staticmethod
+    def _backfill_skill_bindings(connection: Connection) -> None:
+        inspector = inspect(connection)
+        if not all(inspector.has_table(table) for table in ("agent_definitions", "skills", "skill_agent_bindings")):
+            return
+        connection.exec_driver_sql("""
+            INSERT INTO skill_agent_bindings (tenant_id, agent_id, skill_id, enabled, updated_at)
+            SELECT agent.tenant_id, agent.id, skill.id, true, now()
+            FROM agent_definitions AS agent
+            CROSS JOIN LATERAL jsonb_array_elements_text(
+                CASE WHEN jsonb_typeof(agent.capabilities::jsonb -> 'skills') = 'array'
+                     THEN agent.capabilities::jsonb -> 'skills' ELSE '[]'::jsonb END
+            ) AS configured(skill_id)
+            JOIN skills AS skill ON skill.id = configured.skill_id AND skill.tenant_id = agent.tenant_id
+                AND (skill.owner_id = agent.owner_id OR skill.visibility = 'team')
+            ON CONFLICT (tenant_id, agent_id, skill_id) DO NOTHING
+        """)
 
     @staticmethod
     def _migrate_knowledge(connection: Connection) -> None:

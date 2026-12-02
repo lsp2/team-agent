@@ -33,6 +33,7 @@ class Principal:
     role: str
     display_name: str
     session_id: str
+    username: str = ""
 
     def allows(self, permission: str) -> bool:
         return "*" in self.permissions or permission in self.permissions
@@ -45,6 +46,7 @@ class LoginBody(BaseModel):
 
 
 class SessionView(BaseModel):
+    username: str
     tenant_id: str
     user_id: str
     display_name: str
@@ -133,7 +135,7 @@ def principal_for_digest(db: Session, digest: str) -> Principal:
     session, user, role = record
     return Principal(
         tenant_id=user.tenant_id, user_id=user.id, permissions=frozenset(role.permissions), role=user.role,
-        display_name=user.display_name, session_id=session.id,
+        display_name=user.display_name, session_id=session.id, username=user.username,
     )
 
 CurrentPrincipal = Annotated[Principal, Depends(get_principal)]
@@ -186,7 +188,7 @@ def login(request: Request, response: Response, payload: LoginBody, db: Database
     )
     response.headers["Cache-Control"] = "no-store"
     return SessionView(
-        tenant_id=user.tenant_id, user_id=user.id, display_name=user.display_name,
+        tenant_id=user.tenant_id, user_id=user.id, display_name=user.display_name, username=user.username,
         role=user.role, permissions=sorted(role.permissions),
     )
 
@@ -196,6 +198,7 @@ def me(response: Response, principal: CurrentPrincipal):
     response.headers["Cache-Control"] = "no-store"
     return SessionView(
         tenant_id=principal.tenant_id, user_id=principal.user_id, display_name=principal.display_name,
+        username=principal.username,
         role=principal.role, permissions=sorted(principal.permissions),
     )
 

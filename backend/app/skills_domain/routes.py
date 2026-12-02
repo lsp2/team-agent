@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.agents_domain.models import AgentRecord
 from app.identity import Principal, require
+from app.identity.creator_names import usernames_by_id
 from .models import SkillBinding, SkillRecord, now
 from .schemas import AgentList, AgentSkills, BindingUpdate, HubImport, SkillList, SkillSummary, SkillView, UrlImport
 
@@ -177,14 +178,16 @@ def _validate_content(raw: bytes, fallback: str):
     return name, description, content
 
 
-def _skill_summary(row: SkillRecord, principal: Principal, used: bool):
+def _skill_summary(row: SkillRecord, principal: Principal, used: bool, creator_username: str | None = None):
+    if creator_username is None and row.owner_id == principal.user_id:
+        creator_username = principal.username or None
     return SkillSummary(id=row.id, name=row.name, description=row.description, source=row.source,
-                        visibility=row.visibility, owner_id=row.owner_id, used=used,
+                        visibility=row.visibility, owner_id=row.owner_id, used=used, creator_username=creator_username,
                         can_edit=row.owner_id == principal.user_id)
 
 
-def _skill_view(row: SkillRecord, principal: Principal, used: bool):
-    return SkillView(**_skill_summary(row, principal, used).model_dump(), content=row.content)
+def _skill_view(row: SkillRecord, principal: Principal, used: bool, creator_username: str | None = None):
+    return SkillView(**_skill_summary(row, principal, used, creator_username).model_dump(), content=row.content)
 
 
 def _insert_skill(session: Session, principal: Principal, raw: bytes, fallback: str, source_url: str | None):
@@ -210,12 +213,13 @@ def list_skills(request: Request, principal: Principal = Reader,
         used_ids = set(session.scalars(select(SkillBinding.skill_id).where(
             SkillBinding.tenant_id == principal.tenant_id
         )).all())
+        creators = usernames_by_id(session, principal.tenant_id, (row.owner_id for row in rows))
         items = []
         for row in rows:
             used = row.id in used_ids
             if filter == "unused" and used:
                 continue
-            items.append(_skill_summary(row, principal, used))
+            items.append(_skill_summary(row, principal, used, creators.get(row.owner_id)))
         return SkillList(items=items)
 
 
@@ -431,7 +435,9 @@ def list_agents(request: Request, principal: Principal = Reader,
             SkillBinding.agent_id.label("agent_id"),
             func.count(SkillBinding.skill_id).label("bindings"),
             func.sum(case((SkillBinding.enabled.is_(True), 1), else_=0)).label("enabled_bindings"),
-        ).where(SkillBinding.tenant_id == principal.tenant_id).group_by(SkillBinding.agent_id).subquery()
+        ).join(SkillRecord, and_(SkillRecord.id == SkillBinding.skill_id,
+                                SkillRecord.tenant_id == SkillBinding.tenant_id)
+        ).where(*_principal_visible(principal)).group_by(SkillBinding.agent_id).subquery()
         rows = session.execute(select(
             AgentRecord,
             func.coalesce(counts.c.bindings, 0),
@@ -500,4 +506,5 @@ def skill_detail(skill_id: str, request: Request, principal: Principal = Reader)
         row = _visible_skill(session, principal, skill_id)
         used = bool(session.scalar(select(SkillBinding.skill_id).where(
             SkillBinding.tenant_id == principal.tenant_id, SkillBinding.skill_id == row.id).limit(1)))
-        return _skill_view(row, principal, used)
+        creators = usernames_by_id(session, principal.tenant_id, [row.owner_id])
+        return _skill_view(row, principal, used, creators.get(row.owner_id))

@@ -1,16 +1,17 @@
 from datetime import datetime
 from typing import Annotated, Literal
 from uuid import uuid4
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import Field, SecretStr, field_validator, model_validator
-from sqlalchemy import JSON, Integer, String, Text, delete, select, update
+from sqlalchemy import JSON, Integer, String, Text, delete, select, update, and_, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.agents_domain.models import AgentRecord, now
 from app.agents_domain.routes import _db, _detail, _visible
-from app.agents_domain.schemas import Detail, HttpUrl, ModelConfig, Name, Payload, Version
+from app.agents_domain.schemas import Detail, HttpUrl, ModelConfig, Name, Payload, Profiles, Version
 from app.agents_domain.secrets import seal, unseal
 from app.db import Base
 from app.identity import Principal, require
@@ -62,6 +63,8 @@ class ProviderFields(Payload):
         keys = {(item.name, item.kind) for item in models}
         if len(keys) != len(models):
             raise ValueError("模型名称和类型组合必须唯一")
+        if sum(model.enabled_by_default for model in models if model.kind == "llm") > 1:
+            raise ValueError("每个供应商只能设置一个默认 LLM")
         return models
 
 
@@ -164,7 +167,14 @@ def _change(principal, action, previous=()):
 
 def _provider_view(row, principal, session):
     agents = session.scalars(select(AgentRecord).where(
-        *_visible(principal), AgentRecord.model["provider"].as_string() == row.data["provider"],
+        *_visible(principal),
+        or_(
+            AgentRecord.model["provider_id"].as_string() == row.id,
+            and_(
+                AgentRecord.model["provider_id"].as_string().is_(None),
+                AgentRecord.model["provider"].as_string() == row.data["provider"],
+            ),
+        ),
     ).order_by(AgentRecord.name)).all()
     return ProviderView(**row.data, id=row.id, version=row.version, api_key_configured=bool(row.secret),
                         agents=[{"id": item.id, "name": item.name} for item in agents])
@@ -232,19 +242,70 @@ def remove_provider(provider_id: str, request: Request, principal: Writer, versi
     return Response(status_code=204)
 
 
-async def _discover(request, principal, provider_id):
-    with _db(request).session() as session:
-        row = _required(session, principal, "provider", provider_id)
-        try:
-            key = unseal(row.secret, context=_context(row)) if row.secret else ""
-        except ValueError:
-            raise HTTPException(503, "无法读取供应商密钥") from None
-        url = row.data["url"]
-        version = row.version
+def _provider_origin(url: str, *, allow_path: bool = False):
+    try:
+        parsed = urlsplit(url)
+        if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+                or parsed.username is not None or parsed.password is not None
+                or (not allow_path and parsed.path not in {"", "/"}) or parsed.query or parsed.fragment):
+            return None
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        host = parsed.hostname.encode("idna").decode("ascii").lower().rstrip(".")
+        return parsed.scheme.lower(), host, port
+    except (ValueError, UnicodeError):
+        return None
+
+
+def _allowed_provider_origins(request: Request):
+    configured = getattr(request.app.state.config, "platform_provider_url_allowlist", "")
+    origins = set()
+    for entry in configured.split(","):
+        origin = _provider_origin(entry.strip())
+        if origin:
+            origins.add(origin)
+    return origins
+
+
+def _model_service(request, row):
+    url = row.data["url"]
+    origin = _provider_origin(url, allow_path=True)
+    if not origin or origin not in _allowed_provider_origins(request):
+        raise HTTPException(400, "该供应商来源未由部署配置明确允许")
+    try:
+        key = unseal(row.secret, context=_context(row)) if row.secret else ""
+    except ValueError:
+        raise HTTPException(503, "无法读取供应商密钥") from None
     client = getattr(request.app.state, "platform_http", None)
     if client is None:
         client = request.app.state.model.client
-    result = await ModelProvider(client, url, key).list_models()
+    return ModelProvider(client, url, key)
+
+
+def default_agent_model(provider):
+    defaults = [item for item in provider.data.get("models", ())
+                if item["kind"] == "llm" and item.get("enabled_by_default")]
+    return defaults[0] if len(defaults) == 1 else None
+
+
+def resolve_agent_model(request, session, agent):
+    """Resolve a previously authorized agent's model against the latest tenant configuration."""
+    provider_id = agent.model.get("provider_id")
+    if not provider_id:
+        raise HTTPException(409, "请为智能体选择平台模型供应商")
+    provider = session.get(PlatformRecord, (agent.tenant_id, "provider", provider_id))
+    if provider is None:
+        raise HTTPException(409, "所选模型供应商已不可用")
+    model = default_agent_model(provider)
+    if model is None:
+        raise HTTPException(409, "请在平台配置为所选供应商设置一个默认 LLM")
+    return _model_service(request, provider), model["name"]
+
+
+async def _discover(request, principal, provider_id):
+    with _db(request).session() as session:
+        row = _required(session, principal, "provider", provider_id)
+        service, version = _model_service(request, row), row.version
+    result = await service.list_models()
     items = list(dict.fromkeys(entry.id for entry in result.data if entry.id.strip() and len(entry.id) <= 128))
     return version, items[:1000]
 
@@ -317,6 +378,38 @@ def edit_configuration(kind: Literal["memory", "search"], request: Request, payl
         view = ConfigView(**row.data, version=row.version, api_key_configured=bool(row.secret))
         session.commit()
         return view
+
+
+class PlatformContext(Profiles):
+    version: int = Field(ge=0)
+
+
+@router.get("/contexts/defaults")
+def read_platform_context(request: Request, principal: Reader) -> PlatformContext:
+    with _db(request).session() as session:
+        row = _find(session, principal, "context", "settings")
+        return PlatformContext(version=row.version, **row.data) if row else PlatformContext(version=0)
+
+
+@router.put("/contexts/defaults")
+def save_platform_context(payload: PlatformContext, request: Request, principal: Writer) -> PlatformContext:
+    with _db(request).session() as session:
+        row = _find(session, principal, "context", "settings")
+        content = payload.model_dump(exclude={"version"})
+        if row is None:
+            if payload.version != 0:
+                raise HTTPException(409, "上下文配置已更新，请重新加载后再保存")
+            row = PlatformRecord(tenant_id=principal.tenant_id, kind="context", id="settings", data=content)
+            session.add(row)
+            try:
+                session.flush()
+            except IntegrityError:
+                raise HTTPException(409, "上下文配置已更新，请重新加载后再保存") from None
+        else:
+            row = _save(session, row, principal, payload.version, content, None)
+        response = PlatformContext(version=row.version, **row.data)
+        session.commit()
+        return response
 
 
 @router.get("/contexts")

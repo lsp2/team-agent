@@ -13,7 +13,9 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.agents_domain.models import AgentRecord
+from app.agents_domain.routes import router as agents
 from app.identity import Principal, get_principal
+from app.identity.models import Role, Tenant, User
 from app.skills_domain import router
 from app.skills_domain.models import SkillBinding, SkillRecord
 
@@ -26,8 +28,9 @@ SKILL = "---\nname: Example Skill\ndescription: retained as text\n---\n# Example
 def client(tmp_path):
     engine = create_engine(os.getenv("SKILLS_TEST_DATABASE_URL") or f"sqlite:///{tmp_path / 'skills.db'}")
     SkillRecord.__table__.create(engine, checkfirst=True)
-    SkillBinding.__table__.create(engine, checkfirst=True)
     AgentRecord.__table__.create(engine, checkfirst=True)
+    User.metadata.create_all(engine, tables=[Tenant.__table__, Role.__table__, User.__table__])
+    SkillBinding.__table__.create(engine, checkfirst=True)
     session_factory = sessionmaker(engine, expire_on_commit=False)
 
     @contextmanager
@@ -54,6 +57,7 @@ def client(tmp_path):
 
     app.dependency_overrides[get_principal] = principal
     app.include_router(router, prefix="/api/v1")
+    app.include_router(agents, prefix="/api/v1")
     try:
         with TestClient(app) as api:
             yield api, session_factory, actors
@@ -211,3 +215,31 @@ def test_url_import_rejects_query_credentials(client):
     api, _, _ = client
     response = api.post(PREFIX + "/import/url", json={"url": "https://skills.example/skill/SKILL.md?token=secret"})
     assert response.status_code == 400
+
+
+def test_agent_editor_and_template_copy_update_skill_groups(client):
+    api, _, _ = client
+    skill = api.post(PREFIX + "/import/url", json={"url": "https://skills.example/SKILL.md"}).json()
+    skill_id = skill["id"]
+    endpoint = "/api/v1/agents"
+    created = api.post(endpoint, json={
+        "name": "模板", "visibility": "template", "capabilities": {"skills": [skill_id]},
+    })
+    assert created.status_code == 201, created.text
+    template = created.json()
+    copied = api.post(endpoint + "/" + template["id"] + "/instantiate", json={
+        "version": template["version"], "name": "从模板创建",
+    })
+    assert copied.status_code == 201, copied.text
+    agent = copied.json()
+    group = PREFIX + "/agents/" + agent["id"]
+    assert api.get(group).json()["items"][0]["id"] == skill_id
+    counts = {item["id"]: item["enabled_bindings"] for item in api.get(PREFIX + "/agents?filter=enabled").json()["items"]}
+    assert counts[agent["id"]] == counts[template["id"]] == 1
+
+    edited = api.put(endpoint + "/" + agent["id"], json={
+        "version": agent["version"], "capabilities": {"skills": []},
+    })
+    assert edited.status_code == 200, edited.text
+    assert api.get(group).json()["items"] == []
+    assert all(item["id"] != agent["id"] for item in api.get(PREFIX + "/agents?filter=enabled").json()["items"])

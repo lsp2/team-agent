@@ -12,6 +12,8 @@ from sqlalchemy.orm import sessionmaker
 from app.agents_domain import AgentRecord, router
 from app.expert_teams import Team
 from app.identity import Principal, get_principal
+from app.identity.models import Role, Tenant, User
+from app.skills_domain.models import SkillBinding, SkillRecord
 
 PREFIX = "/api/v1/agents"
 
@@ -21,6 +23,9 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_SECRET_KEY", "test-key-agent-domain")
     engine = create_engine(os.getenv("AGENTS_TEST_DATABASE_URL") or f"sqlite:///{tmp_path / 'agents.db'}")
     AgentRecord.__table__.create(engine, checkfirst=True)
+    User.metadata.create_all(engine, tables=[Tenant.__table__, Role.__table__, User.__table__])
+    SkillRecord.__table__.create(engine, checkfirst=True)
+    SkillBinding.__table__.create(engine, checkfirst=True)
     Team.__table__.create(engine, checkfirst=True)
     session = sessionmaker(engine, expire_on_commit=False)
     tenants = [uuid4().hex, uuid4().hex]

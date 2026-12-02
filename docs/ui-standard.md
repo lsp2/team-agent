@@ -35,7 +35,10 @@ Lucide 图标使用本地依赖。行内图标 16px，面板入口约 20px。字
 1. 所有前端任务先查仓库和官方注册表的 shadcn/ui 组件。普通弹窗用 Dialog，危险操作用 Alert Dialog，局部自定义滚动用 Scroll Area，抽屉用 Sheet。层级、焦点、遮罩与键盘操作交给组件。
 2. 智能体交互和对话优先用 [shadcn AI Elements](https://ui.shadcn.com/docs/ai-elements)。消息、提示词输入、附件、来源、工具调用状态和会话滚动按业务需要选用现成组件，并复用平台状态和后端 API。
 3. 用 Tailwind 工具类处理布局、间距和响应式，组件及其资源随前端在内网发布。官方组件需要更高浏览器版本时，保留组件结构，适配不兼容语法并核对 Chrome 109。确需自建组件或定制 CSS 时，在变更说明记录对应场景和原因。
+4. Dialog 标题与说明放在 DialogHeader；长内容只在 ScrollArea 内滚动，表单外层操作放在 DialogFooter。通过 useId 生成 form id，让 footer 的提交按钮使用 form 属性关联表单。短弹窗保持内容收缩，删除确认继续使用 AlertDialogHeader 与 AlertDialogFooter。
 
+
+5. 滚动区域采用最小包裹。在需要滚动的内容或列表容器外使用 Scroll Area。标题、页签、分类导航和操作区留在滚动区之外。双栏能力配置只滚动右侧内容。
 
 ## 按任务选择页面结构
 
@@ -48,12 +51,13 @@ Lucide 图标使用本地依赖。行内图标 16px，面板入口约 20px。字
 ## 状态、表格与文件
 
 1. **全局状态使用 TanStack Query。** 在 src/state/queries.ts 定义模块目录、集成状态与连接器状态的 useQuery，main.tsx 提供 QueryClient。跨路由复用缓存，刷新通过 invalidateQueries 触发，失败不自动重试并给出重新连接入口。页内菜单、面板和输入焦点使用组件局部状态。
-2. **目录与记录使用 shadcn Table。** 表格提供可访问名称和列标题，过宽时在表格容器内横向滚动。支持查看、编辑、停用、删除等操作的列表，在末列设置“操作”，每个按钮直接针对该行，重复按钮的可访问名称包含业务对象名称。全局入口保留新建、筛选、刷新与分页。未接入的业务只展示现有数据或空状态。
+2. **目录与记录使用 shadcn Table。** 公共 Table 容器统一使用专家团样式的圆角、边框和卡片底色。表格提供可访问名称和列标题，过宽时在表格容器内横向滚动。支持查看、编辑、停用、删除等操作的列表，在末列设置“操作”并靠右对齐，每个按钮直接针对该行，重复按钮的可访问名称包含业务对象名称。全局入口保留新建、筛选、刷新与分页。未接入的业务只展示现有数据或空状态。
 3. **电子表格使用 Handsontable。** 需要电子表格单元格操作时按需加载 DataGrid，保留 `relative isolate z-0` 容器，让固定表头和网格覆盖层留在页面内容的堆叠上下文内。Dialog、AlertDialog、Sheet 统一通过 Portal 挂载，遮罩与弹窗在页面内容之上。修改层级后，用实际鼠标点击以及 `elementFromPoint` 验证重叠区域的命中目标。保留 MIT 版 Handsontable 6.2.2，升级时重新验证授权和 Chrome 109 兼容性。
-4. **操作结果使用 shadcn Sonner。** 应用根组件只挂载一个 Toaster。新建、保存、启用、停用、删除及上传完成在服务端确认后发布成功消息。表单校验、可重试错误、请求中状态和传输进度保留在相关界面。消息应能明确用户刚完成的操作。
-5. **删除需要具名二次确认。** 显示对象名称及实际影响，默认聚焦取消。提交时禁用重复操作，失败保留弹窗并就地显示原因，成功后刷新受影响的列表。治理删除由服务端在租户锁内复查当前权限、角色可委派性和用户或角色保护条件。用户删除保留 ID 和历史角色，解除活动角色关联、撤销会话并释放登录名。内置角色和仍分配给有效记录的角色受保护，删除自定义角色时检查版本。
-6. **文件显示使用 File Viewer 的 React 适配包。** FilePreview 按需加载 @file-viewer/react 和文本、图片 renderer。知识库和对话预览共用同一入口，浏览器本地读取 TXT、JSON、PNG、JPG/JPEG、GIF 与 WebP。预览和资料上传是两个操作，选择本地文件不会上传内容。新增文件类型时将所需 renderer、Worker 和资源打进内网镜像。
-7. **包管理使用 pnpm。** 在 frontend/ 执行 corepack pnpm install --frozen-lockfile、corepack pnpm run build。提交 package.json 和 pnpm-lock.yaml。Docker 构建使用相同的包管理器与锁文件。
+4. **新增与请求恢复。** 新增按钮打开 shadcn Dialog；请求失败时用 Sonner 告知原因并提供可执行的重试入口。提交成功后关闭 Dialog、刷新受影响列表并显示成功提示；刷新后的空列表显示明确空状态。
+5. **操作结果使用 shadcn Sonner。** 应用根组件只挂载一个 Toaster。新建、保存、启用、停用、删除及上传完成在服务端确认后发布成功消息。表单校验、可重试错误、请求中状态和传输进度保留在相关界面。消息应能明确用户刚完成的操作。
+6. **删除需要具名二次确认。** 显示对象名称及实际影响，默认聚焦取消。提交时禁用重复操作，失败保留弹窗并就地显示原因，成功后刷新受影响的列表。治理删除由服务端在租户锁内复查当前权限、角色可委派性和用户或角色保护条件。用户删除保留 ID 和历史角色，解除活动角色关联、撤销会话并释放登录名。内置角色和仍分配给有效记录的角色受保护，删除自定义角色时检查版本。
+7. **文件显示使用 File Viewer 的 React 适配包。** FilePreview 按需加载 @file-viewer/react 和文本、图片 renderer。知识库和对话预览共用同一入口，浏览器本地读取 TXT、JSON、PNG、JPG/JPEG、GIF 与 WebP。预览和资料上传是两个操作，选择本地文件不会上传内容。新增文件类型时将所需 renderer、Worker 和资源打进内网镜像。
+8. **包管理使用 pnpm。** 在 frontend/ 执行 corepack pnpm install --frozen-lockfile、corepack pnpm run build。提交 package.json 和 pnpm-lock.yaml。Docker 构建使用相同的包管理器与锁文件。
 
 ## 验收
 

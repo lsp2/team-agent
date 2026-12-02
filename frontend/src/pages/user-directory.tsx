@@ -1,3 +1,4 @@
+import { UsernameAvatar } from '@/components/username-avatar'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { Plus, RefreshCw } from 'lucide-react'
 import { useId, useRef, useState, type FormEvent } from 'react'
@@ -13,6 +14,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { governanceRequest as request, roleLabel, roleOptionsKey as roleKey, rolesKey, usersKey } from '@/features/identity/governance'
 import { type IdentitySession, identitySessionKey } from '@/features/identity/session'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { ScrollArea } from '@/components/ui/scroll-area'
 
 const path = '/api/v1/governance/users'
 const columns = ['显示名', '邮箱或用户名', '角色', '状态', '操作']
@@ -110,17 +113,22 @@ export function UserDirectoryPage({ session, sessionClient }: {
       {ready && users.length > 0 && (
         <Table aria-label='用户目录'>
           <TableHeader><TableRow>
-            {columns.map((column) => <TableHead key={column}>{column}</TableHead>)}
+            {columns.map((column) => <TableHead key={column} className={column === '操作' ? 'text-right' : undefined}>{column}</TableHead>)}
           </TableRow></TableHeader>
           <TableBody>
             {users.map((user) => (
               <TableRow key={user.id}>
-                <TableCell className='min-w-28 break-words font-medium'>{user.display_name}</TableCell>
+                <TableCell className='min-w-28 font-medium'>
+                  <div className='flex items-center gap-2'>
+                    <UsernameAvatar username={user.username} />
+                    <span className='min-w-0 break-words'>{user.display_name}</span>
+                  </div>
+                </TableCell>
                 <TableCell className='min-w-32 break-all'>{user.username}</TableCell>
                 <TableCell className='max-w-40 break-all'>{roleLabel(user.role)}</TableCell>
                 <TableCell className='whitespace-nowrap'>{user.enabled ? '已启用' : '已停用'}</TableCell>
                 <TableCell>
-                  <div className='flex gap-1 whitespace-nowrap'>
+                  <div className='flex justify-end gap-1 whitespace-nowrap'>
                     {user.can_edit && <Button variant='ghost' size='sm' aria-label={'编辑用户 ' + user.display_name}
                       onClick={() => setEditor({ kind: 'edit', user })}>编辑</Button>}
                     {user.can_edit && user.id !== session.user_id && (
@@ -205,7 +213,7 @@ function UserDialog({ editor, roles, ownId, close, save }: {
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !pending) close() }}>
-      <DialogContent showCloseButton={false} onCloseAutoFocus={(event) => {
+      <DialogContent showCloseButton={false} className='flex max-h-[calc(100dvh-2rem)] flex-col' onCloseAutoFocus={(event) => {
         event.preventDefault()
         if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus()
       }}>
@@ -219,9 +227,9 @@ function UserDialog({ editor, roles, ownId, close, save }: {
               : user ? '更新登录标识、显示名及角色。' : '设置当前租户用户的登录标识、初始密码及角色。'}
           </DialogDescription>
         </DialogHeader>
-        <form className='space-y-4' onSubmit={submit} aria-busy={pending}>
+        <form className='flex min-h-0 flex-1 flex-col gap-4' onSubmit={submit} aria-busy={pending}>
           {!statusChange && (
-            <fieldset disabled={pending} className='space-y-4'>
+            <ScrollArea className='pr-3' viewportClassName='!h-auto max-h-[calc(100dvh-12rem)]'><fieldset disabled={pending} className='space-y-4'>
               <div className='space-y-2'>
                 <Label htmlFor={fields + '-username'}>邮箱或用户名</Label>
                 <Input id={fields + '-username'} name='username' defaultValue={user?.username}
@@ -239,14 +247,12 @@ function UserDialog({ editor, roles, ownId, close, save }: {
               </div>}
               <div className='space-y-2'>
                 <Label htmlFor={fields + '-role'}>角色</Label>
-                <select id={fields + '-role'} name='role' defaultValue={user?.role ?? ''}
-                  className='h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50'
-                  disabled={ownAccount} required>
-                  <option value='' disabled>请选择角色</option>
-                  {roles.map((role) => <option key={role} value={role}>{roleLabel(role)}</option>)}
-                </select>
+                <Select defaultValue={user?.role ?? ''} name='role' disabled={pending || ownAccount} required><SelectTrigger className='h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50' id={fields + '-role'} disabled={pending || ownAccount}><SelectValue placeholder='请选择角色'/></SelectTrigger><SelectContent>
+
+                  {roles.map((role) => <SelectItem key={role} value={role}>{roleLabel(role)}</SelectItem>)}
+                </SelectContent></Select>
               </div>
-            </fieldset>
+            </fieldset></ScrollArea>
           )}
           {error && <p className='text-sm text-destructive' role='alert'>{error}</p>}
           <DialogFooter>

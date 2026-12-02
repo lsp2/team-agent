@@ -21,6 +21,7 @@ def test_team_and_provider_workflow(tmp_path, monkeypatch):
     app = FastAPI()
     app.state.db = SimpleNamespace(available=True, session=sessionmaker(engine, expire_on_commit=False))
     host = "https://model.example/v1"
+    app.state.config = SimpleNamespace(platform_provider_url_allowlist="https://model.example")
     requests = []
 
     def upstream(request):

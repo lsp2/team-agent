@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 
 export interface IdentitySession {
+  username: string
   tenant_id: string
   user_id: string
   display_name: string

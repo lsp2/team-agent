@@ -1,6 +1,7 @@
 export type Visibility = 'private' | 'shared' | 'tenant'
 export type GrantPermission = 'read' | 'write' | 'manage'
 export type Library = {
+  creator_username?: string | null
   id: string
   name: string
   description: string

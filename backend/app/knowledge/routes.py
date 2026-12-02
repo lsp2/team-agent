@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 
 from app.identity import Principal, require
+from app.identity.creator_names import usernames_by_id
 from app.identity.models import User
 from app.integrations import authorize
 from app.uploads.service import Upload, owned_upload
@@ -65,8 +66,8 @@ def access(db, library, principal, level="read"):
     return grant.permission
 
 
-def library_row(row, access_level):
-    return {"id": row.id, "name": row.name, "description": row.description, "visibility": row.visibility,
+def library_row(row, access_level, creator_username=None):
+    return {"creator_username": creator_username, "id": row.id, "name": row.name, "description": row.description, "visibility": row.visibility,
             "status": row.status, "access": access_level, "created_at": row.created_at.isoformat(),
             "updated_at": row.updated_at.isoformat()}
 
@@ -131,8 +132,11 @@ def list_libraries(request: Request, visibility: str | None = None, q: str | Non
                 continue
             if q and q.strip().casefold() not in f"{row.name} {row.description}".casefold():
                 continue
-            items.append(library_row(row, level))
-    return {"items": items[offset:offset + limit], "total": len(items), "offset": offset, "limit": limit}
+            items.append((row, level))
+        visible = items[offset:offset + limit]
+        creators = usernames_by_id(session, principal.tenant_id, (row.created_by for row, _ in visible))
+        result = [library_row(row, level, creators.get(row.created_by)) for row, level in visible]
+    return {"items": result, "total": len(items), "offset": offset, "limit": limit}
 
 
 @router.post("/libraries", status_code=201)
@@ -145,8 +149,7 @@ def create_library(request: Request, payload: LibraryInput, principal: Principal
     with db.session() as session, session.begin():
         session.add(row)
         session.flush()
-        result = library_row(row, "manage")
-    result["id"] = row.id
+        result = library_row(row, "manage", principal.username or None)
     return result
 
 
@@ -249,7 +252,8 @@ def get_library_route(request: Request, library_id: str, principal: Principal = 
     db = db_for(request)
     with db.session() as session:
         row, level = get_library(session, library_id, principal)
-        return library_row(row, level)
+        creators = usernames_by_id(session, principal.tenant_id, [row.created_by])
+        return library_row(row, level, creators.get(row.created_by))
 
 
 @router.put("/libraries/{library_id}")
@@ -260,7 +264,8 @@ def update_library(request: Request, library_id: str, payload: LibraryUpdate, pr
         row.name, row.description, row.updated_at = payload.name.strip(), payload.description.strip(), now()
         if not row.name:
             raise HTTPException(422, "名称不能为空")
-        return library_row(row, "manage")
+        creators = usernames_by_id(session, principal.tenant_id, [row.created_by])
+        return library_row(row, "manage", creators.get(row.created_by))
 
 
 @router.delete("/libraries/{library_id}", status_code=204)

@@ -11,6 +11,7 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import type { WorkspaceModule } from '@/state/queries'
 
 export function SearchDialog({ modules }: { modules: WorkspaceModule[] }) {
@@ -64,7 +65,7 @@ export function SearchDialog({ modules }: { modules: WorkspaceModule[] }) {
             className='border-0 shadow-none'
           />
         </div>
-        <div className='max-h-[52vh] overflow-y-auto p-2'>
+        <ScrollArea className='h-[52vh] max-h-[52vh] p-2'>
           {hits.map((item) => (
             <Link
               key={item.id}
@@ -78,7 +79,7 @@ export function SearchDialog({ modules }: { modules: WorkspaceModule[] }) {
             </Link>
           ))}
           {!hits.length && <p className='p-5 text-center text-muted-foreground'>无匹配模块</p>}
-        </div>
+        </ScrollArea>
       </DialogContent>
     </Dialog>
   )

@@ -13,3 +13,14 @@
 ## 集成协议
 
 模型使用 OpenAI 风格的 /models、/chat/completions、/embeddings，模型基址包含版本前缀。知识库使用本项目定义的 HTTP 协议，后续替换供应商时仅更换适配器。异常区分未配置、超时、上游错误和协议错误；上游响应正文和令牌不进入错误响应。具体路由、请求数据类型和返回字段以服务生成的 OpenAPI 为准。
+
+## 智能体上下文注入约定
+
+平台配置的 SOUL、USER、MEMORY、AGENTS 按租户存储。各智能体的同名文本继续保存在其画像配置中。未来智能体核心按 SOUL、USER、MEMORY、AGENTS 的顺序，在每一类中先注入非空的平台级文本，再注入非空的智能体级文本。标签固定，不由编辑内容指定。以 SOUL 为例：
+
+```xml
+<platform_context type="SOUL">平台级文本</platform_context>
+<agent_context type="SOUL">智能体级文本</agent_context>
+```
+
+USER、MEMORY、AGENTS 使用对应的类型值和同样的顺序。构建上下文时读取当前租户和本次运行智能体的配置，对标签正文做转义以保留分段边界。

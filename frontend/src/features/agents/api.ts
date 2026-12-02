@@ -10,6 +10,7 @@ export type AgentFields = {
 }
 
 export type AgentSummary = AgentFields & {
+  creator_username?: string | null
   id: string
   version: number
   can_edit: boolean
@@ -18,6 +19,7 @@ export type AgentSummary = AgentFields & {
 }
 
 type ModelConfig = {
+  provider_id?: string | null
   provider: string
   name: string
   url: string | null
@@ -63,6 +65,7 @@ async function request<T>(path: string, method = 'GET', payload?: unknown): Prom
 }
 
 export const agentApi = {
+  modelProviders: () => request<{ items: { id: string; display_name: string; default_model: string | null }[] }>('/model-providers'),
   list: () => request<{ items: AgentSummary[] }>(''),
   detail: (id: string) => request<AgentDetail>('/' + encodeURIComponent(id)),
   create: (input: AgentInput) => request<AgentDetail>('', 'POST', input),

@@ -23,6 +23,7 @@ class BindingUpdate(Payload):
 
 
 class SkillSummary(Payload):
+    creator_username: str | None = None
     id: str
     name: str
     description: str
