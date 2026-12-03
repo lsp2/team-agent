@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useState, useRef, type FormEvent, type ReactNode } from 'react'
-import { Folder as FolderIcon, Folders, FolderPlus, Trash2, RotateCw } from 'lucide-react'
+import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { FileText, Folder as FolderIcon, Folders, FolderPlus, Trash2, RotateCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { FileTree, FileTreeFile, FileTreeFolder } from '@/components/ai-elements/file-tree'
 import { Button } from '@/components/ui/button'
@@ -10,10 +10,10 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
-import { EmptyView } from '@/components/empty-view'
 import { UploadPanel, type CompletedUpload } from '@/features/uploads/upload-panel'
 const FilePreview = lazy(() => import('@/components/file-preview').then((module) => ({ default: module.FilePreview })))
-import { searchLibraries, libraryPath, request, type Folder, type Library, type LibraryDocument, type SearchHit } from './api'
+import { libraryPath, request, type Folder, type Library, type LibraryDocument } from './api'
+import { DocumentSearch } from './document-search'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 const indexLabels: Record<string, string> = {
@@ -27,12 +27,11 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
   const [folders, setFolders] = useState<Folder[]>([])
   const [documents, setDocuments] = useState<LibraryDocument[]>([])
   const [folderId, setFolderId] = useState('')
+  const [selectedDoc, setSelectedDoc] = useState<LibraryDocument>()
   const [expandedFolders, setExpandedFolders] = useState(new Set<string>())
   const [query, setQuery] = useState('')
   const [type, setType] = useState('all')
   const [folderName, setFolderName] = useState('')
-  const [searchText, setSearchText] = useState('')
-  const [hits, setHits] = useState<SearchHit[]>([])
   const [previewSource, setPreviewSource] = useState<{ name: string; size: number; url: string }>()
   const [deleteFolder, setDeleteFolder] = useState<Folder>()
   const [folderOpen, setFolderOpen] = useState(false)
@@ -40,10 +39,6 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
   const [uploadOpen, setUploadOpen] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
   const [loading, setLoading] = useState(true)
-  const [searchDone, setSearchDone] = useState(false)
-  const [searchPartial, setSearchPartial] = useState(false)
-  const [searchFailed, setSearchFailed] = useState(false)
-  const searchForm = useRef<HTMLFormElement>(null)
   const [deleteDoc, setDeleteDoc] = useState<LibraryDocument>()
 
   async function refresh() {
@@ -56,7 +51,7 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
       setFolders(f.items); setDocuments(d.items)
     } finally { setLoading(false) }
   }
-  useEffect(() => { setFolderId(''); setExpandedFolders(new Set()) }, [library.id])
+  useEffect(() => { setFolderId(''); setSelectedDoc(undefined); setExpandedFolders(new Set()) }, [library.id])
   useEffect(() => { void refresh().catch(() => { setLoadFailed(true); toast.error('文档列表加载失败，请重试。') }) }, [library.id, query])
 
   const hasPendingIndex = documents.some((doc) => ['pending', 'indexing', 'retry'].includes(doc.index_status ?? ''))
@@ -80,13 +75,29 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
     return () => { window.clearInterval(timer); abort.abort() }
   }, [hasPendingIndex, library.id, loading, query])
 
+  const folderScope = useMemo(() => {
+    if (!folderId) return null
+    const ids = new Set([folderId])
+    const queue = [folderId]
+    for (let index = 0; index < queue.length; index++) {
+      for (const child of folders) {
+        if (child.parent_id === queue[index] && !ids.has(child.id)) {
+          ids.add(child.id)
+          queue.push(child.id)
+        }
+      }
+    }
+    return ids
+  }, [folders, folderId])
+
   const filteredDocs = useMemo(() => documents.filter((doc) => {
-    if (folderId && doc.folder_id !== folderId) return false
+    if (selectedDoc && doc.id !== selectedDoc.id) return false
+    if (folderScope && (!doc.folder_id || !folderScope.has(doc.folder_id))) return false
     if (type === 'image' && !doc.content_type.startsWith('image/')) return false
     if (type === 'text' && !doc.content_type.startsWith('text/') && doc.content_type !== 'application/json') return false
     if (type === 'other' && (doc.content_type.startsWith('image/') || doc.content_type.startsWith('text/') || doc.content_type === 'application/json')) return false
     return true
-  }), [documents, folderId, type])
+  }), [documents, folderScope, selectedDoc, type])
 
   async function createFolder(event: FormEvent) {
     event.preventDefault(); setFolderSaving(true)
@@ -104,28 +115,18 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
       await refresh(); toast.success('文档已加入资料库')
     } catch (failure) { toast.error('关联文档失败，请重试。', { description: errText(failure) }); throw failure }
   }
-  async function runSearch(event: FormEvent) {
-    event.preventDefault(); setSearchDone(false); setSearchFailed(false)
-    try {
-      const result = await searchLibraries(searchText, library.id)
-      setHits(result.items)
-      setSearchPartial(Boolean(result.partial))
-      setSearchDone(true)
-    } catch (failure) {
-      setSearchFailed(true)
-      toast.error('文档检索失败，请重试。', { description: errText(failure) })
-    }
-  }
-  function preview(doc: LibraryDocument) {
+  function preview(doc: Pick<LibraryDocument, 'id' | 'name' | 'size'>, libraryId = library.id) {
     setPreviewSource({
       name: doc.name, size: doc.size,
-      url: '/api/v1' + libraryPath(library.id) + '/documents/' + enc(doc.id) + '/download',
+      url: '/api/v1' + libraryPath(libraryId) + '/documents/' + enc(doc.id) + '/download',
     })
   }
   async function removeDocument() {
     if (!deleteDoc) return
     try { await request(libraryPath(library.id) + '/documents/' + enc(deleteDoc.id), { method: 'DELETE' }) } catch (failure) { toast.error('删除文档失败，请重试。', { description: errText(failure) }); throw failure }
-    setDocuments((old) => old.filter((doc) => doc.id !== deleteDoc.id)); setDeleteDoc(undefined)
+    setDocuments((old) => old.filter((doc) => doc.id !== deleteDoc.id))
+    if (selectedDoc?.id === deleteDoc.id) setSelectedDoc(undefined)
+    setDeleteDoc(undefined)
   }
   async function removeFolder() {
     if (!deleteFolder) return
@@ -154,20 +155,31 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
         </div>}
       </div>
       <ScrollArea viewportClassName='!h-auto max-h-[28rem]'>
-        <FileTree aria-label='文件目录' expanded={expandedFolders} selectedPath={folderId || 'all'}
+        <FileTree aria-label='文件目录' expanded={expandedFolders} selectedPath={selectedDoc ? 'document:' + selectedDoc.id : folderId || 'all'}
           onExpandedChange={setExpandedFolders} onSelect={(path) => {
+            if (path.startsWith('document:')) {
+              const doc = documents.find((item) => 'document:' + item.id === path)
+              if (doc) { setSelectedDoc(doc); setFolderId(doc.folder_id ?? '') }
+              return
+            }
+            setSelectedDoc(undefined)
             setFolderId(path === 'all' ? '' : path)
-            if (path !== 'all' && folders.some((folder) => folder.parent_id === path)) {
+            if (path !== 'all' && (folders.some((folder) => folder.parent_id === path) || documents.some((doc) => doc.folder_id === path))) {
               setExpandedFolders((current) => new Set([...current, path]))
             }
           }}>
           <FileTreeFile path='all' name='全部文档' icon={<Folders className='size-4 text-muted-foreground' />} />
-          <FolderTree folders={folders} />
+          <FolderTree folders={folders} documents={documents} />
         </FileTree>
       </ScrollArea>
     </aside>
 
     <section className='min-w-0 space-y-4'>
+      <DocumentSearch scope={scope} libraryId={library.id} folderId={folderId || undefined} documentId={selectedDoc?.id}
+        selection={selectedDoc?.name ?? folders.find((item) => item.id === folderId)?.name ?? library.name}
+        onPreview={(hit) => preview({
+          id: hit.document_id, name: hit.document_name ?? '文档', size: hit.document_size ?? 0,
+        }, hit.library_id ?? library.id)} />
       {canUpload && library.access !== 'read' && <Button variant='outline' onClick={() => setUploadOpen(true)}>上传文件</Button>}
       <div className='flex flex-wrap gap-2'>
         <Input aria-label='筛选文档名称' placeholder='按文件名筛选' value={query} onChange={(event) => setQuery(event.target.value)} />
@@ -179,13 +191,6 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
         <TableBody>{filteredDocs.map((doc) => <TableRow key={doc.id}><TableCell className='max-w-[20rem] truncate font-medium'>{doc.name}</TableCell><TableCell>{doc.content_type}</TableCell><TableCell><Badge variant='outline'>{indexLabels[doc.index_status ?? 'pending']}</Badge></TableCell><TableCell>{formatSize(doc.size)}</TableCell><TableCell>{new Date(doc.created_at).toLocaleString()}</TableCell><TableCell className='text-right'><div className='flex justify-end gap-2'><Button size='sm' variant='outline' onClick={() => preview(doc)}>预览</Button><a className='inline-flex h-9 items-center rounded-md border px-3 text-sm' href={'/api/v1' + libraryPath(library.id) + '/documents/' + enc(doc.id) + '/download'}>下载</a>{library.access !== 'read' && <Button size='icon' variant='ghost' aria-label={'删除' + doc.name} onClick={() => setDeleteDoc(doc)}><Trash2 className='size-4' /></Button>}</div></TableCell></TableRow>)}</TableBody>
       </Table> : !loadFailed ? <p className='rounded-md border p-4 text-sm text-muted-foreground'>当前条件下没有文档</p> : null}
 
-      <section className='space-y-3 rounded-lg border p-3'>
-        <h3 className='text-sm font-semibold'>文档检索</h3>
-        <form ref={searchForm} className='flex gap-2' onSubmit={runSearch}><Input aria-label='库内检索词' placeholder='只检索当前资料库' value={searchText} onChange={(event) => setSearchText(event.target.value)} required /><Button id='library-search-submit'>检索</Button></form>
-        {hits.length > 0 && <ScrollArea className='max-h-64 rounded-md border'><ul className='divide-y'>{hits.map((hit, index) => <li key={hit.document_id + '-' + index} className='p-3'><p className='text-xs text-muted-foreground'>{hit.document_name ?? hit.document_id} · {hit.score.toFixed(3)}</p><p className='mt-1 text-sm'>{hit.text}</p></li>)}</ul></ScrollArea>}
-        {searchFailed && <Button variant='outline' size='sm' onClick={() => searchForm.current?.requestSubmit()}>重试检索</Button>}
-        {searchDone && hits.length === 0 && <EmptyView text={searchPartial ? '文档仍在建立索引，请稍后再查。' : '未找到相关文档，可尝试更换关键词。'} />}
-      </section>
     </section>
 
     <Dialog open={folderOpen} onOpenChange={setFolderOpen}>
@@ -224,21 +229,32 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
   </div>
 }
 
-function FolderTree({ folders }: { folders: Folder[] }) {
-  const children = new Map<string | null, Folder[]>()
-  for (const folder of folders) {
-    const siblings = children.get(folder.parent_id)
-    if (siblings) siblings.push(folder)
-    else children.set(folder.parent_id, [folder])
+function FolderTree({ folders, documents }: { folders: Folder[]; documents: LibraryDocument[] }) {
+  const entries = new Map<string | null, { folders: Folder[]; documents: LibraryDocument[] }>()
+  function childrenOf(id: string | null) {
+    const children = entries.get(id) ?? { folders: [], documents: [] }
+    entries.set(id, children)
+    return children
   }
+  for (const folder of folders) childrenOf(folder.parent_id).folders.push(folder)
+  for (const document of documents) childrenOf(document.folder_id).documents.push(document)
 
   function render(parentId: string | null): ReactNode {
-    return children.get(parentId)?.map((folder) => children.has(folder.id) ? (
-      <FileTreeFolder key={folder.id} path={folder.id} name={folder.name}>{render(folder.id)}</FileTreeFolder>
-    ) : (
-      <FileTreeFile key={folder.id} path={folder.id} name={folder.name}
-        icon={<FolderIcon className='size-4 text-blue-500' />} />
-    ))
+    const children = entries.get(parentId)
+    if (!children) return null
+    return (
+      <>
+        {children.folders.map((folder) => entries.has(folder.id) ? (
+          <FileTreeFolder key={folder.id} path={folder.id} name={folder.name}>{render(folder.id)}</FileTreeFolder>
+        ) : (
+          <FileTreeFile key={folder.id} path={folder.id} name={folder.name} icon={<FolderIcon className='size-4 text-blue-500' />} />
+        ))}
+        {children.documents.map((doc) => (
+          <FileTreeFile key={doc.id} path={'document:' + doc.id} name={doc.name} title={doc.name}
+            icon={<FileText className='size-4 text-muted-foreground' />} />
+        ))}
+      </>
+    )
   }
   return render(null)
 }

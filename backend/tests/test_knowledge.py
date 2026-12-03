@@ -271,3 +271,49 @@ def test_agent_search_uses_trusted_actor_scope(environment):
                           headers={"Authorization": "Bearer fixture-token"})
     assert response.status_code == 200, response.text
     assert [hit["document_id"] for hit in response.json()["items"]] == [ids[0]]
+
+
+def test_bm25_search_scopes_folder_subtree_and_document(environment):
+    client, identity, database, store, data = environment
+    library = create_library(client, "Operations", "tenant")
+    outside = create_library(client, "Private", "private")
+
+    def folder(name, parent=None):
+        response = client.post(f"/libraries/{library}/folders", json={"name": name, "parent_id": parent})
+        assert response.status_code == 201, response.text
+        return response.json()["id"]
+
+    parent = folder("Projects")
+    child = folder("Archive", parent)
+    sibling = folder("Finance")
+
+    def document(target, name, folder_id):
+        response = client.post(f"/libraries/{target}/documents", json={
+            "folder_id": folder_id, "upload_id": create_upload(database, data["upload/file"], name),
+        })
+        assert response.status_code == 201, response.text
+        assert asyncio.run(build_next_index(database, store))
+        return response.json()["id"]
+
+    first = document(library, "main.txt", parent)
+    second = document(library, "archive.txt", child)
+    third = document(library, "budget.txt", sibling)
+    hidden = document(outside, "private.txt", None)
+    identity.user = MEMBER
+
+    def search(**params):
+        return client.get("/libraries/search", params={"q": "roadmap", **params})
+
+    def ids(response):
+        assert response.status_code == 200, response.text
+        return {hit["document_id"] for hit in response.json()["items"]}
+
+    assert ids(search(library_id=library, folder_id=parent)) == {first, second}
+    assert ids(search(library_id=library, document_id=second)) == {second}
+    assert ids(search()) == {first, second, third}
+    assert search(library_id=library, document_id=hidden).status_code == 404
+    assert search(folder_id=parent).status_code == 422
+    hit = search(library_id=library, document_id=second).json()["items"][0]
+    assert (hit["library_name"], hit["document_name"], hit["document_size"]) == (
+        "Operations", "archive.txt", len(data["upload/file"]),
+    )

@@ -17,7 +17,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.chat_attachments import MAX_WORKBOOK_BYTES, prepare_attachment
 from app.db import Base
 from app.office_tools import execute_office_tool, extract_pdf_index_text
-from .models import LibraryDocument, now
+from .models import Library, LibraryDocument, LibraryFolder, now
 
 logger = logging.getLogger(__name__)
 PASSAGE_CHARS = 900
@@ -99,19 +99,30 @@ def replace_document_index(db, document_id, text):
     state.state, state.lease, state.next_attempt = ("ready" if indexes else "unsupported"), None, None
 
 
-def search_index(db, library_ids, q, limit):
+def search_index(db, library_ids, q, limit, *, folder_id=None, document_id=None):
     keywords = list(dict.fromkeys(terms(q[:1000], query=True)))[:48]
     if not library_ids or not keywords:
         return {"items": [], "partial": False}
+    filters = [LibraryDocument.library_id.in_(library_ids)]
+    if folder_id is not None:
+        subtree = select(LibraryFolder.id).where(
+            LibraryFolder.id == folder_id, LibraryFolder.library_id.in_(library_ids),
+        ).cte("folder_subtree", recursive=True)
+        subtree = subtree.union(select(LibraryFolder.id).join(
+            subtree, LibraryFolder.parent_id == subtree.c.id,
+        ).where(LibraryFolder.library_id.in_(library_ids)))
+        filters.append(LibraryDocument.folder_id.in_(select(subtree.c.id)))
+    if document_id is not None:
+        filters.append(LibraryDocument.id == document_id)
     scoped = (
         select(Passage.document_id, Passage.number, Passage.length)
         .join(LibraryDocument, LibraryDocument.id == Passage.document_id)
-        .where(LibraryDocument.library_id.in_(library_ids))
+        .where(*filters)
         .cte("allowed_passages")
     )
     total, average = db.execute(select(func.count(), func.avg(scoped.c.length))).one()
     partial = bool(db.scalar(select(LibraryDocument.id).outerjoin(IndexEntry).where(
-        LibraryDocument.library_id.in_(library_ids),
+        *filters,
         or_(IndexEntry.state.is_(None), IndexEntry.state.in_(("indexing", "retry"))),
     ).limit(1)))
     if not total:
@@ -134,12 +145,15 @@ def search_index(db, library_ids, q, limit):
         .order_by(func.sum(relevance).desc(), matching.c.document_id, matching.c.number)
         .limit(limit).subquery()
     )
-    rows = db.execute(select(Passage, LibraryDocument.library_id, rank.c.score)
+    rows = db.execute(select(Passage, Library.id, Library.name, LibraryDocument.size, rank.c.score)
                       .join(rank, and_(rank.c.document_id == Passage.document_id, rank.c.number == Passage.number))
                       .join(LibraryDocument, LibraryDocument.id == Passage.document_id)
+                      .join(Library, Library.id == LibraryDocument.library_id)
                       .order_by(rank.c.score.desc(), Passage.document_id, Passage.number))
     return {"items": [{"document_id": passage.document_id, "library_id": library_id, "text": passage.text,
-                       "document_name": passage.title, "score": float(score)} for passage, library_id, score in rows],
+                       "document_name": passage.title, "library_name": library_name, "document_size": size,
+                       "passage_number": passage.number, "score": float(score)}
+                      for passage, library_id, library_name, size, score in rows],
             "partial": partial}
 
 

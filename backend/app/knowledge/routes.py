@@ -155,10 +155,13 @@ def create_library(request: Request, payload: LibraryInput, principal: Principal
 
 
 @router.get("/libraries/search")
-async def search_libraries(request: Request, q: str, library_id: str | None = None, limit: int = Query(default=10, ge=1, le=100),
+def search_libraries(request: Request, q: str, library_id: str | None = None, folder_id: str | None = None,
+                    document_id: str | None = None, limit: int = Query(default=10, ge=1, le=100),
                     principal: Principal = Depends(require("knowledge.read"))):
     if not q.strip():
         raise HTTPException(422, "检索词不能为空")
+    if ((folder_id or document_id) and not library_id) or (folder_id and document_id):
+        raise HTTPException(422, "请选择一个知识库及检索范围")
     with db_for(request).session() as session:
         if library_id:
             row, _ = get_library(session, library_id, principal)
@@ -171,7 +174,15 @@ async def search_libraries(request: Request, q: str, library_id: str | None = No
                 except HTTPException:
                     continue
                 allowed.append(row.id)
-        return search_index(session, allowed, q, limit)
+        if folder_id and session.scalar(select(LibraryFolder.id).where(
+            LibraryFolder.id == folder_id, LibraryFolder.library_id == library_id,
+        )) is None:
+            raise HTTPException(404, "目录不存在")
+        if document_id and session.scalar(select(LibraryDocument.id).where(
+            LibraryDocument.id == document_id, LibraryDocument.library_id == library_id,
+        )) is None:
+            raise HTTPException(404, "文档不存在")
+        return search_index(session, allowed, q, limit, folder_id=folder_id, document_id=document_id)
 
 
 @router.get("/libraries/{library_id}")

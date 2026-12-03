@@ -6,11 +6,13 @@ from app.db import Base
 
 def test_bm25_ranks_keyword_hits_and_scopes_libraries():
     from app.knowledge.bm25 import replace_document_index, search_index
-    from app.knowledge.models import LibraryDocument
+    from app.knowledge.models import Library, LibraryDocument
 
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine)
     with Session(engine) as db, db.begin():
+        db.add_all([Library(id=id_, tenant_id="tenant", created_by="owner", name=id_) for id_ in ("allowed", "other")])
+        db.flush()
         bodies = [
             ("focused", "allowed", "采购管理制度。采购流程。采购管理制度"),
             ("incidental", "allowed", "预算审核工作由财务部门统一处理。偶尔涉及采购流程"),

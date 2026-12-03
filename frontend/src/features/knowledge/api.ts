@@ -27,7 +27,7 @@ export type Grant = {
   permission: GrantPermission
   expires_at: string | null
 }
-export type SearchHit = { document_id: string; document_name?: string; text: string; score: number }
+export type SearchHit = { document_id: string; document_name?: string; document_size?: number; library_id?: string; library_name?: string; passage_number?: number; text: string; score: number }
 export type SearchResult = { items: SearchHit[]; partial?: boolean }
 export type KnowledgeGraph = {
   configured: boolean
@@ -81,10 +81,12 @@ export function createLibrary(input: { name: string; description: string; visibi
   return request<Library>('/libraries', { method: 'POST', body: JSON.stringify(input) })
 }
 
-export function searchLibraries(q: string, libraryId?: string) {
+export function searchLibraries(q: string, scope?: { libraryId?: string; folderId?: string; documentId?: string }, signal?: AbortSignal) {
   const params = new URLSearchParams({ q, limit: '30' })
-  if (libraryId) params.set('library_id', libraryId)
-  return request<SearchResult>(`/libraries/search?${params}`)
+  if (scope?.libraryId) params.set('library_id', scope.libraryId)
+  if (scope?.folderId) params.set('folder_id', scope.folderId)
+  if (scope?.documentId) params.set('document_id', scope.documentId)
+  return request<SearchResult>(`/libraries/search?${params}`, { signal })
 }
 
 export function libraryPath(id: string) { return `/libraries/${enc(id)}` }

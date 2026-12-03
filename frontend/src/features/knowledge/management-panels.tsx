@@ -1,45 +1,17 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { EmptyView } from '@/components/empty-view'
-import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { libraryPath, request, type Delivery, type Grant, type KnowledgeGraph, type Library, type SearchHit, searchLibraries } from './api'
+import { libraryPath, request, type Delivery, type Grant, type KnowledgeGraph, type Library } from './api'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 const enc = encodeURIComponent
 const report = (title: string, failure: unknown) => toast.error(title, { description: failure instanceof Error ? failure.message : '请重试。' })
-
-export function SearchPanel({ libraryId }: { libraryId?: string }) {
-  const [query, setQuery] = useState('')
-  const [global, setGlobal] = useState(!libraryId)
-  const [hits, setHits] = useState<SearchHit[]>([])
-  const [partial, setPartial] = useState(false)
-  const [phase, setPhase] = useState<'idle' | 'loading' | 'done' | 'failed'>('idle')
-  const form = useRef<HTMLFormElement>(null)
-  async function submit(event: FormEvent) {
-    event.preventDefault(); setPhase('loading')
-    try {
-      const result = await searchLibraries(query, global ? undefined : libraryId)
-      setHits(result.items); setPartial(Boolean(result.partial)); setPhase('done')
-    } catch (failure) { setPhase('failed'); report('检索失败，请重试。', failure) }
-  }
-  return <section className='space-y-4 pt-3'>
-    <p className='text-sm text-muted-foreground'>{libraryId ? '可切换为全局检索；全局结果只含获权资料库。' : '全局检索只包含当前账号获权的资料库。'}</p>
-    <form ref={form} className='flex flex-wrap items-center gap-2' onSubmit={submit}>
-      <Input aria-label='检索词' placeholder={libraryId && !global ? '输入库内检索词' : '输入全局检索词'} value={query} onChange={(event) => setQuery(event.target.value)} required />
-      {libraryId && <label className='flex items-center gap-2 px-2 text-sm'><input type='checkbox' checked={global} onChange={(event) => setGlobal(event.target.checked)} />全局检索</label>}
-      <Button disabled={phase === 'loading'}>{phase === 'loading' ? '检索中…' : '检索'}</Button>
-      {phase === 'failed' && <Button type='button' variant='outline' onClick={() => form.current?.requestSubmit()}>重试</Button>}
-    </form>
-    {partial && <p className='text-xs text-muted-foreground'>部分文档正在建立索引，当前仅检索已完成的文档。</p>}
-    {hits.length ? <ScrollArea viewportClassName='!h-auto max-h-[28rem]'><Table><TableHeader><TableRow><TableHead>文档</TableHead><TableHead>命中片段</TableHead><TableHead>得分</TableHead></TableRow></TableHeader><TableBody>{hits.map((hit, index) => <TableRow key={hit.document_id + '-' + index}><TableCell>{hit.document_name ?? hit.document_id}</TableCell><TableCell className='max-w-[50rem] whitespace-normal'>{hit.text}</TableCell><TableCell className='tabular-nums'>{hit.score.toFixed(3)}</TableCell></TableRow>)}</TableBody></Table></ScrollArea> : phase === 'done' ? <EmptyView text='没有命中内容' /> : null}
-  </section>
-}
 
 export function GraphPanel({ libraryId }: { libraryId: string }) {
   const [graph, setGraph] = useState<KnowledgeGraph>()
