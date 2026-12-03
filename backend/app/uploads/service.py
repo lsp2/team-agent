@@ -21,6 +21,7 @@ PART_SIZE = 5 * 1024**2
 MAX_SIZE = 512 * 1024**2
 MAX_PARTS = (MAX_SIZE + PART_SIZE - 1) // PART_SIZE
 UPLOAD_TTL = timedelta(hours=24)
+CHAT_FILE_PREFIX = "chat-generated/"
 logger = logging.getLogger(__name__)
 
 
@@ -132,6 +133,7 @@ def owned_upload(session, upload_id, principal, *, lock=False):
         Upload.id == upload_id,
         Upload.tenant_id == str(principal.tenant_id),
         Upload.user_id == str(principal.user_id),
+        ~Upload.object_key.startswith(CHAT_FILE_PREFIX),
     )
     upload = session.scalar(query.with_for_update() if lock else query)
     if upload is None:
@@ -273,14 +275,18 @@ def expire_batch(database, store):
         return 0
     with database.session() as session, session.begin():
         uploads = list(session.scalars(select(Upload).where(
-            Upload.status == "active", Upload.expires_at <= now(),
+            Upload.status.in_(("active", "saving")), Upload.expires_at <= now(),
         ).order_by(Upload.expires_at).limit(25).with_for_update(skip_locked=True)))
         cleaned = 0
         objects = MultipartStore(store)
         for upload in uploads:
             try:
                 with session.begin_nested(), object_storage_errors():
-                    discard_upload(session, objects, upload, "expired")
+                    if upload.status == "saving":
+                        store._client.remove_object(store.bucket, upload.object_key)
+                        upload.status = "expired"
+                    else:
+                        discard_upload(session, objects, upload, "expired")
                 cleaned += 1
             except HTTPException:
                 logger.warning("Upload cleanup will retry for %s", upload.id)

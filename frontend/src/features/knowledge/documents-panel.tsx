@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useState, useRef, type FormEvent } 
 import { FileText, FolderPlus, Trash2, RotateCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { FilePreviewSkeleton } from '@/components/file-preview-feedback'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -147,8 +148,8 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
         </DialogHeader>
         {previewSource && (
           <>
-            <div className='min-h-0 min-w-0'>
-              <Suspense fallback={<p role='status'>正在加载预览…</p>}>
+            <div className='h-[min(64vh,42rem)] min-h-0 min-w-0'>
+              <Suspense fallback={<FilePreviewSkeleton />}>
                 <FilePreview source={previewSource} />
               </Suspense>
             </div>

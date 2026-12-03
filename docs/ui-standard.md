@@ -56,7 +56,7 @@ Lucide 图标使用本地依赖。行内图标 16px，面板入口约 20px。字
 4. **新增与请求恢复。** 新增按钮打开 shadcn Dialog；请求失败时用 Sonner 告知原因并提供可执行的重试入口。提交成功后关闭 Dialog、刷新受影响列表并显示成功提示；刷新后的空列表显示明确空状态。
 5. **操作结果使用 shadcn Sonner。** 应用根组件只挂载一个 Toaster。新建、保存、启用、停用、删除及上传完成在服务端确认后发布成功消息。表单校验、可重试错误、请求中状态和传输进度保留在相关界面。消息应能明确用户刚完成的操作。
 6. **删除需要具名二次确认。** 显示对象名称及实际影响，默认聚焦取消。提交时禁用重复操作，失败保留弹窗并就地显示原因，成功后刷新受影响的列表。治理删除由服务端在租户锁内复查当前权限、角色可委派性和用户或角色保护条件。用户删除保留 ID 和历史角色，解除活动角色关联、撤销会话并释放登录名。内置角色和仍分配给有效记录的角色受保护，删除自定义角色时检查版本。
-7. **文件显示使用 Open File Viewer 的 React 适配包。** FilePreview 按需加载 @open-file-viewer/react，由 PDF、Office、图片和文本插件渲染。知识库和对话预览共用同一入口，通过同源授权读取文件。新增格式时将插件及其 Worker、字体等资源随前端部署。
+7. **文件预览共用 FilePreview。** 源码和文本使用官方 AI Elements Code Block。PDF、Office、表格、图片和 Markdown 使用 Open File Viewer 的 React 适配包，外层工具栏、加载、错误和空状态使用 shadcn 组件。对话和知识库通过同源授权读取文件。渲染插件及 Worker、字体等资源随应用部署。
 8. **包管理使用 pnpm。** 在 frontend/ 执行 corepack pnpm install --frozen-lockfile、corepack pnpm run build。提交 package.json 和 pnpm-lock.yaml。Docker 构建使用相同的包管理器与锁文件。
 
 ## 验收

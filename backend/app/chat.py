@@ -23,6 +23,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from .agents_domain.models import AgentRecord, now
 from .agents_domain.routes import Reader, _db, _visible
 from .chat_attachments import AttachmentContent, MAX_ATTACHMENT_TEXT, MAX_IMAGE_BYTES, attachment_text, open_attachment, prepare_attachment
+from .chat_files import SAVE_FILE_TOOLSET, save_session_file, saved_file_view
 from .chat_runtime import MAX_ANSWER, MAX_HISTORY, run_agent, system_prompt
 from .db import Base
 from .identity.http import principal_for_digest, token_digest, token_from_request
@@ -31,7 +32,7 @@ from .knowledge.routes import agent_permission, get_library, search_library_cont
 from .office_tools import MAX_OFFICE_TEXT, OFFICE_FORMATS, OFFICE_TOOLSET, execute_office_tool
 from .platform_domain import PlatformRecord, _model_service, _provider_origin, default_agent_model
 from .skills_domain.models import SkillBinding, SkillRecord
-from .uploads.service import Upload
+from .uploads.service import CHAT_FILE_PREFIX, Upload
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 RUN_TIMEOUT = 180
@@ -186,7 +187,11 @@ def turn_view(row):
     lease = row.lease_until or row.created_at + timedelta(seconds=LEASE_SECONDS)
     if row.status == "running" and lease.replace(tzinfo=now().tzinfo) < now():
         data["status"] = "interrupted"
-    data["files"] = [{k: file[k] for k in ("id", "name", "size", "content_type")} for file in row.attachments]
+    data["files"] = [
+        saved_file_view(file) if file.get("origin") == "generated"
+        else {key: file[key] for key in ("id", "name", "size", "content_type")}
+        for file in row.attachments
+    ]
     data["libraries"] = row.libraries
     data["questions"] = row.questions
     data["trace"] = [
@@ -309,7 +314,7 @@ def read_session_references(db, principal, session_id, references):
     for ref in references:
         if not any(file["id"] == str(ref.file_id) for file in turns.get(ref.turn_id, [])):
             raise HTTPException(404, "无法引用此会话以外的附件")
-    return read_uploads(db, principal, [ref.file_id for ref in references], permission="uploads.read")
+    return read_uploads(db, principal, [ref.file_id for ref in references], permission="uploads.read", session_id=session_id)
 
 
 def check_live_file_reference(database, digest, session_id, file_id):
@@ -318,7 +323,7 @@ def check_live_file_reference(database, digest, session_id, file_id):
         if not principal.allows("agents.read"):
             raise HTTPException(403, "当前账号无权读取会话资料")
         owned_session(db, principal, session_id)
-        read_uploads(db, principal, [UUID(file_id)], permission="uploads.read")
+        read_uploads(db, principal, [UUID(file_id)], permission="uploads.read", session_id=session_id)
 
 
 def live_library_reference(database, digest, session_id, library_id, with_documents=False):
@@ -360,15 +365,18 @@ async def library_context(database, store, kb, digest, session_id, libraries, qu
     return "\n\n".join(blocks)
 
 
-def read_uploads(db, principal, ids, *, permission="uploads.write"):
+def read_uploads(db, principal, ids, *, permission="uploads.write", session_id=None):
     if not ids:
         return []
     if not principal.allows(permission):
         raise HTTPException(403, "没有使用该附件的权限")
     ids = list(dict.fromkeys(ids))
+    scope = ~Upload.object_key.startswith(CHAT_FILE_PREFIX)
+    if session_id:
+        scope = or_(scope, Upload.object_key.startswith(f"{CHAT_FILE_PREFIX}{session_id}/"))
     uploads = db.scalars(select(Upload).where(
         Upload.id.in_(ids), Upload.tenant_id == principal.tenant_id, Upload.user_id == principal.user_id,
-        Upload.status == "completed",
+        Upload.status == "completed", scope,
     )).all()
     by_id = {upload.id: upload for upload in uploads}
     if len(by_id) != len(ids):
@@ -384,7 +392,10 @@ def recent_attachment_metadata(db, conversation_id, current):
     entries = {}
     for files in (current, *previous):
         for file in files:
-            entries.setdefault(file["id"], {key: file[key] for key in ("name", "size", "content_type")})
+            item = {key: file[key] for key in ("name", "size", "content_type")}
+            if file["key"].startswith(CHAT_FILE_PREFIX):
+                item["source_file_id"] = file["id"]
+            entries.setdefault(file["id"], item)
             if len(entries) >= 16:
                 return list(entries.values())
     return list(entries.values())
@@ -474,7 +485,9 @@ def reserve_turn(request, principal, session_id, payload):
         office_files = {}
         if OFFICE_TOOLSET in toolsets and principal.allows("uploads.read"):
             office_files = office_attachment_catalog(db, principal, session_id, files)
-        reference_digest = token_digest(token_from_request(request)) if office_files or libraries or payload.file_references else None
+        can_save_file = SAVE_FILE_TOOLSET in toolsets and principal.allows("uploads.read") and principal.allows("uploads.write")
+        needs_identity = office_files or libraries or payload.file_references or can_save_file
+        reference_digest = token_digest(token_from_request(request)) if needs_identity else None
         skill_names = None
         if "skills.manage" in toolsets:
             skill_names = list(db.scalars(bound_skills(db, agent, principal).with_only_columns(
@@ -504,7 +517,7 @@ def reserve_turn(request, principal, session_id, payload):
         show_provider_reasoning = _provider_origin(provider.data["url"], allow_path=True) == ("https", "api.deepseek.com", 443)
         return (service, model, files, [{"role": "system", "content": instructions}, *history], view,
                 bool(selected.get("multimodal")), tools_enabled, session_files, skill_names, show_provider_reasoning,
-                office_files, reference_digest, session_id)
+                office_files, reference_digest, session_id, can_save_file)
 
 
 def complete_turn(db, turn_id, status, answer, source, trace=None):
@@ -657,9 +670,28 @@ async def wait_for_choice(database, turn_id, feed, deadline, prompt, options):
         deadline.reschedule(asyncio.get_running_loop().time() + remaining)
 
 
+def authorize_file_save(db, digest, session_id, turn_id):
+    principal = principal_for_digest(db, digest)
+    if not all(principal.allows(permission) for permission in ("agents.read", "uploads.read", "uploads.write")):
+        raise HTTPException(403, "当前账号无权在会话中保存文件")
+    session = owned_session(db, principal, session_id)
+    agent = get_agent(db, principal, session.agent_id)
+    if SAVE_FILE_TOOLSET not in agent.capabilities.get("tools", ()):
+        raise HTTPException(403, "当前智能体的保存文件工具已停用")
+    turn = db.scalar(select(ChatTurn).where(
+        ChatTurn.id == turn_id, ChatTurn.conversation_id == session_id,
+    ).with_for_update())
+    if turn is None or turn.status != "running" or turn.stop_requested:
+        raise HTTPException(409, "当前回复已结束，无法保存文件")
+    return principal, turn
+
+
+_file_write_slots = anyio.CapacityLimiter(8)
+
+
 async def generate_turn(database, store, payload, reservation, feed, kb=None):
     (service, model, files, messages, view, vision, tools_enabled, session_files, skill_names,
-     show_provider_reasoning, office_files, reference_digest, session_id) = reservation
+     show_provider_reasoning, office_files, reference_digest, session_id, can_save_file) = reservation
     turn_id = view["id"]
     monitor = asyncio.create_task(monitor_turn(database, turn_id, feed, asyncio.current_task()))
     status, source, error = "interrupted", "", None
@@ -667,6 +699,21 @@ async def generate_turn(database, store, payload, reservation, feed, kb=None):
         async with asyncio.timeout(RUN_TIMEOUT) as deadline:
             async def ask_user(prompt, options):
                 return await wait_for_choice(database, turn_id, feed, deadline, prompt, options)
+
+            async def save_file(args):
+                def authorize(db):
+                    return authorize_file_save(db, reference_digest, session_id, turn_id)
+
+                try:
+                    async with _file_write_slots:
+                        file = await anyio.to_thread.run_sync(
+                            save_session_file, database, store, authorize, session_id, turn_id, args,
+                            abandon_on_cancel=True,
+                        )
+                except HTTPException as exc:
+                    return {"error": exc.detail}
+                feed.publish("file", file=file)
+                return file
 
             async def read_office(tool, args, *, limit=MAX_OFFICE_TEXT, preview=False):
                 file_id = args["attachment_id"]
@@ -770,6 +817,7 @@ async def generate_turn(database, store, payload, reservation, feed, kb=None):
                 session_files=session_files, skill_names=skill_names, ask_user=ask_user,
                 show_provider_reasoning=show_provider_reasoning,
                 office_tools=office_tools, read_office=model_read_office,
+                save_file=save_file if can_save_file else None,
             )) as updates:
                 async for kind, update in updates:
                     if kind == "trace":

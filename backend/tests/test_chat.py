@@ -59,7 +59,7 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
         )
 
     app.state.platform_http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
-    with TestClient(app) as api:
+    with TestClient(app, headers={"Authorization": "Bearer " + "x" * 43}) as api:
         provider = api.post("/api/v1/platform/providers", json={
             "provider": "compatible", "display_name": "Provider", "url": "https://models.example/v1",
             "models": [
@@ -132,7 +132,7 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
         assert "附件正文" in calls[0]["messages"][-1]["content"]
         assert calls[0]["model"] == "alternate"
         assert {tool["function"]["name"] for tool in calls[0]["tools"]} == {
-            "read_attachment", "list_conversation_attachments", "list_enabled_skills", "ask_user",
+            "read_attachment", "list_conversation_attachments", "list_enabled_skills", "ask_user", "save_session_file",
         }
         instructions = calls[0]["messages"][0]["content"]
         assert instructions.index("tenant profile") < instructions.index("agent profile") < instructions.index("Analyze files")
@@ -158,7 +158,7 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
         assert api.get(endpoint).json()["turns"][-1]["status"] == "failed"
         assert calls[-1]["model"] == "default"
         assert {tool["function"]["name"] for tool in calls[-1]["tools"]} == {
-            "list_conversation_attachments", "list_enabled_skills", "ask_user",
+            "list_conversation_attachments", "list_enabled_skills", "ask_user", "save_session_file",
         }
         assert calls[-1]["messages"][-2]["content"] == "新结果"
         assert "Analyze files" not in calls[-1]["messages"][0]["content"]

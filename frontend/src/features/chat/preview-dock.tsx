@@ -1,9 +1,10 @@
 import {
-  BookOpen, File as GenericFileIcon, FileArchive, FileAudio, FileCode, FileDown, FileImage, FileSpreadsheet,
+  BookOpen, File as GenericFileIcon, FileArchive, FileAudio, FileCode, FileImage, FileSpreadsheet,
   FileText, FileType, FileVideo, FolderOpen, Globe, Plus, X, type LucideIcon,
 } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef } from 'react'
 import { Button } from '@/components/ui/button'
+import { FilePreviewSkeleton } from '@/components/file-preview-feedback'
 import { Item, ItemContent, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -66,7 +67,7 @@ const iconsByExtension = new Map<string, LucideIcon>(Object.entries({
   csv: FileSpreadsheet, tsv: FileSpreadsheet, xls: FileSpreadsheet, xlsx: FileSpreadsheet, ods: FileSpreadsheet,
   doc: FileText, docx: FileText, odt: FileText, txt: FileText, md: FileText, rtf: FileText, log: FileText,
   png: FileImage, jpg: FileImage, jpeg: FileImage, gif: FileImage, webp: FileImage, svg: FileImage, bmp: FileImage,
-  json: FileCode, xml: FileCode, html: FileCode, js: FileCode, ts: FileCode, css: FileCode, yaml: FileCode, yml: FileCode,
+  json: FileCode, xml: FileCode, html: FileCode, js: FileCode, ts: FileCode, css: FileCode, py: FileCode, jsx: FileCode, tsx: FileCode, sql: FileCode, yaml: FileCode, yml: FileCode,
   zip: FileArchive, tar: FileArchive, gz: FileArchive, rar: FileArchive, '7z': FileArchive,
 }))
 
@@ -154,51 +155,54 @@ export function PreviewDock({ dock, files, scope, libraries, librariesLoading, c
         {dock.tabs.map((tab) => (
           <TabsContent key={tab.id} value={tab.id} forceMount={tab.kind === 'knowledge' ? true : undefined}
             className='min-h-0 min-w-0 overflow-hidden data-[state=inactive]:hidden'>
-            <ScrollArea className='h-full min-w-0' viewportClassName='[&>div]:!block'>
-              <div className='min-w-0 p-3'>
-                {tab.kind === 'file' && (tab.file.libraryId ?
-                  libraries.some((item) => item.id === tab.file.libraryId) : canReadFiles) && <AttachmentPreview file={tab.file} />}
-                {tab.kind === 'knowledge' && (
-                  <KnowledgeTree libraries={libraries} scope={scope} loading={librariesLoading}
-                    onPreview={(library, document) => onChange((current) => openTab(current, fileTab({
-                      ...document, id: 'knowledge:' + document.id, libraryId: library.id,
-                      url: '/api/v1' + libraryPath(library.id) + '/documents/' + encodeURIComponent(document.id) + '/download',
-                    })))} />
-                )}
-                {tab.kind === 'browser' && <p className='text-sm text-muted-foreground'>暂无浏览器调用记录。</p>}
-                {tab.kind === 'new' && (
-                  <div className='space-y-2'>
-                    {guideEntries.map(({ tab: entry, label, icon: Icon }) => (
-                      <Item key={entry.id} size='sm' variant='outline' asChild className='w-full text-start hover:bg-accent'>
-                        <button type='button' onClick={() => onChange((current) => openTab(current, entry, true))}>
-                          <ItemMedia><Icon className='size-4' /></ItemMedia>
-                          <ItemContent><ItemTitle>{label}</ItemTitle></ItemContent>
-                        </button>
-                      </Item>
-                    ))}
-                  </div>
-                )}
-                {tab.kind === 'directory' && (
-                  <div className='space-y-2'>
-                    {!canReadFiles && <p className='text-sm text-muted-foreground'>当前角色无查看附件的权限。</p>}
-                    {canReadFiles && !files.length && !canLoadOlder && <p className='text-sm text-muted-foreground'>本会话暂无附件。</p>}
-                    {canReadFiles && files.map((file) => (
-                      <Item key={file.id} size='sm' asChild className='w-full min-w-0 flex-nowrap text-start hover:bg-accent'>
-                        <button type='button' title={file.name} onClick={() => onChange((current) => openTab(current, fileTab(file)))}>
-                          <ItemMedia><FileTypeIcon file={file} className='size-4' /></ItemMedia>
-                          <ItemContent className='min-w-0'><ItemTitle className='block w-full truncate'>{file.name}</ItemTitle></ItemContent>
-                        </button>
-                      </Item>
-                    ))}
-                    {canReadFiles && canLoadOlder && (
-                      <Button type='button' size='sm' variant='ghost' disabled={loadingOlder} onClick={onLoadOlder}>
-                        {loadingOlder ? '正在查找…' : '查找更早的附件'}
-                      </Button>
-                    )}
-                  </div>
-                )}
-              </div>
-            </ScrollArea>
+            {tab.kind === 'file' ? (
+              (tab.file.libraryId ? libraries.some((item) => item.id === tab.file.libraryId) : canReadFiles) &&
+                <AttachmentPreview file={tab.file} />
+            ) : (
+              <ScrollArea className='h-full min-w-0' viewportClassName='[&>div]:!block'>
+                <div className='min-w-0 p-3'>
+                  {tab.kind === 'knowledge' && (
+                    <KnowledgeTree libraries={libraries} scope={scope} loading={librariesLoading}
+                      onPreview={(library, document) => onChange((current) => openTab(current, fileTab({
+                        ...document, id: 'knowledge:' + document.id, libraryId: library.id,
+                        url: '/api/v1' + libraryPath(library.id) + '/documents/' + encodeURIComponent(document.id) + '/download',
+                      })))} />
+                  )}
+                  {tab.kind === 'browser' && <p className='text-sm text-muted-foreground'>暂无浏览器调用记录。</p>}
+                  {tab.kind === 'new' && (
+                    <div className='space-y-2'>
+                      {guideEntries.map(({ tab: entry, label, icon: Icon }) => (
+                        <Item key={entry.id} size='sm' variant='outline' asChild className='w-full text-start hover:bg-accent'>
+                          <button type='button' onClick={() => onChange((current) => openTab(current, entry, true))}>
+                            <ItemMedia><Icon className='size-4' /></ItemMedia>
+                            <ItemContent><ItemTitle>{label}</ItemTitle></ItemContent>
+                          </button>
+                        </Item>
+                      ))}
+                    </div>
+                  )}
+                  {tab.kind === 'directory' && (
+                    <div className='space-y-2'>
+                      {!canReadFiles && <p className='text-sm text-muted-foreground'>当前角色无查看附件的权限。</p>}
+                      {canReadFiles && !files.length && !canLoadOlder && <p className='text-sm text-muted-foreground'>本会话暂无附件。</p>}
+                      {canReadFiles && files.map((file) => (
+                        <Item key={file.id} size='sm' asChild className='w-full min-w-0 flex-nowrap text-start hover:bg-accent'>
+                          <button type='button' title={file.name} onClick={() => onChange((current) => openTab(current, fileTab(file)))}>
+                            <ItemMedia><FileTypeIcon file={file} className='size-4' /></ItemMedia>
+                            <ItemContent className='min-w-0'><ItemTitle className='block w-full truncate'>{file.name}</ItemTitle></ItemContent>
+                          </button>
+                        </Item>
+                      ))}
+                      {canReadFiles && canLoadOlder && (
+                        <Button type='button' size='sm' variant='ghost' disabled={loadingOlder} onClick={onLoadOlder}>
+                          {loadingOlder ? '正在查找…' : '查找更早的附件'}
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </ScrollArea>
+            )}
           </TabsContent>
         ))}
       </Tabs>
@@ -208,13 +212,9 @@ export function PreviewDock({ dock, files, scope, libraries, librariesLoading, c
 
 function AttachmentPreview({ file }: { file: PreviewFile }) {
   return (
-    <div className='min-w-0 space-y-3'>
-      <div className='flex items-center justify-between gap-2'>
-        <span className='min-w-0 truncate text-sm font-medium' title={file.name}>{file.name}</span>
-        <Button asChild size='sm' variant='outline'><a href={file.url}><FileDown />下载</a></Button>
-      </div>
-      <Suspense fallback={<p role='status' className='text-sm text-muted-foreground'>正在打开预览…</p>}>
-        <FilePreview source={file} />
+    <div className='h-full min-h-0 min-w-0 p-3'>
+      <Suspense fallback={<FilePreviewSkeleton />}>
+        <FilePreview source={file} showDownload />
       </Suspense>
     </div>
   )

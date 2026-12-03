@@ -1,6 +1,7 @@
 import { FileText, Loader2, MessageCircleDashed } from 'lucide-react'
 import { Fragment } from 'react'
 import { Streamdown } from 'streamdown'
+import { code } from '@streamdown/code'
 import { Attachment, AttachmentContent, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from '@/components/ui/attachment'
 import { Badge } from '@/components/ui/badge'
 import { Bubble, BubbleContent } from '@/components/ui/bubble'
@@ -16,6 +17,8 @@ import { RunTrace } from './run-trace'
 import { ChatQuestionnaire } from './questionnaire'
 
 const markdownComponents = { img: ({ alt }: { alt?: string }) => <span>{alt || '图片链接'}</span> }
+
+const markdownPlugins = { code }
 
 type Props = {
   turns: Turn[]
@@ -68,17 +71,8 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
                                 </div>
                               )}
                               {turn.text && <p className='whitespace-pre-wrap break-words'>{turn.text}</p>}
-                              {turn.files.length > 0 && (
-                                <div className='mt-2 flex flex-wrap gap-2'>
-                                  {turn.files.map((file) => (
-                                    <Attachment key={file.id} size='sm'>
-                                      <AttachmentMedia><FileText /></AttachmentMedia>
-                                      <AttachmentContent><AttachmentTitle>{file.name}</AttachmentTitle></AttachmentContent>
-                                      <AttachmentTrigger aria-label={'预览 ' + file.name} onClick={() => onPreview(turn.id, file)} />
-                                    </Attachment>
-                                  ))}
-                                </div>
-                              )}
+                              <MessageFiles files={turn.files.filter((file) => file.origin !== 'generated')}
+                                onPreview={(file) => onPreview(turn.id, file)} />
                             </BubbleContent>
                           </Bubble>
                         </MessageContent>
@@ -92,7 +86,10 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
                             <ChatQuestionnaire key={question.id} question={question} active={turn.status === 'running'}
                               onAnswer={(choice) => onAnswer(turn.id, question.id, choice)} />
                           ))}
-                          {turn.answer && <Streamdown isAnimating={turn.status === 'running'} components={markdownComponents}>{turn.answer}</Streamdown>}
+                          {turn.answer && <Streamdown isAnimating={turn.status === 'running'} components={markdownComponents}
+                            plugins={markdownPlugins} codeBlockMaxHeight={360} lineNumbers>{turn.answer}</Streamdown>}
+                          <MessageFiles files={turn.files.filter((file) => file.origin === 'generated')}
+                            onPreview={(file) => onPreview(turn.id, file)} />
                           {turn.status === 'running' && !turn.answer && !turn.trace?.some((step) => step.status === 'running') && <span role='status' className='text-muted-foreground'>正在生成…</span>}
                           {turn.status === 'interrupted' && <Badge variant='outline' className='self-start'>已停止</Badge>}
                           {turn.status === 'failed' && <Badge variant='outline' className='self-start'>回复未完成</Badge>}
@@ -107,6 +104,21 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
           </MessageScroller>
         </MessageScrollerProvider>
       )}
+    </div>
+  )
+}
+
+function MessageFiles({ files, onPreview }: { files: ChatFile[]; onPreview: (file: ChatFile) => void }) {
+  if (!files.length) return null
+  return (
+    <div className='mt-2 flex flex-wrap gap-2'>
+      {files.map((file) => (
+        <Attachment key={file.id} size='sm'>
+          <AttachmentMedia><FileText /></AttachmentMedia>
+          <AttachmentContent><AttachmentTitle>{file.name}</AttachmentTitle></AttachmentContent>
+          <AttachmentTrigger aria-label={'预览 ' + file.name} onClick={() => onPreview(file)} />
+        </Attachment>
+      ))}
     </div>
   )
 }

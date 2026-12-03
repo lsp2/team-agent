@@ -13,7 +13,7 @@ export type ChatSession = {
   running: boolean
   unread_turn_id: string | null
 }
-export type ChatFile = { id: string; name: string; size: number; content_type: string }
+export type ChatFile = { id: string; name: string; size: number; content_type: string; origin?: 'generated' }
 export type RunStep = {
   id: string
   kind: 'reasoning' | 'tool'
@@ -61,6 +61,7 @@ type TurnEvent =
   | { type: 'delta'; text: string }
   | { type: 'trace'; step: RunStep }
   | { type: 'question'; question: ChatQuestion }
+  | { type: 'file'; file: ChatFile }
   | { type: 'done' | 'stopped' }
   | { type: 'error'; message: string }
 

@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 from typing import Annotated
 
+from .chat_files import MAX_SAVE_ARGUMENTS, SAVE_FILE_NAME, SAVE_FILE_TOOL, SaveFileInput
 from .office_tools import OFFICE_FORMATS, OFFICE_INPUTS, office_tool_definition
 from .providers import model_status_message
 
@@ -63,6 +64,7 @@ ASK_USER = {
 
 TOOL_TITLES = {
     "ask_user": "请用户选择",
+    SAVE_FILE_NAME: "保存会话文件",
     "read_attachment": "模型调用附件读取",
     "list_conversation_attachments": "查看会话附件",
     "list_enabled_skills": "查看已启用技能",
@@ -196,7 +198,8 @@ def collect_calls(calls, pieces):
         call["id"] += item.get("id", "")
         call["function"]["name"] += function.get("name", "")
         call["function"]["arguments"] += function.get("arguments", "")
-        if len(call["id"]) > 128 or len(call["function"]["name"]) > 64 or len(call["function"]["arguments"]) > 8192:
+        argument_limit = MAX_SAVE_ARGUMENTS if call["function"]["name"] == SAVE_FILE_NAME else 8192
+        if len(call["id"]) > 128 or len(call["function"]["name"]) > 64 or len(call["function"]["arguments"]) > argument_limit:
             raise HTTPException(502, "模型工具调用参数超出限制")
 
 
@@ -252,7 +255,7 @@ def reasoning_step(id_, status, started, summary, shown_thought, truncated):
 
 async def run_agent(service, model, messages, attachments, tools_enabled, max_steps, *,
                     session_files=None, skill_names=None, ask_user=None, show_provider_reasoning=False,
-                    office_tools=(), read_office=None):
+                    office_tools=(), read_office=None, save_file=None):
     tools = []
     if max_steps > 1:
         if ask_user is not None:
@@ -263,6 +266,8 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             tools.append(LIST_ATTACHMENTS)
         if skill_names is not None:
             tools.append(LIST_SKILLS)
+        if save_file is not None:
+            tools.append(SAVE_FILE_TOOL)
         if read_office is not None:
             tools.extend(office_tool_definition(name) for name in office_tools)
     names = [tool["function"]["name"] for tool in tools]
@@ -278,6 +283,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
     if messages and messages[0]["role"] == "system":
         messages[0] = {**messages[0], "content": messages[0]["content"] + "\n\n" + availability}
     display_remaining = MAX_REASONING_DISPLAY
+    save_argument_budget = 256 * 1024
     for step in range(1, max_steps + 1 if tools else 2):
         options = {"tools": tools} if tools else {}
         can_call = bool(tools) and step < max_steps
@@ -352,6 +358,17 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                     result = {"error": "请提交一个问题和 2 至 6 个不同的选项"}
                 else:
                     result = await ask_user(question.prompt, question.options)
+            elif call["function"]["name"] == SAVE_FILE_NAME and SAVE_FILE_NAME in names:
+                raw_args = call["function"]["arguments"]
+                save_argument_budget -= len(raw_args)
+                if save_argument_budget < 0:
+                    raise HTTPException(502, "模型本轮生成的文件内容超出总长度限制")
+                try:
+                    arguments = SaveFileInput.model_validate_json(raw_args)
+                except ValidationError:
+                    result = {"error": "请输入支持的文件名，以及 UTF-8 文本或当前会话的已生成文件 ID"}
+                else:
+                    result = await save_file(arguments)
             elif call["function"]["name"] in names and call["function"]["name"] in OFFICE_INPUTS:
                 name = call["function"]["name"]
                 schema, _ = OFFICE_INPUTS[name]

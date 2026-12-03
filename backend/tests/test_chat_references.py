@@ -53,6 +53,10 @@ def test_chat_uses_session_file_and_authorized_library_references(tmp_path):
         def release_conn(self):
             pass
 
+        def stream(self, size):
+            while part := self.read(size):
+                yield part
+
     class Knowledge:
         base = "https://knowledge.example"
         searches = []
@@ -64,16 +68,34 @@ def test_chat_uses_session_file_and_authorized_library_references(tmp_path):
                 {"base_id": "bound", "document_id": "policy", "text": "命中知识片段"},
             ]}
 
+    objects = {"sample": raw}
+
+    def put_object(bucket, key, stream, length, *, content_type):
+        objects[key] = stream.read(length)
+        return SimpleNamespace(etag="saved")
+
     app.state.store = SimpleNamespace(available=True, bucket="test", _client=SimpleNamespace(
-        get_object=lambda bucket, key, length: Download(raw[:length])))
+        put_object=put_object,
+        get_object=lambda bucket, key, length=0: Download(objects[key][:length] if length else objects[key]),
+    ))
     app.state.kb = Knowledge()
     upstream = []
 
     def model(request):
-        upstream.append(json.loads(request.content))
+        body = json.loads(request.content)
+        upstream.append(body)
+        command = body["messages"][-1]
+        choice = {"delta": {"content": "答复"}, "finish_reason": "stop"}
+        if command["role"] == "user" and command["content"] == "保存报告":
+            assert any(tool["function"]["name"] == "save_session_file" for tool in body["tools"])
+            args = json.dumps({"name": "报告.md", "content": "# 报告正文"}, ensure_ascii=False)
+            choice = {"delta": {"tool_calls": [{
+                "index": 0, "id": "save-1", "type": "function",
+                "function": {"name": "save_session_file", "arguments": args},
+            }]}, "finish_reason": "tool_calls"}
+        data = json.dumps({"choices": [choice]}, ensure_ascii=False)
         return httpx.Response(200, headers={"Content-Type": "text/event-stream"},
-                              text='data: {"choices":[{"delta":{"content":"答复"},"finish_reason":"stop"}]}\n\n'
-                                   'data: [DONE]\n\n')
+                              text=f"data: {data}\n\ndata: [DONE]\n\n")
 
     app.state.platform_http = httpx.AsyncClient(transport=httpx.MockTransport(model))
     with TestClient(app, headers={"Authorization": "Bearer " + token}) as api:
@@ -84,7 +106,7 @@ def test_chat_uses_session_file_and_authorized_library_references(tmp_path):
         assert provider.status_code == 201, provider.text
         agent = api.post("/api/v1/agents", json={
             "name": "Assistant", "status": "published", "model": {"provider_id": provider.json()["id"]},
-            "capabilities": {"knowledge_bases": ["bound"]},
+            "capabilities": {"knowledge_bases": ["bound"], "tools": ["platform.files"]},
         })
         assert agent.status_code == 201, agent.text
         agent_id = agent.json()["id"]
@@ -113,3 +135,22 @@ def test_chat_uses_session_file_and_authorized_library_references(tmp_path):
         turns = api.get(endpoint).json()["turns"]
         assert turns[-1]["libraries"] == [{"id": "bound", "name": "规章"}]
         assert turns[-1]["files"][0]["id"] == str(file_id)
+
+        saved = api.post(endpoint + "/turns", json={"request_id": str(uuid4()), "text": "保存报告", "max_steps": 2})
+        assert '"done"' in saved.text, saved.text
+        events = [json.loads(line) for line in saved.text.splitlines() if line]
+        generated = next(event["file"] for event in events if event["type"] == "file")
+        assert generated["name"] == "报告.md" and generated["origin"] == "generated"
+        new_turn_id = events[0]["turn"]["id"]
+        path = f"{endpoint}/turns/{new_turn_id}/files/{generated['id']}"
+        downloaded = api.get(path)
+        assert downloaded.content == "# 报告正文".encode()
+        assert api.get(path.replace(one, two)).status_code == 404
+        reopened = api.get(endpoint).json()["turns"][-1]
+        assert reopened["files"] == [generated]
+        followup = api.post(endpoint + "/turns", json={
+            "request_id": str(uuid4()), "text": "引用刚生成的报告",
+            "file_references": [{"turn_id": new_turn_id, "file_id": generated["id"]}],
+        })
+        assert '"done"' in followup.text, followup.text
+        assert "# 报告正文" in upstream[-1]["messages"][-1]["content"]

@@ -246,6 +246,9 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
             steps.set(event.step.id, event.step)
             return { ...turn, trace: [...steps.values()] }
           })
+        } else if (event.type === 'file') {
+          updateLive(id, (turn) => turn && !turn.files.some((file) => file.id === event.file.id) ?
+            { ...turn, files: [...turn.files, event.file] } : turn)
         } else if (event.type === 'question') {
           updateLive(id, (turn) => {
             if (!turn) return turn
