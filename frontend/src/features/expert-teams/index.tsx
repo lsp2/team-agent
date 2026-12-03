@@ -225,7 +225,7 @@ function TeamForm({ team, experts, loadingExperts, expertsError, retryExperts, r
 
   return (
     <>
-    <ScrollArea className='min-h-0 flex-1 px-4 py-4 pr-5'>
+    <ScrollArea className='min-h-0 flex-1 px-4 py-4 pr-5' viewportClassName='p-1.5'>
     <form id={formId} className='flex flex-col gap-4' onSubmit={submit}>
       <fieldset disabled={busy || readOnly} className='grid min-w-0 gap-4 sm:grid-cols-2'>
         <label className={field}>名称<Input required maxLength={128} value={input.name} onChange={(event) => update('name', event.target.value)} /></label>
