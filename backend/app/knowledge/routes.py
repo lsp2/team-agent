@@ -14,7 +14,7 @@ from app.identity.creator_names import usernames_by_id
 from app.identity.models import User
 from app.integrations import authorize
 from app.uploads.service import Upload, owned_upload
-from .bm25 import IndexEntry, search_index
+from .bm25 import IndexEntry, PENDING_INDEX_STATES, search_index
 from .models import KnowledgeDelivery, Library, LibraryDocument, LibraryFolder, LibraryGrant
 
 router = APIRouter(tags=["knowledge libraries"])
@@ -417,9 +417,9 @@ def connection_check(request: Request, library_id: str, principal: Principal = D
         counts = dict(session.execute(select(IndexEntry.state, func.count(LibraryDocument.id))
             .select_from(LibraryDocument).outerjoin(IndexEntry)
             .where(LibraryDocument.library_id == library_id).group_by(IndexEntry.state)).all())
-    pending = sum(counts.get(status, 0) for status in (None, "indexing", "retry"))
+    pending = sum(counts.get(status, 0) for status in (None, *PENDING_INDEX_STATES))
     ready = counts.get("ready", 0)
-    unavailable = counts.get("unsupported", 0)
+    unavailable = sum(counts.get(status, 0) for status in ("unsupported", "ocr_empty", "ocr_limited"))
     return {"configured": True, "status": "healthy", "mode": "bm25",
             "message": f"BM25 检索可用，已索引 {ready} 份，待处理 {pending} 份，无可索引内容 {unavailable} 份"}
 

@@ -11,18 +11,20 @@ import unicodedata
 from uuid import uuid4
 
 import anyio
-from sqlalchemy import DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text, and_, case, delete, func, or_, select
+from sqlalchemy import DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text, and_, case, delete, func, or_, select, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.chat_attachments import MAX_WORKBOOK_BYTES, prepare_attachment
 from app.db import Base
 from app.office_tools import execute_office_tool, extract_pdf_index_text
 from .models import Library, LibraryDocument, LibraryFolder, now
+from .ocr import IMAGE_SUFFIXES, MAX_OCR_BYTES, OCRLimitExceeded, extract_ocr_text
 
 logger = logging.getLogger(__name__)
 PASSAGE_CHARS = 900
 MAX_TEXT = 24_000
 LEASE = timedelta(minutes=3)
+PENDING_INDEX_STATES = ("indexing", "retry", "ocr_pending", "ocr_indexing", "ocr_retry")
 TERM = re.compile(r"[\u3400-\u9fff]+|[^\W_\u3400-\u9fff]+", re.UNICODE)
 
 
@@ -123,7 +125,7 @@ def search_index(db, library_ids, q, limit, *, folder_id=None, document_id=None)
     total, average = db.execute(select(func.count(), func.avg(scoped.c.length))).one()
     partial = bool(db.scalar(select(LibraryDocument.id).outerjoin(IndexEntry).where(
         *filters,
-        or_(IndexEntry.state.is_(None), IndexEntry.state.in_(("indexing", "retry"))),
+        or_(IndexEntry.state.is_(None), IndexEntry.state.in_(PENDING_INDEX_STATES)),
     ).limit(1)))
     if not total:
         return {"items": [], "partial": partial}
@@ -157,31 +159,54 @@ def search_index(db, library_ids, q, limit, *, folder_id=None, document_id=None)
             "partial": partial}
 
 
-def claim_document(database):
+def claim_document(database, *, ocr=False):
     with database.session() as db, db.begin():
-        doc = db.scalar(select(LibraryDocument).outerjoin(IndexEntry).where(
-            or_(IndexEntry.document_id.is_(None), IndexEntry.next_attempt <= now()),
-        ).order_by(LibraryDocument.created_at, LibraryDocument.id).limit(1)
-          .with_for_update(of=LibraryDocument, skip_locked=True))
+        timestamp = now()
+        if ocr:
+            if db.get_bind().dialect.name == "postgresql" and not db.scalar(text("SELECT pg_try_advisory_xact_lock(90714031)")):
+                return None
+            active = db.scalar(select(IndexEntry.document_id).where(
+                IndexEntry.state == "ocr_indexing", IndexEntry.next_attempt > timestamp,
+            ).limit(1))
+            if active:
+                return None
+            candidate = or_(
+                IndexEntry.state == "ocr_pending",
+                and_(IndexEntry.state.in_(("ocr_indexing", "ocr_retry")), IndexEntry.next_attempt <= timestamp),
+                and_(IndexEntry.state == "unsupported", LibraryDocument.size <= MAX_OCR_BYTES,
+                     or_(*(func.lower(LibraryDocument.name).endswith(suffix) for suffix in (*IMAGE_SUFFIXES, ".pdf")))),
+            )
+            state = "ocr_indexing"
+        else:
+            candidate = or_(IndexEntry.document_id.is_(None),
+                            and_(IndexEntry.state.in_(("indexing", "retry")), IndexEntry.next_attempt <= timestamp))
+            state = "indexing"
+        doc = db.scalar(select(LibraryDocument).outerjoin(IndexEntry).where(candidate)
+                        .order_by(LibraryDocument.created_at, LibraryDocument.id).limit(1)
+                        .with_for_update(of=LibraryDocument, skip_locked=True))
         if doc is None:
             return None
         entry = db.get(IndexEntry, doc.id)
-        if entry is not None and (entry.next_attempt is None or entry.next_attempt.replace(tzinfo=now().tzinfo) > now()):
-            return None
         if entry is None:
             entry = IndexEntry(document_id=doc.id)
             db.add(entry)
-        entry.state, entry.lease, entry.next_attempt = "indexing", uuid4().hex, now() + LEASE
+        elif entry.next_attempt and entry.next_attempt.replace(tzinfo=timestamp.tzinfo) > timestamp:
+            return None
+        elif not ocr and entry.state not in ("indexing", "retry"):
+            return None
+        entry.state, entry.lease, entry.next_attempt = state, uuid4().hex, timestamp + LEASE
         return doc.id, entry.lease, {"id": doc.id, "name": doc.name, "size": doc.size,
                                      "key": doc.object_key, "content_type": doc.content_type}
 
 
-def publish_index(database, document_id, lease, text):
+def publish_index(database, document_id, lease, text, status=None):
     with database.session() as db, db.begin():
         state = db.scalar(select(IndexEntry).where(IndexEntry.document_id == document_id).with_for_update())
         if state is None or state.lease != lease:
             return
-        if text is None:
+        if status:
+            state.state, state.lease, state.next_attempt = status, None, now() + LEASE if status.endswith("retry") else None
+        elif text is None:
             state.state, state.lease, state.next_attempt = "retry", None, now() + LEASE
         else:
             replace_document_index(db, document_id, text)
@@ -194,11 +219,18 @@ async def build_next_index(database, store):
     if job is None:
         return False
     document_id, lease, file = job
+    status = None
     try:
         suffix = PurePath(file["name"]).suffix.lower()
         office = {".docx": "office_read_word", ".pptx": "office_read_powerpoint"}.get(suffix)
         if suffix == ".pdf":
             text = await extract_pdf_index_text(store, file, MAX_TEXT)
+            if text == "" and 0 < file["size"] <= MAX_OCR_BYTES:
+                status = "ocr_pending"
+        elif suffix in IMAGE_SUFFIXES:
+            text = ""
+            if 0 < file["size"] <= MAX_OCR_BYTES:
+                status = "ocr_pending"
         elif office and 0 < file["size"] <= MAX_WORKBOOK_BYTES:
             result = await execute_office_tool(store, file, office, {}, limit=MAX_TEXT)
             text = result.get("text", "")
@@ -210,23 +242,47 @@ async def build_next_index(database, store):
     except Exception as exc:
         logger.warning("Knowledge indexing failed for %s (%s)", document_id, type(exc).__name__)
         text = None
-    await anyio.to_thread.run_sync(publish_index, database, document_id, lease, text)
+    await anyio.to_thread.run_sync(publish_index, database, document_id, lease, text, status)
+    return True
+
+
+async def build_next_ocr_index(database, store):
+    if not database.available or not store.available:
+        return False
+    job = await anyio.to_thread.run_sync(lambda: claim_document(database, ocr=True))
+    if job is None:
+        return False
+    document_id, lease, file = job
+    status = None
+    try:
+        text = await extract_ocr_text(store, file, MAX_TEXT)
+        if text is None:
+            status = "ocr_retry"
+        elif not text.strip():
+            status = "ocr_empty"
+    except OCRLimitExceeded:
+        text, status = None, "ocr_limited"
+    except Exception as exc:
+        logger.warning("Knowledge OCR failed for %s (%s)", document_id, type(exc).__name__)
+        text, status = None, "ocr_retry"
+    await anyio.to_thread.run_sync(publish_index, database, document_id, lease, text, status)
     return True
 
 
 @asynccontextmanager
 async def maintain_index(database, store):
-    async def worker():
+    async def worker(build):
         while True:
             try:
-                busy = await build_next_index(database, store)
+                busy = await build(database, store)
             except Exception:
                 logger.exception("Knowledge index worker failed")
                 busy = False
             await anyio.sleep(0.2 if busy else 2)
 
     async with anyio.create_task_group() as tasks:
-        tasks.start_soon(worker)
+        tasks.start_soon(worker, build_next_index)
+        tasks.start_soon(worker, build_next_ocr_index)
         try:
             yield
         finally:

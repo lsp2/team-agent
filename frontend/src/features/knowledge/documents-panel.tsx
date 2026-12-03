@@ -18,6 +18,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 
 const indexLabels: Record<string, string> = {
   pending: '待索引', indexing: '建立索引中', ready: '已索引', retry: '等待重试', unsupported: '无可索引正文',
+  ocr_pending: '等待 OCR', ocr_indexing: '正在识别', ocr_retry: 'OCR 等待重试',
+  ocr_empty: '未识别到文字', ocr_limited: '超出 OCR 资源上限',
 }
 const enc = encodeURIComponent
 const errText = (failure: unknown) => failure instanceof Error ? failure.message : '请求失败'
@@ -54,7 +56,7 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
   useEffect(() => { setFolderId(''); setSelectedDoc(undefined); setExpandedFolders(new Set()) }, [library.id])
   useEffect(() => { void refresh().catch(() => { setLoadFailed(true); toast.error('文档列表加载失败，请重试。') }) }, [library.id, query])
 
-  const hasPendingIndex = documents.some((doc) => ['pending', 'indexing', 'retry'].includes(doc.index_status ?? ''))
+  const hasPendingIndex = documents.some((doc) => ['pending', 'indexing', 'retry', 'ocr_pending', 'ocr_indexing', 'ocr_retry'].includes(doc.index_status ?? ''))
   useEffect(() => {
     if (!hasPendingIndex || loading) return
     const abort = new AbortController()
