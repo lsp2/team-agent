@@ -127,7 +127,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     if (route === 'overview') return <OverviewPage services={integrations.data!} />
     if (route === 'approvals') return <ApprovalsPage scope={scope} canReview={can('approvals.review')} />
     if (route === 'teams') {
-      return can('agents.read') ? <ExpertTeamsPage scope={scope} canWrite={can('agents.write')} canCreateTeam={can('teams.create_team')} />
+      return can('agents.read') ? <ExpertTeamsPage scope={scope} canWrite={can('agents.write')} />
         : <Alert><AlertDescription>当前角色无法查看专家团</AlertDescription></Alert>
     }
     if (route === 'agents') {

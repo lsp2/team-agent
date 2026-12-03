@@ -83,7 +83,7 @@ export const agentApi = {
   modelProviders: () => request<{ items: { id: string; display_name: string; default_model: string | null }[] }>('/model-providers'),
   list: () => request<{ items: AgentSummary[] }>(''),
   detail: (id: string) => request<AgentDetail>('/' + encodeURIComponent(id)),
-  create: (input: AgentInput, direct = false) => request<AgentDetail>('', 'POST', { ...input, direct }),
+  create: (input: AgentInput) => request<AgentDetail>('', 'POST', input),
   edit: (id: string, version: number, input: AgentInput) =>
     request<AgentDetail>('/' + encodeURIComponent(id), 'PUT', { ...input, version }),
   instantiate: (id: string, version: number, input: AgentInput, direct = false) =>

@@ -17,11 +17,11 @@ import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { agentApi, isTemplate, publicationLabels, publicationTones, type AgentDetail, type AgentInput, type AgentSummary, type Profiles, type Visibility } from './api'
+import { agentApi, isTemplate, publicationLabels, publicationTones, type AgentDetail, type AgentInput, type AgentSummary, type Profiles } from './api'
 import { publicationFilterOptions, publicationFilterValue, visibilityGroup, visibilityOptions } from './list-filters'
 import { AgentEditor, visibilityLabels } from './editor'
 
-type Mode = { kind: 'new'; visibility: Visibility; direct?: boolean } |
+type Mode = { kind: 'new'; visibility: 'private' | 'private_template' } |
   { kind: 'view' | 'save-template'; id: string } |
   { kind: 'share'; id: string; direct?: boolean } |
   { kind: 'copy'; id: string; visibility: 'private' | 'team'; direct?: boolean } |
@@ -92,15 +92,11 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
             <TabsTrigger value='templates'>模板</TabsTrigger>
           </TabsList>
         </Tabs>
-        <div className='flex flex-wrap items-center gap-2'>
-          {canWrite && canCreateTeam && !templates &&
-            <Button variant='outline' onClick={() => setMode({ kind: 'new', visibility: 'team', direct: true })}>直接新建团队智能体</Button>}
-          {canWrite && (
-            <Button onClick={() => setMode({ kind: 'new', visibility: templates ? 'private_template' : 'private' })}>
-              <Plus aria-hidden='true' />新建{groupName}
-            </Button>
-          )}
-        </div>
+        {canWrite && (
+          <Button onClick={() => setMode({ kind: 'new', visibility: templates ? 'private_template' : 'private' })}>
+            <Plus aria-hidden='true' />新建{groupName}
+          </Button>
+        )}
       </div>
       <div className='flex flex-wrap items-center gap-2'>
           <Input value={search} onChange={(event) => setSearch(event.target.value)} aria-label='搜索智能体和模板' placeholder='搜索名称或标签' className='h-8 w-44' />
@@ -235,7 +231,7 @@ function AgentConfigSheet({ mode, scope, canWrite, onClose, onSaved }: {
   const mutation = useMutation({
     gcTime: 0,
     mutationFn: async ({ input, version }: { input?: AgentInput; version?: number }) => {
-      if (mode.kind === 'new') return agentApi.create(input!, mode.direct && input?.visibility === 'team')
+      if (mode.kind === 'new') return agentApi.create(input!)
       if (mode.kind === 'copy') return agentApi.instantiate(mode.id, version!, input!, mode.direct)
       if (mode.kind === 'share') return agentApi.share(mode.id, version!, input!, mode.direct)
       if (mode.kind === 'save-template') return agentApi.saveTemplate(mode.id, version!, input!)
@@ -246,7 +242,7 @@ function AgentConfigSheet({ mode, scope, canWrite, onClose, onSaved }: {
   })
   const title = mode.kind === 'share' ? '共享智能体' : mode.kind === 'copy' ? '从模板新建智能体' :
     mode.kind === 'save-template' ? '存为个人模板' : mode.kind === 'publish-template' ? '创建团队模板' :
-    mode.kind === 'new' ? mode.direct ? '直接新建团队智能体' : isTemplate(mode.visibility) ? '新建模板' : '新建智能体' : '配置详情'
+    mode.kind === 'new' ? isTemplate(mode.visibility) ? '新建模板' : '新建智能体' : '配置详情'
   const [trigger] = useState(() => document.activeElement)
   const description = mode.kind === 'share' ? mode.direct ? '发布独立的团队副本。' : '提交团队副本供管理员审核。' :
     mode.kind === 'copy' ? mode.visibility === 'team' ? mode.direct ? '根据模板直接发布团队智能体。' : '根据模板创建团队智能体并提交审核。' : '根据模板直接创建个人智能体。' :

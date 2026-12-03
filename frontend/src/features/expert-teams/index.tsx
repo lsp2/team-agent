@@ -48,8 +48,8 @@ const blank: TeamInput = {
 }
 const field = 'flex min-w-0 flex-col gap-1.5 text-sm font-medium'
 
-export function ExpertTeamsPage({ scope, canWrite, canCreateTeam }: {
-  scope: string; canWrite: boolean; canCreateTeam: boolean
+export function ExpertTeamsPage({ scope, canWrite }: {
+  scope: string; canWrite: boolean
 }) {
   const client = useQueryClient()
   const key = ['expert-teams', scope]
@@ -86,7 +86,7 @@ export function ExpertTeamsPage({ scope, canWrite, canCreateTeam }: {
     mutationFn: ({ team, input }: { team?: Team; input: TeamInput }) => {
       if (team && sharing) return platformRequest<Team>(path + '/' + team.id + '/share', 'POST', { ...input, version: team.version, direct })
       if (team) return platformRequest<Team>(path + '/' + team.id, 'PUT', { ...input, version: team.version })
-      return platformRequest<Team>(path, 'POST', { ...input, direct })
+      return platformRequest<Team>(path, 'POST', input)
     },
     onSuccess: (result) => {
       setSelected(null)
@@ -109,13 +109,7 @@ export function ExpertTeamsPage({ scope, canWrite, canCreateTeam }: {
           <h2 className='text-lg font-semibold'>专家团目录</h2>
           <p className='text-sm text-muted-foreground'>将已发布的专家组合起来，配置可见范围和协作方式。</p>
         </div>
-        <div className='flex items-center gap-2'>
-          {canWrite && canCreateTeam && <Button variant='outline' onClick={() => {
-            setTeamCreation('direct')
-            setSelected('create')
-          }}>直接新建团队专家团</Button>}
-          {canWrite && <Button onClick={() => setSelected('create')}>新建专家团</Button>}
-        </div>
+        {canWrite && <Button onClick={() => setSelected('create')}>新建专家团</Button>}
       </div>
       <div className='flex flex-wrap items-center gap-2'>
         <TableFilter label='专家团可见性' allLabel='全部可见性' options={visibilityLabels} value={visibility} onChange={setVisibility} />
@@ -214,7 +208,7 @@ function TeamForm({ team, experts, loadingExperts, expertsError, retryExperts, r
     tags: team.tags, visibility: sharing ? 'tenant' : team.visibility, concurrency: team.concurrency,
     status: 'published',
     auto_dispatch: team.auto_dispatch, members: team.members,
-  } : { ...blank, visibility: sharing ? 'tenant' : 'private' })
+  } : blank)
   const [tags, setTags] = useState(input.tags.join('，'))
   const expertsById = new Map(experts.map((agent) => [agent.id, agent]))
   const eligible = experts.filter((agent) => input.visibility === 'private' || agent.visibility === 'team')
