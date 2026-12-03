@@ -2,6 +2,7 @@ import { WithdrawApprovalConfirmation } from '@/features/approvals/withdraw-conf
 import { contextDefaultsKey, loadContextDefaults } from '@/features/platform/api'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { TableRowActions } from '@/components/table-row-actions'
+import { TableEmptyState } from '@/components/table-empty-state'
 import { formatTableDate } from '@/lib/table-date'
 import { StatusBadge } from '@/components/status-badge'
 import { ResourceCreator } from '@/components/username-avatar'
@@ -123,9 +124,7 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
             </TableRow></TableHeader>
             <TableBody>{rows.map((row) => <AgentRow key={row.id} row={row} canWrite={canWrite} canShare={canShare} canCreateTeam={canCreateTeam} onOpen={setMode} onRemove={setConfirming} />)}</TableBody>
           </Table>
-        ) : <div className='rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground'>
-          {term || visibility !== 'all' || status !== 'all' ? '没有符合筛选条件的结果' : '暂无' + groupName}
-        </div>
+        ) : <TableEmptyState />
       )}
       {confirming?.withdraw_approval_id && <WithdrawApprovalConfirmation id={confirming.withdraw_approval_id}
         name={confirming.name} scope={scope} publication={confirming.pending_action === 'publish'} close={() => setConfirming(undefined)} />}

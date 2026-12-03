@@ -3,6 +3,7 @@ import { ResourceCreator } from '@/components/username-avatar'
 import { publicationFilterOptions, publicationFilterValue } from '@/features/agents/list-filters'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { TableRowActions } from '@/components/table-row-actions'
+import { TableEmptyState } from '@/components/table-empty-state'
 import { StatusBadge } from '@/components/status-badge'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bot, Check, Plus } from 'lucide-react'
@@ -162,7 +163,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
             ))}
           </TableBody>
         </Table>
-      ) : <p className='rounded-xl border border-dashed bg-muted/30 p-6 text-sm text-muted-foreground'>当前筛选下暂无专家团。</p>)}
+      ) : <TableEmptyState />)}
       {selected && (
         <Sheet open onOpenChange={(open) => { if (!open) close() }}>
           <SheetContent side='right' className='w-full gap-0 overflow-hidden sm:max-w-2xl' showCloseButton={!mutation.isPending}>

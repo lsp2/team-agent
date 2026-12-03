@@ -51,7 +51,11 @@ function parseReferences(value: string) {
   return [...new Set(value.split(/[,，\n]/).map((item) => item.trim()).filter(Boolean))]
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+function RequiredMark() {
+  return <span aria-hidden='true' className='ms-1 text-destructive'>*</span>
+}
+
+function Field({ label, children }: { label: ReactNode; children: ReactNode }) {
   return <label className='flex min-w-0 flex-col gap-1.5 text-sm font-medium'>{label}{children}</label>
 }
 
@@ -144,7 +148,7 @@ export function AgentEditor({ detail, profileDefaults, newVisibility, copying, r
         <TabsContent value='general' className='min-h-0 data-[state=active]:flex'>
           <ScrollArea className='min-h-0 flex-1 px-4 pb-4 pr-5'>
             <fieldset disabled={readOnly || busy} className='mt-3 grid min-w-0 gap-4 sm:grid-cols-2'>
-              <Field label='名称（必填）'><Input required value={input.name} maxLength={128} onChange={(event) => update('name', event.target.value)} /></Field>
+              <Field label={<span>名称<RequiredMark /></span>}><Input required value={input.name} maxLength={128} onChange={(event) => update('name', event.target.value)} /></Field>
               <AgentTagPicker id={formId + '-tags'} options={tagOptions} value={input.tags}
                 onChange={(tags) => update('tags', tags)} disabled={!!readOnly || busy} />
               <div className='sm:col-span-2'>
@@ -163,7 +167,7 @@ export function AgentEditor({ detail, profileDefaults, newVisibility, copying, r
           <ScrollArea className='min-h-0 flex-1 px-4 pb-4 pr-5'>
             <fieldset disabled={readOnly || busy} className='mt-3 grid min-w-0 gap-4'>
               <section aria-labelledby={formId + '-model-provider'} className='space-y-2'>
-                <h3 id={formId + '-model-provider'} className='text-sm font-medium'>{requireProvider ? '模型供应商（必选）' : '模型供应商'}</h3>
+                <h3 id={formId + '-model-provider'} className='text-sm font-medium'>模型供应商{requireProvider && <><RequiredMark /><span className='sr-only'>（必选）</span></>}</h3>
                 {providers.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载供应商…</p>}
                 {providers.isError && <Button variant='outline' size='sm' type='button'
                   onClick={() => void providers.refetch()}>重试加载供应商</Button>}
