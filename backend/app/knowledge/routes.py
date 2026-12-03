@@ -24,6 +24,7 @@ router = APIRouter(tags=["knowledge libraries"])
 agent_router = APIRouter(prefix="/agent-knowledge", dependencies=[Depends(authorize)], tags=["agent knowledge"])
 reader = Depends(require("knowledge.read"))
 writer = Depends(require("knowledge.write"))
+REVOKED_AGENT_GRANT = "revoked"
 
 
 def now():
@@ -440,7 +441,9 @@ def list_grants(request: Request, library_id: str, principal: Principal = Depend
     db = db_for(request)
     with db.session() as session:
         row, _ = get_library(session, library_id, principal, "manage")
-        grants = list(session.scalars(select(LibraryGrant).where(LibraryGrant.library_id == row.id)))
+        grants = list(session.scalars(select(LibraryGrant).where(
+            LibraryGrant.library_id == row.id, LibraryGrant.permission != REVOKED_AGENT_GRANT,
+        )))
         return {"items": [{"subject_type": g.subject_type, "subject_id": g.subject_id, "permission": g.permission,
                            "expires_at": g.expires_at.isoformat() if g.expires_at else None} for g in grants]}
 
@@ -451,9 +454,13 @@ def revoke_grant(request: Request, library_id: str, subject_type: str, subject_i
     with db.session() as session, session.begin():
         row, _ = get_library(session, library_id, principal, "manage")
         grant = session.get(LibraryGrant, (row.id, subject_type, subject_id))
-        if grant is None:
+        if grant is None or grant.permission == REVOKED_AGENT_GRANT:
             raise HTTPException(404, "授权不存在")
-        session.delete(grant)
+        if subject_type == "agent":
+            # Keep explicit revocation distinct from the absence of a separate grant for a binding.
+            grant.permission, grant.expires_at = REVOKED_AGENT_GRANT, None
+        else:
+            session.delete(grant)
     return Response(status_code=204)
 
 
@@ -591,16 +598,23 @@ def process_delivery(database, store, deliver=None):
     return True
 
 
+def agent_grant(session, library_id, agent_id):
+    return session.get(LibraryGrant, (library_id, "agent", str(agent_id)))
+
+
+def active_agent_grant(grant):
+    if grant is None or grant.permission not in ("read", "write", "manage"):
+        return None
+    expiry = utc(grant.expires_at)
+    return grant.permission if expiry is None or expiry > now() else None
+
+
 def agent_permission(session, library, tenant_id, actor):
     if library.tenant_id != str(tenant_id) or library.visibility == "private":
         return None
     if library.visibility == "tenant":
         return "read"
-    grant = session.get(LibraryGrant, (library.id, "agent", str(actor)))
-    expiry = utc(grant.expires_at) if grant else None
-    if not grant or (expiry and expiry <= now()):
-        return None
-    return grant.permission
+    return active_agent_grant(agent_grant(session, library.id, actor))
 
 
 @agent_router.get("/libraries")

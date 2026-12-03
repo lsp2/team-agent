@@ -62,12 +62,36 @@ ASK_USER = {
     },
 }
 
+LIST_KNOWLEDGE = empty_input_tool(
+    "list_knowledge_libraries", "List the knowledge libraries bound to this agent and readable in this conversation.")
+
+
+class KnowledgeSearchInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    query: str = Field(min_length=1, max_length=1000)
+    library_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+SEARCH_KNOWLEDGE = {
+    "type": "function",
+    "function": {
+        "name": "search_knowledge",
+        "description": "Search indexed documents in readable libraries bound to this agent. "
+                       "Omit library_id to search all of them, or use an ID returned by list_knowledge_libraries.",
+        "parameters": KnowledgeSearchInput.model_json_schema(),
+    },
+}
+
+
 TOOL_TITLES = {
     "ask_user": "请用户选择",
     SAVE_FILE_NAME: "保存会话文件",
     "read_attachment": "模型调用附件读取",
     "list_conversation_attachments": "查看会话附件",
     "list_enabled_skills": "查看已启用技能",
+    "list_knowledge_libraries": "查看已绑定知识库",
+    "search_knowledge": "检索知识库",
     **{name: title for name, _, title in OFFICE_FORMATS.values()},
 }
 
@@ -254,7 +278,7 @@ def reasoning_step(id_, status, started, summary, shown_thought, truncated):
 
 async def run_agent(service, model, messages, attachments, tools_enabled, max_steps, *,
                     session_files=None, skill_names=None, ask_user=None, show_provider_reasoning=False,
-                    office_tools=(), read_office=None, save_file=None):
+                    office_tools=(), read_office=None, save_file=None, knowledge=None):
     tools = []
     if max_steps > 1:
         if ask_user is not None:
@@ -267,6 +291,8 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             tools.append(LIST_SKILLS)
         if save_file is not None:
             tools.append(SAVE_FILE_TOOL)
+        if knowledge is not None:
+            tools.extend((LIST_KNOWLEDGE, SEARCH_KNOWLEDGE))
         if read_office is not None:
             tools.extend(office_tool_definition(name) for name in office_tools)
     names = [tool["function"]["name"] for tool in tools]
@@ -368,6 +394,19 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                     result = {"error": "请输入支持的文件名，以及 UTF-8 文本或当前会话的已生成文件 ID"}
                 else:
                     result = await save_file(arguments)
+            elif call["function"]["name"] in names and call["function"]["name"] in ("list_knowledge_libraries", "search_knowledge"):
+                raw_args = call["function"]["arguments"]
+                try:
+                    if call["function"]["name"] == "search_knowledge":
+                        arguments = KnowledgeSearchInput.model_validate_json(raw_args).model_dump()
+                    elif json.loads(raw_args) == {}:
+                        arguments = {}
+                    else:
+                        raise ValueError
+                except (ValueError, RecursionError):
+                    result = {"error": "知识库工具参数无效"}
+                else:
+                    result = await knowledge(**arguments)
             elif call["function"]["name"] in names and call["function"]["name"] in OFFICE_INPUTS:
                 name = call["function"]["name"]
                 schema, _ = OFFICE_INPUTS[name]
@@ -380,9 +419,13 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             else:
                 result = tool_result(call, names, attachments, session_files, skill_names)
             error = result.get("error")
-            detail = error or result.get("selection") or result.get("name") or (
-                f"找到 {len(result['skills'])} 项技能" if "skills" in result else f"找到 {len(result['attachments'])} 个附件"
-            )
+            detail = error or result.get("selection") or result.get("name")
+            if detail is None:
+                for key, label in (("skills", "项技能"), ("attachments", "个附件"),
+                                   ("items", "条片段"), ("libraries", "个知识库")):
+                    if key in result:
+                        detail = f"找到 {len(result[key])} {label}"
+                        break
             if result.get("location"):
                 detail = f"{detail} · {result['location']}"
             yield "trace", {"id": tool_id, "kind": "tool", "status": "failed" if error else "completed",

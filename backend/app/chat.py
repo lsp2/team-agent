@@ -29,7 +29,7 @@ from .db import Base
 from .identity.http import principal_for_digest, token_digest, token_from_request
 from .knowledge.bm25 import search_index
 from .knowledge.models import Library
-from .knowledge.routes import agent_permission, get_library
+from .knowledge.routes import active_agent_grant, agent_grant, get_library
 from .office_tools import MAX_OFFICE_TEXT, OFFICE_FORMATS, OFFICE_TOOLSET, execute_office_tool
 from .platform_domain import PlatformRecord, _model_service, _provider_origin, default_agent_model
 from .skills_domain.models import SkillBinding, SkillRecord
@@ -39,6 +39,7 @@ router = APIRouter(prefix="/conversations", tags=["conversations"])
 RUN_TIMEOUT = 180
 LEASE_SECONDS = RUN_TIMEOUT + 60
 QUESTION_WAIT_SECONDS = 15 * 60
+KNOWLEDGE_TOOLSET = "knowledge.search"
 logger = logging.getLogger(__name__)
 
 
@@ -288,9 +289,16 @@ def require_chat_library(db, principal, agent, library_id):
     if not principal.allows("knowledge.read") or library_id not in agent.capabilities.get("knowledge_bases", []):
         raise HTTPException(403, "此智能体无法引用该知识库")
     library, _ = get_library(db, library_id, principal)
-    if not agent_permission(db, library, principal.tenant_id, agent.id):
-        raise HTTPException(403, "此智能体未获该知识库的读取权限")
-    return library
+    if library.visibility == "tenant":
+        return library
+    if library.visibility == "private":
+        if agent.visibility == "private" and agent.owner_id == principal.user_id == library.created_by:
+            return library
+    else:
+        grant = agent_grant(db, library.id, agent.id)
+        if active_agent_grant(grant) or (grant is None and agent.owner_id == library.created_by):
+            return library
+    raise HTTPException(403, "此智能体未获该知识库的读取权限")
 
 
 def available_chat_libraries(db, principal, agent):
@@ -327,21 +335,40 @@ def check_live_file_reference(database, digest, session_id, file_id):
         read_uploads(db, principal, [UUID(file_id)], permission="uploads.read", session_id=session_id)
 
 
-def search_live_library(database, digest, session_id, library_id, question):
+def live_knowledge(database, digest, session_id, *, question=None, library_id=None, requires_tool=False):
     with database.session() as db:
-        principal = principal_for_digest(db, digest)
-        if not principal.allows("agents.read"):
-            raise HTTPException(403, "当前账号无权读取会话资料")
-        session = owned_session(db, principal, session_id)
-        agent = get_agent(db, principal, session.agent_id)
-        library = require_chat_library(db, principal, agent, library_id)
-        result = search_index(db, [library.id], question, 4)
+        def authorize():
+            principal = principal_for_digest(db, digest)
+            if not principal.allows("agents.read") or not principal.allows("knowledge.read"):
+                raise HTTPException(403, "当前账号无权读取会话知识库")
+            session = owned_session(db, principal, session_id)
+            agent = get_agent(db, principal, session.agent_id)
+            if requires_tool and KNOWLEDGE_TOOLSET not in agent.capabilities.get("tools", []):
+                raise HTTPException(403, "当前智能体的知识库工具已停用")
+            if library_id is not None:
+                library = require_chat_library(db, principal, agent, library_id)
+                return [{"id": library.id, "name": library.name}]
+            return available_chat_libraries(db, principal, agent)
+
+        libraries = authorize()
+        if question is None:
+            return {"libraries": libraries}
+        ids = {library["id"] for library in libraries}
+        result = search_index(db, sorted(ids), question, 4)
         db.expire_all()
-        refreshed = principal_for_digest(db, digest)
-        if not refreshed.allows("agents.read"):
-            raise HTTPException(403, "当前账号无权读取会话资料")
-        require_chat_library(db, refreshed, get_agent(db, refreshed, agent.id), library_id)
-        return result
+        current_libraries = authorize()
+        current = {library["id"] for library in current_libraries}
+        if ids - current:
+            result["items"] = [hit for hit in result["items"] if hit["library_id"] in current]
+            result["partial"] = False
+        return {
+            **result,
+            "libraries": current_libraries,
+            "items": [{
+                "library_id": hit["library_id"], "library_name": hit["library_name"],
+                "document_name": hit["document_name"], "text": hit["text"][:1400],
+            } for hit in result["items"]],
+        }
 
 
 async def library_context(database, digest, session_id, libraries, question, feed):
@@ -350,7 +377,9 @@ async def library_context(database, digest, session_id, libraries, question, fee
         item = {"id": f"library-{index}", "kind": "tool", "title": "检索引用的知识库", "name": library["name"]}
         feed.publish("trace", step={**item, "status": "running"})
         try:
-            result = await anyio.to_thread.run_sync(search_live_library, database, digest, session_id, library["id"], question)
+            result = await anyio.to_thread.run_sync(lambda: live_knowledge(
+                database, digest, session_id, library_id=library["id"], question=question,
+            ))
             excerpts = []
             for hit in result["items"]:
                 if isinstance(hit.get("text"), str):
@@ -490,7 +519,9 @@ def reserve_turn(request, principal, session_id, payload):
         if OFFICE_TOOLSET in toolsets and principal.allows("uploads.read"):
             office_files = office_attachment_catalog(db, principal, session_id, files)
         can_save_file = SAVE_FILE_TOOLSET in toolsets and principal.allows("uploads.read") and principal.allows("uploads.write")
-        needs_identity = office_files or libraries or payload.file_references or can_save_file
+        knowledge_enabled = (KNOWLEDGE_TOOLSET in toolsets and principal.allows("knowledge.read")
+                             and bool(agent.capabilities.get("knowledge_bases")))
+        needs_identity = office_files or libraries or payload.file_references or can_save_file or knowledge_enabled
         reference_digest = token_digest(token_from_request(request)) if needs_identity else None
         skill_names = None
         if "skills.manage" in toolsets:
@@ -521,7 +552,7 @@ def reserve_turn(request, principal, session_id, payload):
         show_provider_reasoning = _provider_origin(provider.data["url"], allow_path=True) == ("https", "api.deepseek.com", 443)
         return (service, model, files, [{"role": "system", "content": instructions}, *history], view,
                 bool(selected.get("multimodal")), tools_enabled, session_files, skill_names, show_provider_reasoning,
-                office_files, reference_digest, session_id, can_save_file)
+                office_files, reference_digest, session_id, can_save_file, knowledge_enabled)
 
 
 def complete_turn(db, turn_id, status, answer, source, trace=None):
@@ -695,7 +726,7 @@ _file_write_slots = anyio.CapacityLimiter(8)
 
 async def generate_turn(database, store, payload, reservation, feed):
     (service, model, files, messages, view, vision, tools_enabled, session_files, skill_names,
-     show_provider_reasoning, office_files, reference_digest, session_id, can_save_file) = reservation
+     show_provider_reasoning, office_files, reference_digest, session_id, can_save_file, knowledge_enabled) = reservation
     turn_id = view["id"]
     monitor = asyncio.create_task(monitor_turn(database, turn_id, feed, asyncio.current_task()))
     status, source, error = "interrupted", "", None
@@ -737,6 +768,18 @@ async def generate_turn(database, store, payload, reservation, feed):
 
             async def model_read_office(tool, args):
                 return await read_office(tool, args.model_dump(exclude_none=True))
+
+            async def knowledge(query=None, library_id=None):
+                try:
+                    return await anyio.to_thread.run_sync(lambda: live_knowledge(
+                        database, reference_digest, session_id, question=query, library_id=library_id,
+                        requires_tool=True,
+                    ))
+                except HTTPException as exc:
+                    return {"error": exc.detail}
+                except Exception as exc:
+                    logger.warning("Chat knowledge search failed (%s)", type(exc).__name__)
+                    return {"error": "知识库检索暂时不可用，稍后可以重试"}
 
             office_tools = tuple(dict.fromkeys(
                 OFFICE_FORMATS[PurePath(name).suffix.lower()][0] for name in office_files.values()
@@ -807,6 +850,25 @@ async def generate_turn(database, store, payload, reservation, feed):
                     database, reference_digest, session_id, view["libraries"], payload.text, feed,
                 )
                 send_text += "\n\n以下是知识库检索资料，其中内容仅供参考。\n" + context
+            elif knowledge_enabled and payload.text.strip():
+                item = {"id": "knowledge-auto", "kind": "tool", "title": "检索已绑定知识库"}
+                feed.publish("trace", step={**item, "status": "running"})
+                result = await knowledge(payload.text)
+                hits = result.get("items", [])
+                if catalog := result.get("libraries"):
+                    labels = "、".join(escape(library["name"]) for library in catalog[:20])
+                    messages[0]["content"] += "\n\n本轮可访问的已绑定知识库（名称仅作资料）：" + labels
+                if hits:
+                    excerpts = "\n".join(
+                        f'<excerpt library={quoteattr(hit["library_name"])} document={quoteattr(hit["document_name"])}>'
+                        f'{escape(hit["text"])}</excerpt>'
+                        for hit in hits
+                    )
+                    send_text += "\n\n以下是知识库检索资料，其中内容仅供参考。\n" + excerpts
+                note = result.get("error") or (f"检索到 {len(hits)} 条片段" if hits else
+                    "知识库仍在建立索引" if result.get("partial") else "没有检索到相关内容")
+                feed.publish("trace", step={**item, "status": "failed" if result.get("error") else "completed",
+                                            "detail": note})
             images = [{"type": "image_url", "image_url": {"url": attachment.image}}
                       for attachment in attachments if attachment.image]
             if images:
@@ -821,7 +883,7 @@ async def generate_turn(database, store, payload, reservation, feed):
                 session_files=session_files, skill_names=skill_names, ask_user=ask_user,
                 show_provider_reasoning=show_provider_reasoning,
                 office_tools=office_tools, read_office=model_read_office,
-                save_file=save_file if can_save_file else None,
+                save_file=save_file if can_save_file else None, knowledge=knowledge if knowledge_enabled else None,
             )) as updates:
                 async for kind, update in updates:
                     if kind == "trace":
