@@ -322,7 +322,6 @@ function VersionedEditor({ detail, mode, canWrite, onSave, ...props }: {
     detail={snapshot}
     newVisibility={mode.kind === 'new' ? mode.visibility : mode.kind === 'copy' ? mode.visibility : mode.kind === 'share' ? 'team' :
       mode.kind === 'save-template' ? 'private_template' : mode.kind === 'publish-template' ? 'template' : undefined}
-    canSaveAsTemplate={mode.kind === 'new' && !isTemplate(mode.visibility)}
     submitLabel={'direct' in mode && mode.direct ? '创建团队版' :
       mode.kind === 'publish-template' || mode.kind === 'share' ? '提交申请' :
       mode.kind === 'copy' ? mode.visibility === 'team' ? '提交申请' : '创建个人智能体' :

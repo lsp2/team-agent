@@ -62,12 +62,11 @@ function McpDialog({disabled, onAdd}:{disabled:boolean;onAdd:(id:string)=>void})
   return <><Dialog open={open} onOpenChange={setOpen}><DialogTrigger asChild><Button type='button' variant='outline' disabled={disabled}><Plus className='mr-1 size-4'/>添加 MCP</Button></DialogTrigger><DialogContent><DialogHeader><DialogTitle>添加 MCP 标识</DialogTitle><DialogDescription>填写已存在的 MCP 标识，本操作只保存配置。</DialogDescription></DialogHeader><form id={formId} className='grid gap-4' onSubmit={event => { event.preventDefault(); add() }}><Input autoFocus value={id} disabled={disabled} onChange={e=>setId(e.target.value)} placeholder='例如 mcp-server-name' maxLength={128} required /></form><DialogFooter><Button type='button' variant='outline' onClick={()=>setOpen(false)}>取消</Button><Button type='submit' form={formId} disabled={disabled}>添加</Button></DialogFooter></DialogContent></Dialog></>
 }
 
-export function AgentEditor({ detail, profileDefaults, newVisibility, copying, canSaveAsTemplate, submitLabel, readOnly, busy, error, onCancel, onSave, onReload, formId }: {
+export function AgentEditor({ detail, profileDefaults, newVisibility, copying, submitLabel, readOnly, busy, error, onCancel, onSave, onReload, formId }: {
   detail?: AgentDetail
   profileDefaults?: Profiles
   newVisibility?: Visibility
   copying?: boolean
-  canSaveAsTemplate: boolean
   submitLabel?: string
   readOnly?: boolean
   busy: boolean
@@ -104,22 +103,20 @@ export function AgentEditor({ detail, profileDefaults, newVisibility, copying, c
     setInput((current) => ({ ...current, model: { ...current.model, [field]: value } }))
   }
 
-  function save(saveTemplate = false) {
+  function save() {
     setInvalid('')
     if (!input.name.trim()) {
       setTab('general')
       setInvalid('请输入名称')
       return
     }
-    const visibility = saveTemplate ? 'private_template' : input.visibility
     const capabilities = {
       tools: selectedTools, skills: parseReferences(references.skills),
       mcp: parseReferences(references.mcp), knowledge_bases: parseReferences(references.knowledge_bases),
     }
     onSave({
       ...input,
-      visibility,
-      status: isTemplate(visibility) || copying ? undefined : input.status,
+      status: isTemplate(input.visibility) || copying ? undefined : input.status,
       name: input.name.trim(),
       tags: parseReferences(tags),
       capabilities,
@@ -282,8 +279,6 @@ export function AgentEditor({ detail, profileDefaults, newVisibility, copying, c
     <SheetFooter className='shrink-0 flex-row flex-wrap justify-end border-t'>
       {conflict && <Button type='button' variant='outline' onClick={onReload}>放弃更改并重新加载</Button>}
       <Button type='button' variant='outline' disabled={busy} onClick={onCancel}>{readOnly ? '关闭' : '取消'}</Button>
-      {!readOnly && canSaveAsTemplate && !isTemplate(input.visibility) &&
-        <Button type='button' onClick={() => save(true)} variant='outline' disabled={busy || conflict}>存为模板</Button>}
       {!readOnly && <Button type='submit' form={formId} disabled={busy || conflict}>
         {busy ? '正在保存…' : submitLabel ?? (input.visibility === 'team' && detail?.status !== 'published' ||
           detail?.status === 'pending' || detail?.visibility === 'template' && detail.status === 'rejected' ? '提交申请' : '保存')}
