@@ -4,6 +4,7 @@ import { Check, Plus, Server, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { RequiredMark } from '@/components/required-mark'
 import { CapabilityCard } from './capability-card'
 import { Input } from '@/components/ui/input'
 import { Field, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
@@ -49,10 +50,6 @@ function initialInput(detail?: AgentDetail, visibility?: Visibility, copying?: b
 
 function parseReferences(value: string) {
   return [...new Set(value.split(/[,，\n]/).map((item) => item.trim()).filter(Boolean))]
-}
-
-function RequiredMark() {
-  return <span aria-hidden='true' className='ms-1 text-destructive'>*</span>
 }
 
 function McpDialog({disabled, onAdd}:{disabled:boolean;onAdd:(id:string)=>void}) {

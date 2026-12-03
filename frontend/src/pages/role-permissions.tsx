@@ -10,7 +10,9 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
+import { RequiredMark } from '@/components/required-mark'
 import { GovernanceError, governanceRequest, roleLabel, roleOptionsKey, rolesKey, usersKey } from '@/features/identity/governance'
 import { identitySessionKey, type IdentitySession } from '@/features/identity/session'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -254,17 +256,17 @@ function RoleDialog({ role, catalog, save, refresh, close, restoreFocus }: {
             {role ? '权限在该角色用户的下一次请求中生效。' : '保存后可在用户目录分配此角色。'}
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} className='flex min-h-0 flex-1 flex-col gap-4' aria-busy={pending}>
-          <ScrollArea className='pr-3' viewportClassName='!h-auto max-h-[calc(100dvh-14rem)]'><fieldset disabled={pending || stale} className='space-y-4'>
+        <form id={id + '-form'} onSubmit={submit} className='flex min-h-0 flex-1 flex-col gap-4' aria-busy={pending}>
+          <ScrollArea className='pr-3' viewportClassName='!h-auto max-h-[calc(100dvh-14rem)] p-1.5'><fieldset disabled={pending || stale} className='space-y-4'>
             {!role && (
-              <div className='space-y-2'>
-                <Label htmlFor={id + '-slug'}>角色标识</Label>
+              <Field className='gap-2'>
+                <FieldLabel htmlFor={id + '-slug'} className='gap-0'>角色标识<RequiredMark /></FieldLabel>
                 <Input id={id + '-slug'} name='slug' autoComplete='off' autoCapitalize='none' spellCheck={false}
                   pattern='[a-z0-9][a-z0-9_\-]*' maxLength={64} required aria-describedby={id + '-slug-hint'} />
-                <p id={id + '-slug-hint'} className='text-xs text-muted-foreground'>
+                <FieldDescription id={id + '-slug-hint'}>
                   以小写字母或数字开头，可用下划线和连字符，最长 64 个字符。
-                </p>
-              </div>
+                </FieldDescription>
+              </Field>
             )}
             {wildcard && (
               <div className='space-y-2 rounded-md border p-3'>
@@ -299,13 +301,13 @@ function RoleDialog({ role, catalog, save, refresh, close, restoreFocus }: {
             )}
           </fieldset></ScrollArea>
           {error && <p role='alert' className='text-sm text-destructive'>{error}</p>}
-          <DialogFooter>
-            <Button type='button' variant='outline' onClick={close} disabled={pending}>取消</Button>
-            {stale
-              ? <Button type='button' onClick={() => void reload()} disabled={pending}>重新加载角色</Button>
-              : <Button type='submit' disabled={pending}>{pending ? '正在保存…' : '保存'}</Button>}
-          </DialogFooter>
         </form>
+        <DialogFooter className='shrink-0'>
+          <Button type='button' variant='outline' onClick={close} disabled={pending}>取消</Button>
+          {stale
+            ? <Button type='button' onClick={() => void reload()} disabled={pending}>重新加载角色</Button>
+            : <Button type='submit' form={id + '-form'} disabled={pending}>{pending ? '正在保存…' : '保存'}</Button>}
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )
@@ -321,14 +323,13 @@ function PermissionToggle({ permission, label, checked, disabled, onChange, desc
 }) {
   const id = useId()
   return (
-    <div className='flex items-start gap-2'>
-      <input type='checkbox' id={id} checked={checked} disabled={disabled} aria-describedby={description}
-        className='mt-0.5 size-4 shrink-0 accent-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring'
-        onChange={(event) => onChange(event.target.checked)} />
-      <Label htmlFor={id} className='min-w-0 space-y-1 break-all font-normal leading-tight'>
+    <Field orientation='horizontal' className='items-start gap-2'>
+      <Checkbox id={id} checked={checked} disabled={disabled} aria-describedby={description}
+        className='mt-0.5' onCheckedChange={(value) => onChange(value === true)} />
+      <FieldLabel htmlFor={id} className='block min-w-0 break-all font-normal leading-tight'>
         {label && <span className='block'>{label}</span>}
         <code className='block text-xs text-muted-foreground'>{permission}</code>
-      </Label>
-    </div>
+      </FieldLabel>
+    </Field>
   )
 }

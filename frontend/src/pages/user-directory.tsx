@@ -13,7 +13,8 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
+import { RequiredMark } from '@/components/required-mark'
 import { governanceRequest as request, roleLabel, roleOptionsKey as roleKey, rolesKey, usersKey } from '@/features/identity/governance'
 import { type IdentitySession, identitySessionKey } from '@/features/identity/session'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -246,41 +247,43 @@ function UserDialog({ editor, roles, ownId, close, save }: {
               : user ? '更新登录标识、显示名及角色。' : '设置当前租户用户的登录标识、初始密码及角色。'}
           </DialogDescription>
         </DialogHeader>
-        <form className='flex min-h-0 flex-1 flex-col gap-4' onSubmit={submit} aria-busy={pending}>
+        <form id={fields + '-form'} className='flex min-h-0 flex-1 flex-col gap-4' onSubmit={submit} aria-busy={pending}>
           {!statusChange && (
-            <ScrollArea className='pr-3' viewportClassName='!h-auto max-h-[calc(100dvh-12rem)]'><fieldset disabled={pending} className='space-y-4'>
-              <div className='space-y-2'>
-                <Label htmlFor={fields + '-username'}>邮箱或用户名</Label>
+            <ScrollArea className='pr-3' viewportClassName='!h-auto max-h-[calc(100dvh-12rem)] p-1.5'><fieldset disabled={pending} className='space-y-4'>
+              <Field className='gap-2'>
+                <FieldLabel htmlFor={fields + '-username'} className='gap-0'>邮箱或用户名<RequiredMark /></FieldLabel>
                 <Input id={fields + '-username'} name='username' defaultValue={user?.username}
-                  autoComplete='off' autoCapitalize='none' spellCheck={false} maxLength={254} required />
-              </div>
-              <div className='space-y-2'>
-                <Label htmlFor={fields + '-display'}>显示名</Label>
-                <Input id={fields + '-display'} name='display_name' defaultValue={user?.display_name} maxLength={128} required />
-              </div>
-              {!user && <div className='space-y-2'>
-                <Label htmlFor={fields + '-password'}>初始密码</Label>
+                  autoComplete='off' autoCapitalize='none' spellCheck={false} maxLength={254} pattern='.*\S.*' required />
+              </Field>
+              <Field className='gap-2'>
+                <FieldLabel htmlFor={fields + '-display'} className='gap-0'>显示名<RequiredMark /></FieldLabel>
+                <Input id={fields + '-display'} name='display_name' defaultValue={user?.display_name} maxLength={128} pattern='.*\S.*' required />
+              </Field>
+              {!user && <Field className='gap-2'>
+                <FieldLabel htmlFor={fields + '-password'} className='gap-0'>初始密码<RequiredMark /></FieldLabel>
                 <Input id={fields + '-password'} name='password' type='password' autoComplete='new-password'
                   aria-describedby={fields + '-password-hint'} minLength={8} maxLength={256} required />
-                <p id={fields + '-password-hint'} className='text-xs text-muted-foreground'>至少 8 个字符</p>
-              </div>}
-              <div className='space-y-2'>
-                <Label htmlFor={fields + '-role'}>角色</Label>
-                <Select defaultValue={user?.role ?? ''} name='role' disabled={pending || ownAccount} required><SelectTrigger className='h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50' id={fields + '-role'} disabled={pending || ownAccount}><SelectValue placeholder='请选择角色'/></SelectTrigger><SelectContent>
-
-                  {roles.map((role) => <SelectItem key={role} value={role}>{roleLabel(role)}</SelectItem>)}
-                </SelectContent></Select>
-              </div>
+                <FieldDescription id={fields + '-password-hint'}>至少 8 个字符</FieldDescription>
+              </Field>}
+              <Field className='gap-2'>
+                <FieldLabel htmlFor={fields + '-role'} className='gap-0'>角色{!ownAccount && <RequiredMark />}</FieldLabel>
+                <Select defaultValue={user?.role ?? ''} name='role' disabled={pending || ownAccount} required={!ownAccount}>
+                  <SelectTrigger id={fields + '-role'} className='w-full'><SelectValue placeholder='请选择角色' /></SelectTrigger>
+                  <SelectContent>
+                    {roles.map((role) => <SelectItem key={role} value={role}>{roleLabel(role)}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </Field>
             </fieldset></ScrollArea>
           )}
           {error && <p className='text-sm text-destructive' role='alert'>{error}</p>}
-          <DialogFooter>
-            <Button type='button' variant='outline' disabled={pending} onClick={close}>取消</Button>
-            <Button type='submit' variant={statusChange && user?.enabled ? 'destructive' : 'default'} disabled={pending}>
-              {pending ? '正在保存…' : statusChange ? statusAction : '保存'}
-            </Button>
-          </DialogFooter>
         </form>
+        <DialogFooter className='shrink-0'>
+          <Button type='button' variant='outline' disabled={pending} onClick={close}>取消</Button>
+          <Button type='submit' form={fields + '-form'} variant={statusChange && user?.enabled ? 'destructive' : 'default'} disabled={pending}>
+            {pending ? '正在保存…' : statusChange ? statusAction : '保存'}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

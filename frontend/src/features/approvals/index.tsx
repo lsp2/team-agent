@@ -8,7 +8,7 @@ import { StatusBadge, type StatusTone } from '@/components/status-badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { formatTableDate } from '@/lib/table-date'
 import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
+import { Field, FieldLabel } from '@/components/ui/field'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -139,8 +139,8 @@ export function ApprovalsPage({ scope, canReview }: { scope: string; canReview: 
         </SheetHeader>
         {detail.isPending && <p role='status' className='px-4 py-3 text-sm text-muted-foreground'>正在加载申请…</p>}
         {detail.isError && <div className='p-4'><Button variant='outline' onClick={() => void detail.refetch()}>重新加载</Button></div>}
-        {detail.data && <ScrollArea className='min-h-0 flex-1'>
-          <div className='grid gap-4 p-4'>
+        {detail.data && <ScrollArea className='min-h-0 flex-1 px-2 py-2' viewportClassName='p-2'>
+          <div className='grid gap-4'>
             <dl className='grid grid-cols-[auto_1fr] items-start gap-x-4 gap-y-3 break-words text-sm'>
               <dt className='text-muted-foreground'>申请人</dt><dd><ResourceCreator username={detail.data.applicant} /></dd>
               <dt className='text-muted-foreground'>状态</dt><dd><StatusBadge tone={statusTones[detail.data.status]}>{statuses[detail.data.status]}</StatusBadge></dd>
@@ -163,10 +163,10 @@ export function ApprovalsPage({ scope, canReview }: { scope: string; canReview: 
                 </dl>
               </CardContent>
             </Card>}
-            {canReview && detail.data.status === 'pending' && <div className='grid gap-2'>
-              <Label htmlFor='approval-note'>审核意见（选填）</Label>
+            {canReview && detail.data.status === 'pending' && <Field className='gap-2'>
+              <FieldLabel htmlFor='approval-note'>审核意见（选填）</FieldLabel>
               <Textarea id='approval-note' maxLength={1000} value={note} onChange={(event) => setNote(event.target.value)} disabled={decision.isPending} />
-            </div>}
+            </Field>}
           </div>
         </ScrollArea>}
         {canReview && detail.data?.status === 'pending' && <SheetFooter className='shrink-0 flex-row justify-end border-t'>
