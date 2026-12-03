@@ -35,7 +35,7 @@ def test_index_reads_pdf_text_without_embedding_service():
     from types import SimpleNamespace
 
     from reportlab.pdfgen.canvas import Canvas
-    from app.office_tools import execute_office_tool
+    from app.office_tools import extract_pdf_index_text
 
     class ObjectBody(BytesIO):
         def release_conn(self):
@@ -48,7 +48,7 @@ def test_index_reads_pdf_text_without_embedding_service():
     data = file.getvalue()
     client = SimpleNamespace(get_object=lambda bucket, key, *, length: ObjectBody(data[:length]))
     store = SimpleNamespace(available=True, bucket="fixture", _client=client)
-    result = asyncio.run(execute_office_tool(
-        store, {"key": "pdf", "name": "policy.pdf", "size": len(data)}, "extract_pdf_for_index", {},
-    ))
-    assert "Annual procurement policy" in result.get("text", ""), result
+    file_info = {"key": "pdf", "name": "policy.pdf", "size": len(data)}
+    result = asyncio.run(extract_pdf_index_text(store, file_info, 24_000))
+    assert result and "Annual procurement policy" in result
+    assert asyncio.run(extract_pdf_index_text(store, file_info, 12)) == result[:12]

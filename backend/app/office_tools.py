@@ -208,12 +208,11 @@ async def read_powerpoint(read, args):
 
 async def execute_office_tool(store, file, tool, args, *, limit=MAX_OFFICE_TEXT, preview=False):
     suffix = PurePath(file["name"]).suffix.lower()
-    pdf_for_index = suffix == ".pdf" and tool == "extract_pdf_for_index"
-    if not pdf_for_index and (suffix not in OFFICE_FORMATS or OFFICE_FORMATS[suffix][0] != tool):
+    if suffix not in OFFICE_FORMATS or OFFICE_FORMATS[suffix][0] != tool:
         return {"error": "Office 工具与附件格式不匹配"}
     if not 0 < file["size"] <= MAX_WORKBOOK_BYTES:
         return {"error": "Office 附件为空或超过 12 MiB 解析限额"}
-    required_entry = None if pdf_for_index else OFFICE_FORMATS[suffix][1]
+    required_entry = OFFICE_FORMATS[suffix][1]
     try:
         async with asyncio.timeout(15):
             async with _office_slots:
@@ -238,12 +237,6 @@ async def execute_office_tool(store, file, tool, args, *, limit=MAX_OFFICE_TEXT,
                                     text, location = await read_word(read, args)
                                 elif tool == "office_read_excel":
                                     text, location = await read_excel(read, args, preview)
-                                elif pdf_for_index:
-                                    info = await read("pdf_get_info")
-                                    pages = min(info["page_count"], 40)
-                                    result = await read("pdf_extract_text", page_range=f"1-{pages}") if pages else {"pages": []}
-                                    text = "\n".join(f"第 {item['page']} 页\n{item['text']}" for item in result["pages"] if item["text"].strip())
-                                    location = "PDF 文本"
                                 else:
                                     text, location = await read_powerpoint(read, args)
     except TimeoutError:
@@ -287,10 +280,64 @@ resource.setrlimit(resource.RLIMIT_FSIZE, (2 * 1024 ** 2, 2 * 1024 ** 2))
 
 from timeverse_office_doc_mcp.server import TOOL_HANDLERS, audit_logger, main
 
-allowed = {'word_extract_text', 'excel_get_overview', 'excel_read', 'ppt_extract_text', 'ppt_slide_notes', 'pdf_get_info', 'pdf_extract_text'}
+allowed = {'word_extract_text', 'excel_get_overview', 'excel_read', 'ppt_extract_text', 'ppt_slide_notes'}
 for name in tuple(TOOL_HANDLERS):
     if name not in allowed:
         del TOOL_HANDLERS[name]
 audit_logger.log_path = os.path.abspath('audit.log')
 main()
+"""
+
+
+async def extract_pdf_index_text(store, file, limit):
+    """Return bounded PDF text, or None when the worker should retry later."""
+    if not 0 < file["size"] <= MAX_WORKBOOK_BYTES:
+        return ""
+    async with _office_slots:
+        with TemporaryDirectory(prefix="agent-pdf-") as workdir:
+            path = Path(workdir, "attachment.pdf")
+            await anyio.to_thread.run_sync(stage_file, store, file, path, None)
+            try:
+                async with asyncio.timeout(15):
+                    result = await anyio.run_process(
+                        [sys.executable, "-I", "-X", "utf8", "-c", _READ_PDF, path.name, str(limit)],
+                        cwd=workdir, env={}, check=False,
+                    )
+            except TimeoutError:
+                logger.warning("PDF text extraction exceeded its time limit")
+                return ""
+    if result.returncode:
+        logger.warning("PDF text extraction ended with status %s", result.returncode)
+        return "" if result.returncode in (2, -9, -24) else None
+    return result.stdout.decode("utf-8")
+
+
+_READ_PDF = r"""
+from itertools import islice
+import logging
+import resource
+import sys
+
+memory = 1024 ** 3
+resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
+resource.setrlimit(resource.RLIMIT_CPU, (12, 12))
+logging.disable(logging.CRITICAL)
+
+from pypdf import PdfReader
+from pypdf.errors import PyPdfError
+
+remaining = int(sys.argv[2])
+try:
+    with open(sys.argv[1], "rb") as source:
+        reader = PdfReader(source)
+        for number, page in enumerate(islice(reader.pages, 40), 1):
+            text = (page.extract_text() or "").strip()
+            if text:
+                fragment = (f"第 {number} 页\n{text}\n")[:remaining]
+                sys.stdout.write(fragment)
+                remaining -= len(fragment)
+            if not remaining:
+                break
+except (PyPdfError, ValueError, MemoryError, RecursionError):
+    sys.exit(2)
 """

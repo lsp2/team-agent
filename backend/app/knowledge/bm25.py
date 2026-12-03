@@ -16,7 +16,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.chat_attachments import MAX_WORKBOOK_BYTES, prepare_attachment
 from app.db import Base
-from app.office_tools import execute_office_tool
+from app.office_tools import execute_office_tool, extract_pdf_index_text
 from .models import LibraryDocument, now
 
 logger = logging.getLogger(__name__)
@@ -184,8 +184,8 @@ async def build_next_index(database, store):
         suffix = PurePath(file["name"]).suffix.lower()
         office = {".docx": "office_read_word", ".pptx": "office_read_powerpoint"}.get(suffix)
         if suffix == ".pdf":
-            office = "extract_pdf_for_index"
-        if office and 0 < file["size"] <= MAX_WORKBOOK_BYTES:
+            text = await extract_pdf_index_text(store, file, MAX_TEXT)
+        elif office and 0 < file["size"] <= MAX_WORKBOOK_BYTES:
             result = await execute_office_tool(store, file, office, {}, limit=MAX_TEXT)
             text = result.get("text", "")
             if "暂时不可用" in result.get("error", "") or "超时" in result.get("error", ""):

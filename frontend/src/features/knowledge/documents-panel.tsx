@@ -1,6 +1,7 @@
-import { lazy, Suspense, useEffect, useMemo, useState, useRef, type FormEvent } from 'react'
-import { FileText, FolderPlus, Trash2, RotateCw } from 'lucide-react'
+import { lazy, Suspense, useEffect, useMemo, useState, useRef, type FormEvent, type ReactNode } from 'react'
+import { Folder as FolderIcon, Folders, FolderPlus, Trash2, RotateCw } from 'lucide-react'
 import { toast } from 'sonner'
+import { FileTree, FileTreeFile, FileTreeFolder } from '@/components/ai-elements/file-tree'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { FilePreviewSkeleton } from '@/components/file-preview-feedback'
@@ -26,6 +27,7 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
   const [folders, setFolders] = useState<Folder[]>([])
   const [documents, setDocuments] = useState<LibraryDocument[]>([])
   const [folderId, setFolderId] = useState('')
+  const [expandedFolders, setExpandedFolders] = useState(new Set<string>())
   const [query, setQuery] = useState('')
   const [type, setType] = useState('all')
   const [folderName, setFolderName] = useState('')
@@ -54,7 +56,29 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
       setFolders(f.items); setDocuments(d.items)
     } finally { setLoading(false) }
   }
-  useEffect(() => { setFolderId(''); void refresh().catch(() => { setLoadFailed(true); toast.error('文档列表加载失败，请重试。') }) }, [library.id, query])
+  useEffect(() => { setFolderId(''); setExpandedFolders(new Set()) }, [library.id])
+  useEffect(() => { void refresh().catch(() => { setLoadFailed(true); toast.error('文档列表加载失败，请重试。') }) }, [library.id, query])
+
+  const hasPendingIndex = documents.some((doc) => ['pending', 'indexing', 'retry'].includes(doc.index_status ?? ''))
+  useEffect(() => {
+    if (!hasPendingIndex || loading) return
+    const abort = new AbortController()
+    let polling = false
+    const timer = window.setInterval(() => {
+      if (document.hidden || polling) return
+      polling = true
+      void request<{ items: LibraryDocument[] }>(
+        libraryPath(library.id) + '/documents' + (query ? '?q=' + enc(query) : ''), { signal: abort.signal },
+      ).then((result) => {
+        if (!abort.signal.aborted) {
+          const statuses = new Map(result.items.map((doc) => [doc.id, doc.index_status]))
+          setDocuments((current) => current.map((doc) => statuses.has(doc.id)
+            ? { ...doc, index_status: statuses.get(doc.id) } : doc))
+        }
+      }).catch(() => {}).finally(() => { polling = false })
+    }, 5000)
+    return () => { window.clearInterval(timer); abort.abort() }
+  }, [hasPendingIndex, library.id, loading, query])
 
   const filteredDocs = useMemo(() => documents.filter((doc) => {
     if (folderId && doc.folder_id !== folderId) return false
@@ -69,6 +93,7 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
     try {
       const item = await request<Folder>(libraryPath(library.id) + '/folders', { method: 'POST', body: JSON.stringify({ name: folderName, parent_id: folderId || null }) })
       setFolders((old) => [...old, item]); setFolderName(''); setFolderOpen(false)
+      if (folderId) setExpandedFolders((current) => new Set([...current, folderId]))
       return true
     } catch (failure) { toast.error('创建目录失败，请重试。', { description: errText(failure) }); return false }
     finally { setFolderSaving(false) }
@@ -105,18 +130,41 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
   async function removeFolder() {
     if (!deleteFolder) return
     try { await request(libraryPath(library.id) + '/folders/' + enc(deleteFolder.id), { method: 'DELETE' }) } catch (failure) { toast.error('删除目录失败，请重试。', { description: errText(failure) }); throw failure }
-    setFolders((old) => old.filter((folder) => folder.id !== deleteFolder.id)); setDeleteFolder(undefined)
+    setFolders((old) => old.filter((folder) => folder.id !== deleteFolder.id))
+    if (folderId === deleteFolder.id) setFolderId(deleteFolder.parent_id ?? '')
+    setExpandedFolders((current) => {
+      const next = new Set(current)
+      next.delete(deleteFolder.id)
+      return next
+    })
+    setDeleteFolder(undefined)
   }
 
   return <div className='grid min-w-0 gap-4 pt-3 lg:grid-cols-[260px_minmax(0,1fr)]'>
-    <aside className='space-y-3 rounded-lg border p-3'>
-      <h3 className='flex items-center gap-2 text-sm font-semibold'><FileText className='size-4' />文件目录</h3>
-      <ScrollArea className='max-h-[28rem] pr-2'>
-        <button className={'w-full rounded-md px-2 py-1.5 text-left text-sm ' + (!folderId ? 'bg-accent' : 'hover:bg-muted')} onClick={() => setFolderId('')}>全部文档</button>
-        <FolderTree folders={folders} parentId={null} selectedId={folderId} onSelect={setFolderId} onDelete={setDeleteFolder} canEdit={library.access !== 'read'} />
+    <aside className='min-w-0 space-y-3'>
+      <div className='flex min-h-8 items-center justify-between gap-2'>
+        <h3 className='text-sm font-semibold'>文件目录</h3>
+        {library.access !== 'read' && <div className='flex shrink-0 gap-1'>
+          <Button type='button' variant='ghost' size='icon-sm' title='新建目录' aria-label='新建目录'
+            onClick={() => setFolderOpen(true)}><FolderPlus /></Button>
+          <Button type='button' variant='ghost' size='icon-sm' title='删除所选目录' aria-label='删除所选目录'
+            disabled={!folderId} onClick={() => setDeleteFolder(folders.find((folder) => folder.id === folderId))}>
+            <Trash2 />
+          </Button>
+        </div>}
+      </div>
+      <ScrollArea viewportClassName='!h-auto max-h-[28rem]'>
+        <FileTree aria-label='文件目录' expanded={expandedFolders} selectedPath={folderId || 'all'}
+          onExpandedChange={setExpandedFolders} onSelect={(path) => {
+            setFolderId(path === 'all' ? '' : path)
+            if (path !== 'all' && folders.some((folder) => folder.parent_id === path)) {
+              setExpandedFolders((current) => new Set([...current, path]))
+            }
+          }}>
+          <FileTreeFile path='all' name='全部文档' icon={<Folders className='size-4 text-muted-foreground' />} />
+          <FolderTree folders={folders} />
+        </FileTree>
       </ScrollArea>
-      {library.access !== 'read' && <Button className='w-full' variant='outline' onClick={() => setFolderOpen(true)}><FolderPlus className='mr-2 size-4' />新建目录</Button>}
-      <p className='text-xs text-muted-foreground'>{folderId ? '新目录将创建在选中目录内。' : '选中“全部文档”可创建根目录。'}</p>
     </aside>
 
     <section className='min-w-0 space-y-4'>
@@ -176,16 +224,21 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
   </div>
 }
 
-function FolderTree({ folders, parentId, selectedId, onSelect, onDelete, canEdit, depth = 0 }: {
-  folders: Folder[]; parentId: string | null; selectedId: string; onSelect: (id: string) => void; onDelete: (folder: Folder) => void; canEdit: boolean; depth?: number
-}) {
-  const children = folders.filter((folder) => folder.parent_id === parentId)
-  return <ul>{children.map((folder) => <li key={folder.id}>
-    <div className='flex min-w-0 items-center gap-1' style={{ paddingInlineStart: (depth * 12) + 'px' }}>
-      <button className={'min-w-0 flex-1 truncate rounded-md px-2 py-1.5 text-left text-sm ' + (selectedId === folder.id ? 'bg-accent' : 'hover:bg-muted')} onClick={() => onSelect(folder.id)}>{folder.name}</button>
-      {canEdit && <Button size='icon' variant='ghost' aria-label={'删除目录' + folder.name} onClick={() => onDelete(folder)}><Trash2 className='size-3.5' /></Button>}
-    </div>
-    <FolderTree folders={folders} parentId={folder.id} selectedId={selectedId} onSelect={onSelect} onDelete={onDelete} canEdit={canEdit} depth={depth + 1} />
-  </li>)}</ul>
-}
+function FolderTree({ folders }: { folders: Folder[] }) {
+  const children = new Map<string | null, Folder[]>()
+  for (const folder of folders) {
+    const siblings = children.get(folder.parent_id)
+    if (siblings) siblings.push(folder)
+    else children.set(folder.parent_id, [folder])
+  }
 
+  function render(parentId: string | null): ReactNode {
+    return children.get(parentId)?.map((folder) => children.has(folder.id) ? (
+      <FileTreeFolder key={folder.id} path={folder.id} name={folder.name}>{render(folder.id)}</FileTreeFolder>
+    ) : (
+      <FileTreeFile key={folder.id} path={folder.id} name={folder.name}
+        icon={<FolderIcon className='size-4 text-blue-500' />} />
+    ))
+  }
+  return render(null)
+}
