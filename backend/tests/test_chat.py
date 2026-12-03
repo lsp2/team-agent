@@ -135,7 +135,9 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
             "read_attachment", "list_conversation_attachments", "list_enabled_skills", "ask_user", "save_session_file",
         }
         instructions = calls[0]["messages"][0]["content"]
-        assert instructions.index("tenant profile") < instructions.index("agent profile") < instructions.index("Analyze files")
+        assert "tenant profile" not in instructions
+        assert instructions.count("agent profile") == 1
+        assert instructions.index("agent profile") < instructions.index("Analyze files")
 
         assert api.post(endpoint + "/turns", json=body).status_code == 409
         assert len(calls) == 1

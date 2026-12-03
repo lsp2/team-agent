@@ -52,6 +52,8 @@ class Database:
         if not self.url:
             return False
         try:
+            from app.platform_domain import initialize_shared_soul
+
             engine = create_engine(
                 self.url, pool_pre_ping=True, connect_args={"connect_timeout": 3}
             )
@@ -67,6 +69,7 @@ class Database:
                     self._migrate_knowledge(connection)
                     self._migrate_sharing_roles(connection)
                     self._migrate_template_permissions(connection)
+                    initialize_shared_soul(connection)
                     inspector = inspect(connection)
                     if inspector.has_table("chat_sessions") and not any(
                         column["name"] == "unread_turn_id" for column in inspector.get_columns("chat_sessions")

@@ -20,6 +20,7 @@ from app.skills_domain import router
 from app.skills_domain.models import SkillBinding, SkillRecord
 
 
+from app.platform_domain import PlatformRecord
 from app.sharing import Approval
 from app.sharing_permissions import TEAM_PERMISSIONS
 
@@ -32,6 +33,7 @@ def client(tmp_path):
     engine = create_engine(os.getenv("SKILLS_TEST_DATABASE_URL") or f"sqlite:///{tmp_path / 'skills.db'}")
     SkillRecord.__table__.create(engine, checkfirst=True)
     AgentRecord.__table__.create(engine, checkfirst=True)
+    PlatformRecord.__table__.create(engine, checkfirst=True)
     User.metadata.create_all(engine, tables=[Tenant.__table__, Role.__table__, User.__table__])
     SkillBinding.__table__.create(engine, checkfirst=True)
     Approval.__table__.create(engine, checkfirst=True)

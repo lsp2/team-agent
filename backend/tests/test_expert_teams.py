@@ -14,6 +14,7 @@ from app.expert_teams import Team, router as teams
 from app.identity import Principal, get_principal
 from app.identity.models import Role, Tenant, User
 
+from app.platform_domain import PlatformRecord
 from app.sharing import Approval, router as approvals
 from app.sharing_permissions import REVIEW_PERMISSION, TEAM_PERMISSIONS
 
@@ -26,6 +27,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_SECRET_KEY", "test-key-expert-teams")
     engine = create_engine(os.getenv("AGENTS_TEST_DATABASE_URL") or f"sqlite:///{tmp_path / 'teams.db'}")
     AgentRecord.__table__.create(engine, checkfirst=True)
+    PlatformRecord.__table__.create(engine, checkfirst=True)
     Team.__table__.create(engine, checkfirst=True)
     Approval.__table__.create(engine, checkfirst=True)
     User.metadata.create_all(engine, tables=[Tenant.__table__, Role.__table__, User.__table__])

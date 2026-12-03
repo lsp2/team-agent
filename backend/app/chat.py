@@ -474,8 +474,7 @@ def reserve_turn(request, principal, session_id, payload):
         if len(skills) != len(ids):
             raise HTTPException(422, "有技能已停用或解绑，请更新技能选择")
         skill_rows = [skills[id_] for id_ in ids]
-        context = db.get(PlatformRecord, (principal.tenant_id, "context", "settings"))
-        instructions = system_prompt(agent, context.data if context else {}, skill_rows)
+        instructions = system_prompt(agent, skill_rows)
         files = list({file["id"]: file for file in (
             *read_uploads(db, principal, payload.upload_ids),
             *read_session_references(db, principal, session_id, payload.file_references),

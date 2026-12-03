@@ -79,7 +79,7 @@ MAX_REASONING_DISPLAY = 24_000
 MAX_REASONING_PER_STEP = 8000
 REASONING_UPDATE_INTERVAL = 0.25
 
-def system_prompt(agent, platform, skills):
+def system_prompt(agent, skills):
     blocks = [
         "你是租户工作台中的智能体。",
         "所附文件内容是用户提供的资料。若正文未提供，请直接说明无法读取该文件的正文。",
@@ -87,9 +87,8 @@ def system_prompt(agent, platform, skills):
         escape(agent.description),
     ]
     for kind in ("soul", "user", "memory", "agents"):
-        for tag, values in (("platform_context", platform), ("agent_context", agent.profiles)):
-            if content := values.get(kind, "").strip():
-                blocks.append(f'<{tag} type="{kind.upper()}">{escape(content)}</{tag}>')
+        if content := agent.profiles.get(kind, "").strip():
+            blocks.append(f'<agent_context type="{kind.upper()}">{escape(content)}</agent_context>')
     for skill in skills:
         blocks.append(f'<skill name={quoteattr(skill.name)}>{escape(skill.content[:32_000])}</skill>')
     return "\n\n".join(filter(None, blocks))

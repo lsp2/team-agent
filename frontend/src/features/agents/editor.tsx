@@ -12,6 +12,7 @@ import { SheetFooter } from '@/components/ui/sheet'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { ResourcePicker } from './resource-picker'
 import { Switch } from '@/components/ui/switch'
+import { Textarea } from '@/components/ui/textarea'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { LEGACY_DELIVERY_ID, TOOLSETS } from './toolsets'
 import { agentApi, AgentRequestError, isTemplate, type AgentDetail, type AgentInput, type Profiles, type Visibility } from './api'
@@ -28,7 +29,7 @@ const knownToolsetIds = new Set([...TOOLSETS.map((toolset) => toolset.id), LEGAC
 const emptyProfiles = { soul: '', user: '', memory: '', agents: '' }
 const fieldStyle = 'border-input bg-background rounded-md border px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
-function initialInput(detail?: AgentDetail, visibility?: Visibility, copying?: boolean): AgentInput {
+function initialInput(detail?: AgentDetail, visibility?: Visibility, copying?: boolean, profileDefaults?: Profiles): AgentInput {
   return {
     name: copying ? (detail?.name ?? '').slice(0, 120) + ' 副本' : detail?.name ?? '',
     description: detail?.description ?? '',
@@ -41,7 +42,7 @@ function initialInput(detail?: AgentDetail, visibility?: Visibility, copying?: b
       multimodal: detail.model.multimodal, long_term_memory: detail.model.long_term_memory,
     } : emptyModel,
     capabilities: detail?.capabilities ?? emptyCapabilities,
-    profiles: detail?.profiles ?? emptyProfiles,
+    profiles: detail?.profiles ?? profileDefaults ?? emptyProfiles,
   }
 }
 
@@ -61,8 +62,9 @@ function McpDialog({disabled, onAdd}:{disabled:boolean;onAdd:(id:string)=>void})
   return <><Dialog open={open} onOpenChange={setOpen}><DialogTrigger asChild><Button type='button' variant='outline' disabled={disabled}><Plus className='mr-1 size-4'/>添加 MCP</Button></DialogTrigger><DialogContent><DialogHeader><DialogTitle>添加 MCP 标识</DialogTitle><DialogDescription>填写已存在的 MCP 标识，本操作只保存配置。</DialogDescription></DialogHeader><form id={formId} className='grid gap-4' onSubmit={event => { event.preventDefault(); add() }}><Input autoFocus value={id} disabled={disabled} onChange={e=>setId(e.target.value)} placeholder='例如 mcp-server-name' maxLength={128} required /></form><DialogFooter><Button type='button' variant='outline' onClick={()=>setOpen(false)}>取消</Button><Button type='submit' form={formId} disabled={disabled}>添加</Button></DialogFooter></DialogContent></Dialog></>
 }
 
-export function AgentEditor({ detail, newVisibility, copying, canSaveAsTemplate, submitLabel, readOnly, busy, error, onCancel, onSave, onReload, formId }: {
+export function AgentEditor({ detail, profileDefaults, newVisibility, copying, canSaveAsTemplate, submitLabel, readOnly, busy, error, onCancel, onSave, onReload, formId }: {
   detail?: AgentDetail
+  profileDefaults?: Profiles
   newVisibility?: Visibility
   copying?: boolean
   canSaveAsTemplate: boolean
@@ -75,7 +77,7 @@ export function AgentEditor({ detail, newVisibility, copying, canSaveAsTemplate,
   onReload: () => void
   formId: string
 }) {
-  const [input, setInput] = useState(() => initialInput(detail, newVisibility, copying))
+  const [input, setInput] = useState(() => initialInput(detail, newVisibility, copying, profileDefaults))
   const [tab, setTab] = useState('general')
   const providers = useQuery({
     queryKey: ['agent-model-providers'], queryFn: agentApi.modelProviders, enabled: tab === 'model', staleTime: 0,
@@ -264,7 +266,7 @@ export function AgentEditor({ detail, newVisibility, copying, canSaveAsTemplate,
             <fieldset disabled={readOnly || busy} className='mt-3 grid min-w-0 gap-4 sm:grid-cols-2'>
               {(Object.keys(profileLabels) as (keyof Profiles)[]).map((field) => (
                 <Field key={field} label={profileLabels[field]}>
-                  <textarea className={fieldStyle + ' font-mono'} rows={5} maxLength={100000} value={input.profiles[field]}
+                  <Textarea className='font-mono' rows={5} maxLength={100000} value={input.profiles[field]}
                     onChange={(event) => update('profiles', { ...input.profiles, [field]: event.target.value })} />
                 </Field>
               ))}

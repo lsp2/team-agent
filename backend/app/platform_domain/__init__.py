@@ -11,10 +11,11 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.agents_domain.models import AgentRecord, now
 from app.agents_domain.routes import _db, _detail, _visible
-from app.agents_domain.schemas import Detail, HttpUrl, ModelConfig, Name, Payload, Profiles, Version
+from app.agents_domain.schemas import Detail, HttpUrl, ModelConfig, Name, Payload, Profile, Version
 from app.agents_domain.secrets import seal, unseal
 from app.db import Base
 from app.identity import Principal, require
+from app.identity.models import Tenant
 from app.providers import ModelProvider
 
 router = APIRouter(prefix="/platform", tags=["platform"])
@@ -407,36 +408,82 @@ def edit_configuration(kind: Literal["memory", "search"], request: Request, payl
         return view
 
 
-class PlatformContext(Profiles):
+DEFAULT_SOUL = "你是工作台中的智能体。根据当前任务和已获授权的资料给出清晰、准确的回答。"
+GLOBAL_SOUL_KEY = ("_global", "context", "soul")
+USER_CONTEXT_KIND = "user_context"
+ContextUser = Annotated[Principal, Depends(require())]
+
+
+class UserContextInput(Payload):
+    user: Profile
     version: int = Field(ge=0)
 
 
-@router.get("/contexts/defaults")
-def read_platform_context(request: Request, principal: Reader) -> PlatformContext:
-    with _db(request).session() as session:
-        row = _find(session, principal, "context", "settings")
-        return PlatformContext(version=row.version, **row.data) if row else PlatformContext(version=0)
+class ContextDefaults(UserContextInput):
+    soul: Profile
 
 
-@router.put("/contexts/defaults")
-def save_platform_context(payload: PlatformContext, request: Request, principal: Writer) -> PlatformContext:
+def initialize_shared_soul(connection):
+    # Startup already holds the database initialization lock. A stored SOUL is fixed for this deployment.
+    if connection.scalar(select(PlatformRecord.id).where(
+        PlatformRecord.tenant_id == GLOBAL_SOUL_KEY[0],
+        PlatformRecord.kind == GLOBAL_SOUL_KEY[1], PlatformRecord.id == GLOBAL_SOUL_KEY[2],
+    )) is not None:
+        return
+    tenants = connection.scalars(select(Tenant.id).limit(2)).all()
+    legacy_soul = None
+    if len(tenants) == 1:
+        legacy_soul = connection.scalar(select(PlatformRecord.data["soul"].as_string()).where(
+            PlatformRecord.tenant_id == tenants[0], PlatformRecord.kind == "context",
+            PlatformRecord.id == "settings",
+        ))
+    connection.execute(PlatformRecord.__table__.insert().values(
+        tenant_id=GLOBAL_SOUL_KEY[0], kind=GLOBAL_SOUL_KEY[1], id=GLOBAL_SOUL_KEY[2],
+        secret=None, data={"soul": legacy_soul or DEFAULT_SOUL},
+    ))
+
+
+def context_defaults(session, principal, *, user_record=None) -> ContextDefaults:
+    soul_record = session.get(PlatformRecord, GLOBAL_SOUL_KEY)
+    if user_record is None:
+        user_record = _find(session, principal, USER_CONTEXT_KIND, principal.user_id)
+    return ContextDefaults(
+        soul=soul_record.data["soul"] if soul_record else DEFAULT_SOUL,
+        user=user_record.data["user"] if user_record else "",
+        version=user_record.version if user_record else 0,
+    )
+
+
+@router.get("/contexts/defaults", response_model=ContextDefaults)
+def read_platform_context(request: Request, principal: ContextUser, response: Response) -> ContextDefaults:
+    response.headers["Cache-Control"] = "no-store"
     with _db(request).session() as session:
-        row = _find(session, principal, "context", "settings")
-        content = payload.model_dump(exclude={"version"})
+        return context_defaults(session, principal)
+
+
+@router.put("/contexts/defaults", response_model=ContextDefaults)
+def save_platform_context(payload: UserContextInput, request: Request, principal: ContextUser,
+                          response: Response) -> ContextDefaults:
+    response.headers["Cache-Control"] = "no-store"
+    with _db(request).session() as session:
+        row = _find(session, principal, USER_CONTEXT_KIND, principal.user_id)
+        content = {"user": payload.user}
         if row is None:
             if payload.version != 0:
-                raise HTTPException(409, "上下文配置已更新，请重新加载后再保存")
-            row = PlatformRecord(tenant_id=principal.tenant_id, kind="context", id="settings", data=content)
+                raise HTTPException(409, "个人 USER 配置已更新，请重新加载后再保存")
+            row = PlatformRecord(
+                tenant_id=principal.tenant_id, kind=USER_CONTEXT_KIND, id=principal.user_id, data=content,
+            )
             session.add(row)
             try:
                 session.flush()
             except IntegrityError:
-                raise HTTPException(409, "上下文配置已更新，请重新加载后再保存") from None
+                raise HTTPException(409, "个人 USER 配置已更新，请重新加载后再保存") from None
         else:
             row = _save(session, row, principal, payload.version, content, None)
-        response = PlatformContext(version=row.version, **row.data)
+        result = context_defaults(session, principal, user_record=row)
         session.commit()
-        return response
+        return result
 
 
 @router.get("/contexts")

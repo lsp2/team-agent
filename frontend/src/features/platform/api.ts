@@ -11,3 +11,13 @@ export async function platformRequest<T>(path: string, method = 'GET', body?: un
   }
   return (response.status === 204 || response.status === 202) ? undefined as T : await response.json() as T
 }
+
+export type UserContextInput = { user: string; version: number }
+export type ContextDefaults = UserContextInput & { soul: string }
+
+export const contextDefaultsKey = (scope: string) => ['platform', scope, 'agent-context'] as const
+const contextPath = '/platform/contexts/defaults'
+
+export const loadContextDefaults = () => platformRequest<ContextDefaults>(contextPath)
+export const saveUserContext = (input: UserContextInput) =>
+  platformRequest<ContextDefaults>(contextPath, 'PUT', input)

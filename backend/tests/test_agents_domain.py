@@ -15,6 +15,7 @@ from app.identity import Principal, get_principal
 from app.identity.models import Role, Tenant, User
 from app.skills_domain.models import SkillBinding, SkillRecord
 
+from app.platform_domain import PlatformRecord
 from app.sharing import Approval
 from app.sharing_permissions import TEAM_PERMISSIONS
 
@@ -26,6 +27,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_SECRET_KEY", "test-key-agent-domain")
     engine = create_engine(os.getenv("AGENTS_TEST_DATABASE_URL") or f"sqlite:///{tmp_path / 'agents.db'}")
     AgentRecord.__table__.create(engine, checkfirst=True)
+    PlatformRecord.__table__.create(engine, checkfirst=True)
     User.metadata.create_all(engine, tables=[Tenant.__table__, Role.__table__, User.__table__])
     SkillRecord.__table__.create(engine, checkfirst=True)
     SkillBinding.__table__.create(engine, checkfirst=True)

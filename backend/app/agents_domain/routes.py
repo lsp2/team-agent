@@ -236,9 +236,15 @@ def _insert(session, principal, values, payload, *, review_private=False, direct
 
 @router.post("", response_model=Detail, status_code=201)
 def create_agent(request: Request, payload: Definition, principal: Writer):
+    from app.platform_domain import context_defaults
+
     with _db(request).session() as session:
         lock_sharing(session, principal.tenant_id)
         values = _dump(payload)
+        missing = {"soul", "user"} - payload.profiles.model_fields_set
+        if missing:
+            defaults = context_defaults(session, principal)
+            values["profiles"].update({field: getattr(defaults, field) for field in missing})
         if payload.visibility in TEMPLATE_VISIBILITIES:
             values["visibility"] = "private_template"
         if payload.visibility == "private" and "visibility" in payload.model_fields_set and "status" not in payload.model_fields_set:

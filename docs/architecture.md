@@ -14,16 +14,17 @@
 
 对话模型使用 OpenAI 风格的 /models 和 /chat/completions，模型基址包含版本前缀。平台知识库使用 PostgreSQL 中持久化的 BM25 索引，后台按文档构建索引，检索只计算已授权范围内的排序。已有 /integrations 接口继续保留独立的外部服务适配。异常区分未配置、超时、上游错误和协议错误；上游响应正文和令牌不进入错误响应。具体路由、请求数据类型和返回字段以服务生成的 OpenAPI 为准。
 
-## 智能体上下文注入约定
+## 智能体上下文模板与注入
 
-平台配置的 SOUL、USER、MEMORY、AGENTS 按租户存储。各智能体的同名文本继续保存在其画像配置中。对话运行时按 SOUL、USER、MEMORY、AGENTS 的顺序，在每一类中先注入非空的平台级文本，再注入非空的智能体级文本。标签固定，不由编辑内容指定。以 SOUL 为例：
+平台配置显示全局只读的 SOUL 和当前账号的 USER。USER 按租户与账号保存。新建智能体或模板时将两项默认值填入画像，允许在表单中改写或清空。使用已有模板或复制已有记录时沿用来源画像。已保存的智能体拥有独立的 SOUL、USER、MEMORY、AGENTS，后续更改平台模板只影响从空白创建的记录。MEMORY 暂由表单维护，后续由记忆模块提供初始内容。
+
+对话运行时只按 SOUL、USER、MEMORY、AGENTS 顺序注入智能体已保存的非空画像。标签固定，正文转义。
 
 ```xml
-<platform_context type="SOUL">平台级文本</platform_context>
-<agent_context type="SOUL">智能体级文本</agent_context>
+<agent_context type="SOUL">智能体的 SOUL 画像</agent_context>
 ```
 
-USER、MEMORY、AGENTS 使用对应的类型值和同样的顺序。构建上下文时读取当前租户和本次运行智能体的配置，对标签正文做转义以保留分段边界。
+首次升级时，只有一个租户的部署会保留原租户 SOUL 作为全局模板。新部署、多租户部署或原 SOUL 为空时使用内置文本。原租户级的其他上下文留在旧配置中；个人 USER 由各账号独立填写。
 
 ### 对话附件与执行轨迹
 

@@ -7,13 +7,13 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from app.sharing import Approval
 from app.agents_domain.models import AgentRecord
 from app.agents_domain.routes import router as agents
+from app.sharing import Approval
 from app.identity import Principal, get_principal
 from app.identity.models import Role, Tenant, User
 from app.skills_domain.models import SkillBinding, SkillRecord
-from app.platform_domain import PlatformRecord, resolve_agent_model, router
+from app.platform_domain import DEFAULT_SOUL, GLOBAL_SOUL_KEY, PlatformRecord, initialize_shared_soul, resolve_agent_model, router
 
 def make_client(tmp_path, allowlist='https://models.example'):
     engine = create_engine(f"sqlite:///{tmp_path / 'platform.db'}")
@@ -143,23 +143,106 @@ def test_agent_binding_resolves_the_current_platform_default(tmp_path):
         engine.dispose()
 
 
-def test_platform_context_is_tenant_scoped_and_rejects_stale_writes(tmp_path):
+def test_context_defaults_are_read_only_for_soul_and_private_for_user(tmp_path):
+    app, _, engine = make_client(tmp_path)
+    endpoint = "/api/v1/platform/contexts/defaults"
+    reader = {"x-test-user": "reader"}
+    outsider = {"x-test-user": "outsider"}
+    try:
+        with TestClient(app) as api:
+            blank = api.get(endpoint).json()
+            assert blank["soul"]
+            assert blank == {"version": 0, "soul": blank["soul"], "user": ""}
+            assert api.get(endpoint, headers=outsider).json() == blank
+            assert api.put(endpoint, json={**blank, "soul": "替换"}).status_code == 422
+
+            payload = {"version": 0, "user": "个人规则\n保留换行"}
+            saved = api.put(endpoint, json=payload, headers=reader)
+            assert saved.status_code == 200, saved.text
+            assert saved.json() == {**blank, "version": 1, "user": payload["user"]}
+            assert api.get(endpoint, headers=reader).json() == saved.json()
+            assert api.get(endpoint).json() == blank
+            assert api.get(endpoint, headers=outsider).json() == blank
+            assert api.put(endpoint, json=payload, headers=reader).status_code == 409
+            assert api.get("/api/v1/platform/contexts").status_code == 200
+    finally:
+        import asyncio
+        asyncio.run(app.state.platform_http.aclose())
+        engine.dispose()
+
+
+def test_create_agent_and_template_copy_defaults_and_keep_explicit_profile_values(tmp_path):
     app, _, engine = make_client(tmp_path)
     endpoint = "/api/v1/platform/contexts/defaults"
     try:
         with TestClient(app) as api:
-            blank = {"version": 0, "soul": "", "user": "", "memory": "", "agents": ""}
-            assert api.get(endpoint).json() == blank
-            payload = {**blank, "soul": "平台约定\n保留换行", "user": "用户规则", "memory": "记忆", "agents": "协作"}
-            assert api.put(endpoint, json=payload, headers={"x-test-user": "reader"}).status_code == 403
-            saved = api.put(endpoint, json=payload)
-            assert saved.status_code == 200
-            assert saved.json() == {**payload, "version": 1}
-            assert api.get(endpoint, headers={"x-test-user": "reader"}).json() == saved.json()
-            assert api.get(endpoint, headers={"x-test-user": "outsider"}).json() == blank
-            assert api.put(endpoint, json=payload).status_code == 409
-            assert api.put(endpoint, json={**saved.json(), "soul": ""}).json()["version"] == 2
-            assert api.get("/api/v1/platform/contexts").status_code == 200
+            defaults = api.put(endpoint, json={"version": 0, "user": "创建时的个人默认"}).json()
+            first = api.post("/api/v1/agents", json={"name": "First", "visibility": "private"})
+            assert first.status_code == 201, first.text
+            assert first.json()["profiles"] == {
+                "soul": defaults["soul"], "user": "创建时的个人默认", "memory": "", "agents": "",
+            }
+
+            template = api.post("/api/v1/agents", json={
+                "name": "Template", "visibility": "private_template",
+                "profiles": {"soul": "", "memory": "自定义记忆", "agents": "自定义协作"},
+            })
+            assert template.status_code == 201, template.text
+            assert template.json()["profiles"] == {
+                "soul": "", "user": "创建时的个人默认", "memory": "自定义记忆", "agents": "自定义协作",
+            }
+            api.put(endpoint, json={"version": defaults["version"], "user": "更新后的默认"})
+            stored = api.get("/api/v1/agents/" + first.json()["id"]).json()
+            assert stored["profiles"] == first.json()["profiles"]
+            from app.chat_runtime import system_prompt
+            prompt = system_prompt(SimpleNamespace(name="Agent", description="", profiles=stored["profiles"]), [])
+            assert prompt.count("创建时的个人默认") == 1
+            assert '<agent_context type="USER">' in prompt
+            assert "更新后的默认" not in prompt
+    finally:
+        import asyncio
+        asyncio.run(app.state.platform_http.aclose())
+        engine.dispose()
+
+
+def test_global_soul_keeps_single_tenant_value_and_ignores_later_legacy_updates(tmp_path):
+    app, _, engine = make_client(tmp_path)
+    try:
+        with app.state.db.session() as session:
+            session.add(Tenant(id="tenant-a", name="Tenant A"))
+            session.add(PlatformRecord(tenant_id="tenant-a", kind="context", id="settings",
+                                       data={"soul": "已有 SOUL", "user": "旧租户文本"}))
+            session.commit()
+        with engine.begin() as connection:
+            initialize_shared_soul(connection)
+        with app.state.db.session() as session:
+            legacy = session.get(PlatformRecord, ("tenant-a", "context", "settings"))
+            legacy.data = {"soul": "更改过的旧 SOUL"}
+            session.commit()
+        with engine.begin() as connection:
+            initialize_shared_soul(connection)
+        with TestClient(app) as api:
+            endpoint = "/api/v1/platform/contexts/defaults"
+            assert api.get(endpoint).json() == {"soul": "已有 SOUL", "user": "", "version": 0}
+            assert api.get(endpoint, headers={"x-test-user": "outsider"}).json()["soul"] == "已有 SOUL"
+    finally:
+        import asyncio
+        asyncio.run(app.state.platform_http.aclose())
+        engine.dispose()
+
+
+def test_upgrade_does_not_publish_legacy_tenant_context_in_multitenant_deployments(tmp_path):
+    app, _, engine = make_client(tmp_path)
+    try:
+        with app.state.db.session() as session:
+            session.add_all([Tenant(id="tenant-a", name="Tenant A"), Tenant(id="tenant-b", name="Tenant B")])
+            session.add(PlatformRecord(tenant_id="tenant-a", kind="context", id="settings",
+                                       data={"soul": "仅限原租户的 SOUL"}))
+            session.commit()
+        with engine.begin() as connection:
+            initialize_shared_soul(connection)
+        with app.state.db.session() as session:
+            assert session.get(PlatformRecord, GLOBAL_SOUL_KEY).data == {"soul": DEFAULT_SOUL}
     finally:
         import asyncio
         asyncio.run(app.state.platform_http.aclose())
