@@ -38,12 +38,12 @@ export function AgentTagPicker({ id, options, value, onChange, disabled }: {
             选择或新增标签<ChevronsUpDown aria-hidden='true' className='opacity-50' />
           </Button>
         </PopoverTrigger>
-        <PopoverContent align='start' className='w-[var(--radix-popover-trigger-width)] p-0'>
+        <PopoverContent align='start' className='w-56 max-w-[var(--radix-popover-content-available-width)] p-0'>
           <Command shouldFilter={false}>
-            <CommandInput aria-label='搜索或新增标签' placeholder='搜索或输入新标签' value={query}
+            <CommandInput aria-label='搜索标签' placeholder='搜索' className='h-8 py-0 focus-visible:outline-none' value={query}
               onValueChange={setQuery} maxLength={maxTagLength} />
-            <CommandList className='max-h-56'>
-              <CommandEmpty>{atLimit ? '已达到 100 个标签上限' : '输入名称可新增标签'}</CommandEmpty>
+            <CommandList className='max-h-[min(11rem,calc(var(--radix-popover-content-available-height)-2rem))]'>
+              <CommandEmpty className='py-3'>{atLimit ? '已达到 100 个标签上限' : '输入名称可新增标签'}</CommandEmpty>
               {matches.length > 0 && (
                 <CommandGroup>
                   {matches.map((tag) => {

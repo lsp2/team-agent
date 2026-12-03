@@ -18,7 +18,7 @@ createRoot(host).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <App />
-      <Toaster />
+      <Toaster theme='light' containerAriaLabel='操作消息' />
     </QueryClientProvider>
   </StrictMode>
 )

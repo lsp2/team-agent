@@ -5,6 +5,9 @@
 @layer base {
   :root {
     --radius: 0.625rem;
+    --popover: theme('colors.popover.DEFAULT');
+    --popover-foreground: theme('colors.popover.foreground');
+    --border: theme('colors.border');
   }
 
   * {

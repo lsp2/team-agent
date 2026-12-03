@@ -142,7 +142,7 @@ export function AgentEditor({ detail, profileDefaults, newVisibility, copying, r
         </TabsList>
 
         <TabsContent value='general' className='min-h-0 data-[state=active]:flex'>
-          <ScrollArea className='min-h-0 flex-1 px-4 pb-4 pr-5'>
+          <ScrollArea className='min-h-0 flex-1 px-4 pb-4 pr-5' viewportClassName='p-1.5'>
             <fieldset disabled={readOnly || busy} className='mt-3 grid min-w-0 gap-4 sm:grid-cols-2'>
               <Field className='min-w-0 gap-1.5'>
                 <FieldLabel htmlFor={formId + '-name'} className='gap-0'>名称<RequiredMark /></FieldLabel>
@@ -167,7 +167,7 @@ export function AgentEditor({ detail, profileDefaults, newVisibility, copying, r
         </TabsContent>
 
         <TabsContent value='model' className='min-h-0 data-[state=active]:flex'>
-          <ScrollArea className='min-h-0 flex-1 px-4 pb-4 pr-5'>
+          <ScrollArea className='min-h-0 flex-1 px-4 pb-4 pr-5' viewportClassName='p-1.5'>
             <fieldset disabled={readOnly || busy} className='mt-3 grid min-w-0 gap-4'>
               <FieldSet className='min-w-0 gap-2'>
                 <FieldLegend variant='label' className='mb-2'>模型供应商{requireProvider && <><RequiredMark /><span className='sr-only'>（必选）</span></>}</FieldLegend>
@@ -235,7 +235,7 @@ export function AgentEditor({ detail, profileDefaults, newVisibility, copying, r
                 </TabsTrigger>
               ))}
             </TabsList>
-            <ScrollArea className='min-h-0 min-w-0 pb-4 pr-2'>
+            <ScrollArea className='min-h-0 min-w-0 pb-4 pr-2' viewportClassName='p-1.5'>
             <TabsContent value='tools' className='mt-0 space-y-3'>
               <p className='text-xs text-muted-foreground'>按智能体选择可用工具组。开启 Office 工具集后，可读取有权限的对话附件。</p>
               <div className='grid min-w-0 gap-3 sm:grid-cols-2'>
@@ -277,7 +277,7 @@ export function AgentEditor({ detail, profileDefaults, newVisibility, copying, r
         </TabsContent>
 
         <TabsContent value='profiles' className='min-h-0 data-[state=active]:flex'>
-          <ScrollArea className='min-h-0 flex-1 px-4 pb-4 pr-5'>
+          <ScrollArea className='min-h-0 flex-1 px-4 pb-4 pr-5' viewportClassName='p-1.5'>
             <fieldset disabled={readOnly || busy} className='mt-3 grid min-w-0 gap-4 sm:grid-cols-2'>
               {(Object.keys(profileLabels) as (keyof Profiles)[]).map((field) => (
                 <Field key={field} className='min-w-0 gap-1.5'>
