@@ -138,6 +138,9 @@ def test_library_visibility_acl_directory_preview_and_search(environment):
 
     identity.user = MEMBER
     assert client.get(f"/libraries/{shared}").json()["access"] == "write"
+    assert [item["id"] for item in client.get("/libraries", params={"permission": "write", "limit": 1}).json()["items"]] == [shared]
+    assert [item["id"] for item in client.get("/libraries", params={"permission": "read"}).json()["items"]] == [tenant]
+    assert client.get("/libraries", params={"permission": "manage"}).json()["items"] == []
     assert client.get(f"{document_path}/preview").status_code == 200
     assert client.get(f"/libraries/{shared}/grants").status_code == 403
     assert client.post(f"/libraries/{shared}/folders", json={"name": "Allowed", "parent_id": directory}).status_code == 201

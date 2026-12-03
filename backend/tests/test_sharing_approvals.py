@@ -64,6 +64,10 @@ def test_submission_updates_same_request_and_only_admin_can_publish(client):
     path = "/agents/" + row["id"]
     original = latest(api, row["id"])
     assert row["status"] == "pending"
+    filtered = api.get("/approvals", params={"kind": "agent", "action": "publish"}, headers=headers("admin")).json()
+    assert [item["id"] for item in filtered["items"]] == [original["id"]]
+    assert api.get("/approvals", params={"kind": "team"}, headers=headers("admin")).json()["items"] == []
+    assert api.get("/approvals", params={"action": "delete"}, headers=headers("admin")).json()["items"] == []
     assert api.get("/agents", headers=headers("viewer")).json()["items"] == []
     assert api.get(path, headers=headers("peer")).status_code == 404
     assert api.get("/approvals", headers=headers("peer")).json()["items"] == []

@@ -74,9 +74,10 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (response.status === 204 || response.status === 202) ? undefined as T : await response.json() as T
 }
 
-export function getLibraries(filters: { visibility: string; q: string; offset?: number }) {
+export function getLibraries(filters: { visibility: string; q: string; permission?: string; offset?: number }) {
   const params = new URLSearchParams({ limit: '100', offset: String(filters.offset ?? 0) })
   if (filters.visibility !== 'all') params.set('visibility', filters.visibility)
+  if (filters.permission && filters.permission !== 'all') params.set('permission', filters.permission)
   if (filters.q.trim()) params.set('q', filters.q.trim())
   return request<{ items: Library[]; total: number; offset: number; limit: number }>(`/libraries?${params}`)
 }
@@ -94,3 +95,5 @@ export function searchLibraries(q: string, scope?: { libraryId?: string; folderI
 }
 
 export function libraryPath(id: string) { return `/libraries/${enc(id)}` }
+
+export const libraryPermissionLabels = { read: '读', write: '读写', manage: '管理' }

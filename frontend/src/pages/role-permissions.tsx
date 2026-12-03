@@ -1,5 +1,6 @@
+import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { Plus, RefreshCw } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -36,6 +37,7 @@ export function RolePermissionsPage({ session, sessionClient }: {
   sessionClient: QueryClient
 }) {
   const queryClient = useQueryClient()
+  const [kind, setKind] = useState('all')
   const [viewing, setViewing] = useState<Role>()
   const [removing, setRemoving] = useState<Role>()
   const [editor, setEditor] = useState<Editor>()
@@ -50,7 +52,7 @@ export function RolePermissionsPage({ session, sessionClient }: {
     queryKey: permissionsKey,
     queryFn: ({ signal }) => governanceRequest<{ items: Permission[] }>(sessionClient, path + '/permissions', { signal }),
   })
-  const items = roles.data?.items ?? []
+  const items = (roles.data?.items ?? []).filter(role => kind === 'all' || role.built_in === (kind === 'builtin'))
   const catalog = directory.data?.items ?? []
   const failure = roles.error ?? directory.error
   const loading = roles.isPending || directory.isPending
@@ -106,9 +108,6 @@ export function RolePermissionsPage({ session, sessionClient }: {
           <p className='mt-1 text-xs text-muted-foreground'>当前租户 {session.tenant_id}</p>
         </div>
         <div className='flex items-center gap-2'>
-          <Button variant='outline' size='sm' onClick={() => void refresh()} disabled={roles.isFetching || directory.isFetching}>
-            <RefreshCw aria-hidden='true' /> 刷新
-          </Button>
           <Button ref={createButton} size='sm' disabled={loading || !!failure}
             onClick={() => openEditor(createButton.current)}>
             <Plus aria-hidden='true' /> 新建角色
@@ -117,7 +116,11 @@ export function RolePermissionsPage({ session, sessionClient }: {
       </div>
       {failure && <Alert variant='destructive' role='alert'><AlertDescription>{failure.message}</AlertDescription></Alert>}
       {loading && <p role='status' className='text-sm text-muted-foreground'>正在加载角色与权限…</p>}
-      {!loading && !failure && !items.length && <p className='text-sm text-muted-foreground'>当前租户暂无角色</p>}
+      <div className='flex flex-wrap items-center gap-2'>
+        <TableFilter label='角色类型' allLabel='全部类型' options={{ builtin: '内置', custom: '自定义' }} value={kind} onChange={setKind} />
+        <TableRefresh busy={roles.isFetching || directory.isFetching} refresh={() => void refresh()} />
+      </div>
+      {!loading && !failure && !items.length && <p className='text-sm text-muted-foreground'>当前筛选下暂无角色</p>}
       {!loading && !failure && items.length > 0 && (
         <Table aria-label='角色目录'>
           <TableHeader><TableRow>

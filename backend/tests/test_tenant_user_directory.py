@@ -89,6 +89,10 @@ def test_user_directory_pagination_has_stable_order_and_limit(database):
     second = http.get(API, params={"limit": 2, "after": first["next_cursor"]}).json()
     assert [item["username"] for item in second["items"]] == ["charlie", "owner"]
     assert second["next_cursor"] is None
+    filtered = http.get(API, params={"role": "admin", "enabled": True, "limit": 1}).json()
+    assert [item["username"] for item in filtered["items"]] == ["owner"]
+    assert filtered["next_cursor"] is None
+    assert http.get(API, params={"enabled": False}).json()["items"] == []
     assert http.get(API, params={"limit": 101}).status_code == 422
     assert http.get(API, params={"after": "0" * 32}).json() == {"items": [], "next_cursor": None}
 

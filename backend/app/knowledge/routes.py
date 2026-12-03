@@ -124,6 +124,7 @@ def get_library(db, library_id, principal, level="read"):
 
 @router.get("/libraries")
 def list_libraries(request: Request, visibility: str | None = None, q: str | None = None,
+                   permission: str | None = Query(default=None, pattern="^(read|write|manage)$"),
                    offset: int = Query(default=0, ge=0), limit: int = Query(default=50, ge=1, le=100),
                    principal: Principal = Depends(require("knowledge.read"))):
     db = db_for(request)
@@ -138,6 +139,8 @@ def list_libraries(request: Request, visibility: str | None = None, q: str | Non
                     continue
                 raise
             if visibility and row.visibility != visibility:
+                continue
+            if permission and level != permission:
                 continue
             if q and q.strip().casefold() not in f"{row.name} {row.description}".casefold():
                 continue

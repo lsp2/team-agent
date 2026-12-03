@@ -112,6 +112,8 @@ router = APIRouter(prefix="/approvals", tags=["approvals"])
 def list_approvals(
     request: Request, actor: Annotated[Principal, Depends(require())],
     status: Literal["pending", "approved", "rejected", "withdrawn"] | None = None,
+    kind: Literal["agent", "team", "knowledge"] | None = None,
+    action: Literal["publish", "delete", "unshare"] | None = None,
     offset: int = Query(default=0, ge=0),
 ):
     from app.agents_domain.routes import _db
@@ -122,6 +124,10 @@ def list_approvals(
             query = query.where(Approval.applicant_id == actor.user_id)
         if status:
             query = query.where(Approval.status == status)
+        if kind:
+            query = query.where(Approval.kind == kind)
+        if action:
+            query = query.where(Approval.action == action)
         rows = db.scalars(query.order_by(Approval.updated_at.desc(), Approval.id).offset(offset).limit(51)).all()
         names = usernames_by_id(db, actor.tenant_id, {u for row in rows for u in (row.applicant_id, row.reviewer_id) if u})
         return {"items": [view(db, row, names) for row in rows[:50]], "has_more": len(rows) > 50}

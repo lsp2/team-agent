@@ -1,3 +1,4 @@
+import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { TableRowActions } from '@/components/table-row-actions'
 import { formatTableDate } from '@/lib/table-date'
 import { StatusBadge } from '@/components/status-badge'
@@ -15,6 +16,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { agentApi, isTemplate, publicationLabels, publicationTones, type AgentDetail, type AgentInput, type AgentSummary, type Visibility } from './api'
+import { publicationFilterOptions, publicationFilterValue, visibilityGroup, visibilityOptions } from './list-filters'
 import { AgentEditor, visibilityLabels } from './editor'
 
 type Mode = { kind: 'new'; visibility: Visibility } |
@@ -29,6 +31,8 @@ export function AgentsPage({ canWrite, canShare, scope }: {
   const listKey = ['agents', scope] as const
   const list = useQuery({ queryKey: listKey, queryFn: agentApi.list })
   const [group, setGroup] = useState('agents')
+  const [visibility, setVisibility] = useState('all')
+  const [status, setStatus] = useState('all')
   const [search, setSearch] = useState('')
   const [mode, setMode] = useState<Mode | null>(null)
   const [confirming, setConfirming] = useState<{ row: AgentSummary; action: 'delete' | 'unshare' }>()
@@ -37,6 +41,8 @@ export function AgentsPage({ canWrite, canShare, scope }: {
   const term = search.trim().toLowerCase()
   const rows = (list.data?.items ?? []).filter((row) =>
     isTemplate(row.visibility) === templates &&
+    (visibility === 'all' || visibilityGroup(row.visibility) === visibility) &&
+    (status === 'all' || publicationFilterValue(row.status, row.pending_action) === status) &&
     [row.name, row.description, ...row.tags].some((value) => value.toLowerCase().includes(term))
   )
 
@@ -53,7 +59,14 @@ export function AgentsPage({ canWrite, canShare, scope }: {
     const action = mode?.kind === 'view' && result?.id === mode.id ? '保存' : '新建'
     toast.success(result?.status === 'pending' ? '已提交审核申请' : '已' + action + resource)
     void queryClient.invalidateQueries({ queryKey: ['approvals', scope] })
-    if (result) setGroup(isTemplate(result.visibility) ? 'templates' : 'agents')
+    if (result) {
+      setGroup(isTemplate(result.visibility) ? 'templates' : 'agents')
+      if (mode?.kind !== 'view') {
+        setVisibility('all')
+        setStatus('all')
+        setSearch('')
+      }
+    }
     setMode(null)
   }
 
@@ -71,20 +84,25 @@ export function AgentsPage({ canWrite, canShare, scope }: {
   return (
     <section className='flex min-w-0 flex-col gap-4'>
       <div className='flex flex-wrap items-center justify-between gap-3'>
-        <Tabs value={group} onValueChange={setGroup}>
+        <Tabs value={group} onValueChange={value => { setGroup(value); setStatus('all') }}>
           <TabsList aria-label='智能体类型'>
             <TabsTrigger value='agents'>智能体</TabsTrigger>
             <TabsTrigger value='templates'>模板</TabsTrigger>
           </TabsList>
         </Tabs>
         <div className='flex flex-wrap items-center gap-2'>
-          <Input value={search} onChange={(event) => setSearch(event.target.value)} aria-label='搜索智能体和模板' placeholder='搜索名称或标签' className='w-44' />
           {canWrite && (
             <Button onClick={() => setMode({ kind: 'new', visibility: templates ? 'private_template' : 'private' })}>
               <Plus aria-hidden='true' />新建{groupName}
             </Button>
           )}
         </div>
+      </div>
+      <div className='flex flex-wrap items-center gap-2'>
+          <Input value={search} onChange={(event) => setSearch(event.target.value)} aria-label='搜索智能体和模板' placeholder='搜索名称或标签' className='h-8 w-44' />
+        <TableFilter label='按可见性筛选' allLabel='全部可见性' options={visibilityOptions} value={visibility} onChange={setVisibility} />
+        <TableFilter label='按发布状态筛选' allLabel='全部状态' options={publicationFilterOptions} value={status} onChange={setStatus} />
+        <TableRefresh busy={list.isFetching} refresh={() => void list.refetch()} />
       </div>
       {list.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载{groupName}…</p>}
       {list.isError && (
@@ -106,7 +124,7 @@ export function AgentsPage({ canWrite, canShare, scope }: {
             <TableBody>{rows.map((row) => <AgentRow key={row.id} row={row} canWrite={canWrite} canShare={canShare} onOpen={setMode} onAction={(row, action) => setConfirming({ row, action })} />)}</TableBody>
           </Table>
         ) : <div className='rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground'>
-          {term ? '没有符合搜索条件的结果' : '暂无' + groupName}
+          {term || visibility !== 'all' || status !== 'all' ? '没有符合筛选条件的结果' : '暂无' + groupName}
         </div>
       )}
       {confirming && <DeleteConfirmation

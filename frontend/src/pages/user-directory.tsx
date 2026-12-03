@@ -1,7 +1,8 @@
+import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { StatusBadge } from '@/components/status-badge'
 import { UsernameAvatar } from '@/components/username-avatar'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { Plus, RefreshCw } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { useId, useRef, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
@@ -40,24 +41,35 @@ export function UserDirectoryPage({ session, sessionClient }: {
   sessionClient: QueryClient
 }) {
   const queryClient = useQueryClient()
+  const [role, setRole] = useState('all')
+  const [enabled, setEnabled] = useState('all')
   const [cursors, setCursors] = useState([''])
   const cursor = cursors[cursors.length - 1]
   const [removing, setRemoving] = useState<DirectoryUser>()
   const createButton = useRef<HTMLButtonElement>(null)
   const [editor, setEditor] = useState<Editor>()
   const directory = useQuery({
-    queryKey: [...usersKey, cursor],
-    queryFn: ({ signal }) => request<DirectoryPage>(
-      sessionClient, cursor ? path + '?' + new URLSearchParams({ after: cursor }) : path, { signal },
-    ),
+    queryKey: [...usersKey, cursor, role, enabled],
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams()
+      if (cursor) params.set('after', cursor)
+      if (role !== 'all') params.set('role', role.slice('role:'.length))
+      if (enabled !== 'all') params.set('enabled', String(enabled === 'enabled'))
+      return request<DirectoryPage>(sessionClient, path + '?' + params, { signal })
+    },
   })
   const roles = useQuery({
     queryKey: roleKey,
     queryFn: ({ signal }) => request<{ items: string[] }>(sessionClient, path + '/role-options', { signal }),
   })
+  const filterRoles = useQuery({
+    queryKey: [...roleKey, 'all'],
+    queryFn: ({ signal }) => request<{ items: string[] }>(sessionClient, path + '/role-options?assignable=false', { signal }),
+  })
+  const roleOptions = Object.fromEntries((filterRoles.data?.items ?? []).map(slug => ['role:' + slug, roleLabel(slug)]))
   const users = directory.data?.items ?? []
   const assignableRoles = roles.data?.items ?? []
-  const failure = directory.error ?? roles.error
+  const failure = directory.error ?? roles.error ?? filterRoles.error
   const ready = !directory.isPending && !roles.isPending && !failure
 
   async function save(payload: object, user?: DirectoryUser) {
@@ -90,6 +102,7 @@ export function UserDirectoryPage({ session, sessionClient }: {
   function refresh() {
     void directory.refetch()
     void roles.refetch()
+    void filterRoles.refetch()
   }
 
   return (
@@ -100,13 +113,18 @@ export function UserDirectoryPage({ session, sessionClient }: {
           <p className='mt-1 text-xs text-muted-foreground'>当前租户 {session.tenant_id}</p>
         </div>
         <div className='flex items-center gap-2'>
-          <Button variant='outline' size='sm' onClick={refresh} disabled={directory.isFetching || roles.isFetching}>
-            <RefreshCw /> 刷新
-          </Button>
           <Button ref={createButton} size='sm' disabled={!ready || !assignableRoles.length} onClick={() => setEditor({ kind: 'create' })}>
             <Plus /> 新建用户
           </Button>
         </div>
+      </div>
+
+      <div className='flex flex-wrap items-center gap-2'>
+        <TableFilter label='用户角色' allLabel='全部角色' options={roleOptions} value={role}
+          onChange={value => { setRole(value); setCursors(['']) }} />
+        <TableFilter label='账号状态' allLabel='全部状态' options={{ enabled: '已启用', disabled: '已停用' }} value={enabled}
+          onChange={value => { setEnabled(value); setCursors(['']) }} />
+        <TableRefresh busy={directory.isFetching || roles.isFetching || filterRoles.isFetching} refresh={refresh} />
       </div>
 
       {failure && <Alert variant='destructive'><AlertDescription>{failure.message}</AlertDescription></Alert>}
@@ -146,7 +164,7 @@ export function UserDirectoryPage({ session, sessionClient }: {
         </Table>
       )}
       {ready && users.length === 0 && (
-        <p className='text-sm text-muted-foreground'>{cursor ? '此页暂无用户' : '当前租户暂无用户'}</p>
+        <p className='text-sm text-muted-foreground'>{role !== 'all' || enabled !== 'all' ? '当前筛选下暂无用户' : cursor ? '此页暂无用户' : '当前租户暂无用户'}</p>
       )}
       {(cursor || directory.data?.next_cursor) && (
         <nav className='flex items-center justify-end gap-2' aria-label='用户目录分页'>

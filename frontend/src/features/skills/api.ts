@@ -1,6 +1,8 @@
+import type { Visibility } from '@/features/agents/api'
+
 export type SkillSummary={creator_username?:string|null;id:string;name:string;description:string;source:'builtin'|'tenant';visibility:'private'|'team';owner_id:string;used:boolean;can_edit:boolean}
 export type Skill=SkillSummary&{content:string}
-export type SkillAgent={id:string;name:string;visibility:string;bindings:number;enabled_bindings:number;can_edit:boolean}
+export type SkillAgent={id:string;name:string;visibility:Visibility;bindings:number;enabled_bindings:number;can_edit:boolean}
 export type BoundSkill={id:string;name:string;description:string;enabled:boolean}
 export type HubSkill={id:string;name:string;description:string}
 async function request<T>(path:string,init?:RequestInit):Promise<T>{

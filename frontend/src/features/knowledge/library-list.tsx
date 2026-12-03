@@ -1,3 +1,4 @@
+import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { ResourceCreator } from '@/components/username-avatar'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Search, Plus, ChevronRight, RotateCw } from 'lucide-react'
@@ -10,7 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { EmptyView } from '@/components/empty-view'
 import { DocumentPreviewDialog, previewSearchHit, type PreviewSource } from './document-actions'
 import { SearchResults } from './document-search'
-import { createLibrary, getLibraries, searchLibraries, type Library, type SearchHit, type Visibility } from './api'
+import { createLibrary, getLibraries, libraryPermissionLabels, searchLibraries, type Library, type SearchHit, type Visibility } from './api'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 const labels: Record<Visibility, string> = { private: '个人', shared: '被授权共享', tenant: '租户可见' }
@@ -19,6 +20,7 @@ const errorText = (failure: unknown) => failure instanceof Error ? failure.messa
 export function LibraryList({ onOpen, canWrite, canShare }: { onOpen: (library: Library) => void; canWrite: boolean; canShare: boolean }) {
   const [items, setItems] = useState<Library[]>([])
   const [filter, setFilter] = useState('all')
+  const [permission, setPermission] = useState('all')
   const [query, setQuery] = useState('')
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -39,12 +41,12 @@ export function LibraryList({ onOpen, canWrite, canShare }: { onOpen: (library: 
   const refresh = useCallback(async () => {
     setLoading(true); setLoadFailed(false)
     try {
-      const result = await getLibraries({ visibility: filter, q: query })
+      const result = await getLibraries({ visibility: filter, q: query, permission })
       setItems(result.items)
     } catch (failure) {
       setLoadFailed(true); toast.error('资料库加载失败，请重试。', { description: errorText(failure) })
     } finally { setLoading(false) }
-  }, [filter, query])
+  }, [filter, query, permission])
   useEffect(() => { void refresh() }, [refresh])
 
   async function submitLibrary(event: FormEvent) {
@@ -87,14 +89,12 @@ export function LibraryList({ onOpen, canWrite, canShare }: { onOpen: (library: 
     </section>
 
     <section className='space-y-3'>
-      <div className='flex flex-wrap items-end justify-between gap-3'>
-        <div><h3 className='text-sm font-semibold'>可访问的资料库</h3><p className='text-xs text-muted-foreground'>选择资料库以管理文档、授权和设置。</p></div>
-        <div className='flex gap-2'>
-          <Input aria-label='筛选资料库名称' placeholder='搜索名称或描述' value={query} onChange={(event) => setQuery(event.target.value)} />
-          <Select value={filter} onValueChange={setFilter}><SelectTrigger className='h-9 rounded-md border bg-background px-3 text-sm' aria-label='按可见性筛选'><SelectValue/></SelectTrigger><SelectContent>
-            <SelectItem value='all'>全部</SelectItem><SelectItem value='private'>个人</SelectItem><SelectItem value='shared'>被授权共享</SelectItem><SelectItem value='tenant'>租户可见</SelectItem>
-          </SelectContent></Select>
-        </div>
+      <div><h3 className='text-sm font-semibold'>可访问的资料库</h3><p className='text-xs text-muted-foreground'>选择资料库以管理文档、授权和设置。</p></div>
+      <div className='flex flex-wrap items-center gap-2'>
+        <Input className='h-8 w-44' aria-label='筛选资料库名称' placeholder='搜索名称或描述' value={query} onChange={(event) => setQuery(event.target.value)} />
+        <TableFilter label='资料库可见性' allLabel='全部可见性' options={labels} value={filter} onChange={setFilter} />
+        <TableFilter label='资料库权限' allLabel='全部权限' options={libraryPermissionLabels} value={permission} onChange={setPermission} />
+        <TableRefresh busy={loading} refresh={() => void refresh()} />
       </div>
       {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载资料库…</p> : loadFailed ? <div className='flex items-center gap-2 text-sm text-muted-foreground'><span>无法加载资料库。</span><Button variant='outline' size='sm' onClick={() => void refresh()}><RotateCw className='mr-2 size-4' />重试</Button></div> : items.length ? (
         <Table>
@@ -102,7 +102,7 @@ export function LibraryList({ onOpen, canWrite, canShare }: { onOpen: (library: 
           <TableBody>{items.map((item) => <TableRow key={item.id}>
             <TableCell className='font-medium'>{item.name}</TableCell><TableCell className='max-w-[28rem] truncate'>{item.description || '—'}</TableCell>
             <TableCell><ResourceCreator username={item.creator_username} /></TableCell>
-            <TableCell><Badge variant='secondary'>{labels[item.visibility]}</Badge></TableCell><TableCell>{item.access}</TableCell>
+            <TableCell><Badge variant='secondary'>{labels[item.visibility]}</Badge></TableCell><TableCell>{libraryPermissionLabels[item.access]}</TableCell>
             <TableCell className='text-right'><Button size='sm' variant='outline' onClick={() => onOpen(item)}>打开<ChevronRight className='ml-1 size-4' /></Button></TableCell>
           </TableRow>)}</TableBody>
         </Table>

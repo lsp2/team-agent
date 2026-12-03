@@ -1,6 +1,7 @@
+import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { formatTableDate } from '@/lib/table-date'
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
-import { FileText, Folder as FolderIcon, Folders, FolderPlus, Search, Trash2, RotateCw, Upload } from 'lucide-react'
+import { FileText, Folder as FolderIcon, Folders, FolderPlus, Search, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { FileTree, FileTreeFile, FileTreeFolder } from '@/components/ai-elements/file-tree'
 import { Button } from '@/components/ui/button'
@@ -15,7 +16,6 @@ import { UploadPanel, type CompletedUpload } from '@/features/uploads/upload-pan
 import { libraryPath, request, type Folder, type Library, type LibraryDocument } from './api'
 import { DocumentSearch } from './document-search'
 import { DocumentActions, DocumentPreviewDialog, documentUrl, previewSearchHit, type PreviewSource } from './document-actions'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 const indexLabels: Record<string, string> = {
   pending: '待索引', indexing: '建立索引中', ready: '已索引', retry: '等待重试', unsupported: '无可索引正文',
@@ -38,6 +38,7 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
   const [expandedFolders, setExpandedFolders] = useState(new Set<string>())
   const [query, setQuery] = useState('')
   const [type, setType] = useState('all')
+  const [indexStatus, setIndexStatus] = useState('all')
   const [folderName, setFolderName] = useState('')
   const [previewSource, setPreviewSource] = useState<PreviewSource>()
   const [deleteFolder, setDeleteFolder] = useState<Folder>()
@@ -59,7 +60,10 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
     } finally { setLoading(false) }
   }
   useEffect(() => { setFolderId(''); setSelectedDoc(undefined); setExpandedFolders(new Set()) }, [library.id])
-  useEffect(() => { void refresh().catch(() => { setLoadFailed(true); toast.error('文档列表加载失败，请重试。') }) }, [library.id, query])
+  function refreshList() {
+    void refresh().catch(() => { setLoadFailed(true); toast.error('文档列表加载失败，请重试。') })
+  }
+  useEffect(refreshList, [library.id, query])
 
   const hasPendingIndex = documents.some((doc) => ['pending', 'indexing', 'retry', 'ocr_pending', 'ocr_indexing', 'ocr_retry'].includes(doc.index_status ?? ''))
   useEffect(() => {
@@ -100,11 +104,12 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
   const filteredDocs = useMemo(() => documents.filter((doc) => {
     if (selectedDoc && doc.id !== selectedDoc.id) return false
     if (folderScope && (!doc.folder_id || !folderScope.has(doc.folder_id))) return false
+    if (indexStatus !== 'all' && (doc.index_status ?? 'pending') !== indexStatus) return false
     if (type === 'image' && !doc.content_type.startsWith('image/')) return false
     if (type === 'text' && !doc.content_type.startsWith('text/') && doc.content_type !== 'application/json') return false
     if (type === 'other' && (doc.content_type.startsWith('image/') || doc.content_type.startsWith('text/') || doc.content_type === 'application/json')) return false
     return true
-  }), [documents, folderScope, selectedDoc, type])
+  }), [documents, folderScope, selectedDoc, type, indexStatus])
 
   async function createFolder(event: FormEvent) {
     event.preventDefault(); setFolderSaving(true)
@@ -185,30 +190,22 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
       <DocumentSearch scope={scope} libraryId={library.id} folderId={folderId || undefined} documentId={selectedDoc?.id}
         selection={selectedDoc?.name ?? folders.find((item) => item.id === folderId)?.name ?? library.name}
         onPreview={(hit) => setPreviewSource(previewSearchHit(hit))} />
-      <div role='group' aria-label='文档操作' className='flex flex-wrap items-center justify-between gap-2'>
-        <div className='flex min-w-0 flex-1 basis-full items-center gap-2 sm:basis-auto'>
-          <InputGroup className='min-w-0 flex-1 sm:max-w-72'>
-            <InputGroupAddon><Search aria-hidden='true' /></InputGroupAddon>
-            <InputGroupInput aria-label='筛选文档名称' placeholder='按文件名筛选'
-              value={query} onChange={(event) => setQuery(event.target.value)} />
-          </InputGroup>
-          <Select value={type} onValueChange={setType}>
-            <SelectTrigger className='w-28 shrink-0' aria-label='按文件类型筛选'><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value='all'>全部类型</SelectItem>
-              <SelectItem value='text'>文本</SelectItem>
-              <SelectItem value='image'>图片</SelectItem>
-              <SelectItem value='other'>其他</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        {canUpload && library.access !== 'read' && (
-          <Button type='button' className='ms-auto' onClick={() => setUploadOpen(true)}>
-            <Upload aria-hidden='true' />上传文件
-          </Button>
-        )}
+      {canUpload && library.access !== 'read' && <div className='flex justify-end'>
+        <Button type='button' size='sm' onClick={() => setUploadOpen(true)}>
+          <Upload aria-hidden='true' />上传文件
+        </Button>
+      </div>}
+      <div role='group' aria-label='文档筛选' className='flex flex-wrap items-center gap-2'>
+        <InputGroup className='h-8 w-full sm:max-w-56'>
+          <InputGroupAddon><Search aria-hidden='true' /></InputGroupAddon>
+          <InputGroupInput aria-label='筛选文档名称' placeholder='按文件名筛选'
+            value={query} onChange={(event) => setQuery(event.target.value)} />
+        </InputGroup>
+        <TableFilter label='文件类型' allLabel='全部类型' options={{ text: '文本', image: '图片', other: '其他' }} value={type} onChange={setType} />
+        <TableFilter label='检索索引状态' allLabel='全部索引状态' options={indexLabels} value={indexStatus} onChange={setIndexStatus} />
+        <TableRefresh busy={loading} refresh={refreshList} />
       </div>
-      {loadFailed && <div className='flex items-center gap-2 text-sm text-muted-foreground'><span>无法加载文档列表。</span><Button size='sm' variant='outline' onClick={() => void refresh().catch(() => { setLoadFailed(true); toast.error('文档列表加载失败，请重试。') })}><RotateCw className='mr-2 size-4' />重试</Button></div>}
+      {loadFailed && <p className='text-sm text-muted-foreground'>无法加载文档列表。</p>}
       {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载文档…</p> : filteredDocs.length ? <Table>
         <TableHeader><TableRow><TableHead>文件名</TableHead><TableHead>类型</TableHead><TableHead>检索索引</TableHead><TableHead>大小</TableHead><TableHead>上传时间</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
         <TableBody>{filteredDocs.map((doc) => <TableRow key={doc.id}><TableCell className='max-w-[20rem] truncate font-medium'>{doc.name}</TableCell><TableCell>{doc.content_type}</TableCell><TableCell><StatusBadge tone={indexTones[doc.index_status ?? 'pending'] ?? 'neutral'}>{indexLabels[doc.index_status ?? 'pending'] ?? '未知状态'}</StatusBadge></TableCell><TableCell>{formatSize(doc.size)}</TableCell><TableCell><time dateTime={doc.created_at}>{formatTableDate(doc.created_at)}</time></TableCell><TableCell className='text-right'><div className='flex justify-end gap-1'><DocumentActions name={doc.name} url={documentUrl(library.id, doc.id)} onPreview={() => preview(doc)} />{library.access !== 'read' && <Button size='icon-sm' variant='destructive' aria-label={'删除 ' + doc.name} onClick={() => setDeleteDoc(doc)}><Trash2 className='size-4' /></Button>}</div></TableCell></TableRow>)}</TableBody>

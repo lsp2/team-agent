@@ -1,3 +1,4 @@
+import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
@@ -43,15 +44,23 @@ type ApprovalDetail = Approval & { description: string; details: Record<string, 
 
 export function ApprovalsPage({ scope, canReview }: { scope: string; canReview: boolean }) {
   const client = useQueryClient()
-  const [status, setStatus] = useState('pending')
+  const [group, setGroup] = useState('pending')
+  const [status, setStatus] = useState('all')
+  const [kind, setKind] = useState('all')
+  const [action, setAction] = useState('all')
+  const effectiveStatus = group === 'pending' ? 'pending' : status
   const [page, setPage] = useState(0)
   const [selected, setSelected] = useState<string>()
   const [note, setNote] = useState('')
   const list = useQuery({
-    queryKey: ['approvals', scope, status, page],
-    queryFn: () => platformRequest<{ items: Approval[]; has_more: boolean }>(
-      '/approvals?offset=' + page * 50 + (status === 'all' ? '' : '&status=' + status),
-    ),
+    queryKey: ['approvals', scope, effectiveStatus, kind, action, page],
+    queryFn: () => {
+      const params = new URLSearchParams({ offset: String(page * 50) })
+      if (effectiveStatus !== 'all') params.set('status', effectiveStatus)
+      if (kind !== 'all') params.set('kind', kind)
+      if (action !== 'all') params.set('action', action)
+      return platformRequest<{ items: Approval[]; has_more: boolean }>('/approvals?' + params)
+    },
   })
   const detail = useQuery({
     queryKey: ['approvals', scope, 'detail', selected],
@@ -81,13 +90,21 @@ export function ApprovalsPage({ scope, canReview }: { scope: string; canReview: 
 
   return <section className='flex min-w-0 flex-col gap-4'>
     <div className='flex flex-wrap items-center justify-between gap-3'>
-      <Tabs value={status} onValueChange={(value) => { setPage(0); setStatus(value) }}>
+      <Tabs value={group} onValueChange={(value) => { setPage(0); setGroup(value) }}>
         <TabsList aria-label='审批状态'>
           <TabsTrigger value='pending'>待审核</TabsTrigger>
           <TabsTrigger value='all'>全部记录</TabsTrigger>
         </TabsList>
       </Tabs>
-      <Button size='sm' variant='outline' onClick={() => void list.refetch()}>刷新</Button>
+    </div>
+    <div className='flex flex-wrap items-center gap-2'>
+      {group === 'all' && <TableFilter label='审批状态' allLabel='全部状态' options={statuses} value={status}
+        onChange={value => { setPage(0); setStatus(value) }} />}
+      <TableFilter label='申请对象' allLabel='全部对象' options={kinds} value={kind}
+        onChange={value => { setPage(0); setKind(value) }} />
+      <TableFilter label='申请操作' allLabel='全部操作' options={actions} value={action}
+        onChange={value => { setPage(0); setAction(value) }} />
+      <TableRefresh busy={list.isFetching} refresh={() => void list.refetch()} />
     </div>
     {list.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载审批记录…</p>}
     {list.isSuccess && (list.data.items.length ? <>

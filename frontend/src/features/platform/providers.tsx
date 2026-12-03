@@ -1,3 +1,4 @@
+import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { StatusBadge } from '@/components/status-badge'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
@@ -194,7 +195,8 @@ export function ModelProviders({ scope, canWrite }: { scope: string; canWrite: b
                   </Button>
                 </div>}
               </div>
-              <ModelTable models={selected.models} editable={canWrite} busy={busy}
+              <ModelTable key={selected.id} models={selected.models} editable={canWrite} busy={busy} refreshing={listing.isFetching}
+                refresh={() => void listing.refetch()}
                 edit={(index) => setEditor({ kind: 'model', provider: selected, index })}
                 remove={(index) => setRemoval({ provider: selected, index })} />
             </section>
@@ -231,14 +233,26 @@ export function ModelProviders({ scope, canWrite }: { scope: string; canWrite: b
   )
 }
 
-function ModelTable({ models, editable, busy, edit, remove }: {
-  models: Model[]; editable: boolean; busy: boolean
+function ModelTable({ models, editable, busy, refreshing, refresh, edit, remove }: {
+  models: Model[]; editable: boolean; busy: boolean; refreshing: boolean
+  refresh: () => void
   edit: (index: number) => void; remove: (index: number) => void
 }) {
-  const rows = models.map((model, index) => ({ model, index })).filter(({ model }) => model.kind === 'llm')
-  if (!rows.length) return <p className='rounded-md border px-3 py-6 text-center text-sm text-muted-foreground'>暂无 LLM 模型</p>
+  const [modality, setModality] = useState('all')
+  const [defaultEnabled, setDefaultEnabled] = useState('all')
+  const rows = models.map((model, index) => ({ model, index })).filter(({ model }) =>
+    model.kind === 'llm' &&
+    (modality === 'all' || model.multimodal === (modality === 'multi')) &&
+    (defaultEnabled === 'all' || model.enabled_by_default === (defaultEnabled === 'enabled'))
+  )
   return (
-    <Table aria-label='LLM 模型'>
+    <div className='grid gap-3'>
+      <div className='flex flex-wrap items-center gap-2'>
+        <TableFilter label='模型能力' allLabel='全部能力' options={{ multi: '多模态', text: '文本' }} value={modality} onChange={setModality} />
+        <TableFilter label='模型默认状态' allLabel='全部默认状态' options={{ enabled: '默认启用', disabled: '未默认启用' }} value={defaultEnabled} onChange={setDefaultEnabled} />
+        <TableRefresh busy={refreshing || busy} refresh={refresh} />
+      </div>
+      {rows.length ? <Table aria-label='LLM 模型'>
       <TableHeader><TableRow>
         <TableHead>显示名称</TableHead><TableHead>模型标识</TableHead><TableHead>上下文窗口</TableHead><TableHead>配置</TableHead>
         {editable && <TableHead className='text-right'>操作</TableHead>}
@@ -259,7 +273,8 @@ function ModelTable({ models, editable, busy, edit, remove }: {
           </div></TableCell>}
         </TableRow>
       ))}</TableBody>
-    </Table>
+    </Table> : <p className='rounded-md border px-3 py-6 text-center text-sm text-muted-foreground'>当前筛选下暂无 LLM 模型</p>}
+    </div>
   )
 }
 

@@ -1,7 +1,9 @@
+import { publicationFilterOptions, publicationFilterValue } from '@/features/agents/list-filters'
+import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { TableRowActions } from '@/components/table-row-actions'
 import { StatusBadge } from '@/components/status-badge'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, Check, RefreshCw } from 'lucide-react'
+import { Bot, Check } from 'lucide-react'
 import { useId, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -50,6 +52,18 @@ export function ExpertTeamsPage({ scope, canWrite }: {
   const key = ['expert-teams', scope]
   const teams = useQuery({ queryKey: key, queryFn: () => platformRequest<{items: Team[]}>(path) })
   const agents = useQuery({ queryKey: ['agents', scope], queryFn: agentApi.list })
+  const [visibility, setVisibility] = useState('all')
+  const [status, setStatus] = useState('all')
+  const [category, setCategory] = useState('all')
+  const [dispatch, setDispatch] = useState('all')
+  const categories = Object.fromEntries([...new Set((teams.data?.items ?? []).map(team => team.category).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, 'zh-CN')).map(name => ['category:' + name, name]))
+  const rows = (teams.data?.items ?? []).filter(team =>
+    (visibility === 'all' || team.visibility === visibility) &&
+    (status === 'all' || publicationFilterValue(team.status, team.pending_action) === status) &&
+    (category === 'all' || 'category:' + team.category === category) &&
+    (dispatch === 'all' || team.auto_dispatch === (dispatch === 'auto'))
+  )
   const [selected, setSelected] = useState<Team | 'create' | null>(null)
   const formId = useId()
   const [sharing, setSharing] = useState(false)
@@ -93,25 +107,28 @@ export function ExpertTeamsPage({ scope, canWrite }: {
           <p className='text-sm text-muted-foreground'>将已发布的专家组合起来，配置可见范围和协作方式。</p>
         </div>
         <div className='flex items-center gap-2'>
-          <Button variant='outline' size='sm' disabled={teams.isFetching} onClick={() => void teams.refetch()}>
-            <RefreshCw className={teams.isFetching ? 'animate-spin' : undefined} />
-            {teams.isFetching ? '刷新中' : '刷新'}
-          </Button>
           {canWrite && <Button onClick={() => setSelected('create')}>新建专家团</Button>}
         </div>
+      </div>
+      <div className='flex flex-wrap items-center gap-2'>
+        <TableFilter label='专家团可见性' allLabel='全部可见性' options={visibilityLabels} value={visibility} onChange={setVisibility} />
+        <TableFilter label='专家团状态' allLabel='全部状态' options={publicationFilterOptions} value={status} onChange={setStatus} />
+        <TableFilter label='专家团分类' allLabel='全部分类' options={{ ...categories, 'category:': '未分类' }} value={category} onChange={setCategory} />
+        <TableFilter label='专家团调度方式' allLabel='全部调度方式' options={{ auto: '自动调度', manual: '手动调度' }} value={dispatch} onChange={setDispatch} />
+        <TableRefresh busy={teams.isFetching} refresh={() => void teams.refetch()} />
       </div>
       {teams.isPending && <p role='status'>正在加载专家团…</p>}
       {teams.isError && <Alert variant='destructive'><AlertDescription>
         {teams.error.message} <Button variant='outline' onClick={() => void teams.refetch()}>重新加载</Button>
       </AlertDescription></Alert>}
-      {teams.isSuccess && (teams.data.items.length ? (
+      {teams.isSuccess && (rows.length ? (
         <Table aria-label='专家团列表'>
           <TableHeader><TableRow>
             <TableHead>名称</TableHead><TableHead>分类</TableHead><TableHead>可见性</TableHead><TableHead>状态</TableHead>
             <TableHead>标签</TableHead><TableHead>成员专家</TableHead><TableHead>协作配置</TableHead><TableHead className='text-right'>操作</TableHead>
           </TableRow></TableHeader>
           <TableBody>
-            {teams.data.items.map((team) => (
+            {rows.map((team) => (
               <TableRow key={team.id}>
                 <TableCell>
                   <div className='font-medium'>{team.name}</div>
@@ -140,7 +157,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
             ))}
           </TableBody>
         </Table>
-      ) : <p className='rounded-xl border border-dashed bg-muted/30 p-6 text-sm text-muted-foreground'>当前租户还没有专家团。新建后可在此管理成员与协作配置。</p>)}
+      ) : <p className='rounded-xl border border-dashed bg-muted/30 p-6 text-sm text-muted-foreground'>当前筛选下暂无专家团。</p>)}
       {selected && (
         <Sheet open onOpenChange={(open) => { if (!open) close() }}>
           <SheetContent side='right' className='w-full gap-0 overflow-hidden sm:max-w-2xl' showCloseButton={!mutation.isPending}>

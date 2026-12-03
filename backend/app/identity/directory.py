@@ -88,6 +88,8 @@ def users(
     actor: DirectoryPrincipal, db: DatabaseSession,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
     after: Annotated[str | None, Query(pattern=r"^[0-9a-f]{32}$")] = None,
+    role: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
+    enabled: bool | None = None,
 ):
     query = (
         select(User, Role)
@@ -95,6 +97,10 @@ def users(
         .where(User.tenant_id == actor.tenant_id, User.deleted_at.is_(None))
         .order_by(User.username).limit(limit + 1)
     )
+    if role is not None:
+        query = query.where(User.role == role)
+    if enabled is not None:
+        query = query.where(User.enabled.is_(enabled))
     if after is not None:
         cursor_username = select(User.username).where(
             User.tenant_id == actor.tenant_id, User.id == after,
@@ -108,9 +114,9 @@ def users(
 
 
 @router.get("/role-options", response_model=RoleOptions)
-def role_options(actor: DirectoryPrincipal, db: DatabaseSession):
+def role_options(actor: DirectoryPrincipal, db: DatabaseSession, assignable: bool = True):
     roles = db.scalars(select(Role).where(Role.tenant_id == actor.tenant_id).order_by(Role.slug))
-    return RoleOptions(items=[role.slug for role in roles if can_delegate(actor, role)])
+    return RoleOptions(items=[role.slug for role in roles if not assignable or can_delegate(actor, role)])
 
 
 @router.post("", response_model=UserView, status_code=201)

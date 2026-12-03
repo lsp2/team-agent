@@ -1,3 +1,4 @@
+import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { formatTableDate } from '@/lib/table-date'
 import { StatusBadge, type StatusTone } from '@/components/status-badge'
 import { useEffect, useState, type FormEvent } from 'react'
@@ -9,13 +10,15 @@ import { EmptyView } from '@/components/empty-view'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { libraryPath, request, type Delivery, type Grant, type KnowledgeGraph, type Library } from './api'
+import { libraryPath, libraryPermissionLabels, request, type Delivery, type Grant, type KnowledgeGraph, type Library } from './api'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 const enc = encodeURIComponent
 const report = (title: string, failure: unknown) => toast.error(title, { description: failure instanceof Error ? failure.message : '请重试。' })
 
 export function GraphPanel({ libraryId }: { libraryId: string }) {
+  const [nodeType, setNodeType] = useState('all')
+  const [relation, setRelation] = useState('all')
   const [graph, setGraph] = useState<KnowledgeGraph>()
   const [failed, setFailed] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -26,19 +29,37 @@ export function GraphPanel({ libraryId }: { libraryId: string }) {
     finally { setLoading(false) }
   }
   useEffect(() => { void load() }, [libraryId])
+  const relationOptions = Object.fromEntries([...new Set(graph?.edges.map(edge => edge.relation) ?? [])]
+    .map(value => ['relation:' + value, value === 'contains' ? '包含' : value]))
+  const nodes = (graph?.nodes ?? []).filter(node => nodeType === 'all' || node.type === nodeType)
+  const edges = (graph?.edges ?? []).filter(edge => relation === 'all' || 'relation:' + edge.relation === relation)
   return <section className='space-y-3 pt-3'>
     {graph && <Badge variant='secondary'>{graph.configured ? '图谱服务已配置' : '图谱服务未配置'}</Badge>}
     <p className='text-sm text-muted-foreground'>未配置图谱服务时展示目录与文档的包含关系。</p>
-    {failed && <Button size='sm' variant='outline' onClick={() => void load()}>重试</Button>}
+    <div className='flex flex-wrap items-center gap-2'>
+      <TableFilter label='图谱节点类型' allLabel='全部节点类型' options={{ folder: '目录', document: '文档' }} value={nodeType} onChange={setNodeType} />
+      <TableFilter label='图谱关系类型' allLabel='全部关系类型' options={relationOptions} value={relation} onChange={setRelation} />
+      <TableRefresh busy={loading} refresh={() => void load()} />
+    </div>
+    {failed && <p role='status' className='text-sm text-muted-foreground'>暂无可用的图谱数据。</p>}
     {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载图谱…</p> : graph?.nodes.length ? <div className='grid gap-3 md:grid-cols-2'>
-      <Table><TableHeader><TableRow><TableHead>节点</TableHead><TableHead>类型</TableHead></TableRow></TableHeader><TableBody>{graph.nodes.map((node) => <TableRow key={node.id}><TableCell>{node.name}</TableCell><TableCell>{node.type === 'folder' ? '目录' : '文档'}</TableCell></TableRow>)}</TableBody></Table>
-      <Table><TableHeader><TableRow><TableHead>来源</TableHead><TableHead>关系</TableHead><TableHead>目标</TableHead></TableRow></TableHeader><TableBody>{graph.edges.map((edge, index) => <TableRow key={edge.from + edge.to + index}><TableCell>{graph.nodes.find((node) => node.id === edge.from)?.name || edge.from}</TableCell><TableCell>{edge.relation}</TableCell><TableCell>{graph.nodes.find((node) => node.id === edge.to)?.name || edge.to}</TableCell></TableRow>)}</TableBody></Table>
+      <Table><TableHeader><TableRow><TableHead>节点</TableHead><TableHead>类型</TableHead></TableRow></TableHeader><TableBody>{nodes.map((node) => <TableRow key={node.id}><TableCell>{node.name}</TableCell><TableCell>{node.type === 'folder' ? '目录' : '文档'}</TableCell></TableRow>)}</TableBody></Table>
+      <Table><TableHeader><TableRow><TableHead>来源</TableHead><TableHead>关系</TableHead><TableHead>目标</TableHead></TableRow></TableHeader><TableBody>{edges.map((edge, index) => <TableRow key={edge.from + edge.to + index}><TableCell>{graph.nodes.find((node) => node.id === edge.from)?.name || edge.from}</TableCell><TableCell>{relationOptions['relation:' + edge.relation]}</TableCell><TableCell>{graph.nodes.find((node) => node.id === edge.to)?.name || edge.to}</TableCell></TableRow>)}</TableBody></Table>
     </div> : graph ? <EmptyView text='暂无图谱节点' /> : null}
   </section>
 }
 
 export function GrantsPanel({ library }: { library: Library }) {
   const [items, setItems] = useState<Grant[]>([])
+  const [subjectFilter, setSubjectFilter] = useState('all')
+  const [permissionFilter, setPermissionFilter] = useState('all')
+  const [expiryFilter, setExpiryFilter] = useState('all')
+  const currentTime = Date.now()
+  const rows = items.filter(grant =>
+    (subjectFilter === 'all' || grant.subject_type === subjectFilter) &&
+    (permissionFilter === 'all' || grant.permission === permissionFilter) &&
+    (expiryFilter === 'all' || (grant.expires_at === null ? 'permanent' : Date.parse(grant.expires_at) <= currentTime ? 'expired' : 'valid') === expiryFilter)
+  )
   const [subjectType, setSubjectType] = useState<'user' | 'agent'>('user')
   const [subjectId, setSubjectId] = useState('')
   const [permission, setPermission] = useState<Grant['permission']>('read')
@@ -69,8 +90,13 @@ export function GrantsPanel({ library }: { library: Library }) {
   if (library.access !== 'manage') return <EmptyView text='只有资料库管理员可以管理授权。' />
   return <section className='space-y-4 pt-3'>
     <div className='flex flex-wrap items-center justify-between gap-2'><p className='text-sm text-muted-foreground'>授权用户或智能体读取、读写或管理资料库，可设置到期时间。</p><Button onClick={() => setDialogOpen(true)}>添加授权</Button></div>
-    {failed && <Button size='sm' variant='outline' onClick={() => void refresh()}>重试加载授权</Button>}
-    {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载授权…</p> : items.length ? <Table><TableHeader><TableRow><TableHead>主体</TableHead><TableHead>权限</TableHead><TableHead>到期时间</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader><TableBody>{items.map((grant) => <TableRow key={grant.subject_type + ':' + grant.subject_id}><TableCell>{grant.subject_type === 'user' ? '用户' : '智能体'} · {grant.subject_id}</TableCell><TableCell>{grant.permission}</TableCell><TableCell>{grant.expires_at ? formatTableDate(grant.expires_at) : '永久'}</TableCell><TableCell className='text-right'><Button variant='outline' size='sm' onClick={() => void revoke(grant)}>撤销授权</Button></TableCell></TableRow>)}</TableBody></Table> : !failed ? <EmptyView text='暂无授权记录' /> : null}
+    <div className='flex flex-wrap items-center gap-2'>
+      <TableFilter label='授权主体' allLabel='全部主体' options={{ user: '用户', agent: '智能体' }} value={subjectFilter} onChange={setSubjectFilter} />
+      <TableFilter label='授权权限' allLabel='全部权限' options={libraryPermissionLabels} value={permissionFilter} onChange={setPermissionFilter} />
+      <TableFilter label='授权有效期' allLabel='全部有效期' options={{ permanent: '永久', valid: '未到期', expired: '已到期' }} value={expiryFilter} onChange={setExpiryFilter} />
+      <TableRefresh busy={loading} refresh={() => void refresh()} />
+    </div>
+    {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载授权…</p> : rows.length ? <Table><TableHeader><TableRow><TableHead>主体</TableHead><TableHead>权限</TableHead><TableHead>到期时间</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader><TableBody>{rows.map((grant) => <TableRow key={grant.subject_type + ':' + grant.subject_id}><TableCell>{grant.subject_type === 'user' ? '用户' : '智能体'} · {grant.subject_id}</TableCell><TableCell>{libraryPermissionLabels[grant.permission]}</TableCell><TableCell>{grant.expires_at ? formatTableDate(grant.expires_at) : '永久'}</TableCell><TableCell className='text-right'><Button variant='outline' size='sm' onClick={() => void revoke(grant)}>撤销授权</Button></TableCell></TableRow>)}</TableBody></Table> : !failed ? <EmptyView text='当前筛选下暂无授权记录' /> : null}
     <Dialog open={dialogOpen} onOpenChange={setDialogOpen}><DialogContent><DialogHeader><DialogTitle>添加授权</DialogTitle><DialogDescription>到期时间按所选时区转换为 UTC 保存。</DialogDescription></DialogHeader>
       <form id='add-library-grant' className='grid gap-3' onSubmit={add}>
         <label className='grid gap-1 text-sm'>授权对象<Select value={subjectType} onValueChange={(value) => setSubjectType(value as 'user' | 'agent')}><SelectTrigger className='h-9 rounded-md border bg-background px-3'><SelectValue/></SelectTrigger><SelectContent><SelectItem value='user'>用户</SelectItem><SelectItem value='agent'>智能体</SelectItem></SelectContent></Select></label>
@@ -87,6 +113,9 @@ export function SyncPanel({ library }: { library: Library }) {
   const [status, setStatus] = useState<{ sync_configured: boolean; destination_configured: boolean; destination: string | null }>()
   const [destination, setDestination] = useState('')
   const [items, setItems] = useState<Delivery[]>([])
+  const [jobStatus, setJobStatus] = useState('all')
+  const rows = items.filter(job => jobStatus === 'all' || job.status === jobStatus)
+  const jobStatuses = Object.fromEntries(Object.entries(deliveryStatuses).map(([key, value]) => [key, value.label]))
   const [documents, setDocuments] = useState<{ id: string; name: string }[]>([])
   const [dialogOpen, setDialogOpen] = useState(false)
   const [savingTarget, setSavingTarget] = useState(false)
@@ -122,10 +151,13 @@ export function SyncPanel({ library }: { library: Library }) {
   return <section className='space-y-4 pt-3'>
     <div className='flex flex-wrap items-center gap-2'><Badge variant='secondary'>{status ? (status.sync_configured ? '资料投递服务已配置' : '连接器资料投递服务未配置') : '正在检查资料投递服务…'}</Badge><Badge variant='outline'>{status ? (status.destination_configured ? '目标已保存' : '未设置目标') : '检查目标状态…'}</Badge></div>
     <p className='text-sm text-muted-foreground'>连接器当前暂停。上传和手动重同步会创建持久队列任务；服务接入后由投递适配器继续处理。</p>
-    {loadFailed && <Button size='sm' variant='outline' onClick={() => void refresh()}>重试加载</Button>}
     {library.access === 'manage' && <Button variant='outline' onClick={() => setDialogOpen(true)}>设置同步目标</Button>}
     {library.access !== 'read' && <div className='space-y-2'><h3 className='text-sm font-semibold'>重新同步资料</h3>{documents.map((doc) => <div key={doc.id} className='flex items-center gap-2 rounded-md border px-3 py-2 text-sm'><span className='min-w-0 flex-1 truncate'>{doc.name}</span><Button size='sm' variant='outline' onClick={() => void resync(doc.id)}>重新同步</Button></div>)}</div>}
-    {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载投递任务…</p> : items.length ? <Table><TableHeader><TableRow><TableHead>文档</TableHead><TableHead>状态</TableHead><TableHead>尝试次数</TableHead><TableHead>目标</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader><TableBody>{items.map((job) => <TableRow key={job.id}><TableCell>{documents.find((doc) => doc.id === job.document_id)?.name || job.document_id}</TableCell><TableCell><StatusBadge tone={deliveryStatuses[job.status]?.tone ?? 'neutral'}>{deliveryStatuses[job.status]?.label ?? job.status}</StatusBadge></TableCell><TableCell>{job.attempts}</TableCell><TableCell>{job.destination}</TableCell><TableCell className='text-right'>{job.status === 'failed' && library.access !== 'read' && <Button size='sm' variant='outline' onClick={() => void retry(job)}>重试</Button>}</TableCell></TableRow>)}</TableBody></Table> : !loadFailed ? <EmptyView text='暂无投递任务' /> : null}
+    <div className='flex flex-wrap items-center gap-2'>
+      <TableFilter label='投递状态' allLabel='全部状态' options={jobStatuses} value={jobStatus} onChange={setJobStatus} />
+      <TableRefresh busy={loading} refresh={() => void refresh()} />
+    </div>
+    {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载投递任务…</p> : rows.length ? <Table><TableHeader><TableRow><TableHead>文档</TableHead><TableHead>状态</TableHead><TableHead>尝试次数</TableHead><TableHead>目标</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader><TableBody>{rows.map((job) => <TableRow key={job.id}><TableCell>{documents.find((doc) => doc.id === job.document_id)?.name || job.document_id}</TableCell><TableCell><StatusBadge tone={deliveryStatuses[job.status]?.tone ?? 'neutral'}>{deliveryStatuses[job.status]?.label ?? job.status}</StatusBadge></TableCell><TableCell>{job.attempts}</TableCell><TableCell>{job.destination}</TableCell><TableCell className='text-right'>{job.status === 'failed' && library.access !== 'read' && <Button size='sm' variant='outline' onClick={() => void retry(job)}>重试</Button>}</TableCell></TableRow>)}</TableBody></Table> : !loadFailed ? <EmptyView text='当前筛选下暂无投递任务' /> : null}
     <Dialog open={dialogOpen} onOpenChange={setDialogOpen}><DialogContent><DialogHeader><DialogTitle>设置同步目标</DialogTitle><DialogDescription>该目标会存入队列；当前连接器服务未接入。</DialogDescription></DialogHeader>
       <form id='sync-target-form' onSubmit={setTarget}><Input aria-label='目标标识' placeholder='工作区或连接器目标标识' value={destination} onChange={(event) => setDestination(event.target.value)} required /></form>
       <DialogFooter><Button variant='outline' onClick={() => setDialogOpen(false)}>取消</Button><Button type='submit' form='sync-target-form' disabled={savingTarget}>{savingTarget ? '保存中…' : '保存目标'}</Button></DialogFooter>
