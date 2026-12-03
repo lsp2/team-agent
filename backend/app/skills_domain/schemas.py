@@ -49,6 +49,8 @@ class AgentView(Payload):
     bindings: int
     enabled_bindings: int
     can_edit: bool
+    pending_action: str | None = None
+    withdraw_approval_id: str | None = None
 
 
 class AgentList(Payload):

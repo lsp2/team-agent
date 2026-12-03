@@ -100,7 +100,7 @@ class Database:
     def _migrate_sharing_roles(connection: Connection) -> None:
         from app.identity.models import Role, User
         from app.identity.service import DEFAULT_PERMISSIONS
-        from app.sharing_permissions import REVIEW_PERMISSION, TEAM_PERMISSIONS
+        from app.sharing_permissions import TEAM_PERMISSIONS
         from uuid import uuid4
 
         # Mark the permission expansion once per tenant so later explicit role edits remain effective.
@@ -131,7 +131,7 @@ class Database:
                 baseline = set(permissions)
                 if slug == "owner":
                     desired = (set(DEFAULT_PERMISSIONS["owner"]) if "*" in baseline
-                               else baseline - TEAM_PERMISSIONS.keys() - {REVIEW_PERMISSION})
+                               else baseline)
                 elif slug == "admin":
                     desired = set(DEFAULT_PERMISSIONS["admin"])
                 else:

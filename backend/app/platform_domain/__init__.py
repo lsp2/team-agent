@@ -17,6 +17,7 @@ from app.db import Base
 from app.identity import Principal, require
 from app.identity.models import Tenant
 from app.providers import ModelProvider
+from app.sharing import pending_requests
 
 router = APIRouter(prefix="/platform", tags=["platform"])
 Reader = Annotated[Principal, Depends(require("platform.read"))]
@@ -489,8 +490,9 @@ def save_platform_context(payload: UserContextInput, request: Request, principal
 @router.get("/contexts")
 def contexts(request: Request, principal: Reader) -> dict[str, list[Detail]]:
     with _db(request).session() as session:
-        rows = session.scalars(select(AgentRecord).where(*_visible(principal)).order_by(AgentRecord.name))
-        return {"items": [_detail(row, principal) for row in rows]}
+        rows = session.scalars(select(AgentRecord).where(*_visible(principal)).order_by(AgentRecord.name)).all()
+        pending = pending_requests(session, principal.tenant_id, "agent", [row.id for row in rows])
+        return {"items": [_detail(row, principal, pending_action=pending.get(row.id)) for row in rows]}
 
 
 @router.get("/credentials")

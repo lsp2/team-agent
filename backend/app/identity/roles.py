@@ -151,8 +151,6 @@ def edit_role(
     if version_of(revision) != if_match:
         raise HTTPException(412, "角色权限已被修改，请重新打开后编辑")
 
-    if slug == "owner" and payload.permissions.intersection(TEAM_PERMISSIONS.keys() | {REVIEW_PERMISSION, "*"}):
-        raise HTTPException(422, "使用者角色不能获得团队管理或审批权限")
     existing = set(role.permissions)
     validate_permissions(payload.permissions, existing, actor)
     if manages_identity(existing) and not manages_identity(payload.permissions):

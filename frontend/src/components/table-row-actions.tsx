@@ -4,19 +4,20 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 
 type MenuAction = { label: string; run: () => void }
 
-export function TableRowActions({ name, configure, actions, remove }: {
+export function TableRowActions({ name, configure, actions, remove, locked = false }: {
   name: string
   configure: () => void
   actions: MenuAction[]
   remove?: () => void
+  locked?: boolean
 }) {
   return <div className='flex justify-end gap-1'>
-    <Button type='button' variant='outline' size='icon-sm' title='配置' aria-label={'配置 ' + name} onClick={configure}>
+    <Button type='button' variant='outline' size='icon-sm' title='配置' aria-label={'配置 ' + name} onClick={configure} disabled={locked}>
       <Settings2 aria-hidden='true' />
     </Button>
-    {actions.length > 0 && <DropdownMenu>
+    {(locked || actions.length > 0) && <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type='button' variant='outline' size='icon-sm' title='更多' aria-label={'更多操作 ' + name}>
+        <Button type='button' variant='outline' size='icon-sm' title='更多' aria-label={'更多操作 ' + name} disabled={locked}>
           <Ellipsis aria-hidden='true' />
         </Button>
       </DropdownMenuTrigger>
@@ -24,8 +25,8 @@ export function TableRowActions({ name, configure, actions, remove }: {
         {actions.map(({ label, run }) => <DropdownMenuItem key={label} onSelect={run}>{label}</DropdownMenuItem>)}
       </DropdownMenuContent>
     </DropdownMenu>}
-    {remove && <Button type='button' variant='destructive' size='icon-sm' title='删除'
-      aria-label={'删除 ' + name} onClick={remove}>
+    {(locked || remove) && <Button type='button' variant='destructive' size='icon-sm' title={locked ? '撤消申请' : '删除'}
+      aria-label={(locked ? '撤消申请 ' : '删除 ') + name} onClick={remove} disabled={!remove}>
       <Trash2 aria-hidden='true' />
     </Button>}
   </div>

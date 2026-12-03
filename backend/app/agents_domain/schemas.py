@@ -112,6 +112,7 @@ class Summary(AgentFields):
     can_delete: bool
     can_share: bool
     pending_action: str | None = None
+    withdraw_approval_id: str | None = None
     creator_username: str | None = None
     id: str
     version: int

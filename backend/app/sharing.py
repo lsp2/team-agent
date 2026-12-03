@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import DateTime, Index, Integer, String, func, select
 from sqlalchemy.orm import Mapped, mapped_column
@@ -44,7 +44,7 @@ def lock_sharing(db, tenant_id):
 
 
 def permits(actor, permission):
-    return actor.role != "owner" and actor.allows(permission)
+    return actor.allows(permission)
 
 
 def require_permission(actor, permission):
@@ -52,11 +52,17 @@ def require_permission(actor, permission):
         raise HTTPException(403, "当前角色没有执行此共享操作的权限")
 
 
-def pending_items(db, tenant_id, kind, target_ids):
-    return {row.target_id: row.action for row in db.scalars(select(Approval).where(
+def pending_requests(db, tenant_id, kind, target_ids):
+    return {row.target_id: row for row in db.scalars(select(Approval).where(
         Approval.tenant_id == tenant_id, Approval.kind == kind, Approval.target_id.in_(target_ids),
         Approval.status == "pending",
     ))}
+
+
+def withdraw_approval_id(approval, actor):
+    if approval and (approval.applicant_id == actor.user_id or permits(actor, REVIEW_PERMISSION)):
+        return approval.id
+    return None
 
 
 def pending_for(db, tenant_id, kind, target_id):
@@ -88,10 +94,9 @@ def cancel_publication(db, actor, kind, target_id):
         row.status, row.updated_at = "withdrawn", now()
 
 
-def protect_destructive_request(db, actor, kind, target_id):
-    row = pending_for(db, actor.tenant_id, kind, target_id)
-    if row is not None and row.action != "publish":
-        raise HTTPException(409, "请等待现有申请处理完成")
+def protect_pending_request(db, actor, kind, target_id):
+    if pending_for(db, actor.tenant_id, kind, target_id) is not None:
+        raise HTTPException(409, "待审核期间仅可撤消申请")
 
 
 def view(db, row, names=None):
@@ -198,6 +203,33 @@ def read_approval(approval_id: str, request: Request,
                 result["description"] = target.description
                 result["details"] = {"可见范围": ["租户可见" if target.visibility == "tenant" else "授权共享"]}
         return result
+
+
+@router.post("/{approval_id}/withdraw", status_code=204)
+def withdraw(approval_id: str, request: Request, actor: Annotated[Principal, Depends(require())]):
+    from app.agents_domain.models import AgentRecord
+    from app.agents_domain.routes import _db
+    from app.expert_teams import Team
+
+    with _db(request).session() as db:
+        lock_sharing(db, actor.tenant_id)
+        row = db.get(Approval, approval_id)
+        if row is None or row.tenant_id != actor.tenant_id:
+            raise HTTPException(404, "审批申请不存在")
+        if not withdraw_approval_id(row, actor):
+            raise HTTPException(403, "当前账号无权撤消此申请")
+        if row.status != "pending":
+            raise HTTPException(409, "申请已处理，请刷新列表")
+        if row.action == "publish" and row.kind in ("agent", "team"):
+            target = db.get(AgentRecord if row.kind == "agent" else Team, row.target_id)
+            if target is not None:
+                status = target.status if row.kind == "agent" else target.definition.get("status")
+                if target.tenant_id != row.tenant_id or status != "pending":
+                    raise HTTPException(409, "发布记录已更新，请刷新列表")
+                db.delete(target)
+        row.status, row.updated_at, row.version = "withdrawn", now(), row.version + 1
+        db.commit()
+    return Response(status_code=204)
 
 
 class Decision(BaseModel):

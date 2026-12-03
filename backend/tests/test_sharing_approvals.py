@@ -63,7 +63,7 @@ def create_agent(api, visibility="team", **values):
     return response.json()
 
 
-def test_submission_updates_same_request_and_only_admin_can_publish(client):
+def test_pending_submission_is_locked_and_only_reviewer_can_publish(client):
     api, _ = client
     row = create_agent(api)
     path = "/agents/" + row["id"]
@@ -78,16 +78,10 @@ def test_submission_updates_same_request_and_only_admin_can_publish(client):
     assert api.get("/approvals", headers=headers("peer")).json()["items"] == []
     assert decide(api, original, user="developer").status_code == 403
     assert decide(api, original, user="external").status_code == 404
-    updated = api.put(path, json={"version": row["version"], "name": "Updated"})
-    assert updated.status_code == 200
-    current = latest(api, row["id"])
-    assert current["id"] == original["id"] and current["version"] > original["version"]
-    assert current["name"] == "Updated"
-    detail = api.get("/approvals/" + current["id"], headers=headers("admin")).json()
-    assert detail["details"]["可见范围"] == ["团队"]
-    assert detail["details"]["默认运行时"] == ["智能体运行时"]
-    assert decide(api, original).status_code == 409
-    assert decide(api, current, "rejected").status_code == 200
+    assert row["withdraw_approval_id"] == original["id"]
+    assert not row["can_edit"]
+    assert api.put(path, json={"version": row["version"], "name": "Updated"}).status_code == 409
+    assert decide(api, original, "rejected").status_code == 200
     failed = api.get(path).json()
     assert failed["status"] == "rejected"
     assert api.put(path, json={"version": failed["version"], "name": "Revised"}).json()["status"] == "pending"
@@ -176,6 +170,11 @@ def test_knowledge_unshare_keeps_team_access_until_admin_approves(client):
     path = "/libraries/" + id_
     assert api.post(path + "/unshare").status_code == 202
     assert api.get(path, headers=headers("viewer")).status_code == 200
+    withdrawal = api.get(path).json()["withdraw_approval_id"]
+    assert api.post("/approvals/" + withdrawal + "/withdraw").status_code == 204
+    assert api.get(path, headers=headers("viewer")).status_code == 200
+    assert api.get(path).json()["visibility"] == "tenant"
+    assert api.post(path + "/unshare").status_code == 202
     assert decide(api, latest(api, id_)).status_code == 200
     assert api.get(path, headers=headers("viewer")).status_code == 404
     assert api.get(path).json()["visibility"] == "private"
@@ -274,3 +273,40 @@ def test_delete_explains_visible_expert_team_references_without_revealing_person
     assert "Peer personal team" in diagnostic.json()["detail"]
     assert "创建者：peer" in diagnostic.json()["detail"]
     assert api.get("/expert-teams/" + team.json()["id"], headers=headers("admin")).status_code == 404
+
+
+def test_withdraw_pending_publication_and_destructive_request(client):
+    api, _ = client
+    pending = create_agent(api)
+    publication = latest(api, pending["id"])
+    withdraw = "/approvals/" + publication["id"] + "/withdraw"
+    assert api.post(withdraw, headers=headers("peer")).status_code == 403
+    assert api.post(withdraw).status_code == 204
+    assert api.get("/agents/" + pending["id"]).status_code == 404
+    assert decide(api, publication).status_code == 409
+
+    agent = create_agent(api)
+    assert decide(api, latest(api, agent["id"])).status_code == 200
+    path = "/agents/" + agent["id"]
+    current = api.get(path).json()
+    assert api.delete(path, params={"version": current["version"]}).status_code == 202
+    deletion = latest(api, agent["id"])
+    pending = api.get(path).json()
+    assert pending["withdraw_approval_id"] == deletion["id"]
+    assert not pending["can_edit"]
+    assert api.get(path, headers=headers("peer")).json()["withdraw_approval_id"] is None
+    assert api.post("/approvals/" + deletion["id"] + "/withdraw").status_code == 204
+    assert api.get(path).json()["status"] == "published"
+    assert decide(api, deletion).status_code == 409
+
+
+    expert_team = api.post("/expert-teams", json={
+        "name": "Pending team", "visibility": "tenant", "members": [agent["id"]],
+    })
+    assert expert_team.status_code == 201, expert_team.text
+    team = expert_team.json()
+    team_path = "/expert-teams/" + team["id"]
+    assert not api.get(team_path).json()["can_edit"]
+    assert api.post("/approvals/" + team["withdraw_approval_id"] + "/withdraw").status_code == 204
+    assert api.get(team_path).status_code == 404
+    assert api.get(path).json()["status"] == "published"

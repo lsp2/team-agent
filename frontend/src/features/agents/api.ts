@@ -23,6 +23,7 @@ export type AgentSummary = Omit<AgentFields, 'status'> & {
   can_delete: boolean
   can_share: boolean
   pending_action: 'publish' | 'delete' | null
+  withdraw_approval_id: string | null
   creator_username?: string | null
   id: string
   version: number

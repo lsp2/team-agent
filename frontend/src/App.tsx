@@ -126,18 +126,17 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     }
 
     if (route === 'overview') return <OverviewPage services={integrations.data!} />
-    const canShare = (permission: string) => session.role !== 'owner' && can(permission)
-    if (route === 'approvals') return <ApprovalsPage scope={scope} canReview={canShare('approvals.review')} />
+    if (route === 'approvals') return <ApprovalsPage scope={scope} canReview={can('approvals.review')} />
     if (route === 'teams') {
       return can('agents.read') ? <ExpertTeamsPage scope={scope} canWrite={can('agents.write')} />
         : <Alert><AlertDescription>当前角色无法查看专家团</AlertDescription></Alert>
     }
     if (route === 'agents') {
-      return can('agents.read') ? <AgentsPage scope={scope} canWrite={can('agents.write')} canShare={canShare('agents.share')} />
+      return can('agents.read') ? <AgentsPage scope={scope} canWrite={can('agents.write')} canShare={can('agents.share')} />
         : <Alert><AlertDescription>当前角色无法查看智能体</AlertDescription></Alert>
     }
     if (route === 'skills') {
-      return can('agents.read') ? <SkillsPage scope={scope} canWrite={can('agents.write')} canShare={canShare('skills.share')} />
+      return can('agents.read') ? <SkillsPage scope={scope} canWrite={can('agents.write')} canShare={can('skills.share')} />
         : <Alert><AlertDescription>当前角色无法查看技能库</AlertDescription></Alert>
     }
     if (route === 'chat') return can('agents.read')
@@ -149,7 +148,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     if (route === 'collaboration' || route === 'automation')
       return <OperationsPage board={route === 'collaboration'} />
     if (route === 'knowledge') {
-      return <KnowledgePage scope={scope} canWrite={can('knowledge.write')} canShare={canShare('knowledge.share')}
+      return <KnowledgePage scope={scope} canWrite={can('knowledge.write')} canShare={can('knowledge.share')}
         canUpload={can('uploads.write') && can('uploads.read')} />
     }
     if (route === 'connectors') return <ConnectorsPage plugin={connectors.data!} />

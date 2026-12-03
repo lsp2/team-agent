@@ -1,3 +1,4 @@
+import { WithdrawApprovalConfirmation } from '@/features/approvals/withdraw-confirmation'
 import { contextDefaultsKey, loadContextDefaults } from '@/features/platform/api'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { TableRowActions } from '@/components/table-row-actions'
@@ -127,7 +128,9 @@ export function AgentsPage({ canWrite, canShare, scope }: {
           {term || visibility !== 'all' || status !== 'all' ? '没有符合筛选条件的结果' : '暂无' + groupName}
         </div>
       )}
-      {confirming && <DeleteConfirmation
+      {confirming?.withdraw_approval_id && <WithdrawApprovalConfirmation id={confirming.withdraw_approval_id}
+        name={confirming.name} scope={scope} publication={confirming.pending_action === 'publish'} close={() => setConfirming(undefined)} />}
+      {confirming && !confirming.withdraw_approval_id && <DeleteConfirmation
         title={isTemplate(confirming.visibility) ? '删除模板' : '删除智能体'}
         name={confirming.name}
         consequence={usesDeletionApproval(confirming) ? '管理员通过审核后删除此团队版。' : '删除后无法恢复。'}
@@ -152,6 +155,7 @@ function AgentRow({ row, canWrite, canShare, onOpen, onRemove }: {
   onRemove: (row: AgentSummary) => void
 }) {
   const template = isTemplate(row.visibility)
+  const locked = row.pending_action !== null || row.status === 'pending'
   const actions = [
     ...(canWrite && template && !row.status ? [{ label: '使用模板', run: () => onOpen({ kind: 'copy', id: row.id, visibility: 'private' }) }] : []),
     ...(canWrite && canShare && template && !row.status ? [{
@@ -184,7 +188,8 @@ function AgentRow({ row, canWrite, canShare, onOpen, onRemove }: {
       <TableCell className='whitespace-nowrap'><time dateTime={row.updated_at}>{formatTableDate(row.updated_at)}</time></TableCell>
       <TableCell>
         <TableRowActions name={row.name} configure={() => onOpen({ kind: 'view', id: row.id })}
-          actions={actions} remove={row.can_delete ? () => onRemove(row) : undefined} />
+          actions={actions} locked={locked}
+          remove={(locked ? row.withdraw_approval_id : row.can_delete) ? () => onRemove(row) : undefined} />
       </TableCell>
     </TableRow>
   )

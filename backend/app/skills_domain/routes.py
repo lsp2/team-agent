@@ -442,7 +442,7 @@ def publish_skill(skill_id: str, request: Request, principal: Principal = Writer
 def list_agents(request: Request, principal: Principal = Reader,
                 filter: str = Query(default="all", pattern="^(all|enabled|disabled)$")):
     from app.agents_domain.routes import _can_edit
-    from app.sharing import pending_items
+    from app.sharing import pending_requests, withdraw_approval_id
 
     with _session(_db(request)) as session:
         counts = select(
@@ -458,14 +458,17 @@ def list_agents(request: Request, principal: Principal = Reader,
             func.coalesce(counts.c.enabled_bindings, 0),
         ).outerjoin(counts, counts.c.agent_id == AgentRecord.id)
          .where(*_agent_visible(principal)).order_by(AgentRecord.name, AgentRecord.id)).all()
-        actions = pending_items(session, principal.tenant_id, "agent", [row[0].id for row in rows])
+        actions = pending_requests(session, principal.tenant_id, "agent", [row[0].id for row in rows])
         items = []
         for agent, binding_count, enabled_count in rows:
             if (filter == "enabled" and enabled_count == 0) or (filter == "disabled" and enabled_count != 0):
                 continue
+            approval = actions.get(agent.id)
             items.append({"id": agent.id, "name": agent.name, "visibility": agent.visibility,
                           "bindings": binding_count, "enabled_bindings": enabled_count,
-                          "can_edit": _can_edit(agent, principal) and actions.get(agent.id) not in ("delete", "unshare")})
+                          "pending_action": approval.action if approval else None,
+                          "withdraw_approval_id": withdraw_approval_id(approval, principal),
+                          "can_edit": _can_edit(agent, principal) and approval is None})
         return AgentList(items=items)
 
 
@@ -488,7 +491,7 @@ def agent_skills(agent_id: str, request: Request, principal: Principal = Reader)
 def set_binding(agent_id: str, skill_id: str, payload: BindingUpdate, request: Request,
                 principal: Principal = Writer):
     from app.agents_domain.routes import _can_edit
-    from app.sharing import lock_sharing, protect_destructive_request, submit
+    from app.sharing import lock_sharing, protect_pending_request
 
     with _session(_db(request)) as session:
         lock_sharing(session, principal.tenant_id)
@@ -496,7 +499,7 @@ def set_binding(agent_id: str, skill_id: str, payload: BindingUpdate, request: R
         agent = _owned_agent(session, principal, agent_id)
         if not _can_edit(agent, principal):
             raise HTTPException(403, "当前角色无权修改此智能体的技能绑定")
-        protect_destructive_request(session, principal, "agent", agent.id)
+        protect_pending_request(session, principal, "agent", agent.id)
         if payload.enabled and agent.visibility in ("team", "template") and skill.visibility != "team":
             raise HTTPException(422, "团队智能体或模板只能绑定已共享的技能")
         if skill.owner_id != principal.user_id and skill.visibility != "team":
@@ -519,8 +522,6 @@ def set_binding(agent_id: str, skill_id: str, payload: BindingUpdate, request: R
         agent.capabilities = capabilities
         agent.version += 1
         agent.updated_at = now()
-        if agent.status == "pending":
-            submit(session, principal, "agent", agent.id, agent.name, "publish")
         session.commit()
         return {"agent_id": agent_id, "skill_id": skill_id, "enabled": binding.enabled}
 

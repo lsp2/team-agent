@@ -83,16 +83,23 @@ def test_roles_are_tenant_scoped_and_active_sessions_use_persisted_permissions(w
 
 
 
-def test_administrator_has_all_permissions_and_user_cannot_gain_team_permissions(workspace):
+def test_administrator_has_all_permissions_and_user_role_can_receive_team_permissions(workspace):
     user, admin = workspace("owner"), workspace("admin")
     assert user.get(ROLES).status_code == 403
     current = roles(admin)
     assert current["admin"]["permissions"] == ["*"]
     assert not current["admin"]["can_edit"]
     assert patch(admin, current["admin"], ["agents.read"]).status_code == 403
-    assert patch(admin, current["owner"], ["agents.edit_team"]).status_code == 422
-    assert patch(admin, current["owner"], ["*"]).status_code == 422
+    updated = patch(admin, current["owner"], ["agents.read", "agents.write", "agents.share", "agents.edit_team", "approvals.review"])
+    assert updated.status_code == 200, updated.text
+    assert set(user.get("/api/v1/auth/me").json()["permissions"]) == {"agents.read", "agents.write", "agents.share", "agents.edit_team", "approvals.review"}
+    assert patch(admin, updated.json(), ["*"]).status_code == 422
     assert admin.post(ROLES, json={"slug": "wild", "permissions": ["*"]}).status_code == 422
+    agent = user.post("/api/v1/agents", json={"name": "Shared", "visibility": "team"})
+    assert agent.status_code == 201, agent.text
+    approval = user.get("/api/v1/approvals").json()["items"][0]
+    assert user.patch("/api/v1/approvals/" + approval["id"],
+                      json={"status": "approved", "version": approval["version"]}).status_code == 200
 
 
 def test_concurrent_role_updates_with_same_version_have_one_winner(database, workspace):

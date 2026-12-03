@@ -13,7 +13,7 @@ from app.identity import Principal, require
 from app.identity.creator_names import usernames_by_id
 from app.identity.models import User
 from app.sharing import (
-    lock_sharing, pending_items, permits, protect_destructive_request, require_permission, submit,
+    lock_sharing, pending_requests, permits, protect_pending_request, require_permission, submit, withdraw_approval_id,
 )
 from app.integrations import authorize
 from app.uploads.service import Upload, owned_upload
@@ -77,7 +77,8 @@ def library_row(row, access_level, creator_username=None, principal=None, pendin
     return {"can_edit": manage and (not shared or permits(principal, "knowledge.edit_team")) and not pending_action,
             "can_delete": manage and (not shared or permits(principal, "knowledge.delete_team")) and not pending_action,
             "can_unshare": manage and shared and permits(principal, "knowledge.unshare_team") and not pending_action,
-            "pending_action": pending_action, "creator_username": creator_username, "id": row.id, "name": row.name, "description": row.description, "visibility": row.visibility,
+            "pending_action": pending_action.action if pending_action else None,
+            "withdraw_approval_id": withdraw_approval_id(pending_action, principal) if principal else None, "creator_username": creator_username, "id": row.id, "name": row.name, "description": row.description, "visibility": row.visibility,
             "status": row.status, "access": access_level, "created_at": row.created_at.isoformat(),
             "updated_at": row.updated_at.isoformat()}
 
@@ -148,7 +149,7 @@ def list_libraries(request: Request, visibility: str | None = None, q: str | Non
             items.append((row, level))
         visible = items[offset:offset + limit]
         creators = usernames_by_id(session, principal.tenant_id, (row.created_by for row, _ in visible))
-        actions = pending_items(session, principal.tenant_id, "knowledge", [row.id for row, _ in visible])
+        actions = pending_requests(session, principal.tenant_id, "knowledge", [row.id for row, _ in visible])
         result = [library_row(row, level, creators.get(row.created_by), principal, actions.get(row.id))
                   for row, level in visible]
     return {"items": result, "total": len(items), "offset": offset, "limit": limit}
@@ -207,7 +208,7 @@ def get_library_route(request: Request, library_id: str, principal: Principal = 
     with db.session() as session:
         row, level = get_library(session, library_id, principal)
         creators = usernames_by_id(session, principal.tenant_id, [row.created_by])
-        actions = pending_items(session, principal.tenant_id, "knowledge", [row.id])
+        actions = pending_requests(session, principal.tenant_id, "knowledge", [row.id])
         return library_row(row, level, creators.get(row.created_by), principal, actions.get(row.id))
 
 
@@ -219,7 +220,7 @@ def update_library(request: Request, library_id: str, payload: LibraryUpdate, pr
         row, _ = get_library(session, library_id, principal, "manage")
         if row.visibility != "private":
             require_permission(principal, "knowledge.edit_team")
-        protect_destructive_request(session, principal, "knowledge", row.id)
+        protect_pending_request(session, principal, "knowledge", row.id)
         row.name, row.description, row.updated_at = payload.name.strip(), payload.description.strip(), now()
         if not row.name:
             raise HTTPException(422, "名称不能为空")

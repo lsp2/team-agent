@@ -8,8 +8,8 @@ from app.identity import Principal, require
 from app.identity.creator_names import usernames_by_id
 from app.knowledge.models import Library
 from app.sharing import (
-    cancel_publication, lock_sharing, pending_items, permits, protect_destructive_request,
-    require_permission, submit,
+    cancel_publication, lock_sharing, pending_for, pending_requests, permits, protect_pending_request,
+    require_permission, submit, withdraw_approval_id,
 )
 from app.skills_domain.models import SkillRecord
 from app.skills_domain.bindings import lock_selectable_skill_ids, sync_agent_skill_bindings
@@ -85,7 +85,7 @@ def _summary(row: AgentRecord, principal: Principal, creator_username: str | Non
              pending_action=None) -> dict:
     if creator_username is None and row.owner_id == principal.user_id:
         creator_username = principal.username or None
-    destructive = pending_action in ("delete", "unshare")
+    pending = pending_action is not None or row.status == "pending"
     owns_personal_template = (row.visibility == "private_template" and row.owner_id == principal.user_id
                                and principal.allows("agents.write"))
     return {
@@ -93,12 +93,13 @@ def _summary(row: AgentRecord, principal: Principal, creator_username: str | Non
         "status": None if row.visibility == "private_template" or _published_template(row) else row.status,
         "can_request_team_template": owns_personal_template and permits(principal, "agents.request_team_template"),
         "can_create_team_template": owns_personal_template and permits(principal, "agents.create_team_template"),
-        "can_edit": _can_edit(row, principal) and not destructive,
-        "can_delete": _can_delete(row, principal) and not destructive,
+        "can_edit": _can_edit(row, principal) and not pending,
+        "can_delete": _can_delete(row, principal) and not pending,
         "can_share": (row.visibility == "private" and row.status == "published"
                       and row.owner_id == principal.user_id and principal.allows("agents.write")
                       and permits(principal, "agents.share")),
-        "pending_action": pending_action,
+        "pending_action": pending_action.action if pending_action else None,
+        "withdraw_approval_id": withdraw_approval_id(pending_action, principal),
         "creator_username": creator_username,
     }
 
@@ -170,7 +171,7 @@ def list_agents(request: Request, principal: Reader):
             AgentRecord.updated_at.desc(), AgentRecord.id
         )).all()
         creators = usernames_by_id(session, principal.tenant_id, (row.owner_id for row in rows))
-        actions = pending_items(session, principal.tenant_id, "agent", [row.id for row in rows])
+        actions = pending_requests(session, principal.tenant_id, "agent", [row.id for row in rows])
         return AgentList(items=[
             Summary(**_summary(row, principal, creators.get(row.owner_id), actions.get(row.id))) for row in rows
         ])
@@ -219,8 +220,7 @@ def _insert(session, principal, values, payload, *, review_private=False, direct
         sync_agent_skill_bindings(session, row, skill_ids)
     action = None
     if row.status == "pending":
-        submit(session, principal, "agent", row.id, row.name, "publish")
-        action = "publish"
+        action = submit(session, principal, "agent", row.id, row.name, "publish")
     session.commit()
     return _detail(row, principal, pending_action=action)
 
@@ -248,7 +248,7 @@ def read_agent(agent_id: str, request: Request, principal: Reader):
     with _db(request).session() as session:
         row = _record(session, principal, agent_id)
         creators = usernames_by_id(session, principal.tenant_id, [row.owner_id])
-        actions = pending_items(session, principal.tenant_id, "agent", [row.id])
+        actions = pending_requests(session, principal.tenant_id, "agent", [row.id])
         return _detail(row, principal, creators.get(row.owner_id), actions.get(row.id))
 
 
@@ -263,7 +263,7 @@ def edit_agent(agent_id: str, request: Request, payload: EditFields, principal: 
             raise HTTPException(403, "当前角色无权编辑此智能体")
         if row.version != payload.version:
             raise _conflict()
-        protect_destructive_request(session, principal, "agent", row.id)
+        protect_pending_request(session, principal, "agent", row.id)
         values = _patch(row, _dump(payload, partial=True))
         visibility = values.get("visibility", row.visibility)
         publishing_draft = row.visibility == "private" and row.status == "draft" and visibility == "team"
@@ -303,11 +303,10 @@ def edit_agent(agent_id: str, request: Request, payload: EditFields, principal: 
         if payload.capabilities is not None and "skills" in payload.capabilities.model_fields_set:
             ids = lock_selectable_skill_ids(session, principal, payload.capabilities.skills)
             sync_agent_skill_bindings(session, row, ids)
-        if action:
-            submit(session, principal, "agent", row.id, row.name, action)
+        approval = submit(session, principal, "agent", row.id, row.name, action) if action else None
         creators = usernames_by_id(session, principal.tenant_id, [row.owner_id])
         session.commit()
-        return _detail(row, principal, creators.get(row.owner_id), action)
+        return _detail(row, principal, creators.get(row.owner_id), approval)
 
 
 @router.delete("/{agent_id}", status_code=204)
@@ -317,7 +316,11 @@ def delete_agent(agent_id: str, request: Request, principal: Writer, version: An
     with _db(request).session() as session:
         lock_sharing(session, principal.tenant_id)
         row = _record(session, principal, agent_id, lock=True)
-        if not _can_delete(row, principal):
+        approval = pending_for(session, principal.tenant_id, "agent", row.id)
+        if approval is not None and approval.action == "publish":
+            if not withdraw_approval_id(approval, principal):
+                raise HTTPException(403, "当前账号无权撤消此申请")
+        elif not _can_delete(row, principal):
             raise HTTPException(403, "当前角色无权删除此智能体")
         if row.version != version:
             raise _conflict()
@@ -334,6 +337,7 @@ def delete_agent(agent_id: str, request: Request, principal: Writer, version: An
 
 
 def _copy_agent(session, principal, source, payload, visibility, *, review_private=False, direct_template=False):
+    protect_pending_request(session, principal, "agent", source.id)
     if source.version != payload.version:
         raise _conflict()
     values = _patch(source, _dump(payload, partial=True))

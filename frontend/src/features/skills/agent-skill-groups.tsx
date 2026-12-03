@@ -1,3 +1,5 @@
+import { WithdrawApprovalConfirmation } from '@/features/approvals/withdraw-confirmation'
+import { Trash2 } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
@@ -21,6 +23,7 @@ export function AgentSkillGroups({ scope, canWrite }: { scope: string; canWrite:
   const [visibility, setVisibility] = useState('all')
   const [enabled, setEnabled] = useState('all')
   const [selected, setSelected] = useState<SkillAgent>()
+  const [withdrawing, setWithdrawing] = useState<SkillAgent>()
   const trigger = useRef<HTMLButtonElement>(null)
   const groups = useQuery({
     queryKey: ['skill-agents', scope, enabled],
@@ -52,17 +55,23 @@ export function AgentSkillGroups({ scope, canWrite }: { scope: string; canWrite:
         <TableHead>已启用</TableHead><TableHead className='text-right'>操作</TableHead>
       </TableRow></TableHeader>
       <TableBody>{rows.map(row => <TableRow key={row.id}>
-        <TableCell className='font-medium'>{row.name}</TableCell>
+        <TableCell className='font-medium'><div className='flex flex-wrap items-center gap-2'>
+          {row.name}
+          {row.pending_action && <StatusBadge tone='warning'>{row.pending_action === 'publish' ? '待审核' : '待审核删除'}</StatusBadge>}
+        </div></TableCell>
         <TableCell><Badge variant='outline'>{visibilityOptions[visibilityGroup(row.visibility)]}</Badge></TableCell>
         <TableCell>{row.bindings}</TableCell><TableCell>{row.enabled_bindings}</TableCell>
-        <TableCell className='text-right'>
-          <Button size='sm' variant='outline' aria-label={'管理技能 ' + row.name} onClick={event => {
-            trigger.current = event.currentTarget
-            setSelected(row)
-          }}>管理技能</Button>
-        </TableCell>
+        <TableCell><div className='flex justify-end gap-1'>
+          <Button size='sm' variant='outline' disabled={Boolean(row.pending_action)} aria-label={'管理技能 ' + row.name}
+            onClick={event => { trigger.current = event.currentTarget; setSelected(row) }}>管理技能</Button>
+          {row.pending_action && <Button size='icon-sm' variant='destructive' disabled={!row.withdraw_approval_id}
+            aria-label={'撤消申请 ' + row.name} title='撤消申请' onClick={() => setWithdrawing(row)}><Trash2 /></Button>}
+        </div></TableCell>
       </TableRow>)}</TableBody>
     </Table> : <EmptyView text={'当前筛选下暂无' + groupName} />)}
+    {withdrawing?.withdraw_approval_id && <WithdrawApprovalConfirmation id={withdrawing.withdraw_approval_id}
+      name={withdrawing.name} scope={scope} publication={withdrawing.pending_action === 'publish'}
+      close={() => setWithdrawing(undefined)} />}
     {target && <SkillBindingDialog key={target.id} target={target} scope={scope} canWrite={canWrite}
       close={() => setSelected(undefined)} restoreFocus={() => trigger.current?.focus()} />}
   </section>

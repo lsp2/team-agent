@@ -11,6 +11,7 @@ export type Library = {
   can_delete: boolean
   can_unshare: boolean
   pending_action: 'delete' | 'unshare' | null
+  withdraw_approval_id: string | null
   status: string
   created_at: string
   updated_at: string

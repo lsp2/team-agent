@@ -12,8 +12,8 @@ from app.agents_domain.schemas import Name, Payload, Reference, Version
 from app.db import Base
 from app.identity.creator_names import usernames_by_id
 from app.sharing import (
-    cancel_publication, lock_sharing, pending_items, permits, protect_destructive_request,
-    require_permission, submit,
+    cancel_publication, lock_sharing, pending_for, pending_requests, permits, protect_pending_request,
+    require_permission, submit, withdraw_approval_id,
 )
 
 router = APIRouter(prefix="/expert-teams", tags=["expert-teams"])
@@ -55,6 +55,7 @@ class TeamView(TeamInput):
     can_delete: bool
     can_share: bool
     pending_action: str | None = None
+    withdraw_approval_id: str | None = None
 
 
 class TeamList(Payload):
@@ -93,7 +94,7 @@ def _allowed(row, principal, action):
 
 
 def _view(row, principal, action=None, creator_username=None):
-    destructive = action in ("delete", "unshare")
+    pending = action is not None or _status(row) == "pending"
     definition = dict(row.definition)
     if definition["visibility"] == "platform_template":
         definition["visibility"] = "tenant"
@@ -101,9 +102,10 @@ def _view(row, principal, action=None, creator_username=None):
     if creator_username is None and row.owner_id == principal.user_id:
         creator_username = principal.username or None
     return TeamView(
-        id=row.id, version=row.version, pending_action=action, creator_username=creator_username,
-        can_edit=_allowed(row, principal, "edit") and not destructive,
-        can_delete=_allowed(row, principal, "delete") and not destructive,
+        id=row.id, version=row.version, pending_action=action.action if action else None,
+        withdraw_approval_id=withdraw_approval_id(action, principal), creator_username=creator_username,
+        can_edit=_allowed(row, principal, "edit") and not pending,
+        can_delete=_allowed(row, principal, "delete") and not pending,
         can_share=(row.owner_id == principal.user_id and definition["visibility"] == "private"
                    and _status(row) == "published" and principal.allows("agents.write")
                    and permits(principal, "teams.share")),
@@ -128,9 +130,9 @@ def _members(session, principal, payload):
     ).all()
     if len(rows) != len(members):
         raise HTTPException(422, "成员须为当前租户内可见且已发布的智能体")
-    actions = pending_items(session, principal.tenant_id, "agent", members)
-    if any(action in ("delete", "unshare") for action in actions.values()):
-        raise HTTPException(422, "不能添加待审核删除或取消共享的智能体")
+    actions = pending_requests(session, principal.tenant_id, "agent", members)
+    if any(request.action == "delete" for request in actions.values()):
+        raise HTTPException(422, "不能添加待审核删除的智能体")
     if payload.visibility != "private" and any(row.visibility == "private" for row in rows):
         raise HTTPException(422, "共享专家团的成员须对团队可见")
 
@@ -149,17 +151,16 @@ def _insert(session, principal, payload):
         definition["status"], action = "pending", "publish"
     row = Team(id=uuid4().hex, tenant_id=principal.tenant_id, owner_id=principal.user_id, definition=definition)
     session.add(row)
-    if action:
-        submit(session, principal, "team", row.id, payload.name, action)
+    approval = submit(session, principal, "team", row.id, payload.name, action) if action else None
     session.commit()
-    return _view(row, principal, action)
+    return _view(row, principal, approval)
 
 
 @router.get("", response_model=TeamList)
 def list_teams(request: Request, principal: Reader):
     with _db(request).session() as session:
         rows = session.scalars(select(Team).where(*_accessible(principal)).order_by(Team.id)).all()
-        actions = pending_items(session, principal.tenant_id, "team", [row.id for row in rows])
+        actions = pending_requests(session, principal.tenant_id, "team", [row.id for row in rows])
         creators = usernames_by_id(session, principal.tenant_id, (row.owner_id for row in rows))
         return TeamList(items=[_view(row, principal, actions.get(row.id), creators.get(row.owner_id)) for row in rows])
 
@@ -175,7 +176,7 @@ def create_team(request: Request, payload: TeamInput, principal: Writer):
 def read_team(team_id: str, request: Request, principal: Reader):
     with _db(request).session() as session:
         row = _team(session, team_id, principal)
-        actions = pending_items(session, principal.tenant_id, "team", [row.id])
+        actions = pending_requests(session, principal.tenant_id, "team", [row.id])
         creators = usernames_by_id(session, principal.tenant_id, [row.owner_id])
         return _view(row, principal, actions.get(row.id), creators.get(row.owner_id))
 
@@ -188,7 +189,7 @@ def edit_team(team_id: str, request: Request, payload: TeamUpdate, principal: Wr
         if not _allowed(row, principal, "edit"):
             raise HTTPException(403, "当前角色无权修改此专家团")
         _check_version(row, payload.version)
-        protect_destructive_request(session, principal, "team", row.id)
+        protect_pending_request(session, principal, "team", row.id)
         current_visibility = "private" if row.definition["visibility"] == "private" else "tenant"
         publishing_draft = current_visibility == "private" and _status(row) == "draft" and payload.visibility == "tenant"
         if payload.visibility != current_visibility and not publishing_draft:
@@ -203,11 +204,10 @@ def edit_team(team_id: str, request: Request, payload: TeamUpdate, principal: Wr
                 require_permission(principal, "teams.share")
                 definition["status"], action = "pending", "publish"
         row.definition, row.version = definition, row.version + 1
-        if action:
-            submit(session, principal, "team", row.id, payload.name, action)
+        approval = submit(session, principal, "team", row.id, payload.name, action) if action else None
         creators = usernames_by_id(session, principal.tenant_id, [row.owner_id])
         session.commit()
-        return _view(row, principal, action, creators.get(row.owner_id))
+        return _view(row, principal, approval, creators.get(row.owner_id))
 
 
 @router.post("/{team_id}/share", status_code=201, response_model=TeamView)
@@ -217,6 +217,7 @@ def share_team(team_id: str, request: Request, payload: TeamUpdate, principal: W
         lock_sharing(session, principal.tenant_id)
         row = _team(session, team_id, principal)
         _check_version(row, payload.version)
+        protect_pending_request(session, principal, "team", row.id)
         if row.owner_id != principal.user_id or row.definition["visibility"] != "private" or _status(row) != "published":
             raise HTTPException(409, "只能共享自己已发布的个人专家团")
         return _insert(session, principal, payload.model_copy(update={"visibility": "tenant"}))
@@ -227,7 +228,11 @@ def remove_team(team_id: str, request: Request, principal: Writer, version: Anno
     with _db(request).session() as session:
         lock_sharing(session, principal.tenant_id)
         row = _team(session, team_id, principal)
-        if not _allowed(row, principal, "delete"):
+        approval = pending_for(session, principal.tenant_id, "team", row.id)
+        if approval is not None and approval.action == "publish":
+            if not withdraw_approval_id(approval, principal):
+                raise HTTPException(403, "当前账号无权撤消此申请")
+        elif not _allowed(row, principal, "delete"):
             raise HTTPException(403, "当前角色无权删除此专家团")
         _check_version(row, version)
         if row.definition["visibility"] != "private" and _status(row) == "published":

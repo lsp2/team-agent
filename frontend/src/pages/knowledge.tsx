@@ -5,13 +5,13 @@ import type { Library } from '@/features/knowledge/api'
 
 export function KnowledgePage({ scope, canUpload, canWrite, canShare }: { scope: string; canUpload: boolean; canWrite: boolean; canShare: boolean }) {
   const [selected, setSelected] = useState<Library>()
-  if (!selected) return <LibraryList onOpen={setSelected} canWrite={canWrite} canShare={canShare} />
+  if (!selected) return <LibraryList scope={scope} onOpen={setSelected} canWrite={canWrite} canShare={canShare} />
   return <LibraryWorkspace
     library={selected}
     scope={scope}
     canUpload={canUpload}
     onBack={() => setSelected(undefined)}
-    onUpdated={setSelected}
+    onUpdated={value => setSelected(value.pending_action ? undefined : value)}
     onDeleted={() => setSelected(undefined)}
   />
 }

@@ -1,7 +1,9 @@
+import { WithdrawApprovalConfirmation } from '@/features/approvals/withdraw-confirmation'
+import { StatusBadge } from '@/components/status-badge'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { ResourceCreator } from '@/components/username-avatar'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Search, Plus, ChevronRight, RotateCw } from 'lucide-react'
+import { Search, Plus, ChevronRight, RotateCw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -17,8 +19,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 const labels: Record<Visibility, string> = { private: '个人', shared: '被授权共享', tenant: '租户可见' }
 const errorText = (failure: unknown) => failure instanceof Error ? failure.message : '请求失败，请重试。'
 
-export function LibraryList({ onOpen, canWrite, canShare }: { onOpen: (library: Library) => void; canWrite: boolean; canShare: boolean }) {
+export function LibraryList({ scope, onOpen, canWrite, canShare }: { scope: string; onOpen: (library: Library) => void; canWrite: boolean; canShare: boolean }) {
   const [items, setItems] = useState<Library[]>([])
+  const [withdrawing, setWithdrawing] = useState<Library>()
   const [filter, setFilter] = useState('all')
   const [permission, setPermission] = useState('all')
   const [query, setQuery] = useState('')
@@ -100,15 +103,24 @@ export function LibraryList({ onOpen, canWrite, canShare }: { onOpen: (library: 
         <Table>
           <TableHeader><TableRow><TableHead>名称</TableHead><TableHead>描述</TableHead><TableHead>创建者</TableHead><TableHead>可见性</TableHead><TableHead>权限</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
           <TableBody>{items.map((item) => <TableRow key={item.id}>
-            <TableCell className='font-medium'>{item.name}</TableCell><TableCell className='max-w-[28rem] truncate'>{item.description || '—'}</TableCell>
+            <TableCell className='font-medium'><div className='flex flex-wrap items-center gap-2'>
+              {item.name}
+              {item.pending_action && <StatusBadge tone='warning'>{item.pending_action === 'delete' ? '待审核删除' : '待审核取消共享'}</StatusBadge>}
+            </div></TableCell><TableCell className='max-w-[28rem] truncate'>{item.description || '—'}</TableCell>
             <TableCell><ResourceCreator username={item.creator_username} /></TableCell>
             <TableCell><Badge variant='secondary'>{labels[item.visibility]}</Badge></TableCell><TableCell>{libraryPermissionLabels[item.access]}</TableCell>
-            <TableCell className='text-right'><Button size='sm' variant='outline' onClick={() => onOpen(item)}>打开<ChevronRight className='ml-1 size-4' /></Button></TableCell>
+            <TableCell><div className='flex justify-end gap-1'>
+              <Button size='sm' variant='outline' disabled={Boolean(item.pending_action)} onClick={() => onOpen(item)}>打开<ChevronRight className='ml-1 size-4' /></Button>
+              {item.pending_action && <Button size='icon-sm' variant='destructive' disabled={!item.withdraw_approval_id}
+                aria-label={'撤消申请 ' + item.name} title='撤消申请' onClick={() => setWithdrawing(item)}><Trash2 /></Button>}
+            </div></TableCell>
           </TableRow>)}</TableBody>
         </Table>
       ) : <EmptyView text='没有符合条件的资料库' />}
     </section>
 
+    {withdrawing?.withdraw_approval_id && <WithdrawApprovalConfirmation id={withdrawing.withdraw_approval_id}
+      name={withdrawing.name} scope={scope} close={() => setWithdrawing(undefined)} onWithdrawn={refresh} />}
     <DocumentPreviewDialog source={previewSource} onClose={() => setPreviewSource(undefined)} />
     <Dialog open={createOpen} onOpenChange={setCreateOpen}>
       <DialogContent>

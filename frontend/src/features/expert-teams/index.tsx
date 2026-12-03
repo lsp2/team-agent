@@ -1,3 +1,4 @@
+import { WithdrawApprovalConfirmation } from '@/features/approvals/withdraw-confirmation'
 import { ResourceCreator } from '@/components/username-avatar'
 import { publicationFilterOptions, publicationFilterValue } from '@/features/agents/list-filters'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
@@ -37,6 +38,7 @@ type Team = Omit<TeamInput, 'status'> & {
   id: string; creator_username?: string | null; version: number; status: keyof typeof publicationLabels
   can_edit: boolean; can_delete: boolean; can_share: boolean
   pending_action: 'publish' | 'delete' | null
+  withdraw_approval_id: string | null
 }
 const path = '/expert-teams'
 const visibilityLabels = { private: '个人', tenant: '团队' }
@@ -150,7 +152,8 @@ export function ExpertTeamsPage({ scope, canWrite }: {
                     actions={[
                       ...(team.can_share ? [{ label: '发布共享', run: () => { setSharing(true); setSelected(team) } }] : []),
                     ]}
-                    remove={team.can_delete ? () => setConfirming(team) : undefined} />
+                    locked={team.pending_action !== null || team.status === 'pending'}
+                    remove={(team.withdraw_approval_id || team.can_delete) ? () => setConfirming(team) : undefined} />
                 </TableCell>
               </TableRow>
             ))}
@@ -172,7 +175,9 @@ export function ExpertTeamsPage({ scope, canWrite }: {
           </SheetContent>
         </Sheet>
       )}
-      {confirming && <DeleteConfirmation title='删除专家团' name={confirming.name}
+      {confirming?.withdraw_approval_id && <WithdrawApprovalConfirmation id={confirming.withdraw_approval_id}
+        name={confirming.name} scope={scope} publication={confirming.pending_action === 'publish'} close={() => setConfirming(undefined)} />}
+      {confirming && !confirming.withdraw_approval_id && <DeleteConfirmation title='删除专家团' name={confirming.name}
         consequence={confirming.visibility === 'tenant' && confirming.status === 'published'
           ? '管理员通过审核后删除此团队版。' : '成员智能体将保留。'}
         close={() => setConfirming(undefined)} remove={() => remove(confirming)} />}
