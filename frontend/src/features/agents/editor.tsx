@@ -14,10 +14,10 @@ import { ResourcePicker } from './resource-picker'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { LEGACY_DELIVERY_ID, TOOLSETS } from './toolsets'
-import { agentApi, AgentRequestError, type AgentDetail, type AgentInput, type Profiles, type Visibility } from './api'
+import { agentApi, AgentRequestError, isTemplate, type AgentDetail, type AgentInput, type Profiles, type Visibility } from './api'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
-export const visibilityLabels: Record<Visibility, string> = { private: '私有', team: '团队', template: '模板' }
+export const visibilityLabels: Record<Visibility, string> = { private: '个人', team: '团队', private_template: '个人', template: '团队' }
 
 const profileLabels: Record<keyof Profiles, string> = {
   soul: 'SOUL 性格', user: 'USER 用户级', memory: 'MEMORY 长期记忆', agents: 'AGENTS 系统级',
@@ -35,7 +35,7 @@ function initialInput(detail?: AgentDetail, visibility?: Visibility, copying?: b
     visibility: visibility ?? detail?.visibility ?? 'private',
     runtime: detail?.runtime ?? 'agent',
     tags: detail?.tags ?? [],
-    status: visibility === 'template' || detail?.visibility === 'template' && !copying ? undefined :
+    status: isTemplate(visibility ?? detail?.visibility ?? 'private') && !copying ? undefined :
       !copying && detail?.status === 'draft' ? 'draft' : 'published',
     model: detail ? {
       provider_id: detail.model.provider_id, provider: detail.model.provider, name: detail.model.name, url: detail.model.url,
@@ -62,13 +62,14 @@ function McpDialog({disabled, onAdd}:{disabled:boolean;onAdd:(id:string)=>void})
   return <><Dialog open={open} onOpenChange={setOpen}><DialogTrigger asChild><Button type='button' variant='outline' disabled={disabled}><Plus className='mr-1 size-4'/>添加 MCP</Button></DialogTrigger><DialogContent><DialogHeader><DialogTitle>添加 MCP 标识</DialogTitle><DialogDescription>填写已存在的 MCP 标识，本操作只保存配置。</DialogDescription></DialogHeader><form id={formId} className='grid gap-4' onSubmit={event => { event.preventDefault(); add() }}><Input autoFocus value={id} disabled={disabled} onChange={e=>setId(e.target.value)} placeholder='例如 mcp-server-name' maxLength={128} required /></form><DialogFooter><Button type='button' variant='outline' onClick={()=>setOpen(false)}>取消</Button><Button type='submit' form={formId} disabled={disabled}>添加</Button></DialogFooter></DialogContent></Dialog></>
 }
 
-export function AgentEditor({ detail, newVisibility, copying, sharing, canShare, canCreateTemplate, readOnly, busy, error, onCancel, onSave, onReload, formId }: {
+export function AgentEditor({ detail, newVisibility, copying, sharing, canShare, canSaveAsTemplate, submitLabel, readOnly, busy, error, onCancel, onSave, onReload, formId }: {
   detail?: AgentDetail
   newVisibility?: Visibility
   copying?: boolean
   sharing?: boolean
   canShare: boolean
-  canCreateTemplate: boolean
+  canSaveAsTemplate: boolean
+  submitLabel?: string
   readOnly?: boolean
   busy: boolean
   error: Error | null
@@ -111,7 +112,7 @@ export function AgentEditor({ detail, newVisibility, copying, sharing, canShare,
       setInvalid('请输入名称')
       return
     }
-    const visibility = saveTemplate ? 'template' : input.visibility
+    const visibility = saveTemplate ? 'private_template' : input.visibility
     const capabilities = {
       tools: selectedTools, skills: parseReferences(references.skills),
       mcp: parseReferences(references.mcp), knowledge_bases: parseReferences(references.knowledge_bases),
@@ -119,7 +120,7 @@ export function AgentEditor({ detail, newVisibility, copying, sharing, canShare,
     onSave({
       ...input,
       visibility,
-      status: visibility === 'template' || copying ? undefined : input.status,
+      status: isTemplate(visibility) || copying ? undefined : input.status,
       name: input.name.trim(),
       tags: parseReferences(tags),
       capabilities,
@@ -146,7 +147,7 @@ export function AgentEditor({ detail, newVisibility, copying, sharing, canShare,
               <div className='sm:col-span-2'>
                 <Field label='描述'><textarea className={fieldStyle} rows={3} maxLength={4096} value={input.description} onChange={(event) => update('description', event.target.value)} /></Field>
               </div>
-              {input.visibility !== 'template' && (
+              {!isTemplate(input.visibility) && (
                 <Field label='可见性'>
                   <Select disabled={readOnly || busy || sharing || Boolean(detail && !copying && detail.visibility === 'team')}
                     value={input.status === 'draft' ? 'draft' : input.visibility}
@@ -158,7 +159,7 @@ export function AgentEditor({ detail, newVisibility, copying, sharing, canShare,
                     <SelectContent>
                       {!copying && !sharing && (!detail || detail.status === 'draft' || detail.status === 'published' && detail.visibility === 'private') &&
                         <SelectItem value='draft'>草稿</SelectItem>}
-                      <SelectItem value='private'>私有</SelectItem>
+                      <SelectItem value='private'>个人</SelectItem>
                       {(canShare && (!detail || copying || detail.status === 'draft') || input.visibility === 'team') && <SelectItem value='team'>团队</SelectItem>}
                     </SelectContent>
                   </Select>
@@ -300,11 +301,11 @@ export function AgentEditor({ detail, newVisibility, copying, sharing, canShare,
     <SheetFooter className='shrink-0 flex-row flex-wrap justify-end border-t'>
       {conflict && <Button type='button' variant='outline' onClick={onReload}>放弃更改并重新加载</Button>}
       <Button type='button' variant='outline' disabled={busy} onClick={onCancel}>{readOnly ? '关闭' : '取消'}</Button>
-      {!readOnly && canCreateTemplate && !copying && !sharing && input.visibility !== 'template' &&
-        <Button type='button' onClick={() => save(true)} variant='outline' disabled={busy || conflict}>保存为模板</Button>}
+      {!readOnly && canSaveAsTemplate && !isTemplate(input.visibility) &&
+        <Button type='button' onClick={() => save(true)} variant='outline' disabled={busy || conflict}>存为模板</Button>}
       {!readOnly && <Button type='submit' form={formId} disabled={busy || conflict}>
-        {busy ? '正在保存…' : copying || sharing || input.visibility === 'team' && detail?.status !== 'published' ||
-          (detail?.status === 'pending' || detail?.status === 'rejected') && input.visibility !== 'template' ? '提交申请' : '保存'}
+        {busy ? '正在保存…' : submitLabel ?? (copying || sharing || input.visibility === 'team' && detail?.status !== 'published' ||
+          detail?.status === 'pending' || detail?.status === 'rejected' ? '提交申请' : '保存')}
       </Button>}
     </SheetFooter>
     </>

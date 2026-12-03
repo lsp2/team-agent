@@ -14,8 +14,8 @@ from app.sharing import (
 from app.skills_domain.models import SkillRecord
 from app.skills_domain.bindings import lock_selectable_skill_ids, sync_agent_skill_bindings
 
-from .models import AgentRecord, now
-from .schemas import AgentList, Definition, Detail, EditFields, Instantiate, Summary, Version
+from .models import AgentRecord, TEMPLATE_VISIBILITIES, now
+from .schemas import AgentList, Definition, Detail, EditFields, Instantiate, PublishTemplate, Summary, Version
 from .secrets import seal
 
 router = APIRouter(prefix="/agents", tags=["agents"])
@@ -38,9 +38,9 @@ def _visible(principal: Principal):
         AgentRecord.tenant_id == principal.tenant_id,
         or_(
             AgentRecord.owner_id == principal.user_id,
-            AgentRecord.visibility == "template",
+            and_(AgentRecord.visibility == "template", AgentRecord.status.notin_(("pending", "rejected"))),
             and_(AgentRecord.visibility == "team", AgentRecord.status == "published"),
-            AgentRecord.visibility == "team" if permits(principal, "approvals.review") else False,
+            AgentRecord.visibility.in_(("team", "template")) if permits(principal, "approvals.review") else False,
         ),
     )
 
@@ -73,9 +73,16 @@ def _can_delete(row: AgentRecord, principal: Principal) -> bool:
     return row.owner_id == principal.user_id
 
 
+def _published_template(row):
+    return row.visibility == "template" and row.status not in ("pending", "rejected")
+
+
 def _can_unshare(row, principal):
-    return (principal.allows("agents.write") and row.visibility == "team"
-            and row.status == "published" and permits(principal, "agents.unshare_team"))
+    if not principal.allows("agents.write"):
+        return False
+    if _published_template(row):
+        return permits(principal, "agents.unshare_template")
+    return row.visibility == "team" and row.status == "published" and permits(principal, "agents.unshare_team")
 
 
 def _conflict():
@@ -87,9 +94,13 @@ def _summary(row: AgentRecord, principal: Principal, creator_username: str | Non
     if creator_username is None and row.owner_id == principal.user_id:
         creator_username = principal.username or None
     destructive = pending_action in ("delete", "unshare")
+    owns_personal_template = (row.visibility == "private_template" and row.owner_id == principal.user_id
+                               and principal.allows("agents.write"))
     return {
         **{key: getattr(row, key) for key in SUMMARY_FIELDS},
-        "status": None if row.visibility == "template" else row.status,
+        "status": None if row.visibility == "private_template" or _published_template(row) else row.status,
+        "can_request_team_template": owns_personal_template and permits(principal, "agents.request_team_template"),
+        "can_create_team_template": owns_personal_template and permits(principal, "agents.create_team_template"),
         "can_edit": _can_edit(row, principal) and not destructive,
         "can_delete": _can_delete(row, principal) and not destructive,
         "can_unshare": _can_unshare(row, principal) and not destructive,
@@ -127,7 +138,7 @@ def _secret_update(row: AgentRecord, payload) -> dict:
 
 
 def _dump(payload, *, partial=False) -> dict:
-    return payload.model_dump(mode="json", exclude={"model": {"api_key"}, "version": True}, exclude_unset=partial)
+    return payload.model_dump(mode="json", exclude={"model": {"api_key"}, "version": True, "direct": True}, exclude_unset=partial)
 
 
 def _bound_model(session, tenant_id, model):
@@ -189,11 +200,15 @@ def validate_shared_capabilities(session, tenant_id, capabilities):
                 raise HTTPException(422, message)
 
 
-def _insert(session, principal, values, payload, *, review_private=False):
+def _insert(session, principal, values, payload, *, review_private=False, direct_template=False):
     row = AgentRecord(id=uuid4().hex, tenant_id=principal.tenant_id, owner_id=principal.user_id, **values)
-    if row.visibility == "template":
-        require_permission(principal, "agents.create_template")
+    if row.visibility == "private_template":
         row.status = "draft"
+    elif row.visibility == "template":
+        permission = "agents.create_team_template" if direct_template else "agents.request_team_template"
+        require_permission(principal, permission)
+        validate_shared_capabilities(session, row.tenant_id, row.capabilities)
+        row.status = "published" if direct_template else "pending"
     elif row.visibility == "team":
         require_permission(principal, "agents.share")
         validate_shared_capabilities(session, row.tenant_id, row.capabilities)
@@ -224,6 +239,8 @@ def create_agent(request: Request, payload: Definition, principal: Writer):
     with _db(request).session() as session:
         lock_sharing(session, principal.tenant_id)
         values = _dump(payload)
+        if payload.visibility in TEMPLATE_VISIBILITIES:
+            values["visibility"] = "private_template"
         if payload.visibility == "private" and "visibility" in payload.model_fields_set and "status" not in payload.model_fields_set:
             values["status"] = "published"
         return _insert(session, principal, values, payload)
@@ -257,8 +274,15 @@ def edit_agent(agent_id: str, request: Request, payload: EditFields, principal: 
             raise HTTPException(409, "请使用共享、取消共享或保存为模板操作")
         status = values.get("status", row.status)
         action = None
-        if row.visibility == "template":
+        if visibility == "private_template":
             status = "draft"
+        elif visibility == "template":
+            validate_shared_capabilities(session, row.tenant_id, values.get("capabilities", row.capabilities))
+            if _published_template(row):
+                status = "published"
+            else:
+                require_permission(principal, "agents.request_team_template")
+                status, action = "pending", "publish"
         elif visibility == "team":
             if row.status == "published" and status != "published":
                 raise HTTPException(409, "请提交取消共享申请")
@@ -301,7 +325,7 @@ def delete_agent(agent_id: str, request: Request, principal: Writer, version: An
         if row.version != version:
             raise _conflict()
         reject_member_change(session, row)
-        if row.visibility == "template" or (row.visibility == "team" and row.status == "published"):
+        if _published_template(row) or (row.visibility == "team" and row.status == "published"):
             submit(session, principal, "agent", row.id, row.name, "delete")
             status = 202
         else:
@@ -320,7 +344,7 @@ def unshare_agent(agent_id: str, request: Request, principal: Writer, version: A
         lock_sharing(session, principal.tenant_id)
         row = _record(session, principal, agent_id, lock=True)
         if not _can_unshare(row, principal):
-            raise HTTPException(403, "当前角色无权取消此智能体的共享")
+            raise HTTPException(403, "当前角色无权取消共享此资源")
         if row.version != version:
             raise _conflict()
         reject_member_change(session, row)
@@ -329,13 +353,13 @@ def unshare_agent(agent_id: str, request: Request, principal: Writer, version: A
         return Response(status_code=202)
 
 
-def _copy_agent(session, principal, source, payload, visibility, *, review_private=False):
+def _copy_agent(session, principal, source, payload, visibility, *, review_private=False, direct_template=False):
     if source.version != payload.version:
         raise _conflict()
     values = _patch(source, _dump(payload, partial=True))
-    defaults = {key: getattr(source, key) for key in ("description", "runtime", "tags", *CONFIG_FIELDS)}
+    defaults = {key: getattr(source, key) for key in ("name", "description", "runtime", "tags", *CONFIG_FIELDS)}
     return _insert(session, principal, defaults | values | {"visibility": visibility, "status": "published"},
-                   payload, review_private=review_private)
+                   payload, review_private=review_private, direct_template=direct_template)
 
 
 @router.post("/{agent_id}/instantiate", response_model=Detail, status_code=201)
@@ -343,9 +367,29 @@ def instantiate_template(agent_id: str, request: Request, payload: Instantiate, 
     with _db(request).session() as session:
         lock_sharing(session, principal.tenant_id)
         source = _record(session, principal, agent_id, lock=True)
-        if source.visibility != "template":
-            raise HTTPException(409, "仅可从模板新建智能体")
+        if source.visibility not in TEMPLATE_VISIBILITIES or source.status in ("pending", "rejected"):
+            raise HTTPException(409, "请选择可用的模板")
         return _copy_agent(session, principal, source, payload, payload.visibility or "private", review_private=True)
+
+
+@router.post("/{agent_id}/save-template", response_model=Detail, status_code=201)
+def save_agent_template(agent_id: str, request: Request, payload: EditFields, principal: Writer):
+    with _db(request).session() as session:
+        lock_sharing(session, principal.tenant_id)
+        source = _record(session, principal, agent_id, lock=True)
+        if source.visibility in TEMPLATE_VISIBILITIES:
+            raise HTTPException(409, "请选择智能体作为来源")
+        return _copy_agent(session, principal, source, payload, "private_template")
+
+
+@router.post("/{agent_id}/publish-template", response_model=Detail, status_code=201)
+def publish_team_template(agent_id: str, request: Request, payload: PublishTemplate, principal: Writer):
+    with _db(request).session() as session:
+        lock_sharing(session, principal.tenant_id)
+        source = _record(session, principal, agent_id, lock=True)
+        if source.visibility != "private_template" or source.owner_id != principal.user_id:
+            raise HTTPException(409, "只能从自己的个人模板创建团队版")
+        return _copy_agent(session, principal, source, payload, "template", direct_template=payload.direct)
 
 
 @router.post("/{agent_id}/share", response_model=Detail, status_code=201)
@@ -355,7 +399,7 @@ def share_agent(agent_id: str, request: Request, payload: Instantiate, principal
         lock_sharing(session, principal.tenant_id)
         source = _record(session, principal, agent_id, lock=True)
         if source.owner_id != principal.user_id or source.visibility != "private" or source.status != "published":
-            raise HTTPException(409, "只能共享自己已发布的私有智能体")
+            raise HTTPException(409, "只能共享自己已发布的个人智能体")
         return _copy_agent(session, principal, source, payload, "team")
 
 
@@ -368,7 +412,7 @@ def apply_agent_decision(session, approval, approved):
     if approval.action == "publish":
         if row.status != "pending":
             raise HTTPException(409, "智能体当前不等待发布")
-        if approved and row.visibility == "team":
+        if approved and row.visibility in ("team", "template"):
             validate_shared_capabilities(session, row.tenant_id, row.capabilities)
         row.status = "published" if approved else "rejected"
     elif approved:
@@ -376,7 +420,7 @@ def apply_agent_decision(session, approval, approved):
         if approval.action == "delete":
             session.delete(row)
             return
-        row.visibility = "private"
+        row.visibility = "private_template" if row.visibility == "template" else "private"
         row.updated_at = now()
     else:
         return

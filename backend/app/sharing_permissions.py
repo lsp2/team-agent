@@ -1,7 +1,9 @@
 TEAM_PERMISSIONS = {
-    "agents.create_template": ("智能体", "新建公共模板"),
-    "agents.edit_template": ("智能体", "编辑公共模板"),
-    "agents.delete_template": ("智能体", "申请删除公共模板"),
+    "agents.request_team_template": ("智能体", "申请发布团队模板"),
+    "agents.create_team_template": ("智能体", "直接创建团队模板"),
+    "agents.unshare_template": ("智能体", "申请取消共享团队模板"),
+    "agents.edit_template": ("智能体", "编辑团队模板"),
+    "agents.delete_template": ("智能体", "申请删除团队模板"),
     "agents.share": ("智能体", "申请发布团队智能体"),
     "agents.edit_team": ("智能体", "编辑团队智能体"),
     "agents.delete_team": ("智能体", "申请删除团队智能体"),

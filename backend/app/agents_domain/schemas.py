@@ -3,7 +3,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, StringConstraints, field_validator, model_validator
 
-Visibility = Literal["private", "team", "template"]
+Visibility = Literal["private", "team", "private_template", "template"]
 PublishStatus = Literal["draft", "published"]
 Runtime = Literal["agent", "user"]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
@@ -101,7 +101,13 @@ class Instantiate(EditFields):
     status: PublishStatus | None = None
 
 
+class PublishTemplate(EditFields):
+    direct: bool = False
+
+
 class Summary(AgentFields):
+    can_request_team_template: bool
+    can_create_team_template: bool
     status: Literal["draft", "published", "pending", "rejected"] | None
     can_delete: bool
     can_unshare: bool

@@ -23,7 +23,7 @@ const statusTones = { pending: 'warning', approved: 'success', rejected: 'danger
 const effects = {
   publish: '按申请的可见范围发布该资源。',
   delete: '删除该资源。',
-  unshare: '将该资源改为私有，撤销团队的访问权限。',
+  unshare: '将该资源改为个人，撤销团队的访问权限。',
 }
 
 type Approval = {

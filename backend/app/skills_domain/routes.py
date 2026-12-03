@@ -497,8 +497,8 @@ def set_binding(agent_id: str, skill_id: str, payload: BindingUpdate, request: R
         if not _can_edit(agent, principal):
             raise HTTPException(403, "当前角色无权修改此智能体的技能绑定")
         protect_destructive_request(session, principal, "agent", agent.id)
-        if payload.enabled and agent.visibility == "team" and skill.visibility != "team":
-            raise HTTPException(422, "团队智能体只能绑定已共享的技能")
+        if payload.enabled and agent.visibility in ("team", "template") and skill.visibility != "team":
+            raise HTTPException(422, "团队智能体或模板只能绑定已共享的技能")
         if skill.owner_id != principal.user_id and skill.visibility != "team":
             raise HTTPException(404, "技能不存在")
         binding = session.get(SkillBinding, (principal.tenant_id, agent_id, skill_id))

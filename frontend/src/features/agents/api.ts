@@ -4,7 +4,8 @@ export const publicationLabels = { draft: '草稿', published: '已发布', pend
 
 export const publicationTones = { draft: 'neutral', published: 'success', pending: 'warning', rejected: 'danger' } satisfies Record<keyof typeof publicationLabels, StatusTone>
 
-export type Visibility = 'private' | 'team' | 'template'
+export type Visibility = 'private' | 'team' | 'private_template' | 'template'
+export const isTemplate = (visibility: Visibility) => visibility === 'private_template' || visibility === 'template'
 
 export type AgentFields = {
   name: string
@@ -17,6 +18,8 @@ export type AgentFields = {
 
 export type AgentSummary = Omit<AgentFields, 'status'> & {
   status: 'draft' | 'published' | 'pending' | 'rejected' | null
+  can_request_team_template: boolean
+  can_create_team_template: boolean
   can_delete: boolean
   can_unshare: boolean
   can_share: boolean
@@ -84,6 +87,10 @@ export const agentApi = {
     request<AgentDetail>('/' + encodeURIComponent(id), 'PUT', { ...input, version }),
   instantiate: (id: string, version: number, input: AgentInput) =>
     request<AgentDetail>('/' + encodeURIComponent(id) + '/instantiate', 'POST', { ...input, version }),
+  saveTemplate: (id: string, version: number, input: AgentInput) =>
+    request<AgentDetail>('/' + encodeURIComponent(id) + '/save-template', 'POST', { ...input, version }),
+  publishTemplate: (id: string, version: number, input: AgentInput, direct: boolean) =>
+    request<AgentDetail>('/' + encodeURIComponent(id) + '/publish-template', 'POST', { ...input, version, direct }),
   share: (id: string, version: number, input: AgentInput) =>
     request<AgentDetail>('/' + encodeURIComponent(id) + '/share', 'POST', { ...input, version }),
   unshare: (id: string, version: number) =>

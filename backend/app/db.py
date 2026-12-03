@@ -66,6 +66,7 @@ class Database:
                 if engine.dialect.name == "postgresql":
                     self._migrate_knowledge(connection)
                     self._migrate_sharing_roles(connection)
+                    self._migrate_template_permissions(connection)
                     inspector = inspect(connection)
                     if inspector.has_table("chat_sessions") and not any(
                         column["name"] == "unread_turn_id" for column in inspector.get_columns("chat_sessions")
@@ -130,8 +131,44 @@ class Database:
                 elif slug == "admin":
                     desired = set(DEFAULT_PERMISSIONS["admin"])
                 else:
-                    desired = baseline | TEAM_PERMISSIONS.keys()
+                    desired = baseline | (TEAM_PERMISSIONS.keys() - {"agents.create_team_template"})
                 if desired == baseline:
+                    continue
+                connection.execute(update(Role).where(
+                    Role.tenant_id == tenant, Role.slug == slug,
+                ).values(permissions=sorted(desired)))
+                connection.exec_driver_sql(
+                    "INSERT INTO identity_role_revisions (tenant_id, slug, version) VALUES (%s, %s, %s) "
+                    "ON CONFLICT (tenant_id, slug) DO UPDATE SET version = EXCLUDED.version",
+                    (tenant, slug, uuid4().hex),
+                )
+
+    @staticmethod
+    def _migrate_template_permissions(connection: Connection) -> None:
+        from uuid import uuid4
+
+        from app.identity.models import Role
+        from app.identity.service import DEFAULT_PERMISSIONS
+
+        connection.exec_driver_sql("""
+            CREATE TABLE IF NOT EXISTS team_template_permission_defaults (tenant_id VARCHAR(64) PRIMARY KEY)
+        """)
+        tenants = connection.exec_driver_sql("""
+            INSERT INTO team_template_permission_defaults (tenant_id)
+            SELECT DISTINCT tenant_id FROM identity_roles
+            ON CONFLICT DO NOTHING RETURNING tenant_id
+        """).scalars().all()
+        for tenant in tenants:
+            roles = connection.execute(select(Role.slug, Role.permissions).where(Role.tenant_id == tenant)).all()
+            for slug, permissions in roles:
+                desired = set(permissions) - {"agents.create_template"}
+                if slug == "developer":
+                    desired.update({"agents.request_team_template", "agents.unshare_template"})
+                elif slug == "admin":
+                    desired = set(DEFAULT_PERMISSIONS["admin"])
+                elif slug != "owner" and "agents.create_template" in permissions:
+                    desired.add("agents.create_team_template")
+                if desired == set(permissions):
                     continue
                 connection.execute(update(Role).where(
                     Role.tenant_id == tenant, Role.slug == slug,

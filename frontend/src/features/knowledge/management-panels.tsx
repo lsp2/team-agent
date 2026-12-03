@@ -172,7 +172,7 @@ export function SettingsPanel({ library, onSaved, onDeleted }: { library: Librar
       <Button className='w-fit' disabled={!library.can_edit}>保存名称和描述</Button>
     </form>
     <dl className='divide-y rounded-md border px-3'>
-      <Row label='可见性' value={library.visibility === 'private' ? '私有' : library.visibility === 'shared' ? '授权共享' : '租户可见'} />
+      <Row label='可见性' value={library.visibility === 'private' ? '个人' : library.visibility === 'shared' ? '授权共享' : '租户可见'} />
       <Row label='状态' value={library.pending_action === 'delete' ? '待审核删除' : library.pending_action === 'unshare' ? '待审核取消共享' : library.status} />
       <Row label='创建时间' value={new Date(library.created_at).toLocaleString()} />
       <Row label='更新时间' value={new Date(library.updated_at).toLocaleString()} />

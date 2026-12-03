@@ -20,7 +20,7 @@ READ_PERMISSIONS = {"agents.read", "documents.read", "knowledge.read", "platform
 WRITE_PERMISSIONS = {"agents.write", "documents.write", "knowledge.write", "uploads.write"}
 DEFAULT_PERMISSIONS = {
     "viewer": READ_PERMISSIONS,
-    "developer": READ_PERMISSIONS | WRITE_PERMISSIONS | TEAM_PERMISSIONS.keys(),
+    "developer": READ_PERMISSIONS | WRITE_PERMISSIONS | (TEAM_PERMISSIONS.keys() - {"agents.create_team_template"}),
     "admin": {"*"},
     "owner": READ_PERMISSIONS | WRITE_PERMISSIONS,
 }

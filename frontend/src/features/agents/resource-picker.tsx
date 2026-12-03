@@ -17,7 +17,7 @@ type Resource = {
   source?: string
   visibility: string
 }
-const visibilityNames: Record<string, string> = { private: '私有', shared: '共享', tenant: '租户', team: '团队' }
+const visibilityNames: Record<string, string> = { private: '个人', shared: '共享', tenant: '租户', team: '团队' }
 
 export function ResourcePicker({ kind, selected, disabled, onToggle }: {
   kind: 'skills' | 'knowledge_bases'; selected: string[]; disabled: boolean
@@ -58,7 +58,7 @@ export function ResourcePicker({ kind, selected, disabled, onToggle }: {
               <SelectItem value='source:builtin'>内置</SelectItem>
               <SelectItem value='source:tenant'>租户创建</SelectItem>
             </>}
-            <SelectItem value='private'>私有</SelectItem>
+            <SelectItem value='private'>个人</SelectItem>
             {isSkills ? <SelectItem value='team'>团队</SelectItem> : <>
               <SelectItem value='tenant'>租户</SelectItem>
               <SelectItem value='shared'>共享</SelectItem>

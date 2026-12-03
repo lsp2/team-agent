@@ -7,7 +7,7 @@ import { DocumentPanel } from './documents-panel'
 import { GraphPanel, GrantsPanel, SettingsPanel, SyncPanel } from './management-panels'
 import type { Library } from './api'
 
-const labels = { private: '私有', shared: '授权共享', tenant: '租户可见' }
+const labels = { private: '个人', shared: '授权共享', tenant: '租户可见' }
 
 export function LibraryWorkspace({ library, scope, canUpload, onBack, onUpdated, onDeleted }: {
   library: Library

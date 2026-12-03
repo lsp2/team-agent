@@ -136,23 +136,29 @@ def test_sharing_role_migration_preserves_administrator_access_and_runs_once(dat
         ordinary = create_user(db, "legacy", "another", "Legacy user", PASSWORD, "owner")
         db.get(Role, ("legacy", "owner")).permissions = ["*"]
         db.get(Role, ("legacy", "admin")).permissions = ["identity.manage", "agents.write"]
-        db.get(Role, ("legacy", "developer")).permissions = ["agents.write"]
+        db.get(Role, ("legacy", "developer")).permissions = ["agents.write", "agents.create_template"]
         db.commit()
         admin_id, user_id = legacy.id, ordinary.id
 
     with database.engine.begin() as connection:
         Database._migrate_sharing_roles(connection)
+        Database._migrate_template_permissions(connection)
 
     with database.session() as db:
         assert db.get(User, admin_id).role == "admin"
         assert db.get(User, user_id).role == "owner"
         assert db.get(Role, ("legacy", "admin")).permissions == ["*"]
-        assert "agents.edit_team" in db.get(Role, ("legacy", "developer")).permissions
+        developer = db.get(Role, ("legacy", "developer")).permissions
+        assert "agents.edit_team" in developer
+        assert "agents.request_team_template" in developer
+        assert "agents.create_team_template" not in developer
+        assert "agents.create_template" not in developer
         assert "agents.edit_team" not in db.get(Role, ("legacy", "owner")).permissions
         update_role(db, "legacy", "developer", {"agents.read"})
         db.commit()
 
     with database.engine.begin() as connection:
         Database._migrate_sharing_roles(connection)
+        Database._migrate_template_permissions(connection)
     with database.session() as db:
         assert db.get(Role, ("legacy", "developer")).permissions == ["agents.read"]

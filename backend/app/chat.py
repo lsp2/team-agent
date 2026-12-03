@@ -128,7 +128,7 @@ class NewTurn(BaseModel):
 
 
 def agent_access(principal):
-    return (*_visible(principal), AgentRecord.status == "published", AgentRecord.visibility != "template")
+    return (*_visible(principal), AgentRecord.status == "published", AgentRecord.visibility.in_(("private", "team")))
 
 
 def get_agent(db, principal, agent_id):

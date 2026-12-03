@@ -91,10 +91,13 @@ def test_submission_updates_same_request_and_only_admin_can_publish(client):
 
 def test_template_use_creates_private_application_and_private_sharing_copies(client):
     api, _ = client
-    assert api.post("/agents", headers=headers("owner"), json={"name": "Denied", "visibility": "template"}).status_code == 403
-    template = create_agent(api, "template")
+    personal = create_agent(api, "private_template")
+    response = api.post("/agents/" + personal["id"] + "/publish-template", json={"version": personal["version"]})
+    assert response.status_code == 201, response.text
+    template = response.json()
+    assert decide(api, latest(api, template["id"])).status_code == 200
+    template = api.get("/agents/" + template["id"], headers=headers("viewer")).json()
     assert template["status"] is None
-    assert api.get("/agents/" + template["id"], headers=headers("viewer")).status_code == 200
     result = api.post("/agents/" + template["id"] + "/instantiate", headers=headers("owner"),
                       json={"name": "Copied", "version": template["version"], "visibility": "private"})
     assert result.status_code == 201, result.text
@@ -180,3 +183,54 @@ def test_concurrent_decisions_apply_only_once(client):
     recorded = api.get("/approvals/" + approval["id"], headers=headers("admin")).json()
     resulting = api.get("/agents/" + agent["id"]).json()["status"]
     assert resulting == ("published" if recorded["status"] == "approved" else "rejected")
+
+
+def test_personal_template_and_team_template_copy_use_separate_permissions(client):
+    api, _ = client
+    created = api.post("/agents", headers=headers("owner"), json={"name": "My template", "visibility": "private_template"})
+    assert created.status_code == 201, created.text
+    personal = created.json()
+    path = "/agents/" + personal["id"]
+    assert api.get(path, headers=headers("peer")).status_code == 404
+    assert api.post(path + "/publish-template", headers=headers("owner"), json={"version": personal["version"]}).status_code == 403
+
+    agent = create_agent(api, "private")
+    copy = api.post("/agents/" + agent["id"] + "/save-template", json={"version": agent["version"]})
+    assert copy.status_code == 201, copy.text
+    template = copy.json()
+    assert template["visibility"] == "private_template"
+    publish = "/agents/" + template["id"] + "/publish-template"
+    assert api.post(publish, json={"version": template["version"], "direct": True}).status_code == 403
+    result = api.post(publish, json={"version": template["version"]})
+    assert result.status_code == 201, result.text
+    team = result.json()
+    assert team["id"] != template["id"] and team["status"] == "pending"
+    team_path = "/agents/" + team["id"]
+    assert api.get(team_path, headers=headers("viewer")).status_code == 404
+    assert decide(api, latest(api, team["id"])).status_code == 200
+    assert api.get(team_path, headers=headers("viewer")).status_code == 200
+    assert api.get("/agents/" + template["id"]).json()["visibility"] == "private_template"
+
+    admin_template = api.post("/agents", headers=headers("admin"), json={"name": "Admin template", "visibility": "private_template"}).json()
+    published = api.post("/agents/" + admin_template["id"] + "/publish-template", headers=headers("admin"),
+                         json={"version": admin_template["version"], "direct": True})
+    assert published.status_code == 201, published.text
+    assert api.get("/agents/" + published.json()["id"], headers=headers("viewer")).status_code == 200
+
+
+def test_expert_team_share_creates_a_new_pending_record(client):
+    api, _ = client
+    expert = create_agent(api)
+    assert decide(api, latest(api, expert["id"])).status_code == 200
+    definition = {"name": "Expert group", "members": [expert["id"]], "visibility": "private"}
+    original = api.post("/expert-teams", json=definition).json()
+    path = "/expert-teams/" + original["id"]
+    response = api.post(path + "/share", json={**definition, "version": original["version"]})
+    assert response.status_code == 201, response.text
+    shared = response.json()
+    shared_path = "/expert-teams/" + shared["id"]
+    assert shared["id"] != original["id"] and shared["status"] == "pending"
+    assert api.get(shared_path, headers=headers("viewer")).status_code == 404
+    assert decide(api, latest(api, shared["id"])).status_code == 200
+    assert api.get(shared_path, headers=headers("viewer")).json()["status"] == "published"
+    assert api.get(path).json()["visibility"] == "private"

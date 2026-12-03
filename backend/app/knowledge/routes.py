@@ -244,7 +244,7 @@ def unshare_library(request: Request, library_id: str, principal: Principal = wr
         lock_sharing(session, principal.tenant_id)
         row, _ = get_library(session, library_id, principal, "manage")
         if row.visibility == "private":
-            raise HTTPException(409, "该知识库已是私有")
+            raise HTTPException(409, "该知识库已是个人")
         submit(session, principal, "knowledge", row.id, row.name, "unshare")
     return Response(status_code=202)
 
@@ -416,7 +416,7 @@ def grant_access(request: Request, library_id: str, payload: GrantInput, princip
     with db.session() as session, session.begin():
         row, _ = get_library(session, library_id, principal, "manage")
         if row.visibility == "private":
-            raise HTTPException(409, "私有知识库不能授权共享")
+            raise HTTPException(409, "个人知识库不能授权共享")
         if payload.subject_type == "user":
             subject = session.get(User, payload.subject_id)
             if subject is None or subject.tenant_id != row.tenant_id or not subject.enabled or subject.deleted_at is not None:

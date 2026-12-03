@@ -60,7 +60,7 @@ def test_visibility_template_copy_and_secret(client):
     api, session = client
     private = api.post(PREFIX, json={"name": "private"}).json()
     template = api.post(PREFIX, json={
-        "name": "template", "visibility": "template", "status": "published",
+        "name": "template", "visibility": "private_template", "status": "published",
         "model": {"provider": "demo", "api_key": "hidden-value"},
         "capabilities": {"tools": ["calculator"]}, "profiles": {"soul": "Personality"},
     })
@@ -74,6 +74,10 @@ def test_visibility_template_copy_and_secret(client):
 
     teammate = {"x-test-user": "b"}
     outsider = {"x-test-user": "c"}
+    assert api.get(f"{PREFIX}/{source['id']}", headers=teammate).status_code == 404
+    published = api.post(f"{PREFIX}/{source['id']}/publish-template", json={"version": 1, "direct": True})
+    assert published.status_code == 201, published.text
+    source = published.json()
     assert [item["id"] for item in api.get(PREFIX, headers=teammate).json()["items"]] == [source["id"]]
     assert api.get(f"{PREFIX}/{private['id']}", headers=teammate).status_code == 404
     assert api.get(f"{PREFIX}/{source['id']}", headers=outsider).status_code == 404

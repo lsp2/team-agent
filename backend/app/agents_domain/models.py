@@ -6,6 +6,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db import Base
 
 
+TEMPLATE_VISIBILITIES = ("private_template", "template")
+
+
 def now() -> datetime:
     return datetime.now(timezone.utc)
 

@@ -161,7 +161,7 @@ def read_approval(approval_id: str, request: Request,
             if target is not None and target.tenant_id == row.tenant_id:
                 result["description"] = target.description
                 result["details"] = {
-                    "可见范围": [{"team": "团队", "template": "公共模板", "private": "私有"}[target.visibility]],
+                    "可见范围": [{"team": "团队", "template": "团队模板", "private_template": "个人模板", "private": "个人"}[target.visibility]],
                     "默认运行时": ["智能体运行时" if target.runtime == "agent" else "用户运行时"],
                 }
                 if row.action == "publish" or permits(actor, REVIEW_PERMISSION):
@@ -181,7 +181,7 @@ def read_approval(approval_id: str, request: Request,
                 result["description"] = target.definition["description"]
                 definition = target.definition
                 result["details"] = {
-                    "可见范围": ["私有" if definition["visibility"] == "private" else "团队"],
+                    "可见范围": ["个人" if definition["visibility"] == "private" else "团队"],
                     "成员专家": names(AgentRecord, definition["members"]),
                     "最大并发成员数": [str(definition["concurrency"])],
                     "协作方式": ["自动调度" if definition["auto_dispatch"] else "手动调度"],

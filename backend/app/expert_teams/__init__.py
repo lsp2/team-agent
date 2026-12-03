@@ -117,7 +117,7 @@ def _members(session, principal, payload):
         select(AgentRecord)
         .where(
             AgentRecord.id.in_(members),
-            AgentRecord.visibility != "template",
+            AgentRecord.visibility.in_(("private", "team")),
             AgentRecord.status == "published",
             *_visible(principal),
         )
@@ -213,7 +213,7 @@ def share_team(team_id: str, request: Request, payload: TeamUpdate, principal: W
         row = _team(session, team_id, principal)
         _check_version(row, payload.version)
         if row.owner_id != principal.user_id or row.definition["visibility"] != "private" or _status(row) != "published":
-            raise HTTPException(409, "只能共享自己已发布的私有专家团")
+            raise HTTPException(409, "只能共享自己已发布的个人专家团")
         return _insert(session, principal, payload.model_copy(update={"visibility": "tenant"}))
 
 
