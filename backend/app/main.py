@@ -20,6 +20,7 @@ from .identity.directory import router as user_directory
 from .identity.roles import router as role_directory
 from .integrations import router as integrations
 from .knowledge import agent_router as agent_knowledge, router as knowledge
+from .knowledge.bm25 import maintain_index
 from .providers import KnowledgeProvider, ModelProvider
 from .platform_domain import router as platform
 from .skills_domain import router as skills
@@ -58,7 +59,7 @@ def connectors():
 @core.get("/integrations/status")
 def integrations_status(request: Request):
     config = request.app.state.config
-    return {"model_configured": bool(config.model_url), "knowledge_configured": bool(config.kb_url)}
+    return {"model_configured": bool(config.model_url), "knowledge_configured": request.app.state.db.available}
 
 
 @core.get("/storage/status")
@@ -85,7 +86,8 @@ def create_app(config=None, transport=None):
             app.state.store = ObjectStore(config.s3_endpoint, config.s3_access_key,
                                           config.s3_secret_key, config.s3_bucket, config.s3_secure)
             app.state.store.connect()
-            async with sweep_expired_uploads(app.state.db, app.state.store):
+            async with (sweep_expired_uploads(app.state.db, app.state.store),
+                        maintain_index(app.state.db, app.state.store)):
                 try:
                     yield
                 finally:

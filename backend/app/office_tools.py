@@ -103,6 +103,8 @@ def stage_file(store, file, path, required_entry):
         response.close()
         response.release_conn()
 
+    if required_entry is None:
+        return
     with ZipFile(path) as archive:
         members = archive.infolist()
         if len(members) > 1024 or sum(member.file_size for member in members) > MAX_WORKBOOK_XML:
@@ -206,11 +208,12 @@ async def read_powerpoint(read, args):
 
 async def execute_office_tool(store, file, tool, args, *, limit=MAX_OFFICE_TEXT, preview=False):
     suffix = PurePath(file["name"]).suffix.lower()
-    if suffix not in OFFICE_FORMATS or OFFICE_FORMATS[suffix][0] != tool:
+    pdf_for_index = suffix == ".pdf" and tool == "extract_pdf_for_index"
+    if not pdf_for_index and (suffix not in OFFICE_FORMATS or OFFICE_FORMATS[suffix][0] != tool):
         return {"error": "Office 工具与附件格式不匹配"}
     if not 0 < file["size"] <= MAX_WORKBOOK_BYTES:
         return {"error": "Office 附件为空或超过 12 MiB 解析限额"}
-    _, required_entry, _ = OFFICE_FORMATS[suffix]
+    required_entry = None if pdf_for_index else OFFICE_FORMATS[suffix][1]
     try:
         async with asyncio.timeout(15):
             async with _office_slots:
@@ -235,6 +238,12 @@ async def execute_office_tool(store, file, tool, args, *, limit=MAX_OFFICE_TEXT,
                                     text, location = await read_word(read, args)
                                 elif tool == "office_read_excel":
                                     text, location = await read_excel(read, args, preview)
+                                elif pdf_for_index:
+                                    info = await read("pdf_get_info")
+                                    pages = min(info["page_count"], 40)
+                                    result = await read("pdf_extract_text", page_range=f"1-{pages}") if pages else {"pages": []}
+                                    text = "\n".join(f"第 {item['page']} 页\n{item['text']}" for item in result["pages"] if item["text"].strip())
+                                    location = "PDF 文本"
                                 else:
                                     text, location = await read_powerpoint(read, args)
     except TimeoutError:
@@ -278,7 +287,7 @@ resource.setrlimit(resource.RLIMIT_FSIZE, (2 * 1024 ** 2, 2 * 1024 ** 2))
 
 from timeverse_office_doc_mcp.server import TOOL_HANDLERS, audit_logger, main
 
-allowed = {'word_extract_text', 'excel_get_overview', 'excel_read', 'ppt_extract_text', 'ppt_slide_notes'}
+allowed = {'word_extract_text', 'excel_get_overview', 'excel_read', 'ppt_extract_text', 'ppt_slide_notes', 'pdf_get_info', 'pdf_extract_text'}
 for name in tuple(TOOL_HANDLERS):
     if name not in allowed:
         del TOOL_HANDLERS[name]

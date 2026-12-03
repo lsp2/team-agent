@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
@@ -16,6 +17,7 @@ from app.identity import Principal, get_principal
 from app.identity.models import Role, Tenant, User
 from app.knowledge import agent_router, router
 from app.knowledge.delivery import process_delivery
+from app.knowledge.bm25 import build_next_index
 from app.uploads.service import Upload
 
 OWNER = "owner"
@@ -127,7 +129,12 @@ def test_library_visibility_acl_directory_preview_and_search(environment):
     assert "filename*=UTF-8''%E9%A1%B9%E7%9B%AE%E8%AE%A1%E5%88%92.txt" in download.headers["content-disposition"]
     graph = client.get(f"/libraries/{shared}/graph").json()
     assert {"from": directory, "to": document, "relation": "contains"} in graph["edges"]
-    assert client.get("/libraries/search", params={"q": "roadmap"}).json()["items"][0]["document_id"] == document
+    assert client.get("/libraries/search", params={"q": "roadmap"}).json()["partial"] is True
+    assert asyncio.run(build_next_index(database, client.app.state.store))
+    found = client.get("/libraries/search", params={"q": "roadmap"}).json()
+    assert found["items"][0]["document_id"] == document
+    assert found["partial"] is False
+    assert client.get(f"/libraries/{shared}/connection-check").json()["mode"] == "bm25"
 
     identity.user = MEMBER
     assert client.get(f"/libraries/{shared}").json()["access"] == "write"
@@ -187,28 +194,22 @@ def test_library_delivery_is_durable_and_retries(environment):
 from types import SimpleNamespace
 
 
-def test_adapter_global_search_is_scoped_to_agent_and_filters_unowned_hits(environment):
-    client, identity, _, _, _ = environment
+def test_global_bm25_search_only_scores_authorized_libraries(environment):
+    client, identity, database, store, data = environment
     private = create_library(client, "Only owner", "private")
     shared = create_library(client, "Granted", "shared")
+    ids = []
+    for library in (private, shared):
+        response = client.post(f"/libraries/{library}/documents", json={"upload_id": create_upload(database, data["upload/file"])})
+        ids.append(response.json()["id"])
+        assert asyncio.run(build_next_index(database, store))
     grant = {"subject_type": "user", "subject_id": MEMBER, "permission": "read"}
     assert client.put(f"/libraries/{shared}/grants", json=grant).status_code == 200
 
-    class Adapter:
-        base = "mock://knowledge"
-        async def search(self, payload):
-            assert set(payload.base_ids) == {shared}
-            return {"hits": [
-                {"document_id": "ok", "base_id": shared, "text": "allowed"},
-                {"document_id": "private", "base_id": private, "text": "must filter"},
-                {"document_id": "unknown", "base_id": "outside", "text": "must filter"},
-            ]}
-
-    client.app.state.kb = Adapter()
     identity.user = MEMBER
-    result = client.get("/libraries/search", params={"q": "x"})
+    result = client.get("/libraries/search", params={"q": "roadmap"})
     assert result.status_code == 200, result.text
-    assert result.json()["items"] == [{"document_id": "ok", "base_id": shared, "text": "allowed"}]
+    assert [hit["document_id"] for hit in result.json()["items"]] == [ids[1]]
 
 
 def test_adapter_not_called_when_agent_or_user_has_no_accessible_libraries(environment):
@@ -253,25 +254,20 @@ def test_bearer_agent_context_is_trusted_for_library_access(environment):
     assert [item["id"] for item in response.json()["items"]] == [shared]
 
 
-def test_agent_search_uses_trusted_actor_scope_and_drops_unowned_hits(environment):
-    client, _, _, _, _ = environment
+def test_agent_search_uses_trusted_actor_scope(environment):
+    client, _, database, store, data = environment
     shared = create_library(client, "Agent search", "shared")
+    outside = create_library(client, "Private", "private")
     assert client.put(f"/libraries/{shared}/grants", json={
         "subject_type": "agent", "subject_id": "server-agent", "permission": "read",
     }).status_code == 200
+    ids = []
+    for library in (shared, outside):
+        response = client.post(f"/libraries/{library}/documents", json={"upload_id": create_upload(database, data["upload/file"])})
+        ids.append(response.json()["id"])
+        assert asyncio.run(build_next_index(database, store))
     client.app.state.config = SimpleNamespace(token="fixture-token", tenant="alpha", actor="server-agent")
-
-    class Adapter:
-        base = "mock://knowledge"
-        async def search(self, payload):
-            assert payload.base_ids == [shared]
-            return {"hits": [
-                {"document_id": "kept", "base_id": shared, "text": "allowed"},
-                {"document_id": "dropped", "base_id": "other", "text": "outside"},
-            ]}
-
-    client.app.state.kb = Adapter()
-    response = client.get("/agent-knowledge/search?q=term&agent_id=untrusted-client-value",
+    response = client.get("/agent-knowledge/search?q=roadmap&agent_id=untrusted-client-value",
                           headers={"Authorization": "Bearer fixture-token"})
     assert response.status_code == 200, response.text
-    assert response.json()["items"] == [{"document_id": "kept", "base_id": shared, "text": "allowed"}]
+    assert [hit["document_id"] for hit in response.json()["items"]] == [ids[0]]

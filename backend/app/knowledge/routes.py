@@ -4,18 +4,17 @@ from io import BytesIO
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
-import anyio
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from app.identity import Principal, require
 from app.identity.creator_names import usernames_by_id
 from app.identity.models import User
 from app.integrations import authorize
 from app.uploads.service import Upload, owned_upload
-from app.schemas import Search
+from .bm25 import IndexEntry, search_index
 from .models import KnowledgeDelivery, Library, LibraryDocument, LibraryFolder, LibraryGrant
 
 router = APIRouter(tags=["knowledge libraries"])
@@ -158,102 +157,21 @@ def create_library(request: Request, payload: LibraryInput, principal: Principal
 @router.get("/libraries/search")
 async def search_libraries(request: Request, q: str, library_id: str | None = None, limit: int = Query(default=10, ge=1, le=100),
                     principal: Principal = Depends(require("knowledge.read"))):
-    if not q.strip() or not 1 <= limit <= 100:
-        raise HTTPException(422, "检索条件无效")
-    db, store = db_for(request), request.app.state.store
-    with db.session() as session:
-        rows = list(session.scalars(select(Library).where(Library.tenant_id == str(principal.tenant_id))))
-        allowed = []
-        for row in rows:
-            try:
-                access(session, row, principal)
-                if library_id is None or row.id == library_id:
-                    allowed.append(row.id)
-            except HTTPException:
-                continue
-        if library_id and library_id not in allowed:
-            raise HTTPException(404, "知识库不存在")
-        docs = list(session.scalars(select(LibraryDocument).where(LibraryDocument.library_id.in_(allowed)))) if allowed else []
-    return await search_library_content(store, getattr(request.app.state, "kb", None), q, allowed, docs, limit)
-
-
-async def search_library_content(store, kb, q, allowed, docs, limit):
-    if not allowed:
-        return {"items": [], "partial": False}
-    # Use the established adapter when an adapter implementation is present. The local streaming fallback
-    # supports isolated tests and deployments without a configured upstream index.
-    if kb is not None and callable(getattr(kb, "search", None)) and getattr(kb, "base", ""):
-        result = await kb.search(Search(query=q.strip(), base_ids=allowed, limit=limit))
-        upstream = result.get("hits", []) if isinstance(result, dict) else getattr(result, "hits", [])
-        owned_docs = {doc.id: doc.library_id for doc in docs}
-        hits = []
-        for hit in upstream:
-            if not isinstance(hit, dict):
-                continue
-            base_id = hit.get("base_id") or hit.get("library_id")
-            doc_id = hit.get("document_id")
-            if base_id not in allowed and (not doc_id or owned_docs.get(str(doc_id)) not in allowed):
-                continue
-            hits.append(hit)
-            if len(hits) >= limit:
-                break
-        return {"items": hits, "partial": False}
-    return await anyio.to_thread.run_sync(search_local_documents, store, q, docs, limit)
-
-
-def search_local_documents(store, q, docs, limit):
-    hits = []
-    remaining = 8 * 1024 * 1024
-    partial = False
-    if store.available:
-        for doc in docs[:100]:
-            if not (doc.content_type.startswith("text/") or doc.content_type in {"application/json", "application/xml"}):
-                continue
-            if remaining <= 0:
-                partial = True
-                break
-            obj = store._client.get_object(store.bucket, doc.object_key)
-            try:
-                tail = b""
-                for chunk in obj.stream(64 * 1024):
-                    if len(chunk) > remaining:
-                        chunk = chunk[:remaining]
-                        partial = True
-                    remaining -= len(chunk)
-                    data = tail + chunk
-                    text = data.decode("utf-8", errors="ignore")
-                    pos = text.casefold().find(q.strip().casefold())
-                    if pos >= 0:
-                        hits.append({"document_id": doc.id, "text": text[max(0, pos-100):pos+300], "score": 1.0})
-                        break
-                    tail = data[-512:]
-                    if partial or remaining <= 0:
-                        partial = True
-                        break
-            finally:
-                obj.close(); obj.release_conn()
-            if len(hits) >= limit or partial:
-                break
-    return {"items": hits, "partial": partial}
-    hits = []
-    if store.available:
-        for doc in docs:
-            obj = store._client.get_object(store.bucket, doc.object_key)
-            try:
-                tail = b""
-                for chunk in obj.stream(64 * 1024):
-                    data = tail + chunk
-                    text = data.decode("utf-8", errors="ignore")
-                    pos = text.lower().find(q.strip().lower())
-                    if pos >= 0:
-                        hits.append({"document_id": doc.id, "text": text[max(0, pos-100):pos+300], "score": 1.0})
-                        break
-                    tail = data[-512:]
-            finally:
-                obj.close(); obj.release_conn()
-            if len(hits) >= limit:
-                break
-    return {"items": hits}
+    if not q.strip():
+        raise HTTPException(422, "检索词不能为空")
+    with db_for(request).session() as session:
+        if library_id:
+            row, _ = get_library(session, library_id, principal)
+            allowed = [row.id]
+        else:
+            allowed = []
+            for row in session.scalars(select(Library).where(Library.tenant_id == str(principal.tenant_id))):
+                try:
+                    access(session, row, principal)
+                except HTTPException:
+                    continue
+                allowed.append(row.id)
+        return search_index(session, allowed, q, limit)
 
 
 @router.get("/libraries/{library_id}")
@@ -340,9 +258,11 @@ def list_documents(request: Request, library_id: str, folder_id: str | None = No
             query = query.where(LibraryDocument.folder_id == folder_id)
         if q:
             query = query.where(LibraryDocument.name.ilike("%" + q[:100] + "%"))
-        docs = list(session.scalars(query.order_by(LibraryDocument.created_at.desc())))
+        rows = session.execute(query.add_columns(IndexEntry.state).outerjoin(IndexEntry)
+                               .order_by(LibraryDocument.created_at.desc()))
         return {"items": [{"id": d.id, "name": d.name, "size": d.size, "content_type": d.content_type,
-                           "folder_id": d.folder_id, "created_at": d.created_at.isoformat()} for d in docs]}
+                           "folder_id": d.folder_id, "created_at": d.created_at.isoformat(),
+                           "index_status": state or "pending"} for d, state in rows]}
 
 
 @router.post("/libraries/{library_id}/documents", status_code=201)
@@ -480,18 +400,17 @@ def revoke_grant(request: Request, library_id: str, subject_type: str, subject_i
 
 
 @router.get("/libraries/{library_id}/connection-check")
-async def connection_check(request: Request, library_id: str, principal: Principal = Depends(require("knowledge.read"))):
-    db = db_for(request)
-    with db.session() as session:
+def connection_check(request: Request, library_id: str, principal: Principal = Depends(require("knowledge.read"))):
+    with db_for(request).session() as session:
         get_library(session, library_id, principal)
-    kb = getattr(request.app.state, "kb", None)
-    if kb is None or not getattr(kb, "base", ""):
-        return {"configured": False, "status": "unconfigured", "message": "知识服务地址未配置"}
-    try:
-        await kb.health()
-    except HTTPException as error:
-        return {"configured": True, "status": "unavailable", "message": str(error.detail)}
-    return {"configured": True, "status": "healthy", "message": "知识服务连接正常"}
+        counts = dict(session.execute(select(IndexEntry.state, func.count(LibraryDocument.id))
+            .select_from(LibraryDocument).outerjoin(IndexEntry)
+            .where(LibraryDocument.library_id == library_id).group_by(IndexEntry.state)).all())
+    pending = sum(counts.get(status, 0) for status in (None, "indexing", "retry"))
+    ready = counts.get("ready", 0)
+    unavailable = counts.get("unsupported", 0)
+    return {"configured": True, "status": "healthy", "mode": "bm25",
+            "message": f"BM25 检索可用，已索引 {ready} 份，待处理 {pending} 份，无可索引内容 {unavailable} 份"}
 
 
 @router.get("/libraries/{library_id}/service-status")
@@ -680,67 +599,16 @@ def create_agent_folder(request: Request, library_id: str, payload: FolderInput)
 
 
 @agent_router.get("/search")
-async def search_agent_libraries(request: Request, q: str, library_id: str | None = None,
-                                 limit: int = Query(default=10, ge=1, le=100)):
+def search_agent_libraries(request: Request, q: str, library_id: str | None = None,
+                           limit: int = Query(default=10, ge=1, le=100)):
     if not q.strip():
         raise HTTPException(422, "检索词不能为空")
-    db, store = db_for(request), request.app.state.store
     tenant_id, actor = request.state.tenant, request.state.actor
-    with db.session() as session:
-        rows = list(session.scalars(select(Library).where(Library.tenant_id == str(tenant_id))))
-        allowed = []
-        for row in rows:
-            if agent_permission(session, row, tenant_id, actor) and (library_id is None or row.id == library_id):
-                allowed.append(row.id)
-        if library_id and library_id not in allowed:
+    with db_for(request).session() as session:
+        candidates = select(Library).where(Library.tenant_id == str(tenant_id))
+        if library_id:
+            candidates = candidates.where(Library.id == library_id)
+        allowed = [row.id for row in session.scalars(candidates) if agent_permission(session, row, tenant_id, actor)]
+        if library_id and not allowed:
             raise HTTPException(404, "知识库不存在")
-        docs = list(session.scalars(select(LibraryDocument).where(LibraryDocument.library_id.in_(allowed)))) if allowed else []
-    if not allowed:
-        return {"items": [], "partial": False}
-    kb = getattr(request.app.state, "kb", None)
-    if kb is not None and callable(getattr(kb, "search", None)) and getattr(kb, "base", ""):
-        result = await kb.search(Search(query=q.strip(), base_ids=allowed, limit=limit))
-        upstream = result.get("hits", []) if isinstance(result, dict) else getattr(result, "hits", [])
-        owned_docs = {doc.id: doc.library_id for doc in docs}
-        hits = []
-        for hit in upstream:
-            if not isinstance(hit, dict):
-                continue
-            base_id, doc_id = hit.get("base_id") or hit.get("library_id"), hit.get("document_id")
-            if base_id not in allowed and (not doc_id or owned_docs.get(str(doc_id)) not in allowed):
-                continue
-            hits.append(hit)
-            if len(hits) >= limit:
-                break
-        return {"items": hits, "partial": False}
-    hits, remaining, partial = [], 8 * 1024 * 1024, False
-    if store.available:
-        for doc in docs[:100]:
-            if not (doc.content_type.startswith("text/") or doc.content_type in {"application/json", "application/xml"}):
-                continue
-            if remaining <= 0:
-                partial = True
-                break
-            obj = store._client.get_object(store.bucket, doc.object_key)
-            try:
-                tail = b""
-                for chunk in obj.stream(64 * 1024):
-                    if len(chunk) > remaining:
-                        chunk, partial = chunk[:remaining], True
-                    remaining -= len(chunk)
-                    data = tail + chunk
-                    text = data.decode("utf-8", errors="ignore")
-                    pos = text.casefold().find(q.strip().casefold())
-                    if pos >= 0:
-                        hits.append({"document_id": doc.id, "text": text[max(0, pos - 100):pos + 300], "score": 1.0})
-                        break
-                    tail = data[-512:]
-                    if partial or remaining <= 0:
-                        partial = True
-                        break
-            finally:
-                obj.close()
-                obj.release_conn()
-            if len(hits) >= limit or partial:
-                break
-    return {"items": hits, "partial": partial}
+        return search_index(session, allowed, q, limit)

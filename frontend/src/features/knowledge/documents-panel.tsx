@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useState, useRef, type FormEvent } 
 import { FileText, FolderPlus, Trash2, RotateCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
 import { FilePreviewSkeleton } from '@/components/file-preview-feedback'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -14,6 +15,9 @@ const FilePreview = lazy(() => import('@/components/file-preview').then((module)
 import { searchLibraries, libraryPath, request, type Folder, type Library, type LibraryDocument, type SearchHit } from './api'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
+const indexLabels: Record<string, string> = {
+  pending: '待索引', indexing: '建立索引中', ready: '已索引', retry: '等待重试', unsupported: '无可索引正文',
+}
 const enc = encodeURIComponent
 const errText = (failure: unknown) => failure instanceof Error ? failure.message : '请求失败'
 const formatSize = (bytes: number) => bytes < 1024 * 1024 ? (bytes / 1024).toFixed(1) + ' KiB' : (bytes / 1024 / 1024).toFixed(1) + ' MiB'
@@ -35,6 +39,7 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
   const [loadFailed, setLoadFailed] = useState(false)
   const [loading, setLoading] = useState(true)
   const [searchDone, setSearchDone] = useState(false)
+  const [searchPartial, setSearchPartial] = useState(false)
   const [searchFailed, setSearchFailed] = useState(false)
   const searchForm = useRef<HTMLFormElement>(null)
   const [deleteDoc, setDeleteDoc] = useState<LibraryDocument>()
@@ -76,7 +81,15 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
   }
   async function runSearch(event: FormEvent) {
     event.preventDefault(); setSearchDone(false); setSearchFailed(false)
-    try { setHits((await searchLibraries(searchText, library.id)).items); setSearchDone(true) } catch (failure) { setSearchFailed(true); toast.error('文档检索失败，请重试。', { description: errText(failure) }) }
+    try {
+      const result = await searchLibraries(searchText, library.id)
+      setHits(result.items)
+      setSearchPartial(Boolean(result.partial))
+      setSearchDone(true)
+    } catch (failure) {
+      setSearchFailed(true)
+      toast.error('文档检索失败，请重试。', { description: errText(failure) })
+    }
   }
   function preview(doc: LibraryDocument) {
     setPreviewSource({
@@ -114,16 +127,16 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
       </div>
       {loadFailed && <div className='flex items-center gap-2 text-sm text-muted-foreground'><span>无法加载文档列表。</span><Button size='sm' variant='outline' onClick={() => void refresh().catch(() => { setLoadFailed(true); toast.error('文档列表加载失败，请重试。') })}><RotateCw className='mr-2 size-4' />重试</Button></div>}
       {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载文档…</p> : filteredDocs.length ? <Table>
-        <TableHeader><TableRow><TableHead>文件名</TableHead><TableHead>类型</TableHead><TableHead>大小</TableHead><TableHead>上传时间</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
-        <TableBody>{filteredDocs.map((doc) => <TableRow key={doc.id}><TableCell className='max-w-[20rem] truncate font-medium'>{doc.name}</TableCell><TableCell>{doc.content_type}</TableCell><TableCell>{formatSize(doc.size)}</TableCell><TableCell>{new Date(doc.created_at).toLocaleString()}</TableCell><TableCell className='text-right'><div className='flex justify-end gap-2'><Button size='sm' variant='outline' onClick={() => preview(doc)}>预览</Button><a className='inline-flex h-9 items-center rounded-md border px-3 text-sm' href={'/api/v1' + libraryPath(library.id) + '/documents/' + enc(doc.id) + '/download'}>下载</a>{library.access !== 'read' && <Button size='icon' variant='ghost' aria-label={'删除' + doc.name} onClick={() => setDeleteDoc(doc)}><Trash2 className='size-4' /></Button>}</div></TableCell></TableRow>)}</TableBody>
+        <TableHeader><TableRow><TableHead>文件名</TableHead><TableHead>类型</TableHead><TableHead>检索索引</TableHead><TableHead>大小</TableHead><TableHead>上传时间</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
+        <TableBody>{filteredDocs.map((doc) => <TableRow key={doc.id}><TableCell className='max-w-[20rem] truncate font-medium'>{doc.name}</TableCell><TableCell>{doc.content_type}</TableCell><TableCell><Badge variant='outline'>{indexLabels[doc.index_status ?? 'pending']}</Badge></TableCell><TableCell>{formatSize(doc.size)}</TableCell><TableCell>{new Date(doc.created_at).toLocaleString()}</TableCell><TableCell className='text-right'><div className='flex justify-end gap-2'><Button size='sm' variant='outline' onClick={() => preview(doc)}>预览</Button><a className='inline-flex h-9 items-center rounded-md border px-3 text-sm' href={'/api/v1' + libraryPath(library.id) + '/documents/' + enc(doc.id) + '/download'}>下载</a>{library.access !== 'read' && <Button size='icon' variant='ghost' aria-label={'删除' + doc.name} onClick={() => setDeleteDoc(doc)}><Trash2 className='size-4' /></Button>}</div></TableCell></TableRow>)}</TableBody>
       </Table> : !loadFailed ? <p className='rounded-md border p-4 text-sm text-muted-foreground'>当前条件下没有文档</p> : null}
 
       <section className='space-y-3 rounded-lg border p-3'>
         <h3 className='text-sm font-semibold'>文档检索</h3>
         <form ref={searchForm} className='flex gap-2' onSubmit={runSearch}><Input aria-label='库内检索词' placeholder='只检索当前资料库' value={searchText} onChange={(event) => setSearchText(event.target.value)} required /><Button id='library-search-submit'>检索</Button></form>
-        {hits.length > 0 && <ScrollArea className='max-h-64 rounded-md border'><ul className='divide-y'>{hits.map((hit, index) => <li key={hit.document_id + '-' + index} className='p-3'><p className='text-xs text-muted-foreground'>文档 {hit.document_id} · {hit.score}</p><p className='mt-1 text-sm'>{hit.text}</p></li>)}</ul></ScrollArea>}
+        {hits.length > 0 && <ScrollArea className='max-h-64 rounded-md border'><ul className='divide-y'>{hits.map((hit, index) => <li key={hit.document_id + '-' + index} className='p-3'><p className='text-xs text-muted-foreground'>{hit.document_name ?? hit.document_id} · {hit.score.toFixed(3)}</p><p className='mt-1 text-sm'>{hit.text}</p></li>)}</ul></ScrollArea>}
         {searchFailed && <Button variant='outline' size='sm' onClick={() => searchForm.current?.requestSubmit()}>重试检索</Button>}
-        {searchDone && hits.length === 0 && <EmptyView text='未找到相关文档，可尝试更换关键词。' />}
+        {searchDone && hits.length === 0 && <EmptyView text={searchPartial ? '文档仍在建立索引，请稍后再查。' : '未找到相关文档，可尝试更换关键词。'} />}
       </section>
     </section>
 

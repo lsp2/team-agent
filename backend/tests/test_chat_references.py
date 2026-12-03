@@ -11,13 +11,14 @@ from app.chat import ChatSession, ChatTurn, router
 from app.identity.http import get_principal, token_digest
 from app.identity.models import LoginSession, Role, Tenant, User
 from app.knowledge.models import Library, LibraryDocument
+from app.knowledge.bm25 import IndexEntry, Passage, Posting, replace_document_index
 from app.uploads.service import Upload, now
 from test_platform_providers import make_client
 
 
 def test_chat_uses_session_file_and_authorized_library_references(tmp_path):
     app, _, engine = make_client(tmp_path)
-    for model in (ChatSession, ChatTurn, LoginSession, Upload, Library, LibraryDocument):
+    for model in (ChatSession, ChatTurn, LoginSession, Upload, Library, LibraryDocument, IndexEntry, Passage, Posting):
         model.__table__.create(engine)
     app.include_router(router, prefix="/api/v1")
     del app.dependency_overrides[get_principal]
@@ -47,6 +48,11 @@ def test_chat_uses_session_file_and_authorized_library_references(tmp_path):
         db.flush()
         db.add(LibraryDocument(id="policy", library_id="bound", name="政策.txt", size=6,
                                object_key="policy", content_type="text/plain", upload_id=str(uuid4()), uploaded_by="owner"))
+        db.add(LibraryDocument(id="outside", library_id="other", name="外部.txt", size=6, object_key="outside",
+                               content_type="text/plain", upload_id=str(uuid4()), uploaded_by="owner"))
+        db.flush()
+        replace_document_index(db, "policy", "规章规定：命中知识片段")
+        replace_document_index(db, "outside", "规章规定：越权结果")
         db.commit()
 
     class Download(BytesIO):
@@ -56,17 +62,6 @@ def test_chat_uses_session_file_and_authorized_library_references(tmp_path):
         def stream(self, size):
             while part := self.read(size):
                 yield part
-
-    class Knowledge:
-        base = "https://knowledge.example"
-        searches = []
-
-        async def search(self, payload):
-            self.searches.append(payload)
-            return {"hits": [
-                {"base_id": "other", "document_id": "outside", "text": "越权结果"},
-                {"base_id": "bound", "document_id": "policy", "text": "命中知识片段"},
-            ]}
 
     objects = {"sample": raw}
 
@@ -78,7 +73,6 @@ def test_chat_uses_session_file_and_authorized_library_references(tmp_path):
         put_object=put_object,
         get_object=lambda bucket, key, length=0: Download(objects[key][:length] if length else objects[key]),
     ))
-    app.state.kb = Knowledge()
     upstream = []
 
     def model(request):
@@ -128,7 +122,6 @@ def test_chat_uses_session_file_and_authorized_library_references(tmp_path):
         result = api.post(endpoint + "/turns", json={"request_id": str(uuid4()), "text": "请结合规章回答",
                                                    "file_references": [reference], "library_ids": ["bound"]})
         assert '"done"' in result.text, result.text
-        assert app.state.kb.searches[0].base_ids == ["bound"]
         content = upstream[-1]["messages"][-1]["content"]
         assert "命中知识片段" in content and "越权结果" not in content
         assert "会话文件正文" in content

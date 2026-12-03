@@ -146,7 +146,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     if (route === 'collaboration' || route === 'automation')
       return <OperationsPage board={route === 'collaboration'} />
     if (route === 'knowledge') {
-      return <KnowledgePage configured={integrations.data!.knowledge_configured} scope={scope}
+      return <KnowledgePage scope={scope}
         canUpload={can('uploads.write') && can('uploads.read')} />
     }
     if (route === 'connectors') return <ConnectorsPage plugin={connectors.data!} />

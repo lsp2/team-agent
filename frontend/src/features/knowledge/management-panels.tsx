@@ -36,8 +36,8 @@ export function SearchPanel({ libraryId }: { libraryId?: string }) {
       <Button disabled={phase === 'loading'}>{phase === 'loading' ? '检索中…' : '检索'}</Button>
       {phase === 'failed' && <Button type='button' variant='outline' onClick={() => form.current?.requestSubmit()}>重试</Button>}
     </form>
-    {partial && <p className='text-xs text-muted-foreground'>本地检索达到扫描上限，结果可能不完整。</p>}
-    {hits.length ? <ScrollArea viewportClassName='!h-auto max-h-[28rem]'><Table><TableHeader><TableRow><TableHead>文档</TableHead><TableHead>命中片段</TableHead><TableHead>得分</TableHead></TableRow></TableHeader><TableBody>{hits.map((hit, index) => <TableRow key={hit.document_id + '-' + index}><TableCell>{hit.document_id}</TableCell><TableCell className='max-w-[50rem] whitespace-normal'>{hit.text}</TableCell><TableCell>{hit.score}</TableCell></TableRow>)}</TableBody></Table></ScrollArea> : phase === 'done' ? <EmptyView text='没有命中内容' /> : null}
+    {partial && <p className='text-xs text-muted-foreground'>部分文档正在建立索引，当前仅检索已完成的文档。</p>}
+    {hits.length ? <ScrollArea viewportClassName='!h-auto max-h-[28rem]'><Table><TableHeader><TableRow><TableHead>文档</TableHead><TableHead>命中片段</TableHead><TableHead>得分</TableHead></TableRow></TableHeader><TableBody>{hits.map((hit, index) => <TableRow key={hit.document_id + '-' + index}><TableCell>{hit.document_name ?? hit.document_id}</TableCell><TableCell className='max-w-[50rem] whitespace-normal'>{hit.text}</TableCell><TableCell className='tabular-nums'>{hit.score.toFixed(3)}</TableCell></TableRow>)}</TableBody></Table></ScrollArea> : phase === 'done' ? <EmptyView text='没有命中内容' /> : null}
   </section>
 }
 
@@ -196,7 +196,7 @@ export function SettingsPanel({ library, onSaved, onDeleted }: { library: Librar
       <Row label='更新时间' value={new Date(library.updated_at).toLocaleString()} />
     </dl>
     <div className='flex flex-wrap items-center gap-3'>
-      <Button variant='outline' onClick={() => void checkConnection()}>检测知识服务连接</Button>
+      <Button variant='outline' onClick={() => void checkConnection()}>检查 BM25 索引</Button>
       {connection && <span role='status' className='text-sm text-muted-foreground'>{connection}</span>}
       {library.access === 'manage' && <Button variant='destructive' onClick={() => setConfirmDelete(true)}>删除资料库</Button>}
     </div>

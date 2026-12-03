@@ -6,7 +6,7 @@ import { ModelProviders } from '@/features/platform/providers'
 import { PlatformAgentContext } from '@/features/platform/agent-context'
 
 const settings = [
-  { name: '模型管理', fields: ['供应商与服务地址', '模型列表与 Embedding', '智能体引用与最近变更'] },
+  { name: '模型管理', fields: ['供应商与服务地址', 'LLM 模型列表', '智能体引用与最近变更'] },
   { name: '长期记忆', fields: ['租户级记忆服务', '智能体独立开关'] },
   { name: '联网搜索', fields: ['搜索引擎', '自托管地址与授权凭证'] },
   { name: '网关与限流', fields: ['网关策略与调用限额'] },

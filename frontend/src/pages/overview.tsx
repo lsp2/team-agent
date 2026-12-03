@@ -31,8 +31,8 @@ export function OverviewPage({ services }: { services: IntegrationStatus }) {
     { id: 'platform', name: '模型服务', value: services.model_configured ? '已配置地址' : '未配置' },
     {
       id: 'knowledge',
-      name: '知识库服务',
-      value: services.knowledge_configured ? '已配置地址' : '未配置',
+      name: '知识库检索',
+      value: services.knowledge_configured ? 'BM25 可用' : '暂不可用',
     },
     { id: 'connectors', name: '本地化插件', value: '查看接口' },
   ]

@@ -358,8 +358,8 @@ async def sync_provider(provider_id: str, request: Request, principal: Writer) -
         names = {entry["name"] for entry in existing}
         available = 1000 - len(existing)
         additions = [
-            ModelEntry(name=name, display_name=name, kind="embedding" if "embed" in name.lower() else "llm").model_dump()
-            for name in items if name not in names
+            ModelEntry(name=name, display_name=name, kind="llm").model_dump()
+            for name in items if name not in names and "embed" not in name.casefold()
         ]
         data = {**row.data, "models": [*existing, *additions[:available]],
                 "changes": _change(principal, "synced", row.data["changes"])}

@@ -155,13 +155,14 @@ class Database:
             with self.session() as session:
                 existing = session.scalar(select(func.count()).select_from(Module))
                 if existing:
-                    chat = next((item for item in catalog if item["id"] == "chat"), None)
-                    if chat:
-                        entries = json.dumps(chat["entries"], ensure_ascii=False)
+                    for item in catalog:
+                        if item["id"] not in ("chat", "platform"):
+                            continue
+                        entries = json.dumps(item["entries"], ensure_ascii=False)
                         session.execute(update(Module).where(
-                            Module.id == "chat", or_(Module.stage != chat["stage"], Module.entries != entries),
-                        ).values(stage=chat["stage"], entries=entries, updated_at=datetime.now(timezone.utc)))
-                        session.commit()
+                            Module.id == item["id"], or_(Module.stage != item["stage"], Module.entries != entries),
+                        ).values(stage=item["stage"], entries=entries, updated_at=datetime.now(timezone.utc)))
+                    session.commit()
                     return
                 for item in catalog:
                     session.add(

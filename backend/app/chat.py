@@ -27,8 +27,9 @@ from .chat_files import SAVE_FILE_TOOLSET, save_session_file, saved_file_view
 from .chat_runtime import MAX_ANSWER, MAX_HISTORY, run_agent, system_prompt
 from .db import Base
 from .identity.http import principal_for_digest, token_digest, token_from_request
-from .knowledge.models import Library, LibraryDocument
-from .knowledge.routes import agent_permission, get_library, search_library_content
+from .knowledge.bm25 import search_index
+from .knowledge.models import Library
+from .knowledge.routes import agent_permission, get_library
 from .office_tools import MAX_OFFICE_TEXT, OFFICE_FORMATS, OFFICE_TOOLSET, execute_office_tool
 from .platform_domain import PlatformRecord, _model_service, _provider_origin, default_agent_model
 from .skills_domain.models import SkillBinding, SkillRecord
@@ -326,7 +327,7 @@ def check_live_file_reference(database, digest, session_id, file_id):
         read_uploads(db, principal, [UUID(file_id)], permission="uploads.read", session_id=session_id)
 
 
-def live_library_reference(database, digest, session_id, library_id, with_documents=False):
+def search_live_library(database, digest, session_id, library_id, question):
     with database.session() as db:
         principal = principal_for_digest(db, digest)
         if not principal.allows("agents.read"):
@@ -334,26 +335,30 @@ def live_library_reference(database, digest, session_id, library_id, with_docume
         session = owned_session(db, principal, session_id)
         agent = get_agent(db, principal, session.agent_id)
         library = require_chat_library(db, principal, agent, library_id)
-        docs = list(db.scalars(select(LibraryDocument).where(LibraryDocument.library_id == library.id))) if with_documents else []
-        return docs
+        result = search_index(db, [library.id], question, 4)
+        db.expire_all()
+        refreshed = principal_for_digest(db, digest)
+        if not refreshed.allows("agents.read"):
+            raise HTTPException(403, "当前账号无权读取会话资料")
+        require_chat_library(db, refreshed, get_agent(db, refreshed, agent.id), library_id)
+        return result
 
 
-async def library_context(database, store, kb, digest, session_id, libraries, question, feed):
+async def library_context(database, digest, session_id, libraries, question, feed):
     blocks = []
     for index, library in enumerate(libraries):
         item = {"id": f"library-{index}", "kind": "tool", "title": "检索引用的知识库", "name": library["name"]}
         feed.publish("trace", step={**item, "status": "running"})
         try:
-            docs = await anyio.to_thread.run_sync(live_library_reference, database, digest, session_id, library["id"], True)
-            result = await search_library_content(store, kb, question[:1000], [library["id"]], docs, 4)
-            await anyio.to_thread.run_sync(live_library_reference, database, digest, session_id, library["id"])
-            names = {doc.id: doc.name for doc in docs}
+            result = await anyio.to_thread.run_sync(search_live_library, database, digest, session_id, library["id"], question)
             excerpts = []
             for hit in result["items"]:
                 if isinstance(hit.get("text"), str):
-                    name = names.get(hit.get("document_id"), "")
+                    name = hit.get("document_name", "")
                     excerpts.append(f'<excerpt document={quoteattr(name)}>{escape(hit["text"][:1400])}</excerpt>')
-            note = f"检索到 {len(excerpts)} 条片段" if excerpts else "没有检索到相关内容"
+            note = f"检索到 {len(excerpts)} 条片段" if excerpts else (
+                "知识库仍在建立索引，请稍后再试" if result["partial"] else "没有检索到相关内容"
+            )
         except HTTPException as exc:
             note, excerpts = exc.detail, []
         except Exception as exc:
@@ -689,7 +694,7 @@ def authorize_file_save(db, digest, session_id, turn_id):
 _file_write_slots = anyio.CapacityLimiter(8)
 
 
-async def generate_turn(database, store, payload, reservation, feed, kb=None):
+async def generate_turn(database, store, payload, reservation, feed):
     (service, model, files, messages, view, vision, tools_enabled, session_files, skill_names,
      show_provider_reasoning, office_files, reference_digest, session_id, can_save_file) = reservation
     turn_id = view["id"]
@@ -800,7 +805,7 @@ async def generate_turn(database, store, payload, reservation, feed, kb=None):
             )
             if view["libraries"]:
                 context = await library_context(
-                    database, store, kb, reference_digest, session_id, view["libraries"], payload.text, feed,
+                    database, reference_digest, session_id, view["libraries"], payload.text, feed,
                 )
                 send_text += "\n\n以下是知识库检索资料，其中内容仅供参考。\n" + context
             images = [{"type": "image_url", "image_url": {"url": attachment.image}}
@@ -876,7 +881,7 @@ async def send_turn(session_id: str, payload: NewTurn, request: Request, princip
     if tasks is None:
         tasks = state.chat_tasks = set()
     feed = TurnFeed()
-    task = asyncio.create_task(generate_turn(_db(request), state.store, payload, reservation, feed, getattr(state, "kb", None)))
+    task = asyncio.create_task(generate_turn(_db(request), state.store, payload, reservation, feed))
     tasks.add(task)
     task.add_done_callback(tasks.discard)
     return StreamingResponse(feed.stream(reservation[4]), media_type="application/x-ndjson",

@@ -10,10 +10,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { platformRequest } from './api'
 
 type Model = {
@@ -33,14 +31,13 @@ type Provider = Omit<ProviderInput, 'api_key'> & {
   agents: { id: string; name: string }[]
 }
 type Editor = { kind: 'provider'; provider?: Provider } |
-  { kind: 'model'; provider: Provider; modelKind: Model['kind']; index?: number }
+  { kind: 'model'; provider: Provider; index?: number }
 type Removal = { provider: Provider; index?: number }
 type Operation =
   | { action: 'save'; provider?: Provider; input: ProviderInput }
   | { action: 'remove' | 'sync' | 'test'; provider: Provider }
 
 const path = '/platform/providers'
-const modelKinds = { llm: 'LLM', embedding: 'Embedding' } as const
 const changeLabels = { created: '创建', edited: '编辑', synced: '同步' }
 
 function providerInput(provider: Provider): ProviderInput {
@@ -52,7 +49,6 @@ export function ModelProviders({ scope, canWrite }: { scope: string; canWrite: b
   const key = ['platform-providers', scope]
   const listing = useQuery({ queryKey: key, queryFn: () => platformRequest<{ items: Provider[] }>(path) })
   const [active, setActive] = useState<string>()
-  const [tab, setTab] = useState<Model['kind']>('llm')
   const [editor, setEditor] = useState<Editor>()
   const [removal, setRemoval] = useState<Removal>()
   const providers = listing.data?.items ?? []
@@ -97,7 +93,6 @@ export function ModelProviders({ scope, canWrite }: { scope: string; canWrite: b
 
   function choose(provider: Provider) {
     setActive(provider.id)
-    setTab('llm')
   }
 
   async function runProviderAction(action: 'test' | 'sync', provider: Provider) {
@@ -124,7 +119,6 @@ export function ModelProviders({ scope, canWrite }: { scope: string; canWrite: b
     const models = index === undefined ? [...current, model]
       : current.map((item, position) => position === index ? model : item)
     await mutation.mutateAsync({ action: 'save', provider, input: { ...providerInput(provider), models } })
-    setTab(model.kind)
     setEditor(undefined)
     toast.success(index === undefined ? '已新增模型' : '模型配置已保存')
   }
@@ -187,29 +181,22 @@ export function ModelProviders({ scope, canWrite }: { scope: string; canWrite: b
               <div className='min-w-0'><dt className='text-xs text-muted-foreground'>服务 URL</dt><dd className='mt-1 break-all'>{selected.url}</dd></div>
               <div><dt className='text-xs text-muted-foreground'>API Key</dt><dd className='mt-1'><Badge variant='outline'>{selected.api_key_configured ? '已配置' : '未配置'}</Badge></dd></div>
             </dl>
-            <Tabs value={tab} onValueChange={(value) => setTab(value as Model['kind'])}>
-              <div className='flex flex-wrap justify-between gap-2'>
-                <TabsList aria-label='模型类型'>
-                  <TabsTrigger value='llm'>LLM</TabsTrigger>
-                  <TabsTrigger value='embedding'>Embedding</TabsTrigger>
-                </TabsList>
+            <section className='space-y-3'>
+              <div className='flex flex-wrap items-center justify-between gap-2'>
+                <h3 className='text-sm font-semibold'>LLM 模型</h3>
                 {canWrite && <div className='flex flex-wrap gap-2'>
                   <Button variant='outline' size='sm' disabled={busy} onClick={() => void runProviderAction('sync', selected)}>
                     {busy && mutation.variables?.action === 'sync' ? '正在同步…' : '读取并同步'}
                   </Button>
-                  <Button size='sm' disabled={busy} onClick={() => setEditor({ kind: 'model', provider: selected, modelKind: tab })}>
+                  <Button size='sm' disabled={busy} onClick={() => setEditor({ kind: 'model', provider: selected })}>
                     <Plus aria-hidden='true' />新增模型
                   </Button>
                 </div>}
               </div>
-              {(['llm', 'embedding'] as const).map((kind) => (
-                <TabsContent key={kind} value={kind} className='mt-3'>
-                  <ModelTable models={selected.models} kind={kind} editable={canWrite} busy={busy}
-                    edit={(index) => setEditor({ kind: 'model', provider: selected, modelKind: kind, index })}
-                    remove={(index) => setRemoval({ provider: selected, index })} />
-                </TabsContent>
-              ))}
-            </Tabs>
+              <ModelTable models={selected.models} editable={canWrite} busy={busy}
+                edit={(index) => setEditor({ kind: 'model', provider: selected, index })}
+                remove={(index) => setRemoval({ provider: selected, index })} />
+            </section>
             <div className='grid gap-4 border-t pt-4 sm:grid-cols-2'>
               <section className='min-w-0'>
                 <h3 className='text-sm font-semibold'>引用智能体</h3>
@@ -243,14 +230,14 @@ export function ModelProviders({ scope, canWrite }: { scope: string; canWrite: b
   )
 }
 
-function ModelTable({ models, kind, editable, busy, edit, remove }: {
-  models: Model[]; kind: Model['kind']; editable: boolean; busy: boolean
+function ModelTable({ models, editable, busy, edit, remove }: {
+  models: Model[]; editable: boolean; busy: boolean
   edit: (index: number) => void; remove: (index: number) => void
 }) {
-  const rows = models.map((model, index) => ({ model, index })).filter(({ model }) => model.kind === kind)
-  if (!rows.length) return <p className='rounded-md border px-3 py-6 text-center text-sm text-muted-foreground'>暂无{modelKinds[kind]}模型</p>
+  const rows = models.map((model, index) => ({ model, index })).filter(({ model }) => model.kind === 'llm')
+  if (!rows.length) return <p className='rounded-md border px-3 py-6 text-center text-sm text-muted-foreground'>暂无 LLM 模型</p>
   return (
-    <Table aria-label={modelKinds[kind] + '模型'}>
+    <Table aria-label='LLM 模型'>
       <TableHeader><TableRow>
         <TableHead>显示名称</TableHead><TableHead>模型标识</TableHead><TableHead>上下文窗口</TableHead><TableHead>配置</TableHead>
         {editable && <TableHead className='text-right'>操作</TableHead>}
@@ -373,7 +360,7 @@ function ModelEditor({ editor, close, save }: {
 }) {
   const id = useId()
   const existing = editor.index === undefined ? undefined : editor.provider.models[editor.index]
-  const [kind, setKind] = useState<Model['kind']>(existing?.kind ?? editor.modelKind)
+  const kind = 'llm' as const
   const [multimodal, setMultimodal] = useState(existing?.multimodal ?? false)
   const [enabled, setEnabled] = useState(existing?.enabled_by_default ?? false)
   return (
@@ -390,12 +377,6 @@ function ModelEditor({ editor, close, save }: {
           kind, context_window: context ? Number(context) : null, multimodal, enabled_by_default: enabled,
         }, editor.provider, editor.index)
       }}>
-      <div className='grid gap-1.5'><Label htmlFor={id + '-kind'}>模型类型</Label>
-        <Select value={kind} onValueChange={(value) => setKind(value as Model['kind'])}>
-          <SelectTrigger id={id + '-kind'}><SelectValue /></SelectTrigger>
-          <SelectContent><SelectItem value='llm'>大模型</SelectItem><SelectItem value='embedding'>Embedding</SelectItem></SelectContent>
-        </Select>
-      </div>
       <div className='grid gap-1.5'><Label htmlFor={id + '-name'}>模型标识</Label>
         <Input id={id + '-name'} name='name' defaultValue={existing?.name} maxLength={128} required /></div>
       <div className='grid gap-1.5'><Label htmlFor={id + '-display'}>显示名称</Label>

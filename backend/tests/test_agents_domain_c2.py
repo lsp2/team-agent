@@ -58,7 +58,7 @@ def test_team_and_provider_workflow(tmp_path, monkeypatch):
         assert api.post(path + "/discover").json()["items"] == ["chat-model", "text-embedding"]
         synced = api.post(path + "/sync")
         assert synced.status_code == 200, synced.text
-        assert {model["kind"] for model in synced.json()["models"]} == {"llm", "embedding"}
+        assert [(model["name"], model["kind"]) for model in synced.json()["models"]] == [("chat-model", "llm")]
         assert len(requests) == 3
         assert api.get(path, headers=other).status_code == 404
         credentials_url = "/api/v1/platform/credentials"

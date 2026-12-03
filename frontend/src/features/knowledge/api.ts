@@ -18,6 +18,7 @@ export type LibraryDocument = {
   size: number
   content_type: string
   folder_id: string | null
+  index_status?: string
   created_at: string
 }
 export type Grant = {
@@ -26,7 +27,7 @@ export type Grant = {
   permission: GrantPermission
   expires_at: string | null
 }
-export type SearchHit = { document_id: string; text: string; score: number }
+export type SearchHit = { document_id: string; document_name?: string; text: string; score: number }
 export type SearchResult = { items: SearchHit[]; partial?: boolean }
 export type KnowledgeGraph = {
   configured: boolean
