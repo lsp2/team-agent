@@ -157,18 +157,18 @@ function AgentRow({ row, canWrite, canShare, canCreateTeam, onOpen, onRemove }: 
   const template = isTemplate(row.visibility)
   const locked = row.pending_action !== null || row.status === 'pending'
   const actions = [
-    ...(canWrite && template && !row.status ? [{ label: '使用模板', run: () => onOpen({ kind: 'copy', id: row.id, visibility: 'private' }) }] : []),
+    ...(canWrite && template && !row.status ? [{ label: '从模板创建个人智能体', run: () => onOpen({ kind: 'copy', id: row.id, visibility: 'private' }) }] : []),
     ...(canWrite && (canCreateTeam || canShare) && template && !row.status ? [{
       label: '从模板创建团队智能体',
       run: () => onOpen({ kind: 'copy', id: row.id, visibility: 'team', direct: canCreateTeam }),
     }] : []),
     ...(canWrite && !template ? [{ label: '存为模板', run: () => onOpen({ kind: 'save-template', id: row.id }) }] : []),
     ...(row.can_create_team || row.can_share ? [{
-      label: '创建团队版',
+      label: '发布团队版',
       run: () => onOpen({ kind: 'share', id: row.id, direct: row.can_create_team }),
     }] : []),
     ...(row.can_create_team_template || row.can_request_team_template ? [{
-      label: '创建团队版',
+      label: '发布团队版',
       run: () => onOpen({ kind: 'publish-template', id: row.id, direct: row.can_create_team_template }),
     }] : []),
   ]
@@ -241,9 +241,9 @@ function AgentConfigSheet({ mode, scope, canWrite, tagOptions, onClose, onSaved 
     },
     onSuccess: onSaved,
   })
-  const title = mode.kind === 'share' ? '创建团队智能体' :
+  const title = mode.kind === 'share' ? '发布团队智能体' :
     mode.kind === 'copy' ? mode.visibility === 'team' ? '从模板创建团队智能体' : '从模板创建个人智能体' :
-    mode.kind === 'save-template' ? '存为个人模板' : mode.kind === 'publish-template' ? '创建团队模板' :
+    mode.kind === 'save-template' ? '存为个人模板' : mode.kind === 'publish-template' ? '发布团队模板' :
     mode.kind === 'new' ? isTemplate(mode.visibility) ? '新建模板' : '新建智能体' : '配置详情'
   const [trigger] = useState(() => document.activeElement)
   const description = mode.kind === 'share' || mode.kind === 'publish-template' ? '创建独立的团队副本。' :
@@ -324,8 +324,8 @@ function VersionedEditor({ detail, mode, canWrite, onSave, ...props }: {
     detail={snapshot}
     newVisibility={mode.kind === 'new' ? mode.visibility : mode.kind === 'copy' ? mode.visibility : mode.kind === 'share' ? 'team' :
       mode.kind === 'save-template' ? 'private_template' : mode.kind === 'publish-template' ? 'template' : undefined}
-    submitLabel={mode.kind === 'publish-template' || mode.kind === 'share' ? '创建团队版' :
-      mode.kind === 'copy' ? mode.visibility === 'team' ? '创建团队版' : '创建个人智能体' :
+    submitLabel={mode.kind === 'publish-template' || mode.kind === 'share' ? '发布团队版' :
+      mode.kind === 'copy' ? mode.visibility === 'team' ? '发布团队版' : '创建个人智能体' :
       mode.kind === 'view' && snapshot?.status === 'draft' && snapshot.visibility === 'private' ? '发布个人版' : undefined}
     copying={mode.kind === 'copy'}
     requireProvider={mode.kind === 'new'}

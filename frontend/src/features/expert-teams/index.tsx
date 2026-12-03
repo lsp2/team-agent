@@ -152,7 +152,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
                   <TableRowActions name={team.name} configure={() => setSelected(team)}
                     actions={[
                       ...(team.can_create_team || team.can_share ? [{
-                        label: '创建团队版',
+                        label: '发布团队版',
                         run: () => { setTeamCreation(team.can_create_team ? 'direct' : 'request'); setSelected(team) },
                       }] : []),
                     ]}
@@ -168,7 +168,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
         <Sheet open onOpenChange={(open) => { if (!open) close() }}>
           <SheetContent side='right' className='w-full gap-0 overflow-hidden sm:max-w-2xl' showCloseButton={!mutation.isPending}>
             <SheetHeader className='shrink-0 border-b pe-12'>
-              <SheetTitle>{sharing ? '创建团队专家团' : selected === 'create' ? '新建专家团' : selected.can_edit && canWrite ? '编辑专家团' : '查看专家团'}</SheetTitle>
+              <SheetTitle>{sharing ? '发布团队专家团' : selected === 'create' ? '新建专家团' : selected.can_edit && canWrite ? '编辑专家团' : '查看专家团'}</SheetTitle>
               <SheetDescription>{sharing ? '为团队副本配置专家成员及协作方式。' : '配置已发布的专家成员及协作方式。'}</SheetDescription>
             </SheetHeader>
             <TeamForm key={selected === 'create' ? 'create' : selected.id} team={selected === 'create' ? undefined : selected} experts={experts}
@@ -283,7 +283,7 @@ function TeamForm({ team, experts, loadingExperts, expertsError, retryExperts, r
     </ScrollArea>
     <SheetFooter className='shrink-0 flex-row flex-wrap justify-end border-t'>
       <Button type='button' variant='outline' disabled={busy} onClick={onClose}>{readOnly ? '关闭' : '取消'}</Button>
-      {!readOnly && <Button type='submit' form={formId} disabled={busy || unavailable.length > 0 || loadingExperts || input.members.length === 0}>{busy ? '正在保存…' : sharing ? '创建团队版' : team?.status === 'draft' ? '发布个人版' : '保存'}</Button>}
+      {!readOnly && <Button type='submit' form={formId} disabled={busy || unavailable.length > 0 || loadingExperts || input.members.length === 0}>{busy ? '正在保存…' : sharing ? '发布团队版' : team?.status === 'draft' ? '发布个人版' : '保存'}</Button>}
     </SheetFooter>
     </>
   )
