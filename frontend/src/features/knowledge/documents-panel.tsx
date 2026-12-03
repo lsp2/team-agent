@@ -155,7 +155,7 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
         {library.access !== 'read' && <div className='flex shrink-0 gap-1'>
           <Button type='button' variant='ghost' size='icon-sm' title='新建目录' aria-label='新建目录'
             onClick={() => setFolderOpen(true)}><FolderPlus /></Button>
-          <Button type='button' variant='ghost' size='icon-sm' title='删除所选目录' aria-label='删除所选目录'
+          <Button type='button' variant='destructive' size='icon-sm' title='删除所选目录' aria-label='删除所选目录'
             disabled={!folderId} onClick={() => setDeleteFolder(folders.find((folder) => folder.id === folderId))}>
             <Trash2 />
           </Button>
@@ -211,7 +211,7 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
       {loadFailed && <div className='flex items-center gap-2 text-sm text-muted-foreground'><span>无法加载文档列表。</span><Button size='sm' variant='outline' onClick={() => void refresh().catch(() => { setLoadFailed(true); toast.error('文档列表加载失败，请重试。') })}><RotateCw className='mr-2 size-4' />重试</Button></div>}
       {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载文档…</p> : filteredDocs.length ? <Table>
         <TableHeader><TableRow><TableHead>文件名</TableHead><TableHead>类型</TableHead><TableHead>检索索引</TableHead><TableHead>大小</TableHead><TableHead>上传时间</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
-        <TableBody>{filteredDocs.map((doc) => <TableRow key={doc.id}><TableCell className='max-w-[20rem] truncate font-medium'>{doc.name}</TableCell><TableCell>{doc.content_type}</TableCell><TableCell><StatusBadge tone={indexTones[doc.index_status ?? 'pending'] ?? 'neutral'}>{indexLabels[doc.index_status ?? 'pending'] ?? '未知状态'}</StatusBadge></TableCell><TableCell>{formatSize(doc.size)}</TableCell><TableCell><time dateTime={doc.created_at}>{formatTableDate(doc.created_at)}</time></TableCell><TableCell className='text-right'><div className='flex justify-end gap-1'><DocumentActions name={doc.name} url={documentUrl(library.id, doc.id)} onPreview={() => preview(doc)} />{library.access !== 'read' && <Button size='icon-sm' variant='ghost' aria-label={'删除 ' + doc.name} onClick={() => setDeleteDoc(doc)}><Trash2 className='size-4' /></Button>}</div></TableCell></TableRow>)}</TableBody>
+        <TableBody>{filteredDocs.map((doc) => <TableRow key={doc.id}><TableCell className='max-w-[20rem] truncate font-medium'>{doc.name}</TableCell><TableCell>{doc.content_type}</TableCell><TableCell><StatusBadge tone={indexTones[doc.index_status ?? 'pending'] ?? 'neutral'}>{indexLabels[doc.index_status ?? 'pending'] ?? '未知状态'}</StatusBadge></TableCell><TableCell>{formatSize(doc.size)}</TableCell><TableCell><time dateTime={doc.created_at}>{formatTableDate(doc.created_at)}</time></TableCell><TableCell className='text-right'><div className='flex justify-end gap-1'><DocumentActions name={doc.name} url={documentUrl(library.id, doc.id)} onPreview={() => preview(doc)} />{library.access !== 'read' && <Button size='icon-sm' variant='destructive' aria-label={'删除 ' + doc.name} onClick={() => setDeleteDoc(doc)}><Trash2 className='size-4' /></Button>}</div></TableCell></TableRow>)}</TableBody>
       </Table> : !loadFailed ? <p className='rounded-md border p-4 text-sm text-muted-foreground'>当前条件下没有文档</p> : null}
 
     </section>

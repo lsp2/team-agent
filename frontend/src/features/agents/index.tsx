@@ -18,7 +18,8 @@ import { agentApi, isTemplate, publicationLabels, publicationTones, type AgentDe
 import { AgentEditor, visibilityLabels } from './editor'
 
 type Mode = { kind: 'new'; visibility: Visibility } |
-  { kind: 'view' | 'copy' | 'share' | 'save-template'; id: string } |
+  { kind: 'view' | 'share' | 'save-template'; id: string } |
+  { kind: 'copy'; id: string; visibility: 'private' | 'team' } |
   { kind: 'publish-template'; id: string; direct: boolean }
 
 export function AgentsPage({ canWrite, canShare, scope }: {
@@ -102,7 +103,7 @@ export function AgentsPage({ canWrite, canShare, scope }: {
               <TableHead>可见性</TableHead>{!templates && <TableHead>状态</TableHead>}
               <TableHead>创建日期</TableHead><TableHead>最后编辑日期</TableHead><TableHead className='text-right'>操作</TableHead>
             </TableRow></TableHeader>
-            <TableBody>{rows.map((row) => <AgentRow key={row.id} row={row} canWrite={canWrite} onOpen={setMode} onAction={(row, action) => setConfirming({ row, action })} />)}</TableBody>
+            <TableBody>{rows.map((row) => <AgentRow key={row.id} row={row} canWrite={canWrite} canShare={canShare} onOpen={setMode} onAction={(row, action) => setConfirming({ row, action })} />)}</TableBody>
           </Table>
         ) : <div className='rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground'>
           {term ? '没有符合搜索条件的结果' : '暂无' + groupName}
@@ -117,22 +118,26 @@ export function AgentsPage({ canWrite, canShare, scope }: {
           ? '管理员通过审核后生效。' : '删除后无法恢复。'}
         close={() => setConfirming(undefined)} remove={() => confirmAction(confirming.row, confirming.action)} />}
       {mode && (
-        <AgentConfigSheet mode={mode} scope={scope} canWrite={canWrite} canShare={canShare} onClose={() => setMode(null)} onSaved={saved} />
+        <AgentConfigSheet mode={mode} scope={scope} canWrite={canWrite} onClose={() => setMode(null)} onSaved={saved} />
       )}
     </section>
   )
 }
 
 
-function AgentRow({ row, canWrite, onOpen, onAction }: {
+function AgentRow({ row, canWrite, canShare, onOpen, onAction }: {
   row: AgentSummary
   canWrite: boolean
+  canShare: boolean
   onOpen: (mode: Mode) => void
   onAction: (row: AgentSummary, action: 'delete' | 'unshare') => void
 }) {
   const template = isTemplate(row.visibility)
   const actions = [
-    ...(canWrite && template && !row.status ? [{ label: '使用模板', run: () => onOpen({ kind: 'copy', id: row.id }) }] : []),
+    ...(canWrite && template && !row.status ? [{ label: '使用模板', run: () => onOpen({ kind: 'copy', id: row.id, visibility: 'private' }) }] : []),
+    ...(canWrite && canShare && template && !row.status ? [{
+      label: '使用模板创建团队智能体', run: () => onOpen({ kind: 'copy', id: row.id, visibility: 'team' }),
+    }] : []),
     ...(canWrite && !template ? [{ label: '存为模板', run: () => onOpen({ kind: 'save-template', id: row.id }) }] : []),
     ...(row.can_share ? [{ label: '发布共享', run: () => onOpen({ kind: 'share', id: row.id }) }] : []),
     ...(row.can_request_team_template ? [{ label: '申请发布团队版', run: () => onOpen({ kind: 'publish-template', id: row.id, direct: false }) }] : []),
@@ -167,11 +172,10 @@ function AgentRow({ row, canWrite, onOpen, onAction }: {
   )
 }
 
-function AgentConfigSheet({ mode, scope, canWrite, canShare, onClose, onSaved }: {
+function AgentConfigSheet({ mode, scope, canWrite, onClose, onSaved }: {
   mode: Mode
   scope: string
   canWrite: boolean
-  canShare: boolean
   onClose: () => void
   onSaved: (result?: AgentDetail) => void
 }) {
@@ -203,9 +207,9 @@ function AgentConfigSheet({ mode, scope, canWrite, canShare, onClose, onSaved }:
     mode.kind === 'new' ? isTemplate(mode.visibility) ? '新建模板' : '新建智能体' : '配置详情'
   const [trigger] = useState(() => document.activeElement)
   const description = mode.kind === 'share' ? '提交一个团队副本供管理员审核。' :
-    mode.kind === 'copy' ? '根据模板配置新智能体并提交审核。' :
+    mode.kind === 'copy' ? mode.visibility === 'team' ? '根据模板创建团队智能体并提交审核。' : '根据模板创建个人智能体并提交审核。' :
     mode.kind === 'publish-template' ? mode.direct ? '创建一个团队模板副本。' : '提交团队模板副本供管理员审核。' :
-    '查看或设置访问权限、能力和运行参数。'
+    '配置模型、能力和运行参数。'
   const ready = mode.kind === 'new' || (detail.isSuccess && !reloading)
 
   async function reload() {
@@ -241,7 +245,6 @@ function AgentConfigSheet({ mode, scope, canWrite, canShare, onClose, onSaved }:
             detail={detail.data}
             mode={mode}
             canWrite={canWrite}
-            canShare={canShare}
 
             busy={mutation.isPending}
             error={mutation.error}
@@ -258,7 +261,6 @@ function VersionedEditor({ detail, mode, canWrite, onSave, ...props }: {
   detail?: AgentDetail
   mode: Mode
   canWrite: boolean
-  canShare: boolean
   busy: boolean
   error: Error | null
   onCancel: () => void
@@ -269,12 +271,12 @@ function VersionedEditor({ detail, mode, canWrite, onSave, ...props }: {
   const [snapshot] = useState(detail)
   return <AgentEditor {...props}
     detail={snapshot}
-    newVisibility={mode.kind === 'new' ? mode.visibility : mode.kind === 'copy' ? 'private' : mode.kind === 'share' ? 'team' :
+    newVisibility={mode.kind === 'new' ? mode.visibility : mode.kind === 'copy' ? mode.visibility : mode.kind === 'share' ? 'team' :
       mode.kind === 'save-template' ? 'private_template' : mode.kind === 'publish-template' ? 'template' : undefined}
     canSaveAsTemplate={mode.kind === 'new' && !isTemplate(mode.visibility)}
-    submitLabel={mode.kind === 'publish-template' ? mode.direct ? '创建团队版' : '提交申请' : undefined}
+    submitLabel={mode.kind === 'publish-template' ? mode.direct ? '创建团队版' : '提交申请' :
+      mode.kind === 'view' && snapshot?.status === 'draft' && snapshot.visibility === 'private' ? '发布个人版' : undefined}
     copying={mode.kind === 'copy'}
-    sharing={mode.kind === 'share'}
     readOnly={!canWrite || (mode.kind === 'view' && !snapshot?.can_edit)}
     onSave={(input) => onSave(input, snapshot?.version)} />
 }

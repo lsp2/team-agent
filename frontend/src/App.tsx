@@ -129,7 +129,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     const canShare = (permission: string) => session.role !== 'owner' && can(permission)
     if (route === 'approvals') return <ApprovalsPage scope={scope} canReview={canShare('approvals.review')} />
     if (route === 'teams') {
-      return can('agents.read') ? <ExpertTeamsPage scope={scope} canWrite={can('agents.write')} canShare={canShare('teams.share')} />
+      return can('agents.read') ? <ExpertTeamsPage scope={scope} canWrite={can('agents.write')} />
         : <Alert><AlertDescription>当前角色无法查看专家团</AlertDescription></Alert>
     }
     if (route === 'agents') {

@@ -174,7 +174,7 @@ export function ModelProviders({ scope, canWrite }: { scope: string; canWrite: b
                   {busy && mutation.variables?.action === 'test' ? '正在测试…' : '测试连接'}
                 </Button>
                 <Button variant='outline' size='sm' disabled={busy} onClick={() => setEditor({ kind: 'provider', provider: selected })}>编辑供应商</Button>
-                <Button variant='ghost' size='sm' className='text-destructive' disabled={busy} onClick={() => setRemoval({ provider: selected })}>删除供应商</Button>
+                <Button variant='destructive' size='sm' disabled={busy} onClick={() => setRemoval({ provider: selected })}>删除供应商</Button>
               </div>}
             </div>
             <dl className='grid gap-3 rounded-md border px-3 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto]'>

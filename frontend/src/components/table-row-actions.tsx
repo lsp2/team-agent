@@ -1,4 +1,4 @@
-import { Ellipsis, Settings, Trash2 } from 'lucide-react'
+import { Ellipsis, Settings2, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 
@@ -12,7 +12,7 @@ export function TableRowActions({ name, configure, actions, remove }: {
 }) {
   return <div className='flex justify-end gap-1'>
     <Button type='button' variant='outline' size='icon-sm' title='配置' aria-label={'配置 ' + name} onClick={configure}>
-      <Settings aria-hidden='true' />
+      <Settings2 aria-hidden='true' />
     </Button>
     {actions.length > 0 && <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -24,7 +24,7 @@ export function TableRowActions({ name, configure, actions, remove }: {
         {actions.map(({ label, run }) => <DropdownMenuItem key={label} onSelect={run}>{label}</DropdownMenuItem>)}
       </DropdownMenuContent>
     </DropdownMenu>}
-    {remove && <Button type='button' variant='outline' size='icon-sm' className='text-destructive' title='删除'
+    {remove && <Button type='button' variant='destructive' size='icon-sm' title='删除'
       aria-label={'删除 ' + name} onClick={remove}>
       <Trash2 aria-hidden='true' />
     </Button>}

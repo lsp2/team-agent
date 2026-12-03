@@ -16,7 +16,6 @@ import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { agentApi, isTemplate, publicationLabels, publicationTones, type AgentSummary } from '@/features/agents/api'
 import { platformRequest } from '@/features/platform/api'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ScrollArea } from '@/components/ui/scroll-area'
 
 type TeamInput = {
@@ -29,7 +28,7 @@ type TeamInput = {
   concurrency: number
   auto_dispatch: boolean
   members: string[]
-  status: 'draft' | 'published'
+  status: 'published'
 }
 type Team = Omit<TeamInput, 'status'> & {
   id: string; version: number; status: keyof typeof publicationLabels
@@ -44,8 +43,8 @@ const blank: TeamInput = {
 }
 const field = 'flex min-w-0 flex-col gap-1.5 text-sm font-medium'
 
-export function ExpertTeamsPage({ scope, canWrite, canShare }: {
-  scope: string; canWrite: boolean; canShare: boolean
+export function ExpertTeamsPage({ scope, canWrite }: {
+  scope: string; canWrite: boolean
 }) {
   const client = useQueryClient()
   const key = ['expert-teams', scope]
@@ -68,7 +67,7 @@ export function ExpertTeamsPage({ scope, canWrite, canShare }: {
   }
   const mutation = useMutation({
     mutationFn: ({ team, input }: { team?: Team; input: TeamInput }) => {
-      if (team?.can_share && input.visibility === 'tenant') return platformRequest<Team>(path + '/' + team.id + '/share', 'POST', { ...input, version: team.version })
+      if (team && sharing) return platformRequest<Team>(path + '/' + team.id + '/share', 'POST', { ...input, version: team.version })
       if (team) return platformRequest<Team>(path + '/' + team.id, 'PUT', { ...input, version: team.version })
       return platformRequest<Team>(path, 'POST', input)
     },
@@ -151,7 +150,7 @@ export function ExpertTeamsPage({ scope, canWrite, canShare }: {
             </SheetHeader>
             <TeamForm key={selected === 'create' ? 'create' : selected.id} team={selected === 'create' ? undefined : selected} experts={experts}
               loadingExperts={agents.isPending} expertsError={agents.error} retryExperts={() => void agents.refetch()}
-              readOnly={!canWrite || (selected !== 'create' && !selected.can_edit)} canShare={canShare} sharing={sharing}
+              readOnly={!canWrite || (selected !== 'create' && !selected.can_edit)} sharing={sharing}
               busy={mutation.isPending} error={mutation.error} onClose={close} formId={formId}
               onSave={(input) => mutation.mutate({ team: selected === 'create' ? undefined : selected, input })} />
           </SheetContent>
@@ -168,14 +167,13 @@ export function ExpertTeamsPage({ scope, canWrite, canShare }: {
   )
 }
 
-function TeamForm({ team, experts, loadingExperts, expertsError, retryExperts, readOnly, canShare, sharing, busy, error, onSave, onClose, formId }: {
+function TeamForm({ team, experts, loadingExperts, expertsError, retryExperts, readOnly, sharing, busy, error, onSave, onClose, formId }: {
   team?: Team
   experts: AgentSummary[]
   loadingExperts: boolean
   expertsError: Error | null
   retryExperts: () => void
   readOnly: boolean
-  canShare: boolean
   sharing: boolean
   busy: boolean
   error: Error | null
@@ -213,17 +211,6 @@ function TeamForm({ team, experts, loadingExperts, expertsError, retryExperts, r
         <label className={field + ' sm:col-span-2'}>描述<Textarea rows={3} maxLength={4096} value={input.description} onChange={(event) => update('description', event.target.value)} /></label>
         <label className={field}>徽标文字<Input maxLength={48} value={input.badge} onChange={(event) => update('badge', event.target.value)} /></label>
         <label className={field}>标签<Input value={tags} placeholder='用逗号分隔' onChange={(event) => setTags(event.target.value)} /></label>
-        <label className={field}>可见性
-          <Select disabled={readOnly || busy || sharing || team?.visibility === 'tenant'}
-            value={input.visibility}
-            onValueChange={(value) => update('visibility', value as TeamInput['visibility'])}>
-            <SelectTrigger><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value='private'>个人</SelectItem>
-              <SelectItem value='tenant' disabled={!canShare || Boolean(team && !team.can_share && team.status !== 'draft' && team.visibility === 'private')}>团队</SelectItem>
-            </SelectContent>
-          </Select>
-        </label>
         <label className={field}>最大并发成员数<Input type='number' required min={1} max={100} value={input.concurrency || ''} onChange={(event) => update('concurrency', Number(event.target.value))} /></label>
         <label className='flex items-center gap-2 text-sm sm:col-span-2'>
           <Switch checked={input.auto_dispatch} disabled={readOnly || busy} onCheckedChange={(checked) => update('auto_dispatch', checked)} />自动调度协作
@@ -274,7 +261,7 @@ function TeamForm({ team, experts, loadingExperts, expertsError, retryExperts, r
     </ScrollArea>
     <SheetFooter className='shrink-0 flex-row flex-wrap justify-end border-t'>
       <Button type='button' variant='outline' disabled={busy} onClick={onClose}>{readOnly ? '关闭' : '取消'}</Button>
-      {!readOnly && <Button type='submit' form={formId} disabled={busy || unavailable.length > 0 || loadingExperts || input.members.length === 0}>{busy ? '正在保存…' : input.visibility === 'tenant' && (team?.visibility !== 'tenant' || team.status !== 'published') ? '提交申请' : '保存'}</Button>}
+      {!readOnly && <Button type='submit' form={formId} disabled={busy || unavailable.length > 0 || loadingExperts || input.members.length === 0}>{busy ? '正在保存…' : input.visibility === 'tenant' && (team?.visibility !== 'tenant' || team.status !== 'published') ? '提交申请' : team?.status === 'draft' ? '发布个人版' : '保存'}</Button>}
     </SheetFooter>
     </>
   )
