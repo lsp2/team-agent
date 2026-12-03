@@ -1,4 +1,3 @@
-import { Badge } from '@/components/ui/badge'
 import { useQuery } from '@tanstack/react-query'
 import { useId, useState, type FormEvent, type ReactNode } from 'react'
 import { Check, Plus, Server, X } from 'lucide-react'
@@ -147,7 +146,7 @@ export function AgentEditor({ detail, newVisibility, copying, sharing, canShare,
               <div className='sm:col-span-2'>
                 <Field label='描述'><textarea className={fieldStyle} rows={3} maxLength={4096} value={input.description} onChange={(event) => update('description', event.target.value)} /></Field>
               </div>
-              {input.visibility === 'template' ? <Field label='可见性'><Badge variant='outline'>模板</Badge></Field> : (
+              {input.visibility !== 'template' && (
                 <Field label='可见性'>
                   <Select disabled={readOnly || busy || sharing || Boolean(detail && !copying && detail.visibility === 'team')}
                     value={input.status === 'draft' ? 'draft' : input.visibility}
