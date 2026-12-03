@@ -5,7 +5,7 @@ import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { TableRowActions } from '@/components/table-row-actions'
 import { StatusBadge } from '@/components/status-badge'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, Check } from 'lucide-react'
+import { Bot, Check, Plus } from 'lucide-react'
 import { useId, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -109,7 +109,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
           <h2 className='text-lg font-semibold'>专家团目录</h2>
           <p className='text-sm text-muted-foreground'>将已发布的专家组合起来，配置可见范围和协作方式。</p>
         </div>
-        {canWrite && <Button onClick={() => setSelected('create')}>新建专家团</Button>}
+        {canWrite && <Button onClick={() => setSelected('create')}><Plus aria-hidden='true' />新建专家团</Button>}
       </div>
       <div className='flex flex-wrap items-center gap-2'>
         <TableFilter label='专家团可见性' allLabel='全部可见性' options={visibilityLabels} value={visibility} onChange={setVisibility} />

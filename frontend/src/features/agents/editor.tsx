@@ -11,6 +11,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { SheetFooter } from '@/components/ui/sheet'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { ResourcePicker } from './resource-picker'
+import { AgentTagPicker } from './tag-picker'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -62,11 +63,13 @@ function McpDialog({disabled, onAdd}:{disabled:boolean;onAdd:(id:string)=>void})
   return <><Dialog open={open} onOpenChange={setOpen}><DialogTrigger asChild><Button type='button' variant='outline' disabled={disabled}><Plus className='mr-1 size-4'/>添加 MCP</Button></DialogTrigger><DialogContent><DialogHeader><DialogTitle>添加 MCP 标识</DialogTitle><DialogDescription>填写已存在的 MCP 标识，本操作只保存配置。</DialogDescription></DialogHeader><form id={formId} className='grid gap-4' onSubmit={event => { event.preventDefault(); add() }}><Input autoFocus value={id} disabled={disabled} onChange={e=>setId(e.target.value)} placeholder='例如 mcp-server-name' maxLength={128} required /></form><DialogFooter><Button type='button' variant='outline' onClick={()=>setOpen(false)}>取消</Button><Button type='submit' form={formId} disabled={disabled}>添加</Button></DialogFooter></DialogContent></Dialog></>
 }
 
-export function AgentEditor({ detail, profileDefaults, newVisibility, copying, submitLabel, readOnly, busy, error, onCancel, onSave, onReload, formId }: {
+export function AgentEditor({ detail, profileDefaults, newVisibility, copying, requireProvider, tagOptions, submitLabel, readOnly, busy, error, onCancel, onSave, onReload, formId }: {
   detail?: AgentDetail
   profileDefaults?: Profiles
   newVisibility?: Visibility
   copying?: boolean
+  requireProvider: boolean
+  tagOptions: string[]
   submitLabel?: string
   readOnly?: boolean
   busy: boolean
@@ -86,7 +89,6 @@ export function AgentEditor({ detail, profileDefaults, newVisibility, copying, s
 
   const [toolsTab, setToolsTab] = useState('tools')
   const [selectedTools, setSelectedTools] = useState(() => [...new Set(input.capabilities.tools)])
-  const [tags, setTags] = useState(() => input.tags.join('，'))
   const [references, setReferences] = useState(() => ({
     skills: input.capabilities.skills.join('\n'),
     mcp: input.capabilities.mcp.join('\n'), knowledge_bases: input.capabilities.knowledge_bases.join('\n'),
@@ -110,6 +112,11 @@ export function AgentEditor({ detail, profileDefaults, newVisibility, copying, s
       setInvalid('请输入名称')
       return
     }
+    if (requireProvider && !input.model.provider_id) {
+      setTab('model')
+      setInvalid('请选择模型供应商')
+      return
+    }
     const capabilities = {
       tools: selectedTools, skills: parseReferences(references.skills),
       mcp: parseReferences(references.mcp), knowledge_bases: parseReferences(references.knowledge_bases),
@@ -118,7 +125,6 @@ export function AgentEditor({ detail, profileDefaults, newVisibility, copying, s
       ...input,
       status: isTemplate(input.visibility) || copying ? undefined : input.status,
       name: input.name.trim(),
-      tags: parseReferences(tags),
       capabilities,
       model: input.model,
     })
@@ -126,7 +132,7 @@ export function AgentEditor({ detail, profileDefaults, newVisibility, copying, s
 
   return (
     <>
-    <form id={formId} className='flex min-h-0 flex-1 flex-col' onSubmit={(event: FormEvent) => { event.preventDefault(); save() }}>
+    <form id={formId} noValidate className='flex min-h-0 flex-1 flex-col' onSubmit={(event: FormEvent) => { event.preventDefault(); save() }}>
       <Tabs value={tab} onValueChange={setTab} className='flex min-h-0 flex-1 flex-col'>
         <TabsList className='mx-4 mt-4 flex h-auto shrink-0 flex-wrap justify-start self-start'>
           <TabsTrigger value='general'>基本设置</TabsTrigger>
@@ -138,8 +144,9 @@ export function AgentEditor({ detail, profileDefaults, newVisibility, copying, s
         <TabsContent value='general' className='min-h-0 data-[state=active]:flex'>
           <ScrollArea className='min-h-0 flex-1 px-4 pb-4 pr-5'>
             <fieldset disabled={readOnly || busy} className='mt-3 grid min-w-0 gap-4 sm:grid-cols-2'>
-              <Field label='名称'><Input value={input.name} maxLength={128} onChange={(event) => update('name', event.target.value)} /></Field>
-              <Field label='标签'><Input value={tags} onChange={(event) => setTags(event.target.value)} placeholder='用逗号分隔' /></Field>
+              <Field label='名称（必填）'><Input required value={input.name} maxLength={128} onChange={(event) => update('name', event.target.value)} /></Field>
+              <AgentTagPicker id={formId + '-tags'} options={tagOptions} value={input.tags}
+                onChange={(tags) => update('tags', tags)} disabled={!!readOnly || busy} />
               <div className='sm:col-span-2'>
                 <Field label='描述'><textarea className={fieldStyle} rows={3} maxLength={4096} value={input.description} onChange={(event) => update('description', event.target.value)} /></Field>
               </div>
@@ -156,7 +163,7 @@ export function AgentEditor({ detail, profileDefaults, newVisibility, copying, s
           <ScrollArea className='min-h-0 flex-1 px-4 pb-4 pr-5'>
             <fieldset disabled={readOnly || busy} className='mt-3 grid min-w-0 gap-4'>
               <section aria-labelledby={formId + '-model-provider'} className='space-y-2'>
-                <h3 id={formId + '-model-provider'} className='text-sm font-medium'>模型供应商</h3>
+                <h3 id={formId + '-model-provider'} className='text-sm font-medium'>{requireProvider ? '模型供应商（必选）' : '模型供应商'}</h3>
                 {providers.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载供应商…</p>}
                 {providers.isError && <Button variant='outline' size='sm' type='button'
                   onClick={() => void providers.refetch()}>重试加载供应商</Button>}
@@ -171,7 +178,10 @@ export function AgentEditor({ detail, profileDefaults, newVisibility, copying, s
                         <div key={item.id} role='listitem'>
                           <Item asChild size='sm' variant='outline' className='w-full flex-nowrap text-left hover:bg-accent/50 data-[selected=true]:border-primary data-[selected=true]:bg-accent disabled:cursor-default disabled:hover:bg-transparent'>
                             <button type='button' aria-pressed={selected} data-selected={selected} disabled={readOnly || busy}
-                              onClick={() => update('model', { ...emptyModel, provider_id: item.id, long_term_memory: input.model.long_term_memory })}>
+                              onClick={() => {
+                                update('model', { ...emptyModel, provider_id: item.id, long_term_memory: input.model.long_term_memory })
+                                setInvalid('')
+                              }}>
                               <ItemMedia variant='icon' aria-hidden='true'><Server className='size-4' /></ItemMedia>
                               <ItemContent className='min-w-0'>
                                 <ItemTitle className='max-w-full break-words'>{item.display_name}</ItemTitle>

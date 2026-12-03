@@ -33,7 +33,7 @@ export const navGroups: NavGroup[] = [
   {
     title: '智能体',
     items: [
-      { title: '智能体管理', url: '/agents', icon: Bot },
+      { title: '智能体', url: '/agents', icon: Bot },
       { title: '专家团', url: '/teams', icon: Users },
       { title: '对话', url: '/chat', icon: MessageSquare },
     ],

@@ -135,7 +135,8 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
         consequence={usesDeletionApproval(confirming) ? '管理员通过审核后删除此团队版。' : '删除后无法恢复。'}
         close={() => setConfirming(undefined)} remove={() => remove(confirming)} />}
       {mode && (
-        <AgentConfigSheet mode={mode} scope={scope} canWrite={canWrite} onClose={() => setMode(null)} onSaved={saved} />
+        <AgentConfigSheet mode={mode} scope={scope} canWrite={canWrite}
+          tagOptions={(list.data?.items ?? []).flatMap((row) => row.tags)} onClose={() => setMode(null)} onSaved={saved} />
       )}
     </section>
   )
@@ -201,10 +202,11 @@ function AgentRow({ row, canWrite, canShare, canCreateTeam, onOpen, onRemove }: 
   )
 }
 
-function AgentConfigSheet({ mode, scope, canWrite, onClose, onSaved }: {
+function AgentConfigSheet({ mode, scope, canWrite, tagOptions, onClose, onSaved }: {
   mode: Mode
   scope: string
   canWrite: boolean
+  tagOptions: string[]
   onClose: () => void
   onSaved: (result?: AgentDetail) => void
 }) {
@@ -293,7 +295,7 @@ function AgentConfigSheet({ mode, scope, canWrite, onClose, onSaved }: {
             profileDefaults={profileDefaults}
             mode={mode}
             canWrite={canWrite}
-
+            tagOptions={tagOptions}
             busy={mutation.isPending}
             error={mutation.error}
             onCancel={onClose}
@@ -310,6 +312,7 @@ function VersionedEditor({ detail, mode, canWrite, onSave, ...props }: {
   profileDefaults?: Profiles
   mode: Mode
   canWrite: boolean
+  tagOptions: string[]
   busy: boolean
   error: Error | null
   onCancel: () => void
@@ -327,6 +330,7 @@ function VersionedEditor({ detail, mode, canWrite, onSave, ...props }: {
       mode.kind === 'copy' ? mode.visibility === 'team' ? '提交申请' : '创建个人智能体' :
       mode.kind === 'view' && snapshot?.status === 'draft' && snapshot.visibility === 'private' ? '发布个人版' : undefined}
     copying={mode.kind === 'copy'}
+    requireProvider={mode.kind === 'new'}
     readOnly={!canWrite || (mode.kind === 'view' && !snapshot?.can_edit)}
     onSave={(input) => onSave(input, snapshot?.version)} />
 }
