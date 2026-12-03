@@ -88,6 +88,8 @@ def _summary(row: AgentRecord, principal: Principal, creator_username: str | Non
     pending = pending_action is not None or row.status == "pending"
     owns_personal_template = (row.visibility == "private_template" and row.owner_id == principal.user_id
                                and principal.allows("agents.write"))
+    owns_personal_agent = (row.visibility == "private" and row.status == "published"
+                           and row.owner_id == principal.user_id and principal.allows("agents.write"))
     return {
         **{key: getattr(row, key) for key in SUMMARY_FIELDS},
         "status": None if row.visibility == "private_template" or _published_template(row) else row.status,
@@ -95,9 +97,8 @@ def _summary(row: AgentRecord, principal: Principal, creator_username: str | Non
         "can_create_team_template": owns_personal_template and permits(principal, "agents.create_team_template"),
         "can_edit": _can_edit(row, principal) and not pending,
         "can_delete": _can_delete(row, principal) and not pending,
-        "can_share": (row.visibility == "private" and row.status == "published"
-                      and row.owner_id == principal.user_id and principal.allows("agents.write")
-                      and permits(principal, "agents.share")),
+        "can_share": owns_personal_agent and permits(principal, "agents.share"),
+        "can_create_team": owns_personal_agent and permits(principal, "agents.create_team"),
         "pending_action": pending_action.action if pending_action else None,
         "withdraw_approval_id": withdraw_approval_id(pending_action, principal),
         "creator_username": creator_username,
@@ -192,19 +193,21 @@ def validate_shared_capabilities(session, tenant_id, capabilities):
                 raise HTTPException(422, message)
 
 
-def _insert(session, principal, values, payload, *, direct_template=False):
+def _insert(session, principal, values, payload, *, direct=False):
     row = AgentRecord(id=uuid4().hex, tenant_id=principal.tenant_id, owner_id=principal.user_id, **values)
+    sharing_permissions = {
+        "template": ("agents.request_team_template", "agents.create_team_template"),
+        "team": ("agents.share", "agents.create_team"),
+    }
+    if direct and row.visibility not in sharing_permissions:
+        raise HTTPException(422, "直接创建权限只用于团队版")
     if row.visibility == "private_template":
         row.status = "draft"
-    elif row.visibility == "template":
-        permission = "agents.create_team_template" if direct_template else "agents.request_team_template"
-        require_permission(principal, permission)
+    elif row.visibility in sharing_permissions:
+        reviewed, immediate = sharing_permissions[row.visibility]
+        require_permission(principal, immediate if direct else reviewed)
         validate_shared_capabilities(session, row.tenant_id, row.capabilities)
-        row.status = "published" if direct_template else "pending"
-    elif row.visibility == "team":
-        require_permission(principal, "agents.share")
-        validate_shared_capabilities(session, row.tenant_id, row.capabilities)
-        row.status = "pending"
+        row.status = "published" if direct else "pending"
 
     if row.model.get("provider_id"):
         row.model = _bound_model(session, row.tenant_id, row.model)
@@ -238,7 +241,7 @@ def create_agent(request: Request, payload: Definition, principal: Writer):
             values["visibility"] = "private_template"
         if payload.visibility == "private" and "visibility" in payload.model_fields_set and "status" not in payload.model_fields_set:
             values["status"] = "published"
-        return _insert(session, principal, values, payload)
+        return _insert(session, principal, values, payload, direct=payload.direct)
 
 
 @router.get("/{agent_id}", response_model=Detail)
@@ -332,14 +335,14 @@ def delete_agent(agent_id: str, request: Request, principal: Writer, version: An
         return Response(status_code=status)
 
 
-def _copy_agent(session, principal, source, payload, visibility, *, direct_template=False):
+def _copy_agent(session, principal, source, payload, visibility, *, direct=False):
     protect_pending_request(session, principal, "agent", source.id)
     if source.version != payload.version:
         raise _conflict()
     values = _patch(source, _dump(payload, partial=True))
     defaults = {key: getattr(source, key) for key in ("name", "description", "runtime", "tags", *CONFIG_FIELDS)}
     return _insert(session, principal, defaults | values | {"visibility": visibility, "status": "published"},
-                   payload, direct_template=direct_template)
+                   payload, direct=direct)
 
 
 @router.post("/{agent_id}/instantiate", response_model=Detail, status_code=201)
@@ -349,7 +352,7 @@ def instantiate_template(agent_id: str, request: Request, payload: Instantiate, 
         source = _record(session, principal, agent_id, lock=True)
         if source.visibility not in TEMPLATE_VISIBILITIES or source.status in ("pending", "rejected"):
             raise HTTPException(409, "请选择可用的模板")
-        return _copy_agent(session, principal, source, payload, payload.visibility or "private")
+        return _copy_agent(session, principal, source, payload, payload.visibility or "private", direct=payload.direct)
 
 
 @router.post("/{agent_id}/save-template", response_model=Detail, status_code=201)
@@ -369,18 +372,18 @@ def publish_team_template(agent_id: str, request: Request, payload: PublishTempl
         source = _record(session, principal, agent_id, lock=True)
         if source.visibility != "private_template" or source.owner_id != principal.user_id:
             raise HTTPException(409, "只能从自己的个人模板创建团队版")
-        return _copy_agent(session, principal, source, payload, "template", direct_template=payload.direct)
+        return _copy_agent(session, principal, source, payload, "template", direct=payload.direct)
 
 
 @router.post("/{agent_id}/share", response_model=Detail, status_code=201)
 def share_agent(agent_id: str, request: Request, payload: Instantiate, principal: Writer):
-    require_permission(principal, "agents.share")
+    require_permission(principal, "agents.create_team" if payload.direct else "agents.share")
     with _db(request).session() as session:
         lock_sharing(session, principal.tenant_id)
         source = _record(session, principal, agent_id, lock=True)
         if source.owner_id != principal.user_id or source.visibility != "private" or source.status != "published":
             raise HTTPException(409, "只能共享自己已发布的个人智能体")
-        return _copy_agent(session, principal, source, payload, "team")
+        return _copy_agent(session, principal, source, payload, "team", direct=payload.direct)
 
 
 def apply_agent_decision(session, approval, approved):

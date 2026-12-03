@@ -322,3 +322,21 @@ def test_withdraw_pending_publication_and_destructive_request(client):
     assert api.post("/approvals/" + team["withdraw_approval_id"] + "/withdraw").status_code == 204
     assert api.get(team_path).status_code == 404
     assert api.get(path).json()["status"] == "published"
+
+def test_direct_team_creation_authorizes_agents_and_expert_teams_independently(client):
+    api, _ = client
+    payload = {"name": "Team agent", "visibility": "team", "direct": True}
+    assert api.post("/agents", json=payload).status_code == 403
+    agent = api.post("/agents", json=payload, headers=headers("admin"))
+    assert agent.status_code == 201, agent.text
+    agent = agent.json()
+    assert agent["status"] == "published" and agent["pending_action"] is None
+    assert api.get("/agents/" + agent["id"], headers=headers("viewer")).status_code == 200
+
+    payload = {"name": "Team experts", "visibility": "tenant", "direct": True, "members": [agent["id"]]}
+    assert api.post("/expert-teams", json=payload).status_code == 403
+    team = api.post("/expert-teams", json=payload, headers=headers("admin"))
+    assert team.status_code == 201, team.text
+    assert team.json()["status"] == "published" and team.json()["pending_action"] is None
+    assert api.get("/expert-teams/" + team.json()["id"], headers=headers("viewer")).status_code == 200
+    assert api.get("/approvals", headers=headers("admin")).json()["items"] == []

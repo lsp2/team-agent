@@ -22,6 +22,7 @@ export type AgentSummary = Omit<AgentFields, 'status'> & {
   can_create_team_template: boolean
   can_delete: boolean
   can_share: boolean
+  can_create_team: boolean
   pending_action: 'publish' | 'delete' | null
   withdraw_approval_id: string | null
   creator_username?: string | null
@@ -82,17 +83,17 @@ export const agentApi = {
   modelProviders: () => request<{ items: { id: string; display_name: string; default_model: string | null }[] }>('/model-providers'),
   list: () => request<{ items: AgentSummary[] }>(''),
   detail: (id: string) => request<AgentDetail>('/' + encodeURIComponent(id)),
-  create: (input: AgentInput) => request<AgentDetail>('', 'POST', input),
+  create: (input: AgentInput, direct = false) => request<AgentDetail>('', 'POST', { ...input, direct }),
   edit: (id: string, version: number, input: AgentInput) =>
     request<AgentDetail>('/' + encodeURIComponent(id), 'PUT', { ...input, version }),
-  instantiate: (id: string, version: number, input: AgentInput) =>
-    request<AgentDetail>('/' + encodeURIComponent(id) + '/instantiate', 'POST', { ...input, version }),
+  instantiate: (id: string, version: number, input: AgentInput, direct = false) =>
+    request<AgentDetail>('/' + encodeURIComponent(id) + '/instantiate', 'POST', { ...input, version, direct }),
   saveTemplate: (id: string, version: number, input: AgentInput) =>
     request<AgentDetail>('/' + encodeURIComponent(id) + '/save-template', 'POST', { ...input, version }),
   publishTemplate: (id: string, version: number, input: AgentInput, direct: boolean) =>
     request<AgentDetail>('/' + encodeURIComponent(id) + '/publish-template', 'POST', { ...input, version, direct }),
-  share: (id: string, version: number, input: AgentInput) =>
-    request<AgentDetail>('/' + encodeURIComponent(id) + '/share', 'POST', { ...input, version }),
+  share: (id: string, version: number, input: AgentInput, direct = false) =>
+    request<AgentDetail>('/' + encodeURIComponent(id) + '/share', 'POST', { ...input, version, direct }),
   remove: (id: string, version: number) =>
     request<undefined>('/' + encodeURIComponent(id) + '?version=' + version, 'DELETE'),
 }

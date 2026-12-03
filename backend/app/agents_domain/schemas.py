@@ -71,6 +71,7 @@ class AgentFields(Payload):
 
 
 class Definition(AgentFields):
+    direct: bool = False
     model: ModelInput = Field(default_factory=ModelInput)
     capabilities: Capabilities = Field(default_factory=Capabilities)
     profiles: Profiles = Field(default_factory=Profiles)
@@ -96,6 +97,7 @@ class EditFields(Payload):
 
 
 class Instantiate(EditFields):
+    direct: bool = False
     name: Name
     visibility: Literal["private", "team"] | None = None
     status: PublishStatus | None = None
@@ -111,6 +113,7 @@ class Summary(AgentFields):
     status: Literal["draft", "published", "pending", "rejected"] | None
     can_delete: bool
     can_share: bool
+    can_create_team: bool
     pending_action: str | None = None
     withdraw_approval_id: str | None = None
     creator_username: str | None = None

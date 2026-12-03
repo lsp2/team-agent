@@ -42,8 +42,16 @@ class TeamInput(Payload):
     status: Literal["draft", "published"] = "published"
 
 
+class TeamCreate(TeamInput):
+    direct: bool = False
+
+
 class TeamUpdate(TeamInput):
     version: Version
+
+
+class TeamShare(TeamUpdate):
+    direct: bool = False
 
 
 class TeamView(TeamInput):
@@ -54,6 +62,7 @@ class TeamView(TeamInput):
     can_edit: bool
     can_delete: bool
     can_share: bool
+    can_create_team: bool
     pending_action: str | None = None
     withdraw_approval_id: str | None = None
 
@@ -101,14 +110,15 @@ def _view(row, principal, action=None, creator_username=None):
     definition["status"] = _status(row)
     if creator_username is None and row.owner_id == principal.user_id:
         creator_username = principal.username or None
+    owns_published_team = (row.owner_id == principal.user_id and definition["visibility"] == "private"
+                           and _status(row) == "published" and principal.allows("agents.write"))
     return TeamView(
         id=row.id, version=row.version, pending_action=action.action if action else None,
         withdraw_approval_id=withdraw_approval_id(action, principal), creator_username=creator_username,
         can_edit=_allowed(row, principal, "edit") and not pending,
         can_delete=_allowed(row, principal, "delete") and not pending,
-        can_share=(row.owner_id == principal.user_id and definition["visibility"] == "private"
-                   and _status(row) == "published" and principal.allows("agents.write")
-                   and permits(principal, "teams.share")),
+        can_share=owns_published_team and permits(principal, "teams.share"),
+        can_create_team=owns_published_team and permits(principal, "teams.create_team"),
         **definition,
     )
 
@@ -142,16 +152,19 @@ def _check_version(row, version):
         raise HTTPException(409, "专家团已更新，请重新加载")
 
 
-def _insert(session, principal, payload):
-    _members(session, principal, payload)
-    definition = payload.model_dump(mode="json", exclude={"version"})
-    action = None
+def _insert(session, principal, payload, *, direct=False):
+    if direct and payload.visibility != "tenant":
+        raise HTTPException(422, "直接创建权限只用于团队版")
     if payload.visibility == "tenant":
-        require_permission(principal, "teams.share")
-        definition["status"], action = "pending", "publish"
+        require_permission(principal, "teams.create_team" if direct else "teams.share")
+    _members(session, principal, payload)
+    definition = payload.model_dump(mode="json", exclude={"version", "direct"})
+    needs_review = payload.visibility == "tenant" and not direct
+    if payload.visibility == "tenant":
+        definition["status"] = "pending" if needs_review else "published"
     row = Team(id=uuid4().hex, tenant_id=principal.tenant_id, owner_id=principal.user_id, definition=definition)
     session.add(row)
-    approval = submit(session, principal, "team", row.id, payload.name, action) if action else None
+    approval = submit(session, principal, "team", row.id, payload.name, "publish") if needs_review else None
     session.commit()
     return _view(row, principal, approval)
 
@@ -166,10 +179,10 @@ def list_teams(request: Request, principal: Reader):
 
 
 @router.post("", status_code=201, response_model=TeamView)
-def create_team(request: Request, payload: TeamInput, principal: Writer):
+def create_team(request: Request, payload: TeamCreate, principal: Writer):
     with _db(request).session() as session:
         lock_sharing(session, principal.tenant_id)
-        return _insert(session, principal, payload)
+        return _insert(session, principal, payload, direct=payload.direct)
 
 
 @router.get("/{team_id}", response_model=TeamView)
@@ -211,8 +224,8 @@ def edit_team(team_id: str, request: Request, payload: TeamUpdate, principal: Wr
 
 
 @router.post("/{team_id}/share", status_code=201, response_model=TeamView)
-def share_team(team_id: str, request: Request, payload: TeamUpdate, principal: Writer):
-    require_permission(principal, "teams.share")
+def share_team(team_id: str, request: Request, payload: TeamShare, principal: Writer):
+    require_permission(principal, "teams.create_team" if payload.direct else "teams.share")
     with _db(request).session() as session:
         lock_sharing(session, principal.tenant_id)
         row = _team(session, team_id, principal)
@@ -220,7 +233,7 @@ def share_team(team_id: str, request: Request, payload: TeamUpdate, principal: W
         protect_pending_request(session, principal, "team", row.id)
         if row.owner_id != principal.user_id or row.definition["visibility"] != "private" or _status(row) != "published":
             raise HTTPException(409, "只能共享自己已发布的个人专家团")
-        return _insert(session, principal, payload.model_copy(update={"visibility": "tenant"}))
+        return _insert(session, principal, payload.model_copy(update={"visibility": "tenant"}), direct=payload.direct)
 
 
 @router.delete("/{team_id}", status_code=204)

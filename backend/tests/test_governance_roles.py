@@ -102,6 +102,37 @@ def test_administrator_has_all_permissions_and_user_role_can_receive_team_permis
                       json={"status": "approved", "version": approval["version"]}).status_code == 200
 
 
+def test_direct_creation_is_a_separate_assignable_permission(workspace):
+    user, admin = workspace("owner"), workspace("admin")
+    permissions = ["agents.read", "agents.write", "agents.create_team", "teams.create_team"]
+    assert patch(admin, roles(admin)["owner"], permissions).status_code == 200
+    root = "/api/v1"
+    personal = user.post(root + "/agents", json={"name": "Personal", "visibility": "private"}).json()
+    assert personal["can_create_team"] and not personal["can_share"]
+    agent = user.post(root + "/agents/" + personal["id"] + "/share",
+                      json={"name": "Team copy", "version": personal["version"], "direct": True})
+    assert agent.status_code == 201 and agent.json()["status"] == "published"
+
+    template = user.post(root + "/agents", json={"name": "Template", "visibility": "private_template"}).json()
+    instantiate = root + "/agents/" + template["id"] + "/instantiate"
+    payload = {"name": "From template", "version": template["version"], "visibility": "team"}
+    assert user.post(instantiate, json=payload).status_code == 403
+    instance = user.post(instantiate, json={**payload, "direct": True})
+    assert instance.status_code == 201 and instance.json()["status"] == "published"
+
+    personal_team = user.post(root + "/expert-teams", json={
+        "name": "Personal team", "members": [agent.json()["id"]],
+    }).json()
+    assert personal_team["can_create_team"] and not personal_team["can_share"]
+    share = root + "/expert-teams/" + personal_team["id"] + "/share"
+    copy = user.post(share, json={
+        "name": "Team experts", "members": [agent.json()["id"]], "version": personal_team["version"], "direct": True,
+    })
+    assert copy.status_code == 201 and copy.json()["status"] == "published"
+    assert user.get(root + "/approvals").json()["items"] == []
+
+
+
 def test_concurrent_role_updates_with_same_version_have_one_winner(database, workspace):
     if database.engine.dialect.name != "postgresql":
         pytest.skip("Requires PostgreSQL row locks")

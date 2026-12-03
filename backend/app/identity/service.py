@@ -8,7 +8,7 @@ from uuid import uuid4
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.sharing_permissions import TEAM_PERMISSIONS
+from app.sharing_permissions import DIRECT_CREATION_PERMISSIONS, TEAM_PERMISSIONS
 
 from .models import LoginSession, Role, RoleRevision, Tenant, User
 
@@ -20,7 +20,7 @@ READ_PERMISSIONS = {"agents.read", "documents.read", "knowledge.read", "platform
 WRITE_PERMISSIONS = {"agents.write", "documents.write", "knowledge.write", "uploads.write"}
 DEFAULT_PERMISSIONS = {
     "viewer": READ_PERMISSIONS,
-    "developer": READ_PERMISSIONS | WRITE_PERMISSIONS | (TEAM_PERMISSIONS.keys() - {"agents.create_team_template"}),
+    "developer": READ_PERMISSIONS | WRITE_PERMISSIONS | (TEAM_PERMISSIONS.keys() - DIRECT_CREATION_PERMISSIONS),
     "admin": {"*"},
     "owner": READ_PERMISSIONS | WRITE_PERMISSIONS,
 }

@@ -128,11 +128,11 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     if (route === 'overview') return <OverviewPage services={integrations.data!} />
     if (route === 'approvals') return <ApprovalsPage scope={scope} canReview={can('approvals.review')} />
     if (route === 'teams') {
-      return can('agents.read') ? <ExpertTeamsPage scope={scope} canWrite={can('agents.write')} />
+      return can('agents.read') ? <ExpertTeamsPage scope={scope} canWrite={can('agents.write')} canCreateTeam={can('teams.create_team')} />
         : <Alert><AlertDescription>当前角色无法查看专家团</AlertDescription></Alert>
     }
     if (route === 'agents') {
-      return can('agents.read') ? <AgentsPage scope={scope} canWrite={can('agents.write')} canShare={can('agents.share')} />
+      return can('agents.read') ? <AgentsPage scope={scope} canWrite={can('agents.write')} canShare={can('agents.share')} canCreateTeam={can('agents.create_team')} />
         : <Alert><AlertDescription>当前角色无法查看智能体</AlertDescription></Alert>
     }
     if (route === 'skills') {
