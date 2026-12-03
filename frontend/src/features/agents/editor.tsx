@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
-import { useId, useState, type FormEvent, type ReactNode } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import { Check, Plus, Server, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { CapabilityCard } from './capability-card'
 import { Input } from '@/components/ui/input'
+import { Field, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { SheetFooter } from '@/components/ui/sheet'
@@ -28,7 +29,6 @@ const emptyModel = { provider_id: null, provider: '', name: '', url: null, multi
 const emptyCapabilities = { tools: [], skills: [], mcp: [], knowledge_bases: [] }
 const knownToolsetIds = new Set([...TOOLSETS.map((toolset) => toolset.id), LEGACY_DELIVERY_ID])
 const emptyProfiles = { soul: '', user: '', memory: '', agents: '' }
-const fieldStyle = 'border-input bg-background rounded-md border px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
 function initialInput(detail?: AgentDetail, visibility?: Visibility, copying?: boolean, profileDefaults?: Profiles): AgentInput {
   return {
@@ -53,10 +53,6 @@ function parseReferences(value: string) {
 
 function RequiredMark() {
   return <span aria-hidden='true' className='ms-1 text-destructive'>*</span>
-}
-
-function Field({ label, children }: { label: ReactNode; children: ReactNode }) {
-  return <label className='flex min-w-0 flex-col gap-1.5 text-sm font-medium'>{label}{children}</label>
 }
 
 function McpDialog({disabled, onAdd}:{disabled:boolean;onAdd:(id:string)=>void}) {
@@ -148,14 +144,21 @@ export function AgentEditor({ detail, profileDefaults, newVisibility, copying, r
         <TabsContent value='general' className='min-h-0 data-[state=active]:flex'>
           <ScrollArea className='min-h-0 flex-1 px-4 pb-4 pr-5'>
             <fieldset disabled={readOnly || busy} className='mt-3 grid min-w-0 gap-4 sm:grid-cols-2'>
-              <Field label={<span>名称<RequiredMark /></span>}><Input required value={input.name} maxLength={128} onChange={(event) => update('name', event.target.value)} /></Field>
+              <Field className='min-w-0 gap-1.5'>
+                <FieldLabel htmlFor={formId + '-name'} className='gap-0'>名称<RequiredMark /></FieldLabel>
+                <Input id={formId + '-name'} required value={input.name} maxLength={128}
+                  onChange={(event) => update('name', event.target.value)} />
+              </Field>
               <AgentTagPicker id={formId + '-tags'} options={tagOptions} value={input.tags}
                 onChange={(tags) => update('tags', tags)} disabled={!!readOnly || busy} />
-              <div className='sm:col-span-2'>
-                <Field label='描述'><textarea className={fieldStyle} rows={3} maxLength={4096} value={input.description} onChange={(event) => update('description', event.target.value)} /></Field>
-              </div>
-              <Field label='默认运行时'>
-                <Select disabled={readOnly || busy} value={input.runtime} onValueChange={(value) => update('runtime', value as AgentInput['runtime'])}><SelectTrigger className={fieldStyle}><SelectValue/></SelectTrigger><SelectContent>
+              <Field className='min-w-0 gap-1.5 sm:col-span-2'>
+                <FieldLabel htmlFor={formId + '-description'}>描述</FieldLabel>
+                <Textarea id={formId + '-description'} rows={3} maxLength={4096} value={input.description}
+                  onChange={(event) => update('description', event.target.value)} />
+              </Field>
+              <Field className='min-w-0 gap-1.5'>
+                <FieldLabel htmlFor={formId + '-runtime'}>默认运行时</FieldLabel>
+                <Select disabled={readOnly || busy} value={input.runtime} onValueChange={(value) => update('runtime', value as AgentInput['runtime'])}><SelectTrigger id={formId + '-runtime'}><SelectValue/></SelectTrigger><SelectContent>
                   <SelectItem value='agent'>智能体运行时</SelectItem><SelectItem value='user'>用户运行时</SelectItem>
                 </SelectContent></Select>
               </Field>
@@ -166,8 +169,8 @@ export function AgentEditor({ detail, profileDefaults, newVisibility, copying, r
         <TabsContent value='model' className='min-h-0 data-[state=active]:flex'>
           <ScrollArea className='min-h-0 flex-1 px-4 pb-4 pr-5'>
             <fieldset disabled={readOnly || busy} className='mt-3 grid min-w-0 gap-4'>
-              <section aria-labelledby={formId + '-model-provider'} className='space-y-2'>
-                <h3 id={formId + '-model-provider'} className='text-sm font-medium'>模型供应商{requireProvider && <><RequiredMark /><span className='sr-only'>（必选）</span></>}</h3>
+              <FieldSet className='min-w-0 gap-2'>
+                <FieldLegend variant='label' className='mb-2'>模型供应商{requireProvider && <><RequiredMark /><span className='sr-only'>（必选）</span></>}</FieldLegend>
                 {providers.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载供应商…</p>}
                 {providers.isError && <Button variant='outline' size='sm' type='button'
                   onClick={() => void providers.refetch()}>重试加载供应商</Button>}
@@ -208,11 +211,12 @@ export function AgentEditor({ detail, profileDefaults, newVisibility, copying, r
                   <p className='text-sm text-muted-foreground'>原供应商已不可用，请从列表中重新选择。</p>}
                 {!input.model.provider_id && input.model.provider &&
                   <p className='text-sm text-muted-foreground'>原配置：{input.model.provider}。请选择平台供应商完成绑定。</p>}
-              </section>
-              <label className='flex items-center gap-2 text-sm'>
-                <Switch checked={input.model.long_term_memory} disabled={readOnly || busy}
-                  onCheckedChange={(value) => model('long_term_memory', value)} />长期记忆
-              </label>
+              </FieldSet>
+              <Field orientation='horizontal' className='gap-2'>
+                <Switch id={formId + '-memory-enabled'} checked={input.model.long_term_memory} disabled={readOnly || busy}
+                  onCheckedChange={(value) => model('long_term_memory', value)} />
+                <FieldLabel htmlFor={formId + '-memory-enabled'}>长期记忆</FieldLabel>
+              </Field>
             </fieldset>
           </ScrollArea>
         </TabsContent>
@@ -276,8 +280,9 @@ export function AgentEditor({ detail, profileDefaults, newVisibility, copying, r
           <ScrollArea className='min-h-0 flex-1 px-4 pb-4 pr-5'>
             <fieldset disabled={readOnly || busy} className='mt-3 grid min-w-0 gap-4 sm:grid-cols-2'>
               {(Object.keys(profileLabels) as (keyof Profiles)[]).map((field) => (
-                <Field key={field} label={profileLabels[field]}>
-                  <Textarea className='font-mono' rows={5} maxLength={100000} value={input.profiles[field]}
+                <Field key={field} className='min-w-0 gap-1.5'>
+                  <FieldLabel htmlFor={formId + '-profile-' + field}>{profileLabels[field]}</FieldLabel>
+                  <Textarea id={formId + '-profile-' + field} className='font-mono' rows={5} maxLength={100000} value={input.profiles[field]}
                     onChange={(event) => update('profiles', { ...input.profiles, [field]: event.target.value })} />
                 </Field>
               ))}

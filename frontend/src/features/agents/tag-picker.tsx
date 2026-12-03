@@ -3,7 +3,7 @@ import { Check, ChevronsUpDown, Plus, X } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
-import { Label } from '@/components/ui/label'
+import { Field, FieldLabel } from '@/components/ui/field'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 
 const maxTags = 100
@@ -30,8 +30,8 @@ export function AgentTagPicker({ id, options, value, onChange, disabled }: {
   }
 
   return (
-    <div className='flex min-w-0 flex-col gap-1.5'>
-      <Label htmlFor={id}>标签</Label>
+    <Field className='min-w-0 gap-1.5'>
+      <FieldLabel htmlFor={id}>标签</FieldLabel>
       <Popover onOpenChange={(open) => { if (!open) setQuery('') }}>
         <PopoverTrigger asChild>
           <Button id={id} type='button' variant='outline' disabled={disabled} className='w-full justify-between font-normal'>
@@ -81,6 +81,6 @@ export function AgentTagPicker({ id, options, value, onChange, disabled }: {
           ))}
         </ul>
       )}
-    </div>
+    </Field>
   )
 }
