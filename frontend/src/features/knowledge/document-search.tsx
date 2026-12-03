@@ -12,6 +12,7 @@ import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { EmptyView } from '@/components/empty-view'
 import { searchLibraries, type SearchHit } from './api'
+import { DocumentActions, previewSearchHit } from './document-actions'
 
 const pageSize = 4
 
@@ -85,7 +86,7 @@ export function DocumentSearch({ scope, libraryId, folderId, documentId, selecti
   )
 }
 
-function SearchResults({ hits, partial, global, keyword, onPreview }: {
+export function SearchResults({ hits, partial, global, keyword, onPreview }: {
   hits: SearchHit[]; partial: boolean; global: boolean; keyword: string; onPreview: (hit: SearchHit) => void
 }) {
   const [page, setPage] = useState(0)
@@ -103,6 +104,7 @@ function SearchResults({ hits, partial, global, keyword, onPreview }: {
       {hits.slice(activePage * pageSize, (activePage + 1) * pageSize).map((hit, index) => {
         const key = hit.document_id + '-' + (hit.passage_number ?? index)
         const open = expanded === key
+        const source = previewSearchHit(hit)
         const clean = hit.text.replace(/\s+/g, ' ').trim()
         const match = clean.toLowerCase().indexOf(keyword.toLowerCase())
         const start = Math.max(0, match - 24)
@@ -124,7 +126,7 @@ function SearchResults({ hits, partial, global, keyword, onPreview }: {
                 </CollapsibleContent>
               </ItemContent>
               <div className='flex shrink-0 gap-1'>
-                <Button type='button' size='sm' variant='ghost' onClick={() => onPreview(hit)}>预览</Button>
+                {source && <DocumentActions name={source.name} url={source.url} onPreview={() => onPreview(hit)} />}
                 <CollapsibleTrigger asChild>
                   <Button type='button' variant='ghost' size='icon-sm' aria-label={open ? '收起片段' : '展开片段'}
                     title={open ? '收起片段' : '展开片段'}>

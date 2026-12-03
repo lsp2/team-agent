@@ -5,10 +5,11 @@ import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { EmptyView } from '@/components/empty-view'
+import { DocumentPreviewDialog, previewSearchHit, type PreviewSource } from './document-actions'
+import { SearchResults } from './document-search'
 import { createLibrary, getLibraries, searchLibraries, type Library, type SearchHit, type Visibility } from './api'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
@@ -25,6 +26,8 @@ export function LibraryList({ onOpen }: { onOpen: (library: Library) => void }) 
   const [createOpen, setCreateOpen] = useState(false)
   const [creating, setCreating] = useState(false)
   const [globalQuery, setGlobalQuery] = useState('')
+  const [submittedQuery, setSubmittedQuery] = useState('')
+  const [previewSource, setPreviewSource] = useState<PreviewSource>()
   const [hits, setHits] = useState<SearchHit[]>([])
   const [partial, setPartial] = useState(false)
   const [searchDone, setSearchDone] = useState(false)
@@ -59,6 +62,7 @@ export function LibraryList({ onOpen }: { onOpen: (library: Library) => void }) 
     event.preventDefault(); setSearchDone(false); setSearching(true); setSearchFailed(false)
     try {
       const result = await searchLibraries(globalQuery)
+      setSubmittedQuery(globalQuery.trim())
       setHits(result.items); setPartial(Boolean(result.partial)); setSearchDone(true)
     } catch (failure) {
       setSearchFailed(true); toast.error('全局检索失败，请重试。', { description: errorText(failure) })
@@ -78,9 +82,8 @@ export function LibraryList({ onOpen }: { onOpen: (library: Library) => void }) 
         <Button type='submit' disabled={searching}>{searching ? '检索中…' : <><Search className='mr-2 size-4' />检索</>}</Button>
         {searchFailed && <Button type='button' variant='outline' onClick={(event) => { event.preventDefault(); const form = event.currentTarget.form; form?.requestSubmit() }}><RotateCw className='mr-2 size-4' />重试</Button>}
       </form>
-      {hits.length > 0 && <ScrollArea className='max-h-64 rounded-md border'><ul className='divide-y'>{hits.map((hit, index) => <li key={hit.document_id + '-' + index} className='p-3'><p className='text-xs text-muted-foreground'>文档 {hit.document_id} · 得分 {hit.score}</p><p className='mt-1 text-sm'>{hit.text}</p></li>)}</ul></ScrollArea>}
-      {partial && <p className='text-xs text-muted-foreground'>本地检索已到扫描上限，结果可能不完整。</p>}
-      {searchDone && hits.length === 0 && <EmptyView text='没有命中内容' />}
+      {searchDone && <SearchResults key={submittedQuery} hits={hits} keyword={submittedQuery} partial={partial} global
+        onPreview={(hit) => setPreviewSource(previewSearchHit(hit))} />}
     </section>
 
     <section className='space-y-3'>
@@ -106,6 +109,7 @@ export function LibraryList({ onOpen }: { onOpen: (library: Library) => void }) 
       ) : <EmptyView text='没有符合条件的资料库' />}
     </section>
 
+    <DocumentPreviewDialog source={previewSource} onClose={() => setPreviewSource(undefined)} />
     <Dialog open={createOpen} onOpenChange={setCreateOpen}>
       <DialogContent>
         <DialogHeader><DialogTitle>创建资料库</DialogTitle><DialogDescription>设置名称、描述和初始可见性。</DialogDescription></DialogHeader>

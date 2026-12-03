@@ -1,19 +1,19 @@
-import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
-import { FileText, Folder as FolderIcon, Folders, FolderPlus, Trash2, RotateCw } from 'lucide-react'
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { FileText, Folder as FolderIcon, Folders, FolderPlus, Search, Trash2, RotateCw, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { FileTree, FileTreeFile, FileTreeFolder } from '@/components/ai-elements/file-tree'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { FilePreviewSkeleton } from '@/components/file-preview-feedback'
 import { Input } from '@/components/ui/input'
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { UploadPanel, type CompletedUpload } from '@/features/uploads/upload-panel'
-const FilePreview = lazy(() => import('@/components/file-preview').then((module) => ({ default: module.FilePreview })))
 import { libraryPath, request, type Folder, type Library, type LibraryDocument } from './api'
 import { DocumentSearch } from './document-search'
+import { DocumentActions, DocumentPreviewDialog, documentUrl, previewSearchHit, type PreviewSource } from './document-actions'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 const indexLabels: Record<string, string> = {
@@ -32,7 +32,7 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
   const [query, setQuery] = useState('')
   const [type, setType] = useState('all')
   const [folderName, setFolderName] = useState('')
-  const [previewSource, setPreviewSource] = useState<{ name: string; size: number; url: string }>()
+  const [previewSource, setPreviewSource] = useState<PreviewSource>()
   const [deleteFolder, setDeleteFolder] = useState<Folder>()
   const [folderOpen, setFolderOpen] = useState(false)
   const [folderSaving, setFolderSaving] = useState(false)
@@ -115,10 +115,10 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
       await refresh(); toast.success('文档已加入资料库')
     } catch (failure) { toast.error('关联文档失败，请重试。', { description: errText(failure) }); throw failure }
   }
-  function preview(doc: Pick<LibraryDocument, 'id' | 'name' | 'size'>, libraryId = library.id) {
+  function preview(doc: LibraryDocument) {
     setPreviewSource({
       name: doc.name, size: doc.size,
-      url: '/api/v1' + libraryPath(libraryId) + '/documents/' + enc(doc.id) + '/download',
+      url: documentUrl(library.id, doc.id),
     })
   }
   async function removeDocument() {
@@ -177,18 +177,34 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
     <section className='min-w-0 space-y-4'>
       <DocumentSearch scope={scope} libraryId={library.id} folderId={folderId || undefined} documentId={selectedDoc?.id}
         selection={selectedDoc?.name ?? folders.find((item) => item.id === folderId)?.name ?? library.name}
-        onPreview={(hit) => preview({
-          id: hit.document_id, name: hit.document_name ?? '文档', size: hit.document_size ?? 0,
-        }, hit.library_id ?? library.id)} />
-      {canUpload && library.access !== 'read' && <Button variant='outline' onClick={() => setUploadOpen(true)}>上传文件</Button>}
-      <div className='flex flex-wrap gap-2'>
-        <Input aria-label='筛选文档名称' placeholder='按文件名筛选' value={query} onChange={(event) => setQuery(event.target.value)} />
-        <Select value={type} onValueChange={setType}><SelectTrigger className='h-9 rounded-md border bg-background px-3 text-sm' aria-label='按文件类型筛选'><SelectValue/></SelectTrigger><SelectContent><SelectItem value='all'>全部类型</SelectItem><SelectItem value='text'>文本</SelectItem><SelectItem value='image'>图片</SelectItem><SelectItem value='other'>其他</SelectItem></SelectContent></Select>
+        onPreview={(hit) => setPreviewSource(previewSearchHit(hit))} />
+      <div role='group' aria-label='文档操作' className='flex flex-wrap items-center justify-between gap-2'>
+        <div className='flex min-w-0 flex-1 basis-full items-center gap-2 sm:basis-auto'>
+          <InputGroup className='min-w-0 flex-1 sm:max-w-72'>
+            <InputGroupAddon><Search aria-hidden='true' /></InputGroupAddon>
+            <InputGroupInput aria-label='筛选文档名称' placeholder='按文件名筛选'
+              value={query} onChange={(event) => setQuery(event.target.value)} />
+          </InputGroup>
+          <Select value={type} onValueChange={setType}>
+            <SelectTrigger className='w-28 shrink-0' aria-label='按文件类型筛选'><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value='all'>全部类型</SelectItem>
+              <SelectItem value='text'>文本</SelectItem>
+              <SelectItem value='image'>图片</SelectItem>
+              <SelectItem value='other'>其他</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        {canUpload && library.access !== 'read' && (
+          <Button type='button' className='ms-auto' onClick={() => setUploadOpen(true)}>
+            <Upload aria-hidden='true' />上传文件
+          </Button>
+        )}
       </div>
       {loadFailed && <div className='flex items-center gap-2 text-sm text-muted-foreground'><span>无法加载文档列表。</span><Button size='sm' variant='outline' onClick={() => void refresh().catch(() => { setLoadFailed(true); toast.error('文档列表加载失败，请重试。') })}><RotateCw className='mr-2 size-4' />重试</Button></div>}
       {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载文档…</p> : filteredDocs.length ? <Table>
         <TableHeader><TableRow><TableHead>文件名</TableHead><TableHead>类型</TableHead><TableHead>检索索引</TableHead><TableHead>大小</TableHead><TableHead>上传时间</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
-        <TableBody>{filteredDocs.map((doc) => <TableRow key={doc.id}><TableCell className='max-w-[20rem] truncate font-medium'>{doc.name}</TableCell><TableCell>{doc.content_type}</TableCell><TableCell><Badge variant='outline'>{indexLabels[doc.index_status ?? 'pending']}</Badge></TableCell><TableCell>{formatSize(doc.size)}</TableCell><TableCell>{new Date(doc.created_at).toLocaleString()}</TableCell><TableCell className='text-right'><div className='flex justify-end gap-2'><Button size='sm' variant='outline' onClick={() => preview(doc)}>预览</Button><a className='inline-flex h-9 items-center rounded-md border px-3 text-sm' href={'/api/v1' + libraryPath(library.id) + '/documents/' + enc(doc.id) + '/download'}>下载</a>{library.access !== 'read' && <Button size='icon' variant='ghost' aria-label={'删除' + doc.name} onClick={() => setDeleteDoc(doc)}><Trash2 className='size-4' /></Button>}</div></TableCell></TableRow>)}</TableBody>
+        <TableBody>{filteredDocs.map((doc) => <TableRow key={doc.id}><TableCell className='max-w-[20rem] truncate font-medium'>{doc.name}</TableCell><TableCell>{doc.content_type}</TableCell><TableCell><Badge variant='outline'>{indexLabels[doc.index_status ?? 'pending']}</Badge></TableCell><TableCell>{formatSize(doc.size)}</TableCell><TableCell>{new Date(doc.created_at).toLocaleString()}</TableCell><TableCell className='text-right'><div className='flex justify-end gap-1'><DocumentActions name={doc.name} url={documentUrl(library.id, doc.id)} onPreview={() => preview(doc)} />{library.access !== 'read' && <Button size='icon-sm' variant='ghost' aria-label={'删除 ' + doc.name} onClick={() => setDeleteDoc(doc)}><Trash2 className='size-4' /></Button>}</div></TableCell></TableRow>)}</TableBody>
       </Table> : !loadFailed ? <p className='rounded-md border p-4 text-sm text-muted-foreground'>当前条件下没有文档</p> : null}
 
     </section>
@@ -206,24 +222,7 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
         <UploadPanel scope={scope + ':' + library.id} onComplete={async (upload) => { await attach(upload); setUploadOpen(false) }} />
       </DialogContent>
     </Dialog>
-    <Dialog open={Boolean(previewSource)} onOpenChange={(open) => { if (!open) setPreviewSource(undefined) }}>
-      <DialogContent className='flex max-h-[90vh] flex-col max-w-4xl'>
-        <DialogHeader>
-          <DialogTitle className='truncate'>{previewSource?.name || '文件预览'}</DialogTitle>
-          <DialogDescription>知识库文档</DialogDescription>
-        </DialogHeader>
-        {previewSource && (
-          <>
-            <div className='h-[min(64vh,42rem)] min-h-0 min-w-0'>
-              <Suspense fallback={<FilePreviewSkeleton />}>
-                <FilePreview source={previewSource} />
-              </Suspense>
-            </div>
-            <DialogFooter><Button asChild variant='outline'><a href={previewSource.url}>下载原文件</a></Button></DialogFooter>
-          </>
-        )}
-      </DialogContent>
-    </Dialog>
+    <DocumentPreviewDialog source={previewSource} onClose={() => setPreviewSource(undefined)} />
     {deleteDoc && <DeleteConfirmation title='删除文档' name={deleteDoc.name} close={() => setDeleteDoc(undefined)} remove={removeDocument} />}
     {deleteFolder && <DeleteConfirmation title='删除目录' name={deleteFolder.name} consequence='目录仅能在为空时删除。' close={() => setDeleteFolder(undefined)} remove={removeFolder} />}
   </div>
