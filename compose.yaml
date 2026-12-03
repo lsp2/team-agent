@@ -13,6 +13,7 @@ services:
       INTEGRATION_TOKEN: ${INTEGRATION_TOKEN:-}
       AGENT_SECRET_KEY: ${AGENT_SECRET_KEY:-}
       TENANT_ID: ${TENANT_ID:-workspace}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
       SERVICE_ACTOR: ${SERVICE_ACTOR:-integration-client}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-agent}:${POSTGRES_PASSWORD:-agent}@postgres:5432/${POSTGRES_DB:-agent}
       S3_ENDPOINT: minio:9000

@@ -82,7 +82,10 @@ def create_app(config=None, transport=None):
             app.state.kb = KnowledgeProvider(client, config.kb_url, config.kb_key)
             app.state.skills_client = client
             app.state.db = Database(config.database_url)
-            app.state.db.connect()
+            app.state.db.connect(
+                initial_admin_tenant=config.tenant,
+                initial_admin_password=config.initial_admin_password,
+            )
             app.state.db.seed_modules(MODULES)
             app.state.store = ObjectStore(config.s3_endpoint, config.s3_access_key,
                                           config.s3_secret_key, config.s3_bucket, config.s3_secure)

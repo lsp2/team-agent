@@ -48,7 +48,7 @@ class Database:
         self.available = False
         self._factory: sessionmaker[Session] | None = None
 
-    def connect(self) -> bool:
+    def connect(self, *, initial_admin_tenant: str = "", initial_admin_password: str = "") -> bool:
         if not self.url:
             return False
         try:
@@ -89,6 +89,11 @@ class Database:
                         if "lease_until" not in turn_columns:
                             connection.exec_driver_sql("ALTER TABLE chat_turns ADD COLUMN lease_until TIMESTAMPTZ")
                     self._backfill_skill_bindings(connection)
+                if initial_admin_password:
+                    from app.identity.service import seed_initial_admin
+
+                    with Session(bind=connection) as session:
+                        seed_initial_admin(session, initial_admin_tenant, initial_admin_password)
             self._factory = sessionmaker(engine, expire_on_commit=False)
             self.available = True
         except Exception as error:  # 网络、认证或权限问题都退化为不可用

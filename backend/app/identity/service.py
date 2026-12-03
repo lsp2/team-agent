@@ -78,6 +78,12 @@ def create_user(db: Session, tenant_id: str, username: str, display_name: str, p
     return user
 
 
+def seed_initial_admin(db: Session, tenant_id: str, password: str) -> None:
+    if db.get(Tenant, tenant_id) is None:
+        create_tenant(db, tenant_id, "内部工作台")
+        create_user(db, tenant_id, "admin", "管理员", password, "admin")
+
+
 def update_role(db: Session, tenant_id: str, slug: str, permissions: set[str]) -> None:
     db.scalar(select(Tenant.id).where(Tenant.id == tenant_id).with_for_update())
     role = db.get(Role, (tenant_id, slug), populate_existing=True)

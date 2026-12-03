@@ -5,14 +5,14 @@ import os
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, update
+from sqlalchemy import create_engine, select, update
 from sqlalchemy.orm import Session
 
 from app.db import Base
 from app.identity import Principal, create_tenant, create_user, require, router, update_role, update_user
 from app.identity.http import COOKIE
-from app.identity.models import LoginSession
-from app.identity.service import now
+from app.identity.models import LoginSession, User
+from app.identity.service import now, seed_initial_admin, verify_password
 
 
 class SessionDatabase:
@@ -163,3 +163,16 @@ def test_authentication_releases_connection_before_handler(database, accounts):
     http = client(database)
     assert log_in(http).status_code == 200
     assert http.get("/api/v1/connection-count").json() == 0
+
+
+def test_seed_initial_admin_creates_tenant_once(database):
+    with database.session() as db:
+        seed_initial_admin(db, "seeded", "example-bootstrap-password")
+        db.commit()
+
+    with database.session() as db:
+        seed_initial_admin(db, "seeded", "example-replacement-password")
+        admins = db.scalars(select(User).where(User.tenant_id == "seeded")).all()
+        assert len(admins) == 1
+        assert (admins[0].username, admins[0].role, admins[0].enabled) == ("admin", "admin", True)
+        assert verify_password("example-bootstrap-password", admins[0].password_hash)

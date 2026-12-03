@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import os
 
 
@@ -20,6 +20,7 @@ class Settings:
     skills_hub_url: str = ""
     skills_url_allowlist: str = ""
     platform_provider_url_allowlist: str = ""
+    initial_admin_password: str = field(default="", repr=False)
 
     @classmethod
     def from_env(cls):
@@ -40,4 +41,5 @@ class Settings:
             skills_hub_url=os.getenv("SKILLS_HUB_URL", ""),
             skills_url_allowlist=os.getenv("SKILLS_URL_ALLOWLIST", ""),
             platform_provider_url_allowlist=os.getenv("PLATFORM_PROVIDER_URL_ALLOWLIST", ""),
+            initial_admin_password=os.getenv("INITIAL_ADMIN_PASSWORD", ""),
         )
