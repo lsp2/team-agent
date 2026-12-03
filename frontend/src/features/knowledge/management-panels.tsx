@@ -1,3 +1,5 @@
+import { formatTableDate } from '@/lib/table-date'
+import { StatusBadge, type StatusTone } from '@/components/status-badge'
 import { useEffect, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
@@ -68,7 +70,7 @@ export function GrantsPanel({ library }: { library: Library }) {
   return <section className='space-y-4 pt-3'>
     <div className='flex flex-wrap items-center justify-between gap-2'><p className='text-sm text-muted-foreground'>授权用户或智能体读取、读写或管理资料库，可设置到期时间。</p><Button onClick={() => setDialogOpen(true)}>添加授权</Button></div>
     {failed && <Button size='sm' variant='outline' onClick={() => void refresh()}>重试加载授权</Button>}
-    {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载授权…</p> : items.length ? <Table><TableHeader><TableRow><TableHead>主体</TableHead><TableHead>权限</TableHead><TableHead>到期时间</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader><TableBody>{items.map((grant) => <TableRow key={grant.subject_type + ':' + grant.subject_id}><TableCell>{grant.subject_type === 'user' ? '用户' : '智能体'} · {grant.subject_id}</TableCell><TableCell>{grant.permission}</TableCell><TableCell>{grant.expires_at ? new Date(grant.expires_at).toLocaleString() : '永久'}</TableCell><TableCell className='text-right'><Button variant='outline' size='sm' onClick={() => void revoke(grant)}>撤销授权</Button></TableCell></TableRow>)}</TableBody></Table> : !failed ? <EmptyView text='暂无授权记录' /> : null}
+    {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载授权…</p> : items.length ? <Table><TableHeader><TableRow><TableHead>主体</TableHead><TableHead>权限</TableHead><TableHead>到期时间</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader><TableBody>{items.map((grant) => <TableRow key={grant.subject_type + ':' + grant.subject_id}><TableCell>{grant.subject_type === 'user' ? '用户' : '智能体'} · {grant.subject_id}</TableCell><TableCell>{grant.permission}</TableCell><TableCell>{grant.expires_at ? formatTableDate(grant.expires_at) : '永久'}</TableCell><TableCell className='text-right'><Button variant='outline' size='sm' onClick={() => void revoke(grant)}>撤销授权</Button></TableCell></TableRow>)}</TableBody></Table> : !failed ? <EmptyView text='暂无授权记录' /> : null}
     <Dialog open={dialogOpen} onOpenChange={setDialogOpen}><DialogContent><DialogHeader><DialogTitle>添加授权</DialogTitle><DialogDescription>到期时间按所选时区转换为 UTC 保存。</DialogDescription></DialogHeader>
       <form id='add-library-grant' className='grid gap-3' onSubmit={add}>
         <label className='grid gap-1 text-sm'>授权对象<Select value={subjectType} onValueChange={(value) => setSubjectType(value as 'user' | 'agent')}><SelectTrigger className='h-9 rounded-md border bg-background px-3'><SelectValue/></SelectTrigger><SelectContent><SelectItem value='user'>用户</SelectItem><SelectItem value='agent'>智能体</SelectItem></SelectContent></Select></label>
@@ -123,7 +125,7 @@ export function SyncPanel({ library }: { library: Library }) {
     {loadFailed && <Button size='sm' variant='outline' onClick={() => void refresh()}>重试加载</Button>}
     {library.access === 'manage' && <Button variant='outline' onClick={() => setDialogOpen(true)}>设置同步目标</Button>}
     {library.access !== 'read' && <div className='space-y-2'><h3 className='text-sm font-semibold'>重新同步资料</h3>{documents.map((doc) => <div key={doc.id} className='flex items-center gap-2 rounded-md border px-3 py-2 text-sm'><span className='min-w-0 flex-1 truncate'>{doc.name}</span><Button size='sm' variant='outline' onClick={() => void resync(doc.id)}>重新同步</Button></div>)}</div>}
-    {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载投递任务…</p> : items.length ? <Table><TableHeader><TableRow><TableHead>文档</TableHead><TableHead>状态</TableHead><TableHead>尝试次数</TableHead><TableHead>目标</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader><TableBody>{items.map((job) => <TableRow key={job.id}><TableCell>{documents.find((doc) => doc.id === job.document_id)?.name || job.document_id}</TableCell><TableCell>{job.status === 'waiting' ? '排队中' : job.status === 'sent' ? '已投递' : job.status === 'failed' ? '失败' : job.status}</TableCell><TableCell>{job.attempts}</TableCell><TableCell>{job.destination}</TableCell><TableCell className='text-right'>{job.status === 'failed' && library.access !== 'read' && <Button size='sm' variant='outline' onClick={() => void retry(job)}>重试</Button>}</TableCell></TableRow>)}</TableBody></Table> : !loadFailed ? <EmptyView text='暂无投递任务' /> : null}
+    {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载投递任务…</p> : items.length ? <Table><TableHeader><TableRow><TableHead>文档</TableHead><TableHead>状态</TableHead><TableHead>尝试次数</TableHead><TableHead>目标</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader><TableBody>{items.map((job) => <TableRow key={job.id}><TableCell>{documents.find((doc) => doc.id === job.document_id)?.name || job.document_id}</TableCell><TableCell><StatusBadge tone={deliveryStatuses[job.status]?.tone ?? 'neutral'}>{deliveryStatuses[job.status]?.label ?? job.status}</StatusBadge></TableCell><TableCell>{job.attempts}</TableCell><TableCell>{job.destination}</TableCell><TableCell className='text-right'>{job.status === 'failed' && library.access !== 'read' && <Button size='sm' variant='outline' onClick={() => void retry(job)}>重试</Button>}</TableCell></TableRow>)}</TableBody></Table> : !loadFailed ? <EmptyView text='暂无投递任务' /> : null}
     <Dialog open={dialogOpen} onOpenChange={setDialogOpen}><DialogContent><DialogHeader><DialogTitle>设置同步目标</DialogTitle><DialogDescription>该目标会存入队列；当前连接器服务未接入。</DialogDescription></DialogHeader>
       <form id='sync-target-form' onSubmit={setTarget}><Input aria-label='目标标识' placeholder='工作区或连接器目标标识' value={destination} onChange={(event) => setDestination(event.target.value)} required /></form>
       <DialogFooter><Button variant='outline' onClick={() => setDialogOpen(false)}>取消</Button><Button type='submit' form='sync-target-form' disabled={savingTarget}>{savingTarget ? '保存中…' : '保存目标'}</Button></DialogFooter>
@@ -186,6 +188,14 @@ export function SettingsPanel({ library, onSaved, onDeleted }: { library: Librar
       consequence={shared ? '管理员通过审核后生效。' : '目录与资料库索引也会删除。'}
       close={() => setConfirming(undefined)} remove={() => confirmAction(confirming)} />}
   </section>
+}
+
+const deliveryStatuses: Record<Delivery['status'], { label: string; tone: StatusTone }> = {
+  waiting: { label: '排队中', tone: 'warning' },
+  sending: { label: '投递中', tone: 'info' },
+  sent: { label: '已投递', tone: 'success' },
+  failed: { label: '失败', tone: 'danger' },
+  blocked: { label: '已阻塞', tone: 'danger' },
 }
 
 function Row({ label, value }: { label: string; value: string }) {

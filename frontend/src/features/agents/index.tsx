@@ -1,3 +1,5 @@
+import { formatTableDate } from '@/lib/table-date'
+import { StatusBadge } from '@/components/status-badge'
 import { ResourceCreator } from '@/components/username-avatar'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
@@ -11,7 +13,7 @@ import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { agentApi, publicationLabels, type AgentDetail, type AgentInput, type AgentSummary, type Visibility } from './api'
+import { agentApi, publicationLabels, publicationTones, type AgentDetail, type AgentInput, type AgentSummary, type Visibility } from './api'
 import { AgentEditor, visibilityLabels } from './editor'
 
 type Mode = { kind: 'new'; visibility: Visibility } | { kind: 'view' | 'copy' | 'share'; id: string }
@@ -118,7 +120,6 @@ export function AgentsPage({ canWrite, canShare, canCreateTemplate, scope }: {
   )
 }
 
-const dates = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 
 function AgentRow({ row, canWrite, onOpen, onAction }: {
   row: AgentSummary
@@ -137,23 +138,23 @@ function AgentRow({ row, canWrite, onOpen, onAction }: {
       {row.visibility !== 'template' && <>
         <TableCell className='whitespace-nowrap'><Badge variant='outline'>{visibilityLabels[row.visibility]}</Badge></TableCell>
         <TableCell className='whitespace-nowrap'>
-          {row.status && <Badge variant={row.status === 'published' ? 'secondary' : 'outline'}>{publicationLabels[row.status]}</Badge>}
+          {row.status && <StatusBadge tone={publicationTones[row.status]}>{publicationLabels[row.status]}</StatusBadge>}
         </TableCell>
       </>}
-      <TableCell className='whitespace-nowrap'><time dateTime={row.created_at}>{dates.format(new Date(row.created_at))}</time></TableCell>
-      <TableCell className='whitespace-nowrap'><time dateTime={row.updated_at}>{dates.format(new Date(row.updated_at))}</time></TableCell>
+      <TableCell className='whitespace-nowrap'><time dateTime={row.created_at}>{formatTableDate(row.created_at)}</time></TableCell>
+      <TableCell className='whitespace-nowrap'><time dateTime={row.updated_at}>{formatTableDate(row.updated_at)}</time></TableCell>
       <TableCell>
         <div className='flex justify-end gap-1 whitespace-nowrap'>
-          <Button variant='ghost' size='sm' aria-label={(canWrite && row.can_edit ? '编辑 ' : '查看 ') + row.name}
+          <Button variant='outline' size='sm' aria-label={(canWrite && row.can_edit ? '编辑 ' : '查看 ') + row.name}
             onClick={() => onOpen({ kind: 'view', id: row.id })}>{canWrite && row.can_edit ? '编辑' : '查看'}</Button>
           {canWrite && row.visibility === 'template' &&
-            <Button size='sm' variant='ghost' aria-label={'使用模板 ' + row.name} onClick={() => onOpen({ kind: 'copy', id: row.id })}>使用模板</Button>}
-          {row.can_share && <Button size='sm' variant='ghost' onClick={() => onOpen({ kind: 'share', id: row.id })}>共享</Button>}
-          {row.can_unshare && <Button size='sm' variant='ghost' onClick={() => onAction(row, 'unshare')}>取消共享</Button>}
-          {row.can_delete && <Button size='sm' variant='ghost' className='text-destructive'
+            <Button size='sm' variant='outline' aria-label={'使用模板 ' + row.name} onClick={() => onOpen({ kind: 'copy', id: row.id })}>使用模板</Button>}
+          {row.can_share && <Button size='sm' variant='outline' onClick={() => onOpen({ kind: 'share', id: row.id })}>共享</Button>}
+          {row.can_unshare && <Button size='sm' variant='outline' onClick={() => onAction(row, 'unshare')}>取消共享</Button>}
+          {row.can_delete && <Button size='sm' variant='destructive'
             aria-label={'删除 ' + row.name} onClick={() => onAction(row, 'delete')}>删除</Button>}
           {row.pending_action && row.pending_action !== 'publish' &&
-            <Badge variant='outline'>{row.pending_action === 'delete' ? '待审核删除' : '待审核取消共享'}</Badge>}
+            <StatusBadge tone='warning'>{row.pending_action === 'delete' ? '待审核删除' : '待审核取消共享'}</StatusBadge>}
         </div>
       </TableCell>
     </TableRow>

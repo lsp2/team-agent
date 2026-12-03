@@ -1,4 +1,8 @@
+import type { StatusTone } from '@/components/status-badge'
+
 export const publicationLabels = { draft: '草稿', published: '已发布', pending: '待审核', rejected: '未通过' }
+
+export const publicationTones = { draft: 'neutral', published: 'success', pending: 'warning', rejected: 'danger' } satisfies Record<keyof typeof publicationLabels, StatusTone>
 
 export type Visibility = 'private' | 'team' | 'template'
 

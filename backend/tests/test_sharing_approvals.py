@@ -74,6 +74,9 @@ def test_submission_updates_same_request_and_only_admin_can_publish(client):
     current = latest(api, row["id"])
     assert current["id"] == original["id"] and current["version"] > original["version"]
     assert current["name"] == "Updated"
+    detail = api.get("/approvals/" + current["id"], headers=headers("admin")).json()
+    assert detail["details"]["可见范围"] == ["团队"]
+    assert detail["details"]["默认运行时"] == ["智能体运行时"]
     assert decide(api, original).status_code == 409
     assert decide(api, current, "rejected").status_code == 200
     failed = api.get(path).json()

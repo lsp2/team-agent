@@ -1,3 +1,4 @@
+import { StatusBadge } from '@/components/status-badge'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bot, Check, RefreshCw } from 'lucide-react'
 import { useId, useState, type FormEvent } from 'react'
@@ -12,7 +13,7 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, 
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { agentApi, publicationLabels, type AgentSummary } from '@/features/agents/api'
+import { agentApi, publicationLabels, publicationTones, type AgentSummary } from '@/features/agents/api'
 import { platformRequest } from '@/features/platform/api'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -118,8 +119,8 @@ export function ExpertTeamsPage({ scope, canWrite, canShare }: {
                 </TableCell>
                 <TableCell>{team.category || <span className='text-muted-foreground'>未分类</span>}</TableCell>
                 <TableCell><Badge variant='outline'>{visibilityLabels[team.visibility]}</Badge></TableCell>
-                <TableCell><Badge variant='secondary'>{publicationLabels[team.status]}</Badge></TableCell>
-                <TableCell>{team.tags.length ? <div className='flex flex-wrap gap-1'>{team.tags.map((tag) => <Badge key={tag} variant='secondary'>{tag}</Badge>)}</div> : <span className='text-muted-foreground'>—</span>}</TableCell>
+                <TableCell><StatusBadge tone={publicationTones[team.status]}>{publicationLabels[team.status]}</StatusBadge></TableCell>
+                <TableCell>{team.tags.length ? <div className='flex flex-wrap gap-1'>{team.tags.map((tag) => <Badge key={tag} variant='outline'>{tag}</Badge>)}</div> : <span className='text-muted-foreground'>—</span>}</TableCell>
                 <TableCell>{team.members.length} 位专家</TableCell>
                 <TableCell className='text-sm text-muted-foreground'>
                   并发 {team.concurrency} · {team.auto_dispatch ? '自动调度' : '手动调度'}
@@ -127,14 +128,14 @@ export function ExpertTeamsPage({ scope, canWrite, canShare }: {
                 </TableCell>
                 <TableCell className='text-right'>
                   <div className='flex justify-end gap-1'>
-                    <Button variant='ghost' size='sm' aria-label={(team.can_edit && canWrite ? '编辑' : '查看') + '专家团 ' + team.name}
+                    <Button variant='outline' size='sm' aria-label={(team.can_edit && canWrite ? '编辑' : '查看') + '专家团 ' + team.name}
                       onClick={() => setSelected(team)}>{team.can_edit && canWrite ? '编辑' : '查看'}</Button>
-                    {team.can_share && <Button variant='ghost' size='sm' onClick={() => { setSharing(true); setSelected(team) }}>共享</Button>}
-                    {team.can_unshare && <Button variant='ghost' size='sm' onClick={() => setConfirming({ team, action: 'unshare' })}>取消共享</Button>}
-                    {team.can_delete && <Button variant='ghost' size='sm' className='text-destructive'
+                    {team.can_share && <Button variant='outline' size='sm' onClick={() => { setSharing(true); setSelected(team) }}>共享</Button>}
+                    {team.can_unshare && <Button variant='outline' size='sm' onClick={() => setConfirming({ team, action: 'unshare' })}>取消共享</Button>}
+                    {team.can_delete && <Button variant='destructive' size='sm'
                       onClick={() => setConfirming({ team, action: 'delete' })}>删除</Button>}
                     {team.pending_action && team.pending_action !== 'publish' &&
-                      <Badge variant='outline'>{team.pending_action === 'delete' ? '待审核删除' : '待审核取消共享'}</Badge>}
+                      <StatusBadge tone='warning'>{team.pending_action === 'delete' ? '待审核删除' : '待审核取消共享'}</StatusBadge>}
                   </div>
                 </TableCell>
               </TableRow>

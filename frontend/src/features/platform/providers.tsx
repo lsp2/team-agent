@@ -1,3 +1,4 @@
+import { StatusBadge } from '@/components/status-badge'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
@@ -249,12 +250,12 @@ function ModelTable({ models, editable, busy, edit, remove }: {
           <TableCell>{model.context_window?.toLocaleString() ?? '—'}</TableCell>
           <TableCell><div className='flex flex-wrap gap-1'>
             {model.multimodal && <Badge variant='outline'>多模态</Badge>}
-            {model.enabled_by_default && <Badge variant='secondary'>默认启用</Badge>}
+            {model.enabled_by_default && <StatusBadge tone='success'>默认启用</StatusBadge>}
             {!model.multimodal && !model.enabled_by_default && '—'}
           </div></TableCell>
           {editable && <TableCell className='text-right'><div className='flex justify-end gap-1'>
-            <Button size='sm' variant='ghost' disabled={busy} aria-label={'编辑 ' + model.display_name} onClick={() => edit(index)}>编辑</Button>
-            <Button size='sm' variant='ghost' disabled={busy} className='text-destructive' aria-label={'删除 ' + model.display_name} onClick={() => remove(index)}>删除</Button>
+            <Button size='sm' variant='outline' disabled={busy} aria-label={'编辑 ' + model.display_name} onClick={() => edit(index)}>编辑</Button>
+            <Button size='sm' variant='destructive' disabled={busy} aria-label={'删除 ' + model.display_name} onClick={() => remove(index)}>删除</Button>
           </div></TableCell>}
         </TableRow>
       ))}</TableBody>

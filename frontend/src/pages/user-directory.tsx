@@ -1,3 +1,4 @@
+import { StatusBadge } from '@/components/status-badge'
 import { UsernameAvatar } from '@/components/username-avatar'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { Plus, RefreshCw } from 'lucide-react'
@@ -126,16 +127,16 @@ export function UserDirectoryPage({ session, sessionClient }: {
                 </TableCell>
                 <TableCell className='min-w-32 break-all'>{user.username}</TableCell>
                 <TableCell className='max-w-40 break-all'>{roleLabel(user.role)}</TableCell>
-                <TableCell className='whitespace-nowrap'>{user.enabled ? '已启用' : '已停用'}</TableCell>
+                <TableCell><StatusBadge tone={user.enabled ? 'success' : 'neutral'}>{user.enabled ? '已启用' : '已停用'}</StatusBadge></TableCell>
                 <TableCell>
                   <div className='flex justify-end gap-1 whitespace-nowrap'>
-                    {user.can_edit && <Button variant='ghost' size='sm' aria-label={'编辑用户 ' + user.display_name}
+                    {user.can_edit && <Button variant='outline' size='sm' aria-label={'编辑用户 ' + user.display_name}
                       onClick={() => setEditor({ kind: 'edit', user })}>编辑</Button>}
                     {user.can_edit && user.id !== session.user_id && (
-                      <Button variant='ghost' size='sm' aria-label={(user.enabled ? '停用 ' : '启用 ') + user.display_name}
+                      <Button variant='outline' size='sm' aria-label={(user.enabled ? '停用 ' : '启用 ') + user.display_name}
                         onClick={() => setEditor({ kind: 'status', user })}>{user.enabled ? '停用' : '启用'}</Button>
                     )}
-                    {user.can_delete && <Button variant='ghost' size='sm' className='text-destructive'
+                    {user.can_delete && <Button variant='destructive' size='sm'
                       aria-label={'删除用户 ' + user.display_name} onClick={() => setRemoving(user)}>删除</Button>}
                   </div>
                 </TableCell>

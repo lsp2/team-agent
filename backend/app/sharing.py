@@ -134,6 +134,7 @@ def read_approval(approval_id: str, request: Request,
     from app.agents_domain.routes import _db
     from app.expert_teams import Team
     from app.knowledge.models import Library
+    from app.platform_domain import PlatformRecord, default_agent_model
     from app.skills_domain.models import SkillRecord
 
     with _db(request).session() as db:
@@ -160,10 +161,17 @@ def read_approval(approval_id: str, request: Request,
             if target is not None and target.tenant_id == row.tenant_id:
                 result["description"] = target.description
                 result["details"] = {
-                    "可见范围": ["团队" if target.visibility == "team" else "公共模板" if target.visibility == "template" else "私有"],
+                    "可见范围": [{"team": "团队", "template": "公共模板", "private": "私有"}[target.visibility]],
+                    "默认运行时": ["智能体运行时" if target.runtime == "agent" else "用户运行时"],
                 }
                 if row.action == "publish" or permits(actor, REVIEW_PERMISSION):
+                    provider_id = target.model.get("provider_id")
+                    provider = db.get(PlatformRecord, (row.tenant_id, "provider", provider_id)) if provider_id else None
+                    default_model = default_agent_model(provider) if provider is not None else None
                     result["details"].update({
+                        "模型供应商": [provider.data["display_name"]] if provider is not None else [],
+                        "模型": [default_model["display_name"]] if default_model else [],
+                        "标签": target.tags,
                         "技能": names(SkillRecord, target.capabilities.get("skills", [])),
                         "知识库": names(Library, target.capabilities.get("knowledge_bases", [])),
                     })
@@ -171,11 +179,18 @@ def read_approval(approval_id: str, request: Request,
             target = db.get(Team, row.target_id)
             if target is not None and target.tenant_id == row.tenant_id:
                 result["description"] = target.definition["description"]
-                result["details"] = {"成员专家": names(AgentRecord, target.definition["members"])}
+                definition = target.definition
+                result["details"] = {
+                    "可见范围": ["私有" if definition["visibility"] == "private" else "团队"],
+                    "成员专家": names(AgentRecord, definition["members"]),
+                    "最大并发成员数": [str(definition["concurrency"])],
+                    "协作方式": ["自动调度" if definition["auto_dispatch"] else "手动调度"],
+                }
         else:
             target = db.get(Library, row.target_id)
             if target is not None and target.tenant_id == row.tenant_id:
                 result["description"] = target.description
+                result["details"] = {"可见范围": ["租户可见" if target.visibility == "tenant" else "授权共享"]}
         return result
 
 

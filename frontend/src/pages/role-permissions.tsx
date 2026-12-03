@@ -130,11 +130,11 @@ export function RolePermissionsPage({ session, sessionClient }: {
               <TableCell className='whitespace-nowrap'>{role.permissions.includes('*') ? '全部权限' : role.permissions.length + ' 项权限'}</TableCell>
               <TableCell>
                 <div className='flex justify-end gap-1 whitespace-nowrap'>
-                  <Button variant='ghost' size='sm' aria-label={'查看权限 ' + roleLabel(role.slug)}
+                  <Button variant='outline' size='sm' aria-label={'查看权限 ' + roleLabel(role.slug)}
                     onClick={(event) => { trigger.current = event.currentTarget; setViewing(role) }}>查看</Button>
-                  {role.can_edit && <Button variant='ghost' size='sm' aria-label={'编辑权限 ' + roleLabel(role.slug)}
+                  {role.can_edit && <Button variant='outline' size='sm' aria-label={'编辑权限 ' + roleLabel(role.slug)}
                     onClick={(event) => openEditor(event.currentTarget, role)}>编辑</Button>}
-                  {role.can_delete && <Button variant='ghost' size='sm' className='text-destructive' aria-label={'删除角色 ' + roleLabel(role.slug)}
+                  {role.can_delete && <Button variant='destructive' size='sm' aria-label={'删除角色 ' + roleLabel(role.slug)}
                     onClick={() => setRemoving(role)}>删除</Button>}
                 </div>
               </TableCell>

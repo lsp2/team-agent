@@ -3,7 +3,9 @@ import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { EmptyView } from '@/components/empty-view'
 import { ResourceCreator } from '@/components/username-avatar'
-import { Badge } from '@/components/ui/badge'
+import { StatusBadge, type StatusTone } from '@/components/status-badge'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { formatTableDate } from '@/lib/table-date'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -16,7 +18,13 @@ import { platformRequest } from '@/features/platform/api'
 const statuses = { pending: '待审核', approved: '已通过', rejected: '已驳回', withdrawn: '已撤回' }
 const actions = { publish: '发布', delete: '删除', unshare: '取消共享' }
 const kinds = { agent: '智能体 / 模板', team: '专家团', knowledge: '知识库' }
-const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
+const statusTones = { pending: 'warning', approved: 'success', rejected: 'danger', withdrawn: 'neutral' } satisfies Record<keyof typeof statuses, StatusTone>
+
+const effects = {
+  publish: '按申请的可见范围发布该资源。',
+  delete: '删除该资源。',
+  unshare: '将该资源改为私有，撤销团队的访问权限。',
+}
 
 type Approval = {
   id: string
@@ -91,11 +99,11 @@ export function ApprovalsPage({ scope, canReview }: { scope: string; canReview: 
         <TableBody>{list.data.items.map((row) => <TableRow key={row.id}>
           <TableCell><span className='font-medium'>{row.name}</span><div className='text-xs text-muted-foreground'>{kinds[row.kind]} · {actions[row.action]}</div></TableCell>
           <TableCell><ResourceCreator username={row.applicant} /></TableCell>
-          <TableCell><Badge variant={row.status === 'pending' ? 'outline' : 'secondary'}>{statuses[row.status]}</Badge></TableCell>
-          <TableCell className='whitespace-nowrap'>{dateFormat.format(new Date(row.created_at))}</TableCell>
-          <TableCell className='whitespace-nowrap'>{dateFormat.format(new Date(row.updated_at))}</TableCell>
+          <TableCell><StatusBadge tone={statusTones[row.status]}>{statuses[row.status]}</StatusBadge></TableCell>
+          <TableCell className='whitespace-nowrap'><time dateTime={row.created_at}>{formatTableDate(row.created_at)}</time></TableCell>
+          <TableCell className='whitespace-nowrap'><time dateTime={row.updated_at}>{formatTableDate(row.updated_at)}</time></TableCell>
           <TableCell className='text-right'>
-            <Button size='sm' variant='ghost' onClick={() => { setNote(''); setSelected(row.id) }}>
+            <Button size='sm' variant='outline' onClick={() => { setNote(''); setSelected(row.id) }}>
               {canReview && row.status === 'pending' ? '审核' : '查看'}
             </Button>
           </TableCell>
@@ -118,14 +126,26 @@ export function ApprovalsPage({ scope, canReview }: { scope: string; canReview: 
           <div className='grid gap-4 p-4'>
             <dl className='grid grid-cols-[auto_1fr] items-start gap-x-4 gap-y-3 break-words text-sm'>
               <dt className='text-muted-foreground'>申请人</dt><dd><ResourceCreator username={detail.data.applicant} /></dd>
-              <dt className='text-muted-foreground'>状态</dt><dd><Badge variant='outline'>{statuses[detail.data.status]}</Badge></dd>
-              {detail.data.description && <><dt className='text-muted-foreground'>描述</dt><dd className='min-w-0 whitespace-pre-wrap'>{detail.data.description}</dd></>}
-              {Object.entries(detail.data.details).map(([label, values]) => values.length > 0 && <div key={label} className='contents'>
-                <dt className='text-muted-foreground'>{label}</dt><dd className='min-w-0'>{values.join('、')}</dd>
-              </div>)}
+              <dt className='text-muted-foreground'>状态</dt><dd><StatusBadge tone={statusTones[detail.data.status]}>{statuses[detail.data.status]}</StatusBadge></dd>
+              <dt className='text-muted-foreground'>申请时间</dt><dd><time dateTime={detail.data.created_at}>{formatTableDate(detail.data.created_at)}</time></dd>
               {detail.data.reviewer && <><dt className='text-muted-foreground'>审核人</dt><dd><ResourceCreator username={detail.data.reviewer} /></dd></>}
               {detail.data.note && <><dt className='text-muted-foreground'>审核意见</dt><dd className='min-w-0 whitespace-pre-wrap'>{detail.data.note}</dd></>}
             </dl>
+            {detail.data.status === 'pending' && <Card className='gap-3 py-4'>
+              <CardHeader><CardTitle className='text-sm'>申请内容</CardTitle></CardHeader>
+              <CardContent className='grid gap-3 text-sm'>
+                <p><span className='font-medium'>通过后</span> {effects[detail.data.action]}</p>
+                {detail.data.description && <p className='whitespace-pre-wrap break-words text-muted-foreground'>{detail.data.description}</p>}
+                <dl className='grid grid-cols-[auto_1fr] gap-x-4 gap-y-2'>
+                  {Object.entries(detail.data.details).filter(([, values]) => values.length > 0).map(([label, values]) => (
+                    <div key={label} className='contents'>
+                      <dt className='text-muted-foreground'>{label}</dt>
+                      <dd className='min-w-0 break-words'>{values.join('、')}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </CardContent>
+            </Card>}
             {canReview && detail.data.status === 'pending' && <div className='grid gap-2'>
               <Label htmlFor='approval-note'>审核意见（选填）</Label>
               <Textarea id='approval-note' maxLength={1000} value={note} onChange={(event) => setNote(event.target.value)} disabled={decision.isPending} />
