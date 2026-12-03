@@ -549,7 +549,7 @@ def reserve_turn(request, principal, session_id, payload):
         db.flush()
         view = turn_view(turn)
         db.commit()
-        show_provider_reasoning = _provider_origin(provider.data["url"], allow_path=True) == ("https", "api.deepseek.com", 443)
+        show_provider_reasoning = _provider_origin(provider.data["url"]) == ("https", "api.deepseek.com", 443)
         return (service, model, files, [{"role": "system", "content": instructions}, *history], view,
                 bool(selected.get("multimodal")), tools_enabled, session_files, skill_names, show_provider_reasoning,
                 office_files, reference_digest, session_id, can_save_file, knowledge_enabled)

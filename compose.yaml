@@ -6,7 +6,6 @@ services:
     restart: unless-stopped
     environment:
       MODEL_BASE_URL: ${MODEL_BASE_URL:-}
-      PLATFORM_PROVIDER_URL_ALLOWLIST: ${PLATFORM_PROVIDER_URL_ALLOWLIST:-}
       MODEL_API_KEY: ${MODEL_API_KEY:-}
       KB_BASE_URL: ${KB_BASE_URL:-}
       KB_API_KEY: ${KB_API_KEY:-}

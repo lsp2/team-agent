@@ -15,7 +15,7 @@ from app.identity.models import Role, Tenant, User
 from app.skills_domain.models import SkillBinding, SkillRecord
 from app.platform_domain import DEFAULT_SOUL, GLOBAL_SOUL_KEY, PlatformRecord, initialize_shared_soul, resolve_agent_model, router
 
-def make_client(tmp_path, allowlist='https://models.example'):
+def make_client(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'platform.db'}")
     PlatformRecord.__table__.create(engine)
     AgentRecord.__table__.create(engine, checkfirst=True)
@@ -30,7 +30,6 @@ def make_client(tmp_path, allowlist='https://models.example'):
             yield value
     app = FastAPI()
     app.state.db = SimpleNamespace(available=True, session=session)
-    app.state.config = SimpleNamespace(platform_provider_url_allowlist=allowlist)
     requests = []
     app.state.platform_http = httpx.AsyncClient(transport=httpx.MockTransport(
         lambda request: (requests.append(request) or httpx.Response(302, headers={'location': 'http://127.0.0.1/secret'}))
@@ -77,20 +76,16 @@ def test_provider_list_redacts_api_key_and_is_tenant_scoped(tmp_path):
     finally:
         engine.dispose()
 
-def test_provider_discovery_requires_allowlist_and_never_follows_redirect(tmp_path):
-    app, requests, engine = make_client(tmp_path, allowlist='')
+def test_provider_discovery_never_follows_redirect(tmp_path):
+    app, requests, engine = make_client(tmp_path)
     try:
         with TestClient(app) as api:
             created = api.post('/api/v1/platform/providers', json={
                 'provider': 'compatible', 'display_name': 'Compatible', 'url': 'https://models.example/v1', 'models': []})
             assert created.status_code == 201, created.text
-            response = api.post(f"/api/v1/platform/providers/{created.json()['id']}/sync")
-            assert response.status_code == 400
-            assert requests == []
-            app.state.config.platform_provider_url_allowlist = 'https://models.example'
             redirected = api.post(f"/api/v1/platform/providers/{created.json()['id']}/sync")
             assert redirected.status_code == 502
-            assert len(requests) == 1
+            assert [str(request.url) for request in requests] == ['https://models.example/v1/models']
     finally:
         import asyncio
         asyncio.run(app.state.platform_http.aclose())

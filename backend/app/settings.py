@@ -19,7 +19,6 @@ class Settings:
     s3_secure: bool = False
     skills_hub_url: str = ""
     skills_url_allowlist: str = ""
-    platform_provider_url_allowlist: str = ""
     initial_admin_password: str = field(default="", repr=False)
 
     @classmethod
@@ -40,6 +39,5 @@ class Settings:
             s3_secure=os.getenv("S3_SECURE", "").lower() in {"1", "true", "yes"},
             skills_hub_url=os.getenv("SKILLS_HUB_URL", ""),
             skills_url_allowlist=os.getenv("SKILLS_URL_ALLOWLIST", ""),
-            platform_provider_url_allowlist=os.getenv("PLATFORM_PROVIDER_URL_ALLOWLIST", ""),
             initial_admin_password=os.getenv("INITIAL_ADMIN_PASSWORD", ""),
         )

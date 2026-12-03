@@ -255,12 +255,12 @@ def remove_provider(provider_id: str, request: Request, principal: Writer, versi
     return Response(status_code=204)
 
 
-def _provider_origin(url: str, *, allow_path: bool = False):
+def _provider_origin(url: str):
     try:
         parsed = urlsplit(url)
         if (parsed.scheme not in {"http", "https"} or not parsed.hostname
                 or parsed.username is not None or parsed.password is not None
-                or (not allow_path and parsed.path not in {"", "/"}) or parsed.query or parsed.fragment):
+                or parsed.query or parsed.fragment):
             return None
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
         host = parsed.hostname.encode("idna").decode("ascii").lower().rstrip(".")
@@ -269,21 +269,10 @@ def _provider_origin(url: str, *, allow_path: bool = False):
         return None
 
 
-def _allowed_provider_origins(request: Request):
-    configured = getattr(request.app.state.config, "platform_provider_url_allowlist", "")
-    origins = set()
-    for entry in configured.split(","):
-        origin = _provider_origin(entry.strip())
-        if origin:
-            origins.add(origin)
-    return origins
-
-
 def _model_service(request, row):
     url = row.data["url"]
-    origin = _provider_origin(url, allow_path=True)
-    if not origin or origin not in _allowed_provider_origins(request):
-        raise HTTPException(400, "该供应商来源未由部署配置明确允许")
+    if _provider_origin(url) is None:
+        raise HTTPException(422, "请填写有效的模型供应商 HTTP 或 HTTPS 基础地址")
     if _has_operation_path(url):
         raise HTTPException(422, "请在平台配置填写 API 基础地址，去掉 /chat/completions 或 /embeddings")
     try:
