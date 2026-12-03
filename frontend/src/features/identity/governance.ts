@@ -6,7 +6,7 @@ export const usersKey = ['governance', 'users'] as const
 export const roleOptionsKey = ['governance', 'user-role-options'] as const
 
 const roleLabels = new Map([
-  ['owner', '所有者'], ['admin', '管理员'], ['developer', '开发者'], ['viewer', '查看者'],
+  ['owner', '使用者'], ['admin', '管理员'], ['developer', '开发者'], ['viewer', '查看者'],
 ])
 
 export function roleLabel(slug: string) {

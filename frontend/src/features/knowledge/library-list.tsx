@@ -16,7 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 const labels: Record<Visibility, string> = { private: '私有', shared: '被授权共享', tenant: '租户可见' }
 const errorText = (failure: unknown) => failure instanceof Error ? failure.message : '请求失败，请重试。'
 
-export function LibraryList({ onOpen }: { onOpen: (library: Library) => void }) {
+export function LibraryList({ onOpen, canWrite, canShare }: { onOpen: (library: Library) => void; canWrite: boolean; canShare: boolean }) {
   const [items, setItems] = useState<Library[]>([])
   const [filter, setFilter] = useState('all')
   const [query, setQuery] = useState('')
@@ -72,7 +72,7 @@ export function LibraryList({ onOpen }: { onOpen: (library: Library) => void }) 
   return <div className='space-y-5'>
     <header className='flex flex-wrap items-end justify-between gap-3'>
       <div className='space-y-1'><h2 className='text-lg font-semibold'>资料库</h2><p className='text-sm text-muted-foreground'>按可见性查看资料库。私有资料库仅创建者可见，共享资料库按授权开放。</p></div>
-      <Button onClick={() => setCreateOpen(true)}><Plus className='mr-2 size-4' />创建资料库</Button>
+      {canWrite && <Button onClick={() => setCreateOpen(true)}><Plus className='mr-2 size-4' />创建资料库</Button>}
     </header>
 
     <section aria-labelledby='global-search-heading' className='space-y-3 rounded-lg border p-4'>
@@ -116,7 +116,7 @@ export function LibraryList({ onOpen }: { onOpen: (library: Library) => void }) 
         <form id='create-library-form' className='grid gap-3' onSubmit={submitLibrary}>
           <label className='grid gap-1 text-sm'>名称<Input value={name} onChange={(event) => setName(event.target.value)} required maxLength={128} autoFocus /></label>
           <label className='grid gap-1 text-sm'>描述<Input value={description} onChange={(event) => setDescription(event.target.value)} maxLength={2000} /></label>
-          <label className='grid gap-1 text-sm'>初始可见性<Select value={newVisibility} onValueChange={(value) => setNewVisibility(value as Visibility)}><SelectTrigger className='h-9 rounded-md border bg-background px-3'><SelectValue/></SelectTrigger><SelectContent><SelectItem value='private'>私有</SelectItem><SelectItem value='shared'>授权共享</SelectItem><SelectItem value='tenant'>租户可见</SelectItem></SelectContent></Select></label>
+          <label className='grid gap-1 text-sm'>初始可见性<Select value={newVisibility} onValueChange={(value) => setNewVisibility(value as Visibility)}><SelectTrigger className='h-9 rounded-md border bg-background px-3'><SelectValue/></SelectTrigger><SelectContent><SelectItem value='private'>私有</SelectItem>{canShare && <><SelectItem value='shared'>授权共享</SelectItem><SelectItem value='tenant'>租户可见</SelectItem></>}</SelectContent></Select></label>
         </form>
         <DialogFooter><Button type='button' variant='outline' onClick={() => setCreateOpen(false)}>取消</Button><Button type='submit' form='create-library-form' disabled={creating}>{creating ? '正在创建…' : '创建资料库'}</Button></DialogFooter>
       </DialogContent>

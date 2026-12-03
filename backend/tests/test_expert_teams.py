@@ -12,6 +12,10 @@ from sqlalchemy.orm import sessionmaker
 from app.agents_domain import AgentRecord, router as agents
 from app.expert_teams import Team, router as teams
 from app.identity import Principal, get_principal
+from app.identity.models import Role, Tenant, User
+
+from app.sharing import Approval, router as approvals
+from app.sharing_permissions import REVIEW_PERMISSION, TEAM_PERMISSIONS
 
 AGENTS = "/api/v1/agents"
 TEAMS = "/api/v1/expert-teams"
@@ -23,24 +27,27 @@ def client(tmp_path, monkeypatch):
     engine = create_engine(os.getenv("AGENTS_TEST_DATABASE_URL") or f"sqlite:///{tmp_path / 'teams.db'}")
     AgentRecord.__table__.create(engine, checkfirst=True)
     Team.__table__.create(engine, checkfirst=True)
+    Approval.__table__.create(engine, checkfirst=True)
+    User.metadata.create_all(engine, tables=[Tenant.__table__, Role.__table__, User.__table__])
     session = sessionmaker(engine, expire_on_commit=False)
     tenant = uuid4().hex
     tenants = {"a": tenant, "b": tenant, "other": uuid4().hex}
     actors = {name: uuid4().hex for name in tenants}
-    permissions = {"a": {"agents.read", "agents.write"}, "b": {"agents.read", "agents.write"},
+    permissions = {"a": {"agents.read", "agents.write", REVIEW_PERMISSION} | TEAM_PERMISSIONS.keys(), "b": {"agents.read", "agents.write"},
                    "other": {"agents.read"}}
     app = FastAPI()
     app.state.db = SimpleNamespace(available=True, session=session)
 
     def principal(request: Request):
         user = request.headers.get("x-test-user", "a")
-        return Principal(role="owner", display_name=user, session_id=user,
+        return Principal(role="admin" if user == "a" else "developer", display_name=user, session_id=user,
                          tenant_id=tenants[user], user_id=actors[user],
                          permissions=frozenset(permissions[user]))
 
     app.dependency_overrides[get_principal] = principal
     app.include_router(agents, prefix="/api/v1")
     app.include_router(teams, prefix="/api/v1")
+    app.include_router(approvals, prefix="/api/v1")
     try:
         with TestClient(app) as api:
             yield api, session
@@ -51,10 +58,23 @@ def client(tmp_path, monkeypatch):
         engine.dispose()
 
 
+def approve(api, target_id):
+    root = "/api/v1/approvals"
+    approval = next(row for row in api.get(root).json()["items"] if row["target_id"] == target_id)
+    result = api.patch(root + "/" + approval["id"], json={"version": approval["version"], "status": "approved"})
+    assert result.status_code == 200, result.text
+
+
 def published(api, name, *, visibility="team", status="published", headers=None):
+    if status == "draft":
+        visibility = "private"
     response = api.post(AGENTS, json={"name": name, "visibility": visibility, "status": status}, headers=headers)
     assert response.status_code == 201, response.text
-    return response.json()
+    row = response.json()
+    if row["status"] == "pending":
+        approve(api, row["id"])
+        row = api.get(f"{AGENTS}/{row['id']}").json()
+    return row
 
 
 def team_payload(name, member_ids, **overrides):
@@ -97,7 +117,9 @@ def test_agent_cannot_be_unpublished_or_deleted_while_referenced(client):
     assert api.put(path, json={"version": member["version"], "status": "draft"}).status_code == 409
     assert api.delete(path, params={"version": member["version"]}).status_code == 409
     assert api.delete(f"{TEAMS}/{team['id']}", params={"version": team["version"]}).status_code == 204
-    assert api.delete(path, params={"version": member["version"]}).status_code == 204
+    assert api.delete(path, params={"version": member["version"]}).status_code == 202
+    approve(api, member["id"])
+    assert api.get(path).status_code == 404
 
 
 def test_concurrent_team_edits_have_one_winner(client):
@@ -128,13 +150,15 @@ def test_production_app_mounts_team_router():
 
 
 
-def test_shared_team_is_readable_but_only_owner_can_write(client):
+def test_shared_team_is_readable_but_requires_management_permissions(client):
     api, _ = client
     member = published(api, "shared member")
     created = api.post(TEAMS, json=team_payload("shared team", [member["id"]], visibility="tenant"))
     assert created.status_code == 201, created.text
     team = created.json()
     path = f"{TEAMS}/{team['id']}"
+    approve(api, team["id"])
+    team = api.get(path).json()
 
     shared = api.get(path, headers={"x-test-user": "b"})
     assert shared.status_code == 200

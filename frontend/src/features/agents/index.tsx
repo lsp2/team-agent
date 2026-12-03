@@ -11,19 +11,22 @@ import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { agentApi, AgentRequestError, type AgentDetail, type AgentInput, type AgentSummary, type Visibility } from './api'
+import { agentApi, publicationLabels, type AgentDetail, type AgentInput, type AgentSummary, type Visibility } from './api'
 import { AgentEditor, visibilityLabels } from './editor'
 
-type Mode = { kind: 'new'; visibility: Visibility } | { kind: 'view' | 'copy'; id: string }
+type Mode = { kind: 'new'; visibility: Visibility } | { kind: 'view' | 'copy' | 'share'; id: string }
 
-export function AgentsPage({ canWrite, scope }: { canWrite: boolean; scope: string }) {
+export function AgentsPage({ canWrite, canShare, canCreateTemplate, scope }: {
+  canWrite: boolean; canShare: boolean; canCreateTemplate: boolean; scope: string
+}) {
   const queryClient = useQueryClient()
   const listKey = ['agents', scope] as const
   const list = useQuery({ queryKey: listKey, queryFn: agentApi.list })
   const [group, setGroup] = useState('agents')
   const [search, setSearch] = useState('')
   const [mode, setMode] = useState<Mode | null>(null)
-  const [removing, setRemoving] = useState<AgentSummary>()
+  const [confirming, setConfirming] = useState<{ row: AgentSummary; action: 'delete' | 'unshare' }>()
+  const templates = group === 'templates'
   const groupName = group === 'templates' ? '模板' : '智能体'
   const term = search.trim().toLowerCase()
   const rows = (list.data?.items ?? []).filter((row) =>
@@ -34,31 +37,29 @@ export function AgentsPage({ canWrite, scope }: { canWrite: boolean; scope: stri
   function saved(result?: AgentDetail) {
     if (mode && mode.kind !== 'new') {
       const detailKey = [...listKey, mode.id]
-      if (mode.kind === 'view' && result) queryClient.setQueryData(detailKey, result)
+      if (mode.kind === 'view' && result?.id === mode.id) queryClient.setQueryData(detailKey, result)
     }
     void queryClient.invalidateQueries({ queryKey: listKey, exact: true })
     void queryClient.invalidateQueries({ queryKey: ['skill-agents', scope] })
     void queryClient.invalidateQueries({ queryKey: ['skill-agent-bindings', scope] })
     void queryClient.invalidateQueries({ queryKey: ['skills', scope] })
     const resource = (result?.visibility ?? (group === 'templates' ? 'template' : 'private')) === 'template' ? '模板' : '智能体'
-    const action = mode?.kind === 'view' ? '保存' : '新建'
-    toast.success('已' + action + resource)
+    const action = mode?.kind === 'view' && result?.id === mode.id ? '保存' : '新建'
+    toast.success(result?.status === 'pending' ? '已提交审核申请' : '已' + action + resource)
+    void queryClient.invalidateQueries({ queryKey: ['approvals', scope] })
     if (result) setGroup(result.visibility === 'template' ? 'templates' : 'agents')
     setMode(null)
   }
 
-  async function remove(row: AgentSummary) {
-    try {
-      await agentApi.remove(row.id, row.version)
-    } catch (error) {
-      if (error instanceof AgentRequestError && error.status === 409) {
-        void queryClient.invalidateQueries({ queryKey: listKey, exact: true })
-      }
-      throw error
-    }
-    queryClient.removeQueries({ queryKey: [...listKey, row.id], exact: true })
-    await queryClient.invalidateQueries({ queryKey: listKey, exact: true })
-    toast.success(row.visibility === 'template' ? '已删除模板' : '已删除智能体')
+  async function confirmAction(row: AgentSummary, action: 'delete' | 'unshare') {
+    if (action === 'unshare') await agentApi.unshare(row.id, row.version)
+    else await agentApi.remove(row.id, row.version)
+    void queryClient.invalidateQueries({ queryKey: listKey })
+    void queryClient.invalidateQueries({ queryKey: ['skill-agents', scope] })
+    void queryClient.invalidateQueries({ queryKey: ['skill-agent-bindings', scope] })
+    void queryClient.invalidateQueries({ queryKey: ['approvals', scope] })
+    toast.success(action === 'unshare' || row.visibility === 'template' || row.visibility === 'team' && row.status === 'published'
+      ? '已提交审核申请' : '已删除智能体')
   }
 
   return (
@@ -72,7 +73,7 @@ export function AgentsPage({ canWrite, scope }: { canWrite: boolean; scope: stri
         </Tabs>
         <div className='flex flex-wrap items-center gap-2'>
           <Input value={search} onChange={(event) => setSearch(event.target.value)} aria-label='搜索智能体和模板' placeholder='搜索名称或标签' className='w-44' />
-          {canWrite && (
+          {canWrite && (!templates || canCreateTemplate) && (
             <Button onClick={() => setMode({ kind: 'new', visibility: group === 'templates' ? 'template' : 'private' })}>
               <Plus aria-hidden='true' />新建{groupName}
             </Button>
@@ -92,29 +93,38 @@ export function AgentsPage({ canWrite, scope }: { canWrite: boolean; scope: stri
         rows.length ? (
           <Table aria-label={groupName}>
             <TableHeader><TableRow>
-              <TableHead>名称</TableHead><TableHead>创建者</TableHead><TableHead>可见性</TableHead><TableHead>状态</TableHead><TableHead className='text-right'>操作</TableHead>
+              <TableHead>名称</TableHead><TableHead>创建者</TableHead>
+              {!templates && <><TableHead>可见性</TableHead><TableHead>状态</TableHead></>}
+              <TableHead>创建日期</TableHead><TableHead>最后编辑日期</TableHead><TableHead className='text-right'>操作</TableHead>
             </TableRow></TableHeader>
-            <TableBody>{rows.map((row) => <AgentRow key={row.id} row={row} canWrite={canWrite} onOpen={setMode} onRemove={setRemoving} />)}</TableBody>
+            <TableBody>{rows.map((row) => <AgentRow key={row.id} row={row} canWrite={canWrite} onOpen={setMode} onAction={(row, action) => setConfirming({ row, action })} />)}</TableBody>
           </Table>
         ) : <div className='rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground'>
           {term ? '没有符合搜索条件的结果' : '暂无' + groupName}
         </div>
       )}
-      {removing && <DeleteConfirmation title={removing.visibility === 'template' ? '删除模板' : '删除智能体'}
-        name={removing.name} consequence='删除后无法恢复。'
-        close={() => setRemoving(undefined)} remove={() => remove(removing)} />}
+      {confirming && <DeleteConfirmation
+        title={confirming.action === 'unshare' ? '取消共享智能体' : confirming.row.visibility === 'template' ? '删除模板' : '删除智能体'}
+        action={confirming.action === 'unshare' ? '取消共享' : '删除'}
+        name={confirming.row.name}
+        consequence={confirming.action === 'unshare' || confirming.row.visibility === 'template' ||
+          confirming.row.visibility === 'team' && confirming.row.status === 'published'
+          ? '管理员通过审核后生效。' : '删除后无法恢复。'}
+        close={() => setConfirming(undefined)} remove={() => confirmAction(confirming.row, confirming.action)} />}
       {mode && (
-        <AgentConfigSheet mode={mode} scope={scope} canWrite={canWrite} onClose={() => setMode(null)} onSaved={saved} />
+        <AgentConfigSheet mode={mode} scope={scope} canWrite={canWrite} canShare={canShare} canCreateTemplate={canCreateTemplate} onClose={() => setMode(null)} onSaved={saved} />
       )}
     </section>
   )
 }
 
-function AgentRow({ row, canWrite, onOpen, onRemove }: {
+const dates = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
+
+function AgentRow({ row, canWrite, onOpen, onAction }: {
   row: AgentSummary
   canWrite: boolean
   onOpen: (mode: Mode) => void
-  onRemove: (row: AgentSummary) => void
+  onAction: (row: AgentSummary, action: 'delete' | 'unshare') => void
 }) {
   return (
     <TableRow>
@@ -124,29 +134,38 @@ function AgentRow({ row, canWrite, onOpen, onRemove }: {
         {row.tags.length > 0 && <p className='truncate text-xs text-muted-foreground'>{row.tags.join('、')}</p>}
       </TableCell>
       <TableCell><ResourceCreator username={row.creator_username} /></TableCell>
-      <TableCell className='whitespace-nowrap'><Badge variant='outline'>{visibilityLabels[row.visibility]}</Badge></TableCell>
-      <TableCell className='whitespace-nowrap'>
-        <Badge variant={row.status === 'published' ? 'secondary' : 'outline'}>{row.status === 'published' ? '已发布' : '草稿'}</Badge>
-      </TableCell>
+      {row.visibility !== 'template' && <>
+        <TableCell className='whitespace-nowrap'><Badge variant='outline'>{visibilityLabels[row.visibility]}</Badge></TableCell>
+        <TableCell className='whitespace-nowrap'>
+          {row.status && <Badge variant={row.status === 'published' ? 'secondary' : 'outline'}>{publicationLabels[row.status]}</Badge>}
+        </TableCell>
+      </>}
+      <TableCell className='whitespace-nowrap'><time dateTime={row.created_at}>{dates.format(new Date(row.created_at))}</time></TableCell>
+      <TableCell className='whitespace-nowrap'><time dateTime={row.updated_at}>{dates.format(new Date(row.updated_at))}</time></TableCell>
       <TableCell>
         <div className='flex justify-end gap-1 whitespace-nowrap'>
           <Button variant='ghost' size='sm' aria-label={(canWrite && row.can_edit ? '编辑 ' : '查看 ') + row.name}
             onClick={() => onOpen({ kind: 'view', id: row.id })}>{canWrite && row.can_edit ? '编辑' : '查看'}</Button>
           {canWrite && row.visibility === 'template' &&
             <Button size='sm' variant='ghost' aria-label={'使用模板 ' + row.name} onClick={() => onOpen({ kind: 'copy', id: row.id })}>使用模板</Button>}
-          {canWrite && row.can_edit &&
-            <Button size='sm' variant='ghost' className='text-destructive' aria-label={'删除 ' + row.name}
-              onClick={() => onRemove(row)}>删除</Button>}
+          {row.can_share && <Button size='sm' variant='ghost' onClick={() => onOpen({ kind: 'share', id: row.id })}>共享</Button>}
+          {row.can_unshare && <Button size='sm' variant='ghost' onClick={() => onAction(row, 'unshare')}>取消共享</Button>}
+          {row.can_delete && <Button size='sm' variant='ghost' className='text-destructive'
+            aria-label={'删除 ' + row.name} onClick={() => onAction(row, 'delete')}>删除</Button>}
+          {row.pending_action && row.pending_action !== 'publish' &&
+            <Badge variant='outline'>{row.pending_action === 'delete' ? '待审核删除' : '待审核取消共享'}</Badge>}
         </div>
       </TableCell>
     </TableRow>
   )
 }
 
-function AgentConfigSheet({ mode, scope, canWrite, onClose, onSaved }: {
+function AgentConfigSheet({ mode, scope, canWrite, canShare, canCreateTemplate, onClose, onSaved }: {
   mode: Mode
   scope: string
   canWrite: boolean
+  canShare: boolean
+  canCreateTemplate: boolean
   onClose: () => void
   onSaved: (result?: AgentDetail) => void
 }) {
@@ -164,16 +183,18 @@ function AgentConfigSheet({ mode, scope, canWrite, onClose, onSaved }: {
   const mutation = useMutation({
     gcTime: 0,
     mutationFn: async ({ input, version }: { input?: AgentInput; version?: number }) => {
-      if (mode.kind === 'new') return agentApi.create(input!)
+      if (mode.kind === 'new' || input?.visibility === 'template' && detail.data?.visibility !== 'template') return agentApi.create(input!)
       if (mode.kind === 'copy') return agentApi.instantiate(mode.id, version!, input!)
+      if (mode.kind === 'share') return agentApi.share(mode.id, version!, input!)
       return agentApi.edit(mode.id, version!, input!)
     },
     onSuccess: onSaved,
   })
-  const title = mode.kind === 'copy' ? '从模板新建智能体' :
+  const title = mode.kind === 'share' ? '共享智能体' : mode.kind === 'copy' ? '从模板新建智能体' :
     mode.kind === 'new' ? mode.visibility === 'template' ? '新建模板' : '新建智能体' : '配置详情'
   const [trigger] = useState(() => document.activeElement)
-  const description = mode.kind === 'copy' ? '可调整模板配置并保存为独立智能体。API Key 需单独配置。' :
+  const description = mode.kind === 'share' ? '提交一个团队副本供管理员审核。' :
+    mode.kind === 'copy' ? '根据模板配置新智能体并提交审核。' :
     '查看或设置访问权限、能力和运行参数。'
   const ready = mode.kind === 'new' || (detail.isSuccess && !reloading)
 
@@ -210,6 +231,8 @@ function AgentConfigSheet({ mode, scope, canWrite, onClose, onSaved }: {
             detail={detail.data}
             mode={mode}
             canWrite={canWrite}
+            canShare={canShare}
+            canCreateTemplate={canCreateTemplate}
             busy={mutation.isPending}
             error={mutation.error}
             onCancel={onClose}
@@ -225,6 +248,8 @@ function VersionedEditor({ detail, mode, canWrite, onSave, ...props }: {
   detail?: AgentDetail
   mode: Mode
   canWrite: boolean
+  canShare: boolean
+  canCreateTemplate: boolean
   busy: boolean
   error: Error | null
   onCancel: () => void
@@ -235,8 +260,9 @@ function VersionedEditor({ detail, mode, canWrite, onSave, ...props }: {
   const [snapshot] = useState(detail)
   return <AgentEditor {...props}
     detail={snapshot}
-    newVisibility={mode.kind === 'new' ? mode.visibility : mode.kind === 'copy' ? 'private' : undefined}
+    newVisibility={mode.kind === 'new' ? mode.visibility : mode.kind === 'copy' ? 'private' : mode.kind === 'share' ? 'team' : undefined}
     copying={mode.kind === 'copy'}
+    sharing={mode.kind === 'share'}
     readOnly={!canWrite || (mode.kind === 'view' && !snapshot?.can_edit)}
     onSave={(input) => onSave(input, snapshot?.version)} />
 }

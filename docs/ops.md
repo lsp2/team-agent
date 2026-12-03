@@ -60,7 +60,7 @@ if ! grep -Eq '^AGENT_SECRET_KEY=.+$' .env; then
 fi
 ```
 
-首次使用时按 [身份初始化说明](../backend/app/identity/README.md) 在受控终端创建租户和所有者。登录后可从知识库的文档页发起分片上传，单文件上限为 512 MiB。内网入口经代理时保留原请求的 Host 与端口，单个分片的请求体上限为 5 MiB。新的文本文档元数据与对象路径均按租户区分。旧文档仅对 TENANT_ID 对应租户内持有 documents.legacy 权限的用户可见。
+首次使用时按 [身份初始化说明](../backend/app/identity/README.md) 在受控终端创建租户和初始管理员。登录后可从知识库的文档页发起分片上传，单文件上限为 512 MiB。内网入口经代理时保留原请求的 Host 与端口，单个分片的请求体上限为 5 MiB。新的文本文档元数据与对象路径均按租户区分。旧文档仅对 TENANT_ID 对应租户内持有 documents.legacy 权限的用户可见。
 
 更改 .env 后需要让对应 API 进程重新读取环境变量。开发环境可执行 `sh scripts/pm2.sh restart ecosystem.config.cjs --only agent-dev-api --update-env` 前先确认进程的定义，或从工程根目录使用 `npm run restart` 重新加载 ecosystem.config.cjs。
 

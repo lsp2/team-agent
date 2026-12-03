@@ -7,6 +7,10 @@ export type Library = {
   description: string
   visibility: Visibility
   access: GrantPermission
+  can_edit: boolean
+  can_delete: boolean
+  can_unshare: boolean
+  pending_action: 'delete' | 'unshare' | null
   status: string
   created_at: string
   updated_at: string
@@ -67,7 +71,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const body = await response.json().catch(() => null) as { detail?: string } | null
     throw new Error(body?.detail || '请求未完成，请检查输入后重试。')
   }
-  return response.status === 204 ? undefined as T : await response.json() as T
+  return (response.status === 204 || response.status === 202) ? undefined as T : await response.json() as T
 }
 
 export function getLibraries(filters: { visibility: string; q: string; offset?: number }) {

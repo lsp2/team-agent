@@ -1,3 +1,4 @@
+import { Badge } from '@/components/ui/badge'
 import { useQuery } from '@tanstack/react-query'
 import { useId, useState, type FormEvent, type ReactNode } from 'react'
 import { Check, Plus, Server, X } from 'lucide-react'
@@ -35,7 +36,8 @@ function initialInput(detail?: AgentDetail, visibility?: Visibility, copying?: b
     visibility: visibility ?? detail?.visibility ?? 'private',
     runtime: detail?.runtime ?? 'agent',
     tags: detail?.tags ?? [],
-    status: copying ? 'draft' : detail?.status ?? 'draft',
+    status: visibility === 'template' || detail?.visibility === 'template' && !copying ? undefined :
+      !copying && detail?.status === 'draft' ? 'draft' : 'published',
     model: detail ? {
       provider_id: detail.model.provider_id, provider: detail.model.provider, name: detail.model.name, url: detail.model.url,
       multimodal: detail.model.multimodal, long_term_memory: detail.model.long_term_memory,
@@ -61,10 +63,13 @@ function McpDialog({disabled, onAdd}:{disabled:boolean;onAdd:(id:string)=>void})
   return <><Dialog open={open} onOpenChange={setOpen}><DialogTrigger asChild><Button type='button' variant='outline' disabled={disabled}><Plus className='mr-1 size-4'/>添加 MCP</Button></DialogTrigger><DialogContent><DialogHeader><DialogTitle>添加 MCP 标识</DialogTitle><DialogDescription>填写已存在的 MCP 标识，本操作只保存配置。</DialogDescription></DialogHeader><form id={formId} className='grid gap-4' onSubmit={event => { event.preventDefault(); add() }}><Input autoFocus value={id} disabled={disabled} onChange={e=>setId(e.target.value)} placeholder='例如 mcp-server-name' maxLength={128} required /></form><DialogFooter><Button type='button' variant='outline' onClick={()=>setOpen(false)}>取消</Button><Button type='submit' form={formId} disabled={disabled}>添加</Button></DialogFooter></DialogContent></Dialog></>
 }
 
-export function AgentEditor({ detail, newVisibility, copying, readOnly, busy, error, onCancel, onSave, onReload, formId }: {
+export function AgentEditor({ detail, newVisibility, copying, sharing, canShare, canCreateTemplate, readOnly, busy, error, onCancel, onSave, onReload, formId }: {
   detail?: AgentDetail
   newVisibility?: Visibility
   copying?: boolean
+  sharing?: boolean
+  canShare: boolean
+  canCreateTemplate: boolean
   readOnly?: boolean
   busy: boolean
   error: Error | null
@@ -100,20 +105,22 @@ export function AgentEditor({ detail, newVisibility, copying, readOnly, busy, er
     setInput((current) => ({ ...current, model: { ...current.model, [field]: value } }))
   }
 
-  function submit(event: FormEvent) {
-    event.preventDefault()
+  function save(saveTemplate = false) {
     setInvalid('')
     if (!input.name.trim()) {
       setTab('general')
       setInvalid('请输入名称')
       return
     }
+    const visibility = saveTemplate ? 'template' : input.visibility
     const capabilities = {
       tools: selectedTools, skills: parseReferences(references.skills),
       mcp: parseReferences(references.mcp), knowledge_bases: parseReferences(references.knowledge_bases),
     }
     onSave({
       ...input,
+      visibility,
+      status: visibility === 'template' || copying ? undefined : input.status,
       name: input.name.trim(),
       tags: parseReferences(tags),
       capabilities,
@@ -123,7 +130,7 @@ export function AgentEditor({ detail, newVisibility, copying, readOnly, busy, er
 
   return (
     <>
-    <form id={formId} className='flex min-h-0 flex-1 flex-col' onSubmit={submit}>
+    <form id={formId} className='flex min-h-0 flex-1 flex-col' onSubmit={(event: FormEvent) => { event.preventDefault(); save() }}>
       <Tabs value={tab} onValueChange={setTab} className='flex min-h-0 flex-1 flex-col'>
         <TabsList className='mx-4 mt-4 flex h-auto shrink-0 flex-wrap justify-start self-start'>
           <TabsTrigger value='general'>基本设置</TabsTrigger>
@@ -140,21 +147,27 @@ export function AgentEditor({ detail, newVisibility, copying, readOnly, busy, er
               <div className='sm:col-span-2'>
                 <Field label='描述'><textarea className={fieldStyle} rows={3} maxLength={4096} value={input.description} onChange={(event) => update('description', event.target.value)} /></Field>
               </div>
-              <Field label='可见性'>
-                <Select disabled={readOnly || busy} value={input.visibility} onValueChange={(value) => update('visibility', value as Visibility)}><SelectTrigger className={fieldStyle}><SelectValue/></SelectTrigger><SelectContent>
-                  <SelectItem value='private'>私有</SelectItem>
-                  <SelectItem value='team'>团队</SelectItem>
-                  {!copying && <SelectItem value='template'>模板</SelectItem>}
-                </SelectContent></Select>
-              </Field>
+              {input.visibility === 'template' ? <Field label='可见性'><Badge variant='outline'>模板</Badge></Field> : (
+                <Field label='可见性'>
+                  <Select disabled={readOnly || busy || sharing || Boolean(detail && !copying && detail.visibility === 'team')}
+                    value={input.status === 'draft' ? 'draft' : input.visibility}
+                    onValueChange={(value) => setInput((current) => ({
+                      ...current, visibility: value === 'team' ? 'team' : 'private',
+                      status: value === 'draft' ? 'draft' : 'published',
+                    }))}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {!copying && !sharing && (!detail || detail.status === 'draft' || detail.status === 'published' && detail.visibility === 'private') &&
+                        <SelectItem value='draft'>草稿</SelectItem>}
+                      <SelectItem value='private'>私有</SelectItem>
+                      {(canShare && (!detail || copying || detail.status === 'draft') || input.visibility === 'team') && <SelectItem value='team'>团队</SelectItem>}
+                    </SelectContent>
+                  </Select>
+                </Field>
+              )}
               <Field label='默认运行时'>
                 <Select disabled={readOnly || busy} value={input.runtime} onValueChange={(value) => update('runtime', value as AgentInput['runtime'])}><SelectTrigger className={fieldStyle}><SelectValue/></SelectTrigger><SelectContent>
                   <SelectItem value='agent'>智能体运行时</SelectItem><SelectItem value='user'>用户运行时</SelectItem>
-                </SelectContent></Select>
-              </Field>
-              <Field label='发布状态'>
-                <Select disabled={readOnly || busy} value={input.status} onValueChange={(value) => update('status', value as AgentInput['status'])}><SelectTrigger className={fieldStyle}><SelectValue/></SelectTrigger><SelectContent>
-                  <SelectItem value='draft'>草稿</SelectItem>{!copying && <SelectItem value='published'>已发布</SelectItem>}
                 </SelectContent></Select>
               </Field>
             </fieldset>
@@ -288,7 +301,12 @@ export function AgentEditor({ detail, newVisibility, copying, readOnly, busy, er
     <SheetFooter className='shrink-0 flex-row flex-wrap justify-end border-t'>
       {conflict && <Button type='button' variant='outline' onClick={onReload}>放弃更改并重新加载</Button>}
       <Button type='button' variant='outline' disabled={busy} onClick={onCancel}>{readOnly ? '关闭' : '取消'}</Button>
-      {!readOnly && <Button type='submit' form={formId} disabled={busy || conflict}>{busy ? '保存中…' : copying ? '另存为智能体' : '保存'}</Button>}
+      {!readOnly && canCreateTemplate && !copying && !sharing && input.visibility !== 'template' &&
+        <Button type='button' onClick={() => save(true)} variant='outline' disabled={busy || conflict}>保存为模板</Button>}
+      {!readOnly && <Button type='submit' form={formId} disabled={busy || conflict}>
+        {busy ? '正在保存…' : copying || sharing || input.visibility === 'team' && detail?.status !== 'published' ||
+          (detail?.status === 'pending' || detail?.status === 'rejected') && input.visibility !== 'template' ? '提交申请' : '保存'}
+      </Button>}
     </SheetFooter>
     </>
   )

@@ -10,11 +10,15 @@ from .governance import ensure_manager, manages_identity
 from .http import DatabaseSession, Principal
 from .models import Role, RoleRevision, User
 from .service import DEFAULT_PERMISSIONS, update_role
+from app.sharing import permits
+from app.sharing_permissions import REVIEW_PERMISSION, TEAM_PERMISSIONS
 
 
 router = APIRouter(prefix="/governance/roles", tags=["role-directory"])
 
 PERMISSIONS = {
+    **TEAM_PERMISSIONS,
+    REVIEW_PERMISSION: ("治理与安全", "审批共享申请"),
     "agents.read": ("智能体", "查看智能体"),
     "agents.write": ("智能体", "创建和修改智能体"),
     "documents.read": ("文档", "查看租户文档"),
@@ -73,7 +77,7 @@ def version_of(revision: RoleRevision | None) -> str:
 def view(role: Role, revision: RoleRevision | None, actor: Principal, assigned: bool = False) -> RoleView:
     return RoleView(
         slug=role.slug, permissions=sorted(set(role.permissions)),
-        built_in=role.slug in DEFAULT_PERMISSIONS, can_edit=can_delegate(actor, role),
+        built_in=role.slug in DEFAULT_PERMISSIONS, can_edit=role.slug != "admin" and can_delegate(actor, role),
         can_delete=role.slug not in DEFAULT_PERMISSIONS and not assigned and can_delegate(actor, role),
         version=version_of(revision),
     )
@@ -84,7 +88,8 @@ def validate_permissions(permissions: set[str], existing: set[str], actor: Princ
         raise HTTPException(422, "只能新增权限目录中的原子权限")
     if "*" in permissions and permissions != existing:
         raise HTTPException(422, "请先将通配权限转换为原子权限")
-    if not all(actor.allows(permission) for permission in permissions):
+    if not all(permits(actor, permission) if permission in TEAM_PERMISSIONS or permission == REVIEW_PERMISSION
+               else actor.allows(permission) for permission in permissions):
         raise HTTPException(403, "只能授予自己拥有的权限")
 
 
@@ -107,7 +112,7 @@ def list_roles(actor: DirectoryPrincipal, db: DatabaseSession, response: Respons
 def list_permissions(actor: DirectoryPrincipal, response: Response):
     response.headers["Cache-Control"] = "no-store"
     return PermissionList(items=[
-        PermissionItem(id=permission, group=group, label=label, can_grant=actor.allows(permission))
+        PermissionItem(id=permission, group=group, label=label, can_grant=(permits(actor, permission) if permission in TEAM_PERMISSIONS or permission == REVIEW_PERMISSION else actor.allows(permission)))
         for permission, (group, label) in PERMISSIONS.items()
     ])
 
@@ -136,6 +141,8 @@ def edit_role(
     role = db.get(Role, (actor.tenant_id, slug))
     if role is None:
         raise HTTPException(404, "租户角色不存在")
+    if role.slug == "admin":
+        raise HTTPException(403, "内置管理员固定拥有全部权限")
     if not can_delegate(actor, role):
         raise HTTPException(403, "当前账号无权管理此角色")
     revision = db.get(RoleRevision, (role.tenant_id, slug))
@@ -144,6 +151,8 @@ def edit_role(
     if version_of(revision) != if_match:
         raise HTTPException(412, "角色权限已被修改，请重新打开后编辑")
 
+    if slug == "owner" and payload.permissions.intersection(TEAM_PERMISSIONS.keys() | {REVIEW_PERMISSION, "*"}):
+        raise HTTPException(422, "使用者角色不能获得团队管理或审批权限")
     existing = set(role.permissions)
     validate_permissions(payload.permissions, existing, actor)
     if manages_identity(existing) and not manages_identity(payload.permissions):

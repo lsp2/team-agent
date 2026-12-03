@@ -1,0 +1,210 @@
+"""Tenant-scoped moderation for resources that can be used by other users."""
+from datetime import datetime
+from typing import Annotated, Literal
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import DateTime, Index, Integer, String, func, select
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.agents_domain.models import now
+from app.db import Base
+from app.identity import Principal, require
+from app.identity.creator_names import usernames_by_id
+
+from app.sharing_permissions import REVIEW_PERMISSION
+
+
+class Approval(Base):
+    __tablename__ = "sharing_approvals"
+    __table_args__ = (Index("ix_sharing_approval_target", "tenant_id", "kind", "target_id", "status"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), index=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    target_id: Mapped[str] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(16))
+    name: Mapped[str] = mapped_column(String(128))
+    applicant_id: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    reviewer_id: Mapped[str | None] = mapped_column(String(64))
+    note: Mapped[str | None] = mapped_column(String(1000))
+
+
+def lock_sharing(db, tenant_id):
+    # Serialize only mutations to the sharing graph. Reads, uploads and indexing run independently.
+    if db.bind.dialect.name == "postgresql":
+        db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended("sharing:" + tenant_id, 0))))
+    elif db.bind.dialect.name == "sqlite":
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+
+
+def permits(actor, permission):
+    return actor.role != "owner" and actor.allows(permission)
+
+
+def require_permission(actor, permission):
+    if not permits(actor, permission):
+        raise HTTPException(403, "当前角色没有执行此共享操作的权限")
+
+
+def pending_items(db, tenant_id, kind, target_ids):
+    return {row.target_id: row.action for row in db.scalars(select(Approval).where(
+        Approval.tenant_id == tenant_id, Approval.kind == kind, Approval.target_id.in_(target_ids),
+        Approval.status == "pending",
+    ))}
+
+
+def pending_for(db, tenant_id, kind, target_id):
+    return db.scalar(select(Approval).where(
+        Approval.tenant_id == tenant_id, Approval.kind == kind, Approval.target_id == target_id,
+        Approval.status == "pending",
+    ))
+
+
+def submit(db, actor, kind, target_id, name, action):
+    row = pending_for(db, actor.tenant_id, kind, target_id)
+    if row is not None:
+        if row.action != "publish" or action != "publish":
+            raise HTTPException(409, "该资源已有待处理的申请")
+        row.name, row.updated_at = name, now()
+        row.version += 1
+    else:
+        row = Approval(id=uuid4().hex, tenant_id=actor.tenant_id, kind=kind, target_id=target_id,
+                       action=action, name=name, applicant_id=actor.user_id)
+        db.add(row)
+    return row
+
+
+def cancel_publication(db, actor, kind, target_id):
+    row = pending_for(db, actor.tenant_id, kind, target_id)
+    if row is not None:
+        if row.action != "publish":
+            raise HTTPException(409, "该资源已有待处理的申请")
+        row.status, row.updated_at = "withdrawn", now()
+
+
+def protect_destructive_request(db, actor, kind, target_id):
+    row = pending_for(db, actor.tenant_id, kind, target_id)
+    if row is not None and row.action != "publish":
+        raise HTTPException(409, "请等待现有申请处理完成")
+
+
+def view(db, row, names=None):
+    if names is None:
+        names = usernames_by_id(db, row.tenant_id, [user for user in (row.applicant_id, row.reviewer_id) if user])
+    return {
+        "id": row.id, "kind": row.kind, "target_id": row.target_id, "name": row.name,
+        "action": row.action, "status": row.status, "version": row.version,
+        "applicant": names.get(row.applicant_id), "reviewer": names.get(row.reviewer_id),
+        "created_at": row.created_at, "updated_at": row.updated_at, "note": row.note,
+    }
+
+
+router = APIRouter(prefix="/approvals", tags=["approvals"])
+
+
+@router.get("")
+def list_approvals(
+    request: Request, actor: Annotated[Principal, Depends(require())],
+    status: Literal["pending", "approved", "rejected", "withdrawn"] | None = None,
+    offset: int = Query(default=0, ge=0),
+):
+    from app.agents_domain.routes import _db
+
+    with _db(request).session() as db:
+        query = select(Approval).where(Approval.tenant_id == actor.tenant_id)
+        if not permits(actor, REVIEW_PERMISSION):
+            query = query.where(Approval.applicant_id == actor.user_id)
+        if status:
+            query = query.where(Approval.status == status)
+        rows = db.scalars(query.order_by(Approval.updated_at.desc(), Approval.id).offset(offset).limit(51)).all()
+        names = usernames_by_id(db, actor.tenant_id, {u for row in rows for u in (row.applicant_id, row.reviewer_id) if u})
+        return {"items": [view(db, row, names) for row in rows[:50]], "has_more": len(rows) > 50}
+
+
+@router.get("/{approval_id}")
+def read_approval(approval_id: str, request: Request,
+                  actor: Annotated[Principal, Depends(require())]):
+    from app.agents_domain.models import AgentRecord
+    from app.agents_domain.routes import _db
+    from app.expert_teams import Team
+    from app.knowledge.models import Library
+    from app.skills_domain.models import SkillRecord
+
+    with _db(request).session() as db:
+        query = select(Approval).where(Approval.id == approval_id, Approval.tenant_id == actor.tenant_id)
+        if not permits(actor, REVIEW_PERMISSION):
+            query = query.where(Approval.applicant_id == actor.user_id)
+        row = db.scalar(query)
+        if row is None:
+            raise HTTPException(404, "审批申请不存在")
+        result = view(db, row)
+        result["description"], result["details"] = "", {}
+        if row.status != "pending":
+            return result
+
+        def names(model, ids):
+            if not ids:
+                return []
+            return list(db.scalars(select(model.name).where(
+                model.tenant_id == row.tenant_id, model.id.in_(ids),
+            ).order_by(model.name)))
+
+        if row.kind == "agent":
+            target = db.get(AgentRecord, row.target_id)
+            if target is not None and target.tenant_id == row.tenant_id:
+                result["description"] = target.description
+                result["details"] = {
+                    "可见范围": ["团队" if target.visibility == "team" else "公共模板" if target.visibility == "template" else "私有"],
+                }
+                if row.action == "publish" or permits(actor, REVIEW_PERMISSION):
+                    result["details"].update({
+                        "技能": names(SkillRecord, target.capabilities.get("skills", [])),
+                        "知识库": names(Library, target.capabilities.get("knowledge_bases", [])),
+                    })
+        elif row.kind == "team":
+            target = db.get(Team, row.target_id)
+            if target is not None and target.tenant_id == row.tenant_id:
+                result["description"] = target.definition["description"]
+                result["details"] = {"成员专家": names(AgentRecord, target.definition["members"])}
+        else:
+            target = db.get(Library, row.target_id)
+            if target is not None and target.tenant_id == row.tenant_id:
+                result["description"] = target.description
+        return result
+
+
+class Decision(BaseModel):
+    status: Literal["approved", "rejected"]
+    version: int = Field(ge=1)
+    note: str = Field(default="", max_length=1000)
+
+
+@router.patch("/{approval_id}")
+def decide(approval_id: str, payload: Decision, request: Request,
+           actor: Annotated[Principal, Depends(require(REVIEW_PERMISSION))]):
+    from app.agents_domain.routes import _db, apply_agent_decision
+    from app.expert_teams import apply_team_decision
+    from app.knowledge.routes import apply_library_decision
+
+    require_permission(actor, REVIEW_PERMISSION)
+    with _db(request).session() as db:
+        lock_sharing(db, actor.tenant_id)
+        row = db.scalar(select(Approval).where(Approval.id == approval_id, Approval.tenant_id == actor.tenant_id))
+        if row is None:
+            raise HTTPException(404, "审批申请不存在")
+        if row.status != "pending" or row.version != payload.version:
+            raise HTTPException(409, "申请已更新，请刷新后重新审核")
+        apply = {"agent": apply_agent_decision, "team": apply_team_decision, "knowledge": apply_library_decision}
+        apply[row.kind](db, row, payload.status == "approved")
+        row.status, row.reviewer_id, row.note, row.updated_at = (
+            payload.status, actor.user_id, payload.note.strip() or None, now(),
+        )
+        result = view(db, row)
+        db.commit()
+        return result

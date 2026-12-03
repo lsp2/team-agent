@@ -12,6 +12,9 @@ from sqlalchemy import func, select, update
 from app.identity import Principal, require
 from app.identity.creator_names import usernames_by_id
 from app.identity.models import User
+from app.sharing import (
+    lock_sharing, pending_items, permits, protect_destructive_request, require_permission, submit,
+)
 from app.integrations import authorize
 from app.uploads.service import Upload, owned_upload
 from .bm25 import IndexEntry, PENDING_INDEX_STATES, search_index
@@ -67,8 +70,13 @@ def access(db, library, principal, level="read"):
     return grant.permission
 
 
-def library_row(row, access_level, creator_username=None):
-    return {"creator_username": creator_username, "id": row.id, "name": row.name, "description": row.description, "visibility": row.visibility,
+def library_row(row, access_level, creator_username=None, principal=None, pending_action=None):
+    manage = access_level == "manage" and principal is not None and principal.allows("knowledge.write")
+    shared = row.visibility != "private"
+    return {"can_edit": manage and (not shared or permits(principal, "knowledge.edit_team")) and not pending_action,
+            "can_delete": manage and (not shared or permits(principal, "knowledge.delete_team")) and not pending_action,
+            "can_unshare": manage and shared and permits(principal, "knowledge.unshare_team") and not pending_action,
+            "pending_action": pending_action, "creator_username": creator_username, "id": row.id, "name": row.name, "description": row.description, "visibility": row.visibility,
             "status": row.status, "access": access_level, "created_at": row.created_at.isoformat(),
             "updated_at": row.updated_at.isoformat()}
 
@@ -136,12 +144,16 @@ def list_libraries(request: Request, visibility: str | None = None, q: str | Non
             items.append((row, level))
         visible = items[offset:offset + limit]
         creators = usernames_by_id(session, principal.tenant_id, (row.created_by for row, _ in visible))
-        result = [library_row(row, level, creators.get(row.created_by)) for row, level in visible]
+        actions = pending_items(session, principal.tenant_id, "knowledge", [row.id for row, _ in visible])
+        result = [library_row(row, level, creators.get(row.created_by), principal, actions.get(row.id))
+                  for row, level in visible]
     return {"items": result, "total": len(items), "offset": offset, "limit": limit}
 
 
 @router.post("/libraries", status_code=201)
 def create_library(request: Request, payload: LibraryInput, principal: Principal = writer):
+    if payload.visibility != "private":
+        require_permission(principal, "knowledge.share")
     db = db_for(request)
     row = Library(id=uuid4().hex, tenant_id=str(principal.tenant_id), created_by=str(principal.user_id),
                   name=payload.name.strip(), description=payload.description.strip(), visibility=payload.visibility)
@@ -150,7 +162,7 @@ def create_library(request: Request, payload: LibraryInput, principal: Principal
     with db.session() as session, session.begin():
         session.add(row)
         session.flush()
-        result = library_row(row, "manage", principal.username or None)
+        result = library_row(row, "manage", principal.username or None, principal)
     return result
 
 
@@ -191,30 +203,62 @@ def get_library_route(request: Request, library_id: str, principal: Principal = 
     with db.session() as session:
         row, level = get_library(session, library_id, principal)
         creators = usernames_by_id(session, principal.tenant_id, [row.created_by])
-        return library_row(row, level, creators.get(row.created_by))
+        actions = pending_items(session, principal.tenant_id, "knowledge", [row.id])
+        return library_row(row, level, creators.get(row.created_by), principal, actions.get(row.id))
 
 
 @router.put("/libraries/{library_id}")
 def update_library(request: Request, library_id: str, payload: LibraryUpdate, principal: Principal = writer):
     db = db_for(request)
     with db.session() as session, session.begin():
+        lock_sharing(session, principal.tenant_id)
         row, _ = get_library(session, library_id, principal, "manage")
+        if row.visibility != "private":
+            require_permission(principal, "knowledge.edit_team")
+        protect_destructive_request(session, principal, "knowledge", row.id)
         row.name, row.description, row.updated_at = payload.name.strip(), payload.description.strip(), now()
         if not row.name:
             raise HTTPException(422, "名称不能为空")
         creators = usernames_by_id(session, principal.tenant_id, [row.created_by])
-        return library_row(row, "manage", creators.get(row.created_by))
+        return library_row(row, "manage", creators.get(row.created_by), principal)
 
 
 @router.delete("/libraries/{library_id}", status_code=204)
 def delete_library(request: Request, library_id: str, principal: Principal = writer):
-    db, store = db_for(request), request.app.state.store
-    with db.session() as session, session.begin():
+    with db_for(request).session() as session, session.begin():
+        lock_sharing(session, principal.tenant_id)
         row, _ = get_library(session, library_id, principal, "manage")
-        keys = list(session.scalars(select(LibraryDocument.object_key).where(LibraryDocument.library_id == row.id)))
+        if row.visibility != "private":
+            require_permission(principal, "knowledge.delete_team")
+            submit(session, principal, "knowledge", row.id, row.name, "delete")
+            return Response(status_code=202)
         session.delete(row)
-    # Object bytes stay owned by the upload record and are removed by its normal expiry lifecycle.
+    # Uploaded bytes remain managed by the upload object lifecycle.
     return Response(status_code=204)
+
+
+@router.post("/libraries/{library_id}/unshare", status_code=202)
+def unshare_library(request: Request, library_id: str, principal: Principal = writer):
+    require_permission(principal, "knowledge.unshare_team")
+    with db_for(request).session() as session, session.begin():
+        lock_sharing(session, principal.tenant_id)
+        row, _ = get_library(session, library_id, principal, "manage")
+        if row.visibility == "private":
+            raise HTTPException(409, "该知识库已是私有")
+        submit(session, principal, "knowledge", row.id, row.name, "unshare")
+    return Response(status_code=202)
+
+
+def apply_library_decision(session, approval, approved):
+    row = session.get(Library, approval.target_id)
+    if row is None or row.tenant_id != approval.tenant_id or row.visibility == "private":
+        raise HTTPException(409, "共享知识库已不存在")
+    if not approved:
+        return
+    if approval.action == "delete":
+        session.delete(row)
+    else:
+        row.visibility, row.updated_at = "private", now()
 
 
 @router.get("/libraries/{library_id}/folders")
@@ -545,7 +589,7 @@ def process_delivery(database, store, deliver=None):
 
 
 def agent_permission(session, library, tenant_id, actor):
-    if library.tenant_id != str(tenant_id):
+    if library.tenant_id != str(tenant_id) or library.visibility == "private":
         return None
     if library.visibility == "tenant":
         return "read"

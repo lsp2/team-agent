@@ -2,10 +2,11 @@ import { useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 
-export function DeleteConfirmation({ title, name, consequence, close, remove, restoreFocus }: {
+export function DeleteConfirmation({ title, name, consequence, close, remove, restoreFocus, action = '删除' }: {
   title: string
   name: string
   consequence?: string
+  action?: string
   close: () => void
   remove: () => Promise<void>
   restoreFocus?: () => void
@@ -24,7 +25,7 @@ export function DeleteConfirmation({ title, name, consequence, close, remove, re
       await remove()
       close()
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : '删除失败，请重试')
+      setError(failure instanceof Error ? failure.message : action + '失败，请重试')
     } finally {
       submitting.current = false
       setPending(false)
@@ -40,13 +41,13 @@ export function DeleteConfirmation({ title, name, consequence, close, remove, re
       }}>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription className='break-words'>确认删除「{name}」？{consequence}</AlertDialogDescription>
+          <AlertDialogDescription className='break-words'>确认{action}「{name}」？{consequence}</AlertDialogDescription>
         </AlertDialogHeader>
         {error && <p role='alert' className='text-sm text-destructive'>{error}</p>}
         <AlertDialogFooter>
           <AlertDialogCancel asChild><Button variant='outline' disabled={pending}>取消</Button></AlertDialogCancel>
           <Button variant='destructive' disabled={pending} onClick={() => void confirm()}>
-            {pending ? '正在删除…' : '确认删除'}
+            {pending ? '正在' + action + '…' : '确认' + action}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

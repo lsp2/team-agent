@@ -1,0 +1,142 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
+import { toast } from 'sonner'
+import { EmptyView } from '@/components/empty-view'
+import { ResourceCreator } from '@/components/username-avatar'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Label } from '@/components/ui/label'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Textarea } from '@/components/ui/textarea'
+import { platformRequest } from '@/features/platform/api'
+
+const statuses = { pending: '待审核', approved: '已通过', rejected: '已驳回', withdrawn: '已撤回' }
+const actions = { publish: '发布', delete: '删除', unshare: '取消共享' }
+const kinds = { agent: '智能体 / 模板', team: '专家团', knowledge: '知识库' }
+const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
+
+type Approval = {
+  id: string
+  name: string
+  kind: keyof typeof kinds
+  action: keyof typeof actions
+  status: keyof typeof statuses
+  applicant: string | null
+  reviewer: string | null
+  note: string | null
+  version: number
+  created_at: string
+  updated_at: string
+}
+type ApprovalDetail = Approval & { description: string; details: Record<string, string[]> }
+
+export function ApprovalsPage({ scope, canReview }: { scope: string; canReview: boolean }) {
+  const client = useQueryClient()
+  const [status, setStatus] = useState('pending')
+  const [page, setPage] = useState(0)
+  const [selected, setSelected] = useState<string>()
+  const [note, setNote] = useState('')
+  const list = useQuery({
+    queryKey: ['approvals', scope, status, page],
+    queryFn: () => platformRequest<{ items: Approval[]; has_more: boolean }>(
+      '/approvals?offset=' + page * 50 + (status === 'all' ? '' : '&status=' + status),
+    ),
+  })
+  const detail = useQuery({
+    queryKey: ['approvals', scope, 'detail', selected],
+    queryFn: () => platformRequest<ApprovalDetail>('/approvals/' + selected),
+    enabled: Boolean(selected),
+    staleTime: 0,
+  })
+  const decision = useMutation({
+    mutationFn: (status: 'approved' | 'rejected') => platformRequest('/approvals/' + selected, 'PATCH', {
+      status, note, version: detail.data?.version,
+    }),
+    onSuccess: (_result, status) => {
+      setSelected(undefined)
+      toast.success(status === 'approved' ? '申请已通过' : '申请已驳回')
+      for (const name of ['approvals', 'agents', 'expert-teams', 'skill-agents', 'skill-agent-bindings']) {
+        void client.invalidateQueries({ queryKey: [name, scope] })
+      }
+    },
+    onError: (error) => {
+      toast.error(error.message)
+      void detail.refetch()
+      void list.refetch()
+    },
+  })
+  const error = list.error ?? detail.error
+  useEffect(() => { if (error) toast.error(error.message) }, [error])
+
+  return <section className='flex min-w-0 flex-col gap-4'>
+    <div className='flex flex-wrap items-center justify-between gap-3'>
+      <Tabs value={status} onValueChange={(value) => { setPage(0); setStatus(value) }}>
+        <TabsList aria-label='审批状态'>
+          <TabsTrigger value='pending'>待审核</TabsTrigger>
+          <TabsTrigger value='all'>全部记录</TabsTrigger>
+        </TabsList>
+      </Tabs>
+      <Button size='sm' variant='outline' onClick={() => void list.refetch()}>刷新</Button>
+    </div>
+    {list.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载审批记录…</p>}
+    {list.isSuccess && (list.data.items.length ? <>
+      <Table aria-label='审批记录'>
+        <TableHeader><TableRow>
+          <TableHead>申请事项</TableHead><TableHead>申请人</TableHead><TableHead>状态</TableHead>
+          <TableHead>申请时间</TableHead><TableHead>最后更新</TableHead><TableHead className='text-right'>操作</TableHead>
+        </TableRow></TableHeader>
+        <TableBody>{list.data.items.map((row) => <TableRow key={row.id}>
+          <TableCell><span className='font-medium'>{row.name}</span><div className='text-xs text-muted-foreground'>{kinds[row.kind]} · {actions[row.action]}</div></TableCell>
+          <TableCell><ResourceCreator username={row.applicant} /></TableCell>
+          <TableCell><Badge variant={row.status === 'pending' ? 'outline' : 'secondary'}>{statuses[row.status]}</Badge></TableCell>
+          <TableCell className='whitespace-nowrap'>{dateFormat.format(new Date(row.created_at))}</TableCell>
+          <TableCell className='whitespace-nowrap'>{dateFormat.format(new Date(row.updated_at))}</TableCell>
+          <TableCell className='text-right'>
+            <Button size='sm' variant='ghost' onClick={() => { setNote(''); setSelected(row.id) }}>
+              {canReview && row.status === 'pending' ? '审核' : '查看'}
+            </Button>
+          </TableCell>
+        </TableRow>)}</TableBody>
+      </Table>
+    </> : <EmptyView text='当前没有审批记录' />)}
+    {list.data && (page > 0 || list.data.has_more) && <div className='flex justify-end gap-2'>
+      <Button variant='outline' size='sm' disabled={page === 0} onClick={() => setPage(page - 1)}>上一页</Button>
+      <Button variant='outline' size='sm' disabled={!list.data.has_more} onClick={() => setPage(page + 1)}>下一页</Button>
+    </div>}
+    {selected && <Sheet open onOpenChange={(open) => { if (!open && !decision.isPending) setSelected(undefined) }}>
+      <SheetContent side='right' className='gap-0 sm:max-w-lg' showCloseButton={!decision.isPending}>
+        <SheetHeader className='shrink-0 border-b'>
+          <SheetTitle>{detail.data?.name ?? '审批详情'}</SheetTitle>
+          <SheetDescription>{detail.data ? kinds[detail.data.kind] + ' · ' + actions[detail.data.action] : '查看申请和审核结果'}</SheetDescription>
+        </SheetHeader>
+        {detail.isPending && <p role='status' className='px-4 py-3 text-sm text-muted-foreground'>正在加载申请…</p>}
+        {detail.isError && <div className='p-4'><Button variant='outline' onClick={() => void detail.refetch()}>重新加载</Button></div>}
+        {detail.data && <ScrollArea className='min-h-0 flex-1'>
+          <div className='grid gap-4 p-4'>
+            <dl className='grid grid-cols-[auto_1fr] items-start gap-x-4 gap-y-3 break-words text-sm'>
+              <dt className='text-muted-foreground'>申请人</dt><dd><ResourceCreator username={detail.data.applicant} /></dd>
+              <dt className='text-muted-foreground'>状态</dt><dd><Badge variant='outline'>{statuses[detail.data.status]}</Badge></dd>
+              {detail.data.description && <><dt className='text-muted-foreground'>描述</dt><dd className='min-w-0 whitespace-pre-wrap'>{detail.data.description}</dd></>}
+              {Object.entries(detail.data.details).map(([label, values]) => values.length > 0 && <div key={label} className='contents'>
+                <dt className='text-muted-foreground'>{label}</dt><dd className='min-w-0'>{values.join('、')}</dd>
+              </div>)}
+              {detail.data.reviewer && <><dt className='text-muted-foreground'>审核人</dt><dd><ResourceCreator username={detail.data.reviewer} /></dd></>}
+              {detail.data.note && <><dt className='text-muted-foreground'>审核意见</dt><dd className='min-w-0 whitespace-pre-wrap'>{detail.data.note}</dd></>}
+            </dl>
+            {canReview && detail.data.status === 'pending' && <div className='grid gap-2'>
+              <Label htmlFor='approval-note'>审核意见（选填）</Label>
+              <Textarea id='approval-note' maxLength={1000} value={note} onChange={(event) => setNote(event.target.value)} disabled={decision.isPending} />
+            </div>}
+          </div>
+        </ScrollArea>}
+        {canReview && detail.data?.status === 'pending' && <SheetFooter className='shrink-0 flex-row justify-end border-t'>
+          <Button variant='outline' disabled={decision.isPending || detail.isFetching} onClick={() => decision.mutate('rejected')}>驳回</Button>
+          <Button disabled={decision.isPending || detail.isFetching} onClick={() => decision.mutate('approved')}>通过</Button>
+        </SheetFooter>}
+      </SheetContent>
+    </Sheet>}
+  </section>
+}

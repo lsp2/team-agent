@@ -7,6 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from app.sharing import Approval
 from app.agents_domain.models import AgentRecord
 from app.agents_domain.routes import router as agents
 from app.identity import Principal, get_principal
@@ -18,6 +19,7 @@ def make_client(tmp_path, allowlist='https://models.example'):
     engine = create_engine(f"sqlite:///{tmp_path / 'platform.db'}")
     PlatformRecord.__table__.create(engine)
     AgentRecord.__table__.create(engine, checkfirst=True)
+    Approval.__table__.create(engine, checkfirst=True)
     User.metadata.create_all(engine, tables=[Tenant.__table__, Role.__table__, User.__table__])
     SkillRecord.__table__.create(engine, checkfirst=True)
     SkillBinding.__table__.create(engine, checkfirst=True)

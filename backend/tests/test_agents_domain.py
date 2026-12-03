@@ -15,6 +15,9 @@ from app.identity import Principal, get_principal
 from app.identity.models import Role, Tenant, User
 from app.skills_domain.models import SkillBinding, SkillRecord
 
+from app.sharing import Approval
+from app.sharing_permissions import TEAM_PERMISSIONS
+
 PREFIX = "/api/v1/agents"
 
 
@@ -27,6 +30,7 @@ def client(tmp_path, monkeypatch):
     SkillRecord.__table__.create(engine, checkfirst=True)
     SkillBinding.__table__.create(engine, checkfirst=True)
     Team.__table__.create(engine, checkfirst=True)
+    Approval.__table__.create(engine, checkfirst=True)
     session = sessionmaker(engine, expire_on_commit=False)
     tenants = [uuid4().hex, uuid4().hex]
     actors = {name: uuid4().hex for name in ["a", "b", "c"]}
@@ -36,9 +40,9 @@ def client(tmp_path, monkeypatch):
     def principal(request: Request):
         user = request.headers.get("x-test-user", "a")
         return Principal(
-            role="owner", display_name=user, session_id=user,
+            role="developer", display_name=user, session_id=user,
             tenant_id=tenants[user == "c"], user_id=actors[user],
-            permissions=frozenset({"agents.read", "agents.write"}),
+            permissions=frozenset({"agents.read", "agents.write"} | (TEAM_PERMISSIONS.keys() if user == "a" else set())),
         )
 
     app.dependency_overrides[get_principal] = principal
@@ -82,9 +86,9 @@ def test_visibility_template_copy_and_secret(client):
     copied = result.json()
     assert copied["profiles"]["soul"] == "Personality"
     assert copied["capabilities"]["tools"] == ["calculator"]
-    assert copied["status"] == "draft" and copied["visibility"] == "private"
+    assert copied["status"] == "pending" and copied["visibility"] == "private"
     assert not copied["model"]["api_key_configured"]
-    assert api.delete(f"{PREFIX}/{source['id']}", params={"version": 1}).status_code == 204
+    assert api.delete(f"{PREFIX}/{source['id']}", params={"version": 1}).status_code == 202
     assert api.get(f"{PREFIX}/{copied['id']}", headers=teammate).status_code == 200
 
 

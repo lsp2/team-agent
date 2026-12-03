@@ -9,5 +9,5 @@ export async function platformRequest<T>(path: string, method = 'GET', body?: un
     const data = await response.json().catch(() => null)
     throw new Error(typeof data?.detail === 'string' ? data.detail : '操作失败，请重试')
   }
-  return response.status === 204 ? undefined as T : await response.json() as T
+  return (response.status === 204 || response.status === 202) ? undefined as T : await response.json() as T
 }

@@ -33,17 +33,16 @@ def test_user_directory_applies_tenant_and_role_boundaries(database):
         return client
 
     owner, admin = sign_in("owner"), sign_in("admin")
-    assert {item["id"] for item in owner.get(API).json()["items"]} == {owner_id, admin_id}
-    assert "owner" not in admin.get(API + "/role-options").json()["items"]
-    assert admin.patch(f"{API}/{owner_id}", json={"display_name": "Changed"}).status_code == 403
-    assert admin.patch(f"{API}/{admin_id}", json={"role": "owner"}).status_code == 403
+    assert owner.get(API).status_code == 403
+    assert {item["id"] for item in admin.get(API).json()["items"]} == {owner_id, admin_id}
+    assert "owner" in admin.get(API + "/role-options").json()["items"]
+    assert admin.patch(f"{API}/{owner_id}", json={"display_name": "Changed"}).status_code == 200
+    assert admin.patch(f"{API}/{admin_id}", json={"role": "owner"}).status_code == 409
     assert admin.patch(f"{API}/{admin_id}", json={"enabled": False}).status_code == 409
-    assert owner.patch(f"{API}/{owner_id}", json={"role": "admin"}).status_code == 409
-    assert owner.patch(f"{API}/{other_id}", json={"enabled": False}).status_code == 404
+    assert admin.patch(f"{API}/{other_id}", json={"enabled": False}).status_code == 404
 
     payload = {"username": " Reviewer@Example.Test ", "display_name": " Reviewer ",
                "password": PASSWORD, "role": "viewer"}
-    assert admin.post(API, json={**payload, "role": "owner"}).status_code == 403
     bad_password = admin.post(API, json={**payload, "password": "secret"})
     assert bad_password.status_code == 422
     assert "secret" not in bad_password.text
@@ -76,7 +75,7 @@ def test_user_directory_pagination_has_stable_order_and_limit(database):
     app.state.db = database
     with database.session() as db:
         create_tenant(db, "workspace", "Workspace")
-        create_user(db, "workspace", "owner", "Owner", PASSWORD, "owner")
+        create_user(db, "workspace", "owner", "Owner", PASSWORD, "admin")
         for username in ("charlie", "alice", "bob"):
             create_user(db, "workspace", username, username, PASSWORD, "viewer")
         db.commit()
@@ -94,7 +93,7 @@ def test_user_directory_pagination_has_stable_order_and_limit(database):
     assert http.get(API, params={"after": "0" * 32}).json() == {"items": [], "next_cursor": None}
 
 @pytest.mark.parametrize("method", ["disable", "delete"])
-def test_user_directory_serializes_competing_owner_changes(database, method):
+def test_user_directory_serializes_competing_administrator_changes(database, method):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
@@ -106,7 +105,7 @@ def test_user_directory_serializes_competing_owner_changes(database, method):
     with database.session() as db:
         create_tenant(db, "workspace", "Workspace")
         owners = {
-            username: create_user(db, "workspace", username, username, PASSWORD, "owner").id
+            username: create_user(db, "workspace", username, username, PASSWORD, "admin").id
             for username in ("alpha", "beta")
         }
         db.commit()
@@ -130,7 +129,7 @@ def test_user_directory_serializes_competing_owner_changes(database, method):
         assert sorted([first.result(), second.result()]) == [200 if method == "disable" else 204, 401]
 
     with database.session() as db:
-        assert len(db.scalars(select(User).where(User.role == "owner", User.enabled.is_(True))).all()) == 1
+        assert len(db.scalars(select(User).where(User.role == "admin", User.enabled.is_(True))).all()) == 1
 
 
 
@@ -140,7 +139,7 @@ def test_delete_user_releases_username_and_revokes_session(database):
     with database.session() as db:
         create_tenant(db, "workspace", "Workspace")
         create_tenant(db, "other", "Other")
-        owner_id = create_user(db, "workspace", "owner", "Owner", PASSWORD, "owner").id
+        owner_id = create_user(db, "workspace", "owner", "Owner", PASSWORD, "admin").id
         user_id = create_user(db, "workspace", "member", "Member", PASSWORD, "developer").id
         foreign_id = create_user(db, "other", "member", "Foreign", PASSWORD, "viewer").id
         db.commit()
@@ -188,7 +187,7 @@ def test_delete_role_checks_version_and_protects_references(database):
     with database.session() as db:
         create_tenant(db, "workspace", "Workspace")
         create_tenant(db, "other", "Other")
-        create_user(db, "workspace", "owner", "Owner", PASSWORD, "owner")
+        create_user(db, "workspace", "owner", "Owner", PASSWORD, "admin")
         db.add(Role(tenant_id="workspace", slug="assigned", permissions=[]))
         db.add(Role(tenant_id="other", slug="foreign", permissions=[]))
         db.flush()

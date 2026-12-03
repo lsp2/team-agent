@@ -10,7 +10,7 @@ from zipfile import BadZipFile, ZipFile
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import and_, case, delete, func, select
 from sqlalchemy.orm import Session
 
 from app.agents_domain.models import AgentRecord
@@ -70,19 +70,14 @@ def _principal_visible(principal: Principal):
 
 
 def _agent_visible(principal: Principal):
-    return (
-        AgentRecord.tenant_id == principal.tenant_id,
-        (AgentRecord.owner_id == principal.user_id) | AgentRecord.visibility.in_(("team", "template")),
-    )
+    from app.agents_domain.routes import _visible
+    return _visible(principal)
 
 
-def _owned_agent(session: Session, principal: Principal, agent_id: str, *, write: bool = False):
-    query = select(AgentRecord).where(AgentRecord.id == agent_id, *_agent_visible(principal))
-    row = session.scalar(query.with_for_update() if write else query)
+def _owned_agent(session: Session, principal: Principal, agent_id: str):
+    row = session.scalar(select(AgentRecord).where(AgentRecord.id == agent_id, *_agent_visible(principal)))
     if row is None:
         raise HTTPException(404, "智能体不存在")
-    if write and row.owner_id != principal.user_id:
-        raise HTTPException(403, "只有智能体创建者可修改技能绑定")
     return row
 
 
@@ -403,26 +398,42 @@ async def import_zip(request: Request, principal: Principal = Writer,
 @router.post("/{skill_id}/publish", response_model=SkillView)
 def publish_skill(skill_id: str, request: Request, principal: Principal = Writer,
                   shared: bool = Query(default=True)):
+    from app.sharing import Approval, lock_sharing, require_permission
+
+    require_permission(principal, "skills.share")
     with _session(_db(request)) as session:
+        lock_sharing(session, principal.tenant_id)
         row = _visible_skill(session, principal, skill_id, write=True)
+        previous_visibility = row.visibility
         row.visibility = "team" if shared else "private"
         row.updated_at = now()
-        if not shared:
-            bindings = session.scalars(select(SkillBinding).where(
-                SkillBinding.tenant_id == principal.tenant_id, SkillBinding.skill_id == row.id
-            )).all()
-            for binding in bindings:
-                agent = session.get(AgentRecord, binding.agent_id)
-                if agent is not None and agent.owner_id != principal.user_id:
-                    binding.enabled = False
-                    binding.updated_at = now()
-                    capabilities = dict(agent.capabilities or {})
-                    capabilities["skills"] = [
-                        value for value in (capabilities.get("skills") or []) if value != row.id
-                    ]
+        if not shared and previous_visibility == "team":
+            agent_ids = select(SkillBinding.agent_id).where(
+                SkillBinding.tenant_id == principal.tenant_id, SkillBinding.skill_id == row.id,
+            )
+            agents = session.scalars(select(AgentRecord).where(
+                AgentRecord.tenant_id == principal.tenant_id, AgentRecord.id.in_(agent_ids),
+            ))
+            changed = []
+            for agent in agents:
+                capabilities = dict(agent.capabilities or {})
+                skill_ids = capabilities.get("skills") or []
+                if row.id in skill_ids:
+                    capabilities["skills"] = [value for value in skill_ids if value != row.id]
                     agent.capabilities = capabilities
                     agent.version += 1
                     agent.updated_at = now()
+                    changed.append(agent.id)
+            if changed:
+                for approval in session.scalars(select(Approval).where(
+                    Approval.tenant_id == principal.tenant_id, Approval.kind == "agent",
+                    Approval.target_id.in_(changed), Approval.status == "pending", Approval.action == "publish",
+                )):
+                    approval.version += 1
+                    approval.updated_at = now()
+            session.execute(delete(SkillBinding).where(
+                SkillBinding.tenant_id == principal.tenant_id, SkillBinding.skill_id == row.id,
+            ))
         session.commit()
         return _skill_view(row, principal, False)
 
@@ -430,6 +441,9 @@ def publish_skill(skill_id: str, request: Request, principal: Principal = Writer
 @router.get("/agents", response_model=AgentList)
 def list_agents(request: Request, principal: Principal = Reader,
                 filter: str = Query(default="all", pattern="^(all|enabled|disabled)$")):
+    from app.agents_domain.routes import _can_edit
+    from app.sharing import pending_items
+
     with _session(_db(request)) as session:
         counts = select(
             SkillBinding.agent_id.label("agent_id"),
@@ -444,13 +458,14 @@ def list_agents(request: Request, principal: Principal = Reader,
             func.coalesce(counts.c.enabled_bindings, 0),
         ).outerjoin(counts, counts.c.agent_id == AgentRecord.id)
          .where(*_agent_visible(principal)).order_by(AgentRecord.name, AgentRecord.id)).all()
+        actions = pending_items(session, principal.tenant_id, "agent", [row[0].id for row in rows])
         items = []
         for agent, binding_count, enabled_count in rows:
             if (filter == "enabled" and enabled_count == 0) or (filter == "disabled" and enabled_count != 0):
                 continue
             items.append({"id": agent.id, "name": agent.name, "visibility": agent.visibility,
                           "bindings": binding_count, "enabled_bindings": enabled_count,
-                          "can_edit": agent.owner_id == principal.user_id})
+                          "can_edit": _can_edit(agent, principal) and actions.get(agent.id) not in ("delete", "unshare")})
         return AgentList(items=items)
 
 
@@ -472,9 +487,18 @@ def agent_skills(agent_id: str, request: Request, principal: Principal = Reader)
 @router.put("/agents/{agent_id}/{skill_id}")
 def set_binding(agent_id: str, skill_id: str, payload: BindingUpdate, request: Request,
                 principal: Principal = Writer):
+    from app.agents_domain.routes import _can_edit
+    from app.sharing import lock_sharing, protect_destructive_request, submit
+
     with _session(_db(request)) as session:
+        lock_sharing(session, principal.tenant_id)
         skill = _visible_skill(session, principal, skill_id, lock=True)
-        _owned_agent(session, principal, agent_id, write=True)
+        agent = _owned_agent(session, principal, agent_id)
+        if not _can_edit(agent, principal):
+            raise HTTPException(403, "当前角色无权修改此智能体的技能绑定")
+        protect_destructive_request(session, principal, "agent", agent.id)
+        if payload.enabled and agent.visibility == "team" and skill.visibility != "team":
+            raise HTTPException(422, "团队智能体只能绑定已共享的技能")
         if skill.owner_id != principal.user_id and skill.visibility != "team":
             raise HTTPException(404, "技能不存在")
         binding = session.get(SkillBinding, (principal.tenant_id, agent_id, skill_id))
@@ -485,17 +509,18 @@ def set_binding(agent_id: str, skill_id: str, payload: BindingUpdate, request: R
         else:
             binding.enabled = payload.enabled
             binding.updated_at = now()
-        capabilities = dict(_owned_agent(session, principal, agent_id).capabilities or {})
+        capabilities = dict(agent.capabilities or {})
         skill_ids = list(capabilities.get("skills") or [])
         if payload.enabled and skill_id not in skill_ids:
             skill_ids.append(skill_id)
         elif not payload.enabled:
             skill_ids = [value for value in skill_ids if value != skill_id]
         capabilities["skills"] = skill_ids
-        agent = session.get(AgentRecord, agent_id)
         agent.capabilities = capabilities
         agent.version += 1
         agent.updated_at = now()
+        if agent.status == "pending":
+            submit(session, principal, "agent", agent.id, agent.name, "publish")
         session.commit()
         return {"agent_id": agent_id, "skill_id": skill_id, "enabled": binding.enabled}
 

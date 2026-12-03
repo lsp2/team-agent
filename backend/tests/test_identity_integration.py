@@ -108,6 +108,10 @@ def test_resource_lists_show_the_authorized_creators_username(database):
     assert creator.get("/api/v1/auth/me").json()["username"] == "creator"
     agent = creator.post("/api/v1/agents", json={"name": "Agent", "visibility": "team"})
     assert agent.status_code == 201, agent.text
+    approval = creator.get("/api/v1/approvals?status=pending").json()["items"][0]
+    assert creator.patch("/api/v1/approvals/" + approval["id"], json={
+        "status": "approved", "version": approval["version"],
+    }).status_code == 200
     library = creator.post("/api/v1/libraries", json={"name": "Library", "visibility": "tenant"})
     assert library.status_code == 201, library.text
     archive = BytesIO()

@@ -1,0 +1,179 @@
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import sessionmaker
+
+from app.agents_domain import router as agents
+from app.expert_teams import router as teams
+from app.identity import Principal, get_principal
+from app.identity.service import DEFAULT_PERMISSIONS, create_tenant
+from app.knowledge import router as knowledge
+from app.sharing import router as approvals
+from app.skills_domain import router as skills
+from app.skills_domain.models import SkillRecord
+from test_identity import database  # noqa: F401
+
+
+def headers(user):
+    return {"x-user": user}
+
+
+@pytest.fixture
+def client(database):
+    app = FastAPI()
+    factory = sessionmaker(database.engine, expire_on_commit=False)
+    with factory.begin() as db:
+        create_tenant(db, "tenant", "Sharing test")
+    app.state.db = SimpleNamespace(available=True, session=factory)
+    for router in (agents, teams, knowledge, approvals, skills):
+        app.include_router(router)
+
+    def actor(request: Request):
+        user = request.headers.get("x-user", "developer")
+        tenant = "other" if user == "external" else "tenant"
+        role = "admin" if user == "external" else "developer" if user == "peer" else user
+        return Principal(tenant, user, frozenset(DEFAULT_PERMISSIONS[role]), role, user, user)
+
+    app.dependency_overrides[get_principal] = actor
+    with TestClient(app) as api:
+        yield api, factory
+
+
+def latest(api, target):
+    return next(row for row in api.get("/approvals?status=pending", headers=headers("admin")).json()["items"]
+                if row["target_id"] == target)
+
+
+def decide(api, approval, status="approved", user="admin"):
+    return api.patch("/approvals/" + approval["id"], headers=headers(user),
+                     json={"status": status, "version": approval["version"], "note": "审核备注"})
+
+
+def create_agent(api, visibility="team", **values):
+    response = api.post("/agents", json={"name": "Shared", "visibility": visibility, "status": "published", **values})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_submission_updates_same_request_and_only_admin_can_publish(client):
+    api, _ = client
+    row = create_agent(api)
+    path = "/agents/" + row["id"]
+    original = latest(api, row["id"])
+    assert row["status"] == "pending"
+    assert api.get("/agents", headers=headers("viewer")).json()["items"] == []
+    assert api.get(path, headers=headers("peer")).status_code == 404
+    assert api.get("/approvals", headers=headers("peer")).json()["items"] == []
+    assert decide(api, original, user="developer").status_code == 403
+    assert decide(api, original, user="external").status_code == 404
+    updated = api.put(path, json={"version": row["version"], "name": "Updated"})
+    assert updated.status_code == 200
+    current = latest(api, row["id"])
+    assert current["id"] == original["id"] and current["version"] > original["version"]
+    assert current["name"] == "Updated"
+    assert decide(api, original).status_code == 409
+    assert decide(api, current, "rejected").status_code == 200
+    failed = api.get(path).json()
+    assert failed["status"] == "rejected"
+    assert api.put(path, json={"version": failed["version"], "name": "Revised"}).json()["status"] == "pending"
+    assert decide(api, latest(api, row["id"])).status_code == 200
+    assert api.get(path, headers=headers("viewer")).json()["status"] == "published"
+    result = api.get(path, headers=headers("peer")).json()
+    assert result["can_edit"] and result["can_delete"]
+    assert not api.get(path, headers=headers("owner")).json()["can_edit"]
+
+
+def test_template_use_creates_private_application_and_private_sharing_copies(client):
+    api, _ = client
+    assert api.post("/agents", headers=headers("owner"), json={"name": "Denied", "visibility": "template"}).status_code == 403
+    template = create_agent(api, "template")
+    assert template["status"] is None
+    assert api.get("/agents/" + template["id"], headers=headers("viewer")).status_code == 200
+    result = api.post("/agents/" + template["id"] + "/instantiate", headers=headers("owner"),
+                      json={"name": "Copied", "version": template["version"], "visibility": "private"})
+    assert result.status_code == 201, result.text
+    assert result.json()["status"] == "pending"
+    assert decide(api, latest(api, result.json()["id"])).status_code == 200
+
+    private = create_agent(api, "private")
+    copy = api.post("/agents/" + private["id"] + "/share", json={"name": private["name"], "version": private["version"]})
+    assert copy.status_code == 201, copy.text
+    assert copy.json()["id"] != private["id"] and copy.json()["status"] == "pending"
+    assert api.get("/agents/" + private["id"]).json()["visibility"] == "private"
+
+
+def test_destructive_team_requests_apply_only_after_approval_and_protect_members(client):
+    api, _ = client
+    agent = create_agent(api)
+    assert decide(api, latest(api, agent["id"])).status_code == 200
+    path = "/agents/" + agent["id"]
+    current = api.get(path).json()
+    team = api.post("/expert-teams", json={"name": "Experts", "visibility": "tenant", "members": [current["id"]]})
+    assert team.status_code == 201, team.text
+    assert team.json()["status"] == "pending"
+    team_id = team.json()["id"]
+    assert decide(api, latest(api, team_id)).status_code == 200
+    assert api.delete(path, params={"version": current["version"]}).status_code == 409
+
+    team_path = "/expert-teams/" + team_id
+    assert api.delete(team_path, params={"version": api.get(team_path).json()["version"]}).status_code == 202
+    assert api.get(team_path, headers=headers("viewer")).status_code == 200
+    assert decide(api, latest(api, team_id), "rejected").status_code == 200
+    assert api.get(team_path, headers=headers("viewer")).status_code == 200
+    assert api.delete(team_path, params={"version": api.get(team_path).json()["version"]}).status_code == 202
+    assert decide(api, latest(api, team_id)).status_code == 200
+    assert api.get(team_path).status_code == 404
+
+    assert api.post(path + "/unshare", params={"version": current["version"]}).status_code == 202
+    assert api.get(path, headers=headers("viewer")).status_code == 200
+    assert decide(api, latest(api, current["id"])).status_code == 200
+    assert api.get(path, headers=headers("viewer")).status_code == 404
+    assert api.get(path).json()["visibility"] == "private"
+
+
+def test_private_dependencies_block_shared_agent_and_skill_unshare_removes_all_bindings(client):
+    api, factory = client
+    with factory.begin() as db:
+        db.add(SkillRecord(id="skill", tenant_id="tenant", owner_id="developer", name="Test skill",
+                           description="", content="Test content", source="tenant", visibility="private"))
+    library_response = api.post("/libraries", json={"name": "Private library"})
+    library_id = library_response.json()["id"]
+    for capabilities in ({"skills": ["skill"]}, {"knowledge_bases": [library_id]}):
+        assert api.post("/agents", json={"name": "Denied", "visibility": "team", "capabilities": capabilities}).status_code == 422
+    assert api.post("/skills/skill/publish").status_code == 200
+    owner = create_agent(api, "private", capabilities={"skills": ["skill"]})
+    other = api.post("/agents", headers=headers("peer"), json={
+        "name": "Peer", "capabilities": {"skills": ["skill"]},
+    }).json()
+    assert api.post("/skills/skill/publish?shared=false").status_code == 200
+    for row, actor in ((owner, "developer"), (other, "peer")):
+        assert api.get("/agents/" + row["id"], headers=headers(actor)).json()["capabilities"]["skills"] == []
+
+
+def test_knowledge_unshare_keeps_team_access_until_admin_approves(client):
+    api, _ = client
+    created = api.post("/libraries", json={"name": "Team library", "visibility": "tenant"})
+    assert created.status_code == 201, created.text
+    id_ = created.json()["id"]
+    path = "/libraries/" + id_
+    assert api.post(path + "/unshare").status_code == 202
+    assert api.get(path, headers=headers("viewer")).status_code == 200
+    assert decide(api, latest(api, id_)).status_code == 200
+    assert api.get(path, headers=headers("viewer")).status_code == 404
+    assert api.get(path).json()["visibility"] == "private"
+
+
+def test_concurrent_decisions_apply_only_once(client):
+    api, _ = client
+    agent = create_agent(api)
+    approval = latest(api, agent["id"])
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        approved = pool.submit(decide, api, approval, "approved")
+        rejected = pool.submit(decide, api, approval, "rejected")
+        assert sorted([approved.result().status_code, rejected.result().status_code]) == [200, 409]
+    recorded = api.get("/approvals/" + approval["id"], headers=headers("admin")).json()
+    resulting = api.get("/agents/" + agent["id"]).json()["status"]
+    assert resulting == ("published" if recorded["status"] == "approved" else "rejected")

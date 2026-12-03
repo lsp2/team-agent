@@ -26,8 +26,9 @@ def workspace(database):
         for tenant, username, role in (
             ("workspace", "owner", "owner"),
             ("workspace", "admin", "admin"),
+            ("workspace", "second", "admin"),
             ("workspace", "viewer", "viewer"),
-            ("other", "owner", "owner"),
+            ("other", "admin", "admin"),
         ):
             create_user(db, tenant, username, username, PASSWORD, role)
         db.commit()
@@ -54,7 +55,7 @@ def patch(http, role, permissions):
 
 
 def test_roles_are_tenant_scoped_and_active_sessions_use_persisted_permissions(workspace):
-    owner, member, external = workspace("owner"), workspace("viewer"), workspace("owner", "other")
+    owner, member, external = workspace("admin"), workspace("viewer"), workspace("admin", "other")
     catalog = owner.get(ROLES + "/permissions").json()["items"]
     assert "agents.read" in {item["id"] for item in catalog}
     assert {item for item in roles(owner)} == {"owner", "admin", "developer", "viewer"}
@@ -82,36 +83,22 @@ def test_roles_are_tenant_scoped_and_active_sessions_use_persisted_permissions(w
 
 
 
-def test_owner_wildcard_and_last_manager_are_checked_by_effective_permissions(workspace, database):
-    owner, admin = workspace("owner"), workspace("admin")
-    original = roles(owner)["owner"]
-    assert original["permissions"] == ["*"]
-    assert patch(owner, original, ["*"]).status_code == 200
-    assert patch(admin, roles(admin)["owner"], ["identity.manage"]).status_code == 403
-    assert owner.post(ROLES, json={"slug": "wild", "permissions": ["*"]}).status_code == 422
-
-    assert patch(owner, roles(owner)["owner"], ["identity.manage"]).status_code == 200
-    assert owner.get("/api/v1/agents").status_code == 403
-    assert patch(owner, roles(owner)["admin"], ["identity.manage"]).status_code == 403
-    assert patch(owner, roles(owner)["owner"], ["agents.read"]).status_code == 403
-    assert patch(admin, roles(admin)["owner"], []).status_code == 200
-    assert owner.get(ROLES).status_code == 403
-    owner_id = owner.get("/api/v1/auth/me").json()["user_id"]
-    assert admin.patch(USERS + "/" + owner_id, json={"enabled": False}).status_code == 409
-    assert patch(admin, roles(admin)["admin"], []).status_code == 409
-    assert patch(admin, roles(admin)["owner"], ["identity.manage"]).status_code == 200
-    assert owner.get(ROLES).status_code == 200
-
-    with database.session() as db:
-        update_role(db, "workspace", "owner", {"*"})
-        db.commit()
-    assert owner.get("/api/v1/auth/me").json()["permissions"] == ["*"]
+def test_administrator_has_all_permissions_and_user_cannot_gain_team_permissions(workspace):
+    user, admin = workspace("owner"), workspace("admin")
+    assert user.get(ROLES).status_code == 403
+    current = roles(admin)
+    assert current["admin"]["permissions"] == ["*"]
+    assert not current["admin"]["can_edit"]
+    assert patch(admin, current["admin"], ["agents.read"]).status_code == 403
+    assert patch(admin, current["owner"], ["agents.edit_team"]).status_code == 422
+    assert patch(admin, current["owner"], ["*"]).status_code == 422
+    assert admin.post(ROLES, json={"slug": "wild", "permissions": ["*"]}).status_code == 422
 
 
 def test_concurrent_role_updates_with_same_version_have_one_winner(database, workspace):
     if database.engine.dialect.name != "postgresql":
         pytest.skip("Requires PostgreSQL row locks")
-    first, second = workspace("owner"), workspace("admin")
+    first, second = workspace("second"), workspace("admin")
     role = roles(first)["developer"]
     ready = Barrier(2)
 
@@ -135,3 +122,37 @@ def test_roles_authenticate_before_opening_unavailable_identity_database():
     ):
         assert http.request(method, path, **kwargs).status_code == 401
         assert http.request(method, path, headers={"Authorization": "Bearer " + "a" * 43}, **kwargs).status_code == 503
+
+
+def test_sharing_role_migration_preserves_administrator_access_and_runs_once(database):
+    from app.db import Database
+    from app.identity.models import Role, User
+
+    if database.engine.dialect.name != "postgresql":
+        pytest.skip("Production role migration targets PostgreSQL")
+    with database.session() as db:
+        create_tenant(db, "legacy", "Legacy")
+        legacy = create_user(db, "legacy", "admin", "Legacy admin", PASSWORD, "owner")
+        ordinary = create_user(db, "legacy", "another", "Legacy user", PASSWORD, "owner")
+        db.get(Role, ("legacy", "owner")).permissions = ["*"]
+        db.get(Role, ("legacy", "admin")).permissions = ["identity.manage", "agents.write"]
+        db.get(Role, ("legacy", "developer")).permissions = ["agents.write"]
+        db.commit()
+        admin_id, user_id = legacy.id, ordinary.id
+
+    with database.engine.begin() as connection:
+        Database._migrate_sharing_roles(connection)
+
+    with database.session() as db:
+        assert db.get(User, admin_id).role == "admin"
+        assert db.get(User, user_id).role == "owner"
+        assert db.get(Role, ("legacy", "admin")).permissions == ["*"]
+        assert "agents.edit_team" in db.get(Role, ("legacy", "developer")).permissions
+        assert "agents.edit_team" not in db.get(Role, ("legacy", "owner")).permissions
+        update_role(db, "legacy", "developer", {"agents.read"})
+        db.commit()
+
+    with database.engine.begin() as connection:
+        Database._migrate_sharing_roles(connection)
+    with database.session() as db:
+        assert db.get(Role, ("legacy", "developer")).permissions == ["agents.read"]

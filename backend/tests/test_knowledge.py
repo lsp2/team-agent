@@ -46,7 +46,7 @@ def environment():
             yield value
 
     database = SimpleNamespace(available=True, session=session)
-    state = SimpleNamespace(tenant="alpha", user=OWNER, permissions={"knowledge.read", "knowledge.write"})
+    state = SimpleNamespace(tenant="alpha", user=OWNER, permissions={"knowledge.read", "knowledge.write", "knowledge.share"})
     data = {"upload/file": b"roadmap and project details"}
 
     class Store:

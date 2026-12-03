@@ -1,3 +1,4 @@
+import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { ResourceCreator } from '@/components/username-avatar'
 import {useMutation,useQuery,useQueryClient} from '@tanstack/react-query'
 import {useState,type FormEvent} from 'react'
@@ -15,9 +16,10 @@ import {skillsApi,type Skill,type SkillSummary} from './api'
 import {ScrollArea} from '@/components/ui/scroll-area'
 const filters=[['all','全部'],['builtin','内置'],['tenant','租户创建'],['unused','未使用']]
 const agentFilters=[['all','全部'],['enabled','已启用'],['disabled','未启用']]
-export function SkillsPage({scope,canWrite}:{scope:string;canWrite:boolean}){
+export function SkillsPage({scope,canWrite,canShare}:{scope:string;canWrite:boolean;canShare:boolean}){
  const qc=useQueryClient(),[tab,setTab]=useState('library'),[filter,setFilter]=useState('all'),[agentFilter,setAgentFilter]=useState('all')
  const [selected,setSelected]=useState<string|null>(null),[opened,setOpened]=useState<SkillSummary|null>(null),[url,setUrl]=useState(''),[hubTerm,setHubTerm]=useState(''),[hubSearch,setHubSearch]=useState(''),[zip,setZip]=useState<File|null>(null),[busy,setBusy]=useState(false)
+ const [unsharing,setUnsharing]=useState<SkillSummary>()
  const list=useQuery({queryKey:['skills',scope,filter],queryFn:()=>skillsApi.list(filter)})
  const agents=useQuery({queryKey:['skill-agents',scope,agentFilter],queryFn:()=>skillsApi.agents(agentFilter),enabled:tab==='agents'})
  const bindings=useQuery({queryKey:['skill-agent-bindings',scope,selected],queryFn:()=>skillsApi.agentSkills(selected!),enabled:Boolean(selected)})
@@ -42,7 +44,7 @@ export function SkillsPage({scope,canWrite}:{scope:string;canWrite:boolean}){
      {hub.isSuccess&&(hub.data.items.length?<Table aria-label='Skills Hub 搜索结果'><TableHeader><TableRow><TableHead>名称</TableHead><TableHead>描述</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader><TableBody>{hub.data.items.map(x=><TableRow key={x.id}><TableCell className='font-medium'>{x.name}</TableCell><TableCell>{x.description}</TableCell><TableCell><Button size='sm' variant='outline' disabled={busy} onClick={()=>void importWith(()=>skillsApi.importHub(x.id))}>导入</Button></TableCell></TableRow>)}</TableBody></Table>:<p className='text-sm text-muted-foreground'>没有搜索结果。</p>)}
     </div>}
     <div className='mt-4'>{list.isPending&&<p role='status' className='text-sm text-muted-foreground'>正在加载技能…</p>}{list.isError&&<Alert variant='destructive'><AlertDescription>{list.error.message}<Button size='sm' variant='outline' onClick={()=>void list.refetch()}>重新加载</Button></AlertDescription></Alert>}
-    {list.isSuccess&&(skills.length?<Table aria-label='技能库'><TableHeader><TableRow><TableHead>技能名称</TableHead><TableHead>创建者</TableHead><TableHead>来源</TableHead><TableHead>可见性</TableHead><TableHead>使用情况</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader><TableBody>{skills.map(s=><TableRow key={s.id}><TableCell className='min-w-48'><button className='text-start font-medium hover:underline' onClick={()=>setOpened(s)}>{s.name}</button>{s.description&&<p className='max-w-md truncate text-sm text-muted-foreground'>{s.description}</p>}</TableCell><TableCell><ResourceCreator username={s.creator_username} /></TableCell><TableCell><Badge variant='outline'>{s.source==='builtin'?'内置':'租户创建'}</Badge></TableCell><TableCell><Badge variant={s.visibility==='team'?'secondary':'outline'}>{s.visibility==='team'?'已共享':'私有'}</Badge></TableCell><TableCell>{s.used?'已绑定':'未使用'}</TableCell><TableCell className='text-right'>{canWrite&&s.can_edit&&<Button size='sm' variant='outline' onClick={()=>mutation.mutate(()=>skillsApi.publish(s.id,s.visibility!=='team'))}>{s.visibility==='team'?'取消共享':'发布共享'}</Button>}</TableCell></TableRow>)}</TableBody></Table>:<div className='rounded-xl border border-dashed p-10 text-center text-sm text-muted-foreground'>当前筛选下暂无技能。</div>)}</div>
+    {list.isSuccess&&(skills.length?<Table aria-label='技能库'><TableHeader><TableRow><TableHead>技能名称</TableHead><TableHead>创建者</TableHead><TableHead>来源</TableHead><TableHead>可见性</TableHead><TableHead>使用情况</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader><TableBody>{skills.map(s=><TableRow key={s.id}><TableCell className='min-w-48'><button className='text-start font-medium hover:underline' onClick={()=>setOpened(s)}>{s.name}</button>{s.description&&<p className='max-w-md truncate text-sm text-muted-foreground'>{s.description}</p>}</TableCell><TableCell><ResourceCreator username={s.creator_username} /></TableCell><TableCell><Badge variant='outline'>{s.source==='builtin'?'内置':'租户创建'}</Badge></TableCell><TableCell><Badge variant={s.visibility==='team'?'secondary':'outline'}>{s.visibility==='team'?'已共享':'私有'}</Badge></TableCell><TableCell>{s.used?'已绑定':'未使用'}</TableCell><TableCell className='text-right'>{canShare&&canWrite&&s.can_edit&&<Button size='sm' variant='outline' disabled={mutation.isPending} onClick={()=>s.visibility==='team'?setUnsharing(s):mutation.mutate(()=>skillsApi.publish(s.id,true))}>{s.visibility==='team'?'取消共享':'发布共享'}</Button>}</TableCell></TableRow>)}</TableBody></Table>:<div className='rounded-xl border border-dashed p-10 text-center text-sm text-muted-foreground'>当前筛选下暂无技能。</div>)}</div>
    </TabsContent>
    <TabsContent value='agents' className='mt-4'><div className='mb-4 flex flex-wrap items-center justify-between gap-3'><div><h2 className='text-lg font-semibold'>智能体分组</h2><p className='text-sm text-muted-foreground'>查看绑定，并按需启用或停用技能。</p></div><div className='flex gap-2'>{agentFilters.map(([v,l])=><Button key={v} size='sm' variant={agentFilter===v?'secondary':'outline'} onClick={()=>setAgentFilter(v)}>{l}</Button>)}</div></div>
     {agents.isPending&&<p role='status'>正在加载智能体…</p>}{agents.isError&&<Alert variant='destructive'><AlertDescription>{agents.error.message}</AlertDescription></Alert>}
@@ -52,6 +54,9 @@ export function SkillsPage({scope,canWrite}:{scope:string;canWrite:boolean}){
     </div>}
    </TabsContent>
   </Tabs>
+  {unsharing&&<DeleteConfirmation title='取消技能共享' action='取消共享' name={unsharing.name}
+    consequence='当前已绑定此技能的所有智能体都会失去该技能。' close={()=>setUnsharing(undefined)}
+    remove={()=>mutation.mutateAsync(()=>skillsApi.publish(unsharing.id,false)).then(()=>undefined)} />}
   {opened&&<Dialog open onOpenChange={open=>!open&&setOpened(null)}><DialogContent className='flex max-h-[85vh] flex-col sm:max-w-3xl'><DialogHeader><DialogTitle>{opened.name}</DialogTitle><DialogDescription>{opened.description||'技能正文作为资料保存。'}</DialogDescription></DialogHeader><ScrollArea className='pr-3' viewportClassName='!h-auto max-h-[calc(85dvh-8rem)]'>{detail.isPending&&<p role='status'>正在加载技能正文…</p>}{detail.isError&&<Alert variant='destructive'><AlertDescription>{detail.error.message}</AlertDescription></Alert>}{detail.data&&<pre className='whitespace-pre-wrap rounded-md bg-muted p-4 text-xs leading-5'>{detail.data.content}</pre>}</ScrollArea></DialogContent></Dialog>}
  </section>
 }

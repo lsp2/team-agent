@@ -135,7 +135,8 @@ export function SettingsPanel({ library, onSaved, onDeleted }: { library: Librar
   const [name, setName] = useState(library.name)
   const [description, setDescription] = useState(library.description)
   const [connection, setConnection] = useState('')
-  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [confirming, setConfirming] = useState<'delete' | 'unshare'>()
+  const shared = library.visibility !== 'private'
   useEffect(() => { setName(library.name); setDescription(library.description) }, [library.id, library.name, library.description])
   async function save(event: FormEvent) {
     event.preventDefault()
@@ -151,28 +152,39 @@ export function SettingsPanel({ library, onSaved, onDeleted }: { library: Librar
       setConnection(result.message)
     } catch (failure) { setConnection('暂时无法连接，请重试。'); report('连接检测失败，请重试。', failure) }
   }
-  async function remove() {
-    try { await request(libraryPath(library.id), { method: 'DELETE' }) } catch (failure) { report('删除资料库失败，请重试。', failure); throw failure }
-    onDeleted()
+  async function confirmAction(action: 'delete' | 'unshare') {
+    const path = libraryPath(library.id)
+    await request(action === 'unshare' ? path + '/unshare' : path, { method: action === 'unshare' ? 'POST' : 'DELETE' })
+    if (shared) {
+      onSaved({ ...library, pending_action: action, can_edit: false, can_delete: false, can_unshare: false })
+      toast.success('已提交审核申请')
+    } else {
+      toast.success('资料库已删除')
+      onDeleted()
+    }
   }
   return <section className='space-y-4 pt-3'>
     <form className='grid max-w-2xl gap-3 rounded-lg border p-4' onSubmit={save}>
-      <label className='grid gap-1 text-sm'>名称<Input value={name} onChange={(event) => setName(event.target.value)} required maxLength={128} disabled={library.access !== 'manage'} /></label>
-      <label className='grid gap-1 text-sm'>描述<Input value={description} onChange={(event) => setDescription(event.target.value)} maxLength={2000} disabled={library.access !== 'manage'} /></label>
-      <Button className='w-fit' disabled={library.access !== 'manage'}>保存名称和描述</Button>
+      <label className='grid gap-1 text-sm'>名称<Input value={name} onChange={(event) => setName(event.target.value)} required maxLength={128} disabled={!library.can_edit} /></label>
+      <label className='grid gap-1 text-sm'>描述<Input value={description} onChange={(event) => setDescription(event.target.value)} maxLength={2000} disabled={!library.can_edit} /></label>
+      <Button className='w-fit' disabled={!library.can_edit}>保存名称和描述</Button>
     </form>
     <dl className='divide-y rounded-md border px-3'>
       <Row label='可见性' value={library.visibility === 'private' ? '私有' : library.visibility === 'shared' ? '授权共享' : '租户可见'} />
-      <Row label='状态' value={library.status} />
+      <Row label='状态' value={library.pending_action === 'delete' ? '待审核删除' : library.pending_action === 'unshare' ? '待审核取消共享' : library.status} />
       <Row label='创建时间' value={new Date(library.created_at).toLocaleString()} />
       <Row label='更新时间' value={new Date(library.updated_at).toLocaleString()} />
     </dl>
     <div className='flex flex-wrap items-center gap-3'>
       <Button variant='outline' onClick={() => void checkConnection()}>检查 BM25 索引</Button>
       {connection && <span role='status' className='text-sm text-muted-foreground'>{connection}</span>}
-      {library.access === 'manage' && <Button variant='destructive' onClick={() => setConfirmDelete(true)}>删除资料库</Button>}
+      {library.can_unshare && <Button variant='outline' onClick={() => setConfirming('unshare')}>取消共享</Button>}
+      {library.can_delete && <Button variant='destructive' onClick={() => setConfirming('delete')}>删除资料库</Button>}
     </div>
-    {confirmDelete && <DeleteConfirmation title='删除资料库' name={library.name} consequence='目录与资料库索引也会删除。' close={() => setConfirmDelete(false)} remove={remove} />}
+    {confirming && <DeleteConfirmation title={confirming === 'unshare' ? '取消资料库共享' : '删除资料库'} name={library.name}
+      action={confirming === 'unshare' ? '取消共享' : '删除'}
+      consequence={shared ? '管理员通过审核后生效。' : '目录与资料库索引也会删除。'}
+      close={() => setConfirming(undefined)} remove={() => confirmAction(confirming)} />}
   </section>
 }
 

@@ -1,3 +1,5 @@
+export const publicationLabels = { draft: '草稿', published: '已发布', pending: '待审核', rejected: '未通过' }
+
 export type Visibility = 'private' | 'team' | 'template'
 
 export type AgentFields = {
@@ -6,10 +8,15 @@ export type AgentFields = {
   visibility: Visibility
   runtime: 'agent' | 'user'
   tags: string[]
-  status: 'draft' | 'published'
+  status?: 'draft' | 'published'
 }
 
-export type AgentSummary = AgentFields & {
+export type AgentSummary = Omit<AgentFields, 'status'> & {
+  status: 'draft' | 'published' | 'pending' | 'rejected' | null
+  can_delete: boolean
+  can_unshare: boolean
+  can_share: boolean
+  pending_action: 'publish' | 'delete' | 'unshare' | null
   creator_username?: string | null
   id: string
   version: number
@@ -61,7 +68,7 @@ async function request<T>(path: string, method = 'GET', payload?: unknown): Prom
     const data = (await response.json().catch(() => null)) as { detail?: unknown } | null
     throw new AgentRequestError(response.status, typeof data?.detail === 'string' ? data.detail : '智能体请求失败')
   }
-  return response.status === 204 ? undefined as T : await response.json() as T
+  return (response.status === 204 || response.status === 202) ? undefined as T : await response.json() as T
 }
 
 export const agentApi = {
@@ -73,6 +80,10 @@ export const agentApi = {
     request<AgentDetail>('/' + encodeURIComponent(id), 'PUT', { ...input, version }),
   instantiate: (id: string, version: number, input: AgentInput) =>
     request<AgentDetail>('/' + encodeURIComponent(id) + '/instantiate', 'POST', { ...input, version }),
+  share: (id: string, version: number, input: AgentInput) =>
+    request<AgentDetail>('/' + encodeURIComponent(id) + '/share', 'POST', { ...input, version }),
+  unshare: (id: string, version: number) =>
+    request<undefined>('/' + encodeURIComponent(id) + '/unshare?version=' + version, 'POST'),
   remove: (id: string, version: number) =>
     request<undefined>('/' + encodeURIComponent(id) + '?version=' + version, 'DELETE'),
 }

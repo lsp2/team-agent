@@ -65,7 +65,7 @@ def view(user: User, role: Role, actor: Principal) -> UserView:
 
 
 def mutation_principal(request: Request, actor: DirectoryPrincipal, db: DatabaseSession) -> Principal:
-    # Each tenant's mutations serialize before reading privileges, targets, or the owner count.
+    # Each tenant's mutations serialize before reading privileges, targets, or administrator availability.
     db.scalar(select(Tenant.id).where(Tenant.id == actor.tenant_id).with_for_update())
     current = principal_in_session(request, db)
     return require("identity.manage")(current)
@@ -139,16 +139,6 @@ def existing_user(db: DatabaseSession, actor: Principal, user_id: str) -> User:
     return user
 
 
-def ensure_owner(db: DatabaseSession, user: User) -> None:
-    if user.enabled and user.role == "owner":
-        other_owner = db.scalar(select(User.id).where(
-            User.tenant_id == user.tenant_id, User.enabled.is_(True), User.deleted_at.is_(None),
-            User.role == "owner", User.id != user.id,
-        ).limit(1))
-        if other_owner is None:
-            raise HTTPException(409, "租户必须保留至少一名启用的所有者")
-
-
 @router.patch("/{user_id}", response_model=UserView)
 def edit_user(user_id: str, payload: UserEdit, actor: MutationPrincipal, db: DatabaseSession):
     user = existing_user(db, actor, user_id)
@@ -156,9 +146,6 @@ def edit_user(user_id: str, payload: UserEdit, actor: MutationPrincipal, db: Dat
     role = current_role if payload.role is None else assignable_role(db, actor, payload.role)
     if user.id == actor.user_id and (role.slug != user.role or payload.enabled is False):
         raise HTTPException(409, "不能修改自己的角色或停用自己的账号")
-
-    if role.slug != "owner" or payload.enabled is False:
-        ensure_owner(db, user)
 
     if user.enabled and manages_identity(current_role.permissions) and (
         payload.enabled is False or not manages_identity(role.permissions)
@@ -193,7 +180,6 @@ def delete_user(user_id: str, actor: MutationPrincipal, db: DatabaseSession):
     role = assignable_role(db, actor, user.role)
     if user.id == actor.user_id:
         raise HTTPException(409, "不能删除自己的账号")
-    ensure_owner(db, user)
     if user.enabled and manages_identity(role.permissions):
         ensure_manager(db, actor.tenant_id, exempt_user=user.id)
     update_user(db, actor.tenant_id, user.id, enabled=False)

@@ -20,6 +20,9 @@ from app.skills_domain import router
 from app.skills_domain.models import SkillBinding, SkillRecord
 
 
+from app.sharing import Approval
+from app.sharing_permissions import TEAM_PERMISSIONS
+
 PREFIX = "/api/v1/skills"
 SKILL = "---\nname: Example Skill\ndescription: retained as text\n---\n# Example\nDo not execute.\n"
 
@@ -31,6 +34,7 @@ def client(tmp_path):
     AgentRecord.__table__.create(engine, checkfirst=True)
     User.metadata.create_all(engine, tables=[Tenant.__table__, Role.__table__, User.__table__])
     SkillBinding.__table__.create(engine, checkfirst=True)
+    Approval.__table__.create(engine, checkfirst=True)
     session_factory = sessionmaker(engine, expire_on_commit=False)
 
     @contextmanager
@@ -50,9 +54,9 @@ def client(tmp_path):
     def principal(request: Request):
         user = request.headers.get("x-test-user", "a")
         return Principal(
-            role="owner", display_name=user, session_id=user,
+            role="developer", display_name=user, session_id=user,
             tenant_id=tenants[user], user_id=actors[user],
-            permissions=frozenset({"agents.read", "agents.write"}),
+            permissions=frozenset({"agents.read", "agents.write"} | TEAM_PERMISSIONS.keys()),
         )
 
     app.dependency_overrides[get_principal] = principal
@@ -206,7 +210,7 @@ def test_unpublish_revokes_bindings_owned_by_other_members(client):
     with session_factory() as db:
         binding = db.get(SkillBinding, ("tenant-a", agent_id, imported["id"]))
         agent = db.get(AgentRecord, agent_id)
-        assert binding is not None and not binding.enabled
+        assert binding is None
         assert imported["id"] not in agent.capabilities["skills"]
     assert api.get(PREFIX, headers={"x-test-user": "b"}).json()["items"] == []
 

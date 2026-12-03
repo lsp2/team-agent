@@ -65,6 +65,7 @@ class Database:
                     self._migrate_identity_users(connection)
                 if engine.dialect.name == "postgresql":
                     self._migrate_knowledge(connection)
+                    self._migrate_sharing_roles(connection)
                     inspector = inspect(connection)
                     if inspector.has_table("chat_sessions") and not any(
                         column["name"] == "unread_turn_id" for column in inspector.get_columns("chat_sessions")
@@ -89,6 +90,57 @@ class Database:
             print(f"[db] 初始化失败，模块目录回退到 catalog.json：{error}", flush=True)
             self.available = False
         return self.available
+
+    @staticmethod
+    def _migrate_sharing_roles(connection: Connection) -> None:
+        from app.identity.models import Role, User
+        from app.identity.service import DEFAULT_PERMISSIONS
+        from app.sharing_permissions import REVIEW_PERMISSION, TEAM_PERMISSIONS
+        from uuid import uuid4
+
+        # Mark the permission expansion once per tenant so later explicit role edits remain effective.
+        connection.exec_driver_sql("""
+            CREATE TABLE IF NOT EXISTS sharing_role_policy_v1 (tenant_id VARCHAR(64) PRIMARY KEY)
+        """)
+        tenants = connection.exec_driver_sql("""
+            INSERT INTO sharing_role_policy_v1 (tenant_id)
+            SELECT DISTINCT tenant_id FROM identity_roles
+            ON CONFLICT DO NOTHING RETURNING tenant_id
+        """).scalars().all()
+        for tenant in tenants:
+            roles = dict(connection.execute(select(Role.slug, Role.permissions).where(
+                Role.tenant_id == tenant, Role.slug.in_(("owner", "developer", "admin")),
+            )).all())
+            # Legacy bootstrap used the owner slug for an account with unrestricted access.
+            # Preserve an existing administrator before turning the legacy owner role into a user role.
+            active = (User.tenant_id == tenant, User.enabled.is_(True), User.deleted_at.is_(None))
+            if "*" in roles.get("owner", []) and "admin" in roles:
+                admin_id = connection.scalar(select(User.id).where(*active, User.role == "admin").limit(1))
+                if admin_id is None:
+                    legacy = connection.scalar(select(User.id).where(*active, User.role == "owner").order_by(
+                        (User.username == "admin").desc(), User.id,
+                    ).limit(1))
+                    if legacy:
+                        connection.execute(update(User).where(User.id == legacy).values(role="admin"))
+            for slug, permissions in roles.items():
+                baseline = set(permissions)
+                if slug == "owner":
+                    desired = (set(DEFAULT_PERMISSIONS["owner"]) if "*" in baseline
+                               else baseline - TEAM_PERMISSIONS.keys() - {REVIEW_PERMISSION})
+                elif slug == "admin":
+                    desired = set(DEFAULT_PERMISSIONS["admin"])
+                else:
+                    desired = baseline | TEAM_PERMISSIONS.keys()
+                if desired == baseline:
+                    continue
+                connection.execute(update(Role).where(
+                    Role.tenant_id == tenant, Role.slug == slug,
+                ).values(permissions=sorted(desired)))
+                connection.exec_driver_sql(
+                    "INSERT INTO identity_role_revisions (tenant_id, slug, version) VALUES (%s, %s, %s) "
+                    "ON CONFLICT (tenant_id, slug) DO UPDATE SET version = EXCLUDED.version",
+                    (tenant, slug, uuid4().hex),
+                )
 
     @staticmethod
     def _backfill_skill_bindings(connection: Connection) -> None:
@@ -156,7 +208,7 @@ class Database:
                 existing = session.scalar(select(func.count()).select_from(Module))
                 if existing:
                     for item in catalog:
-                        if item["id"] not in ("chat", "platform"):
+                        if item["id"] not in ("chat", "platform", "approvals"):
                             continue
                         entries = json.dumps(item["entries"], ensure_ascii=False)
                         session.execute(update(Module).where(

@@ -5,13 +5,14 @@ import { toast } from 'sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { DeleteConfirmation } from '@/components/delete-confirmation'
+import { Textarea } from '@/components/ui/textarea'
 import { Input } from '@/components/ui/input'
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { agentApi, type AgentSummary } from '@/features/agents/api'
+import { agentApi, publicationLabels, type AgentSummary } from '@/features/agents/api'
 import { platformRequest } from '@/features/platform/api'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -22,49 +23,67 @@ type TeamInput = {
   category: string
   badge: string
   tags: string[]
-  visibility: 'private' | 'tenant' | 'platform_template'
+  visibility: 'private' | 'tenant'
   concurrency: number
   auto_dispatch: boolean
   members: string[]
+  status: 'draft' | 'published'
 }
-type Team = TeamInput & { id: string; version: number; can_edit: boolean }
+type Team = Omit<TeamInput, 'status'> & {
+  id: string; version: number; status: keyof typeof publicationLabels
+  can_edit: boolean; can_delete: boolean; can_share: boolean; can_unshare: boolean
+  pending_action: 'publish' | 'delete' | 'unshare' | null
+}
 const path = '/expert-teams'
-const visibilityLabels = { private: '私有', tenant: '租户可见', platform_template: '平台模板' }
+const visibilityLabels = { private: '私有', tenant: '团队' }
 const blank: TeamInput = {
-  name: '', description: '', category: '', badge: '', tags: [], visibility: 'private',
+  name: '', description: '', category: '', badge: '', tags: [], visibility: 'private', status: 'published',
   concurrency: 1, auto_dispatch: false, members: [],
 }
 const field = 'flex min-w-0 flex-col gap-1.5 text-sm font-medium'
-const control = 'rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-ring'
 
-export function ExpertTeamsPage({ scope, canWrite }: { scope: string; canWrite: boolean }) {
+export function ExpertTeamsPage({ scope, canWrite, canShare }: {
+  scope: string; canWrite: boolean; canShare: boolean
+}) {
   const client = useQueryClient()
   const key = ['expert-teams', scope]
   const teams = useQuery({ queryKey: key, queryFn: () => platformRequest<{items: Team[]}>(path) })
   const agents = useQuery({ queryKey: ['agents', scope], queryFn: agentApi.list })
   const [selected, setSelected] = useState<Team | 'create' | null>(null)
   const formId = useId()
-  const [remove, setRemove] = useState<Team | null>(null)
+  const [sharing, setSharing] = useState(false)
+  const [confirming, setConfirming] = useState<{ team: Team; action: 'delete' | 'unshare' }>()
+  function changed() {
+    void client.invalidateQueries({ queryKey: key })
+    void client.invalidateQueries({ queryKey: ['approvals', scope] })
+  }
+  async function confirmAction(team: Team, action: 'delete' | 'unshare') {
+    const suffix = action === 'unshare' ? '/unshare' : ''
+    await platformRequest(path + '/' + team.id + suffix + '?version=' + team.version, action === 'delete' ? 'DELETE' : 'POST')
+    changed()
+    toast.success(action === 'unshare' || team.visibility === 'tenant' && team.status === 'published'
+      ? '已提交审核申请' : '已删除专家团')
+  }
   const mutation = useMutation({
-    mutationFn: ({ team, input }: { team?: Team; input?: TeamInput }) => {
-      if (team && !input) return platformRequest<undefined>(path + '/' + team.id + '?version=' + team.version, 'DELETE')
+    mutationFn: ({ team, input }: { team?: Team; input: TeamInput }) => {
+      if (team && sharing) return platformRequest<Team>(path + '/' + team.id + '/share', 'POST', { ...input, version: team.version })
       if (team) return platformRequest<Team>(path + '/' + team.id, 'PUT', { ...input, version: team.version })
       return platformRequest<Team>(path, 'POST', input)
     },
-    onSuccess: (_result, variables) => {
+    onSuccess: (result) => {
       setSelected(null)
-      setRemove(null)
-      void client.invalidateQueries({ queryKey: key })
-      toast.success(variables.team && !variables.input ? '已删除专家团' : variables.team ? '已保存专家团' : '已新建专家团')
+      setSharing(false)
+      changed()
+      toast.success(result.status === 'pending' ? '已提交审核申请' : '已保存专家团')
     },
   })
   function close() {
     if (mutation.isPending) return
     setSelected(null)
-    setRemove(null)
+    setSharing(false)
     mutation.reset()
   }
-  const experts = (agents.data?.items ?? []).filter((agent) => agent.status === 'published' && agent.visibility !== 'template')
+  const experts = (agents.data?.items ?? []).filter((agent) => agent.status === 'published' && agent.visibility !== 'template' && !agent.pending_action)
   return (
     <section className='flex min-w-0 flex-col gap-4'>
       <div className='flex flex-wrap items-center justify-between gap-3'>
@@ -87,7 +106,7 @@ export function ExpertTeamsPage({ scope, canWrite }: { scope: string; canWrite: 
       {teams.isSuccess && (teams.data.items.length ? (
         <Table aria-label='专家团列表'>
           <TableHeader><TableRow>
-            <TableHead>名称</TableHead><TableHead>分类</TableHead><TableHead>可见性</TableHead>
+            <TableHead>名称</TableHead><TableHead>分类</TableHead><TableHead>可见性</TableHead><TableHead>状态</TableHead>
             <TableHead>标签</TableHead><TableHead>成员专家</TableHead><TableHead>协作配置</TableHead><TableHead className='text-right'>操作</TableHead>
           </TableRow></TableHeader>
           <TableBody>
@@ -99,6 +118,7 @@ export function ExpertTeamsPage({ scope, canWrite }: { scope: string; canWrite: 
                 </TableCell>
                 <TableCell>{team.category || <span className='text-muted-foreground'>未分类</span>}</TableCell>
                 <TableCell><Badge variant='outline'>{visibilityLabels[team.visibility]}</Badge></TableCell>
+                <TableCell><Badge variant='secondary'>{publicationLabels[team.status]}</Badge></TableCell>
                 <TableCell>{team.tags.length ? <div className='flex flex-wrap gap-1'>{team.tags.map((tag) => <Badge key={tag} variant='secondary'>{tag}</Badge>)}</div> : <span className='text-muted-foreground'>—</span>}</TableCell>
                 <TableCell>{team.members.length} 位专家</TableCell>
                 <TableCell className='text-sm text-muted-foreground'>
@@ -109,8 +129,12 @@ export function ExpertTeamsPage({ scope, canWrite }: { scope: string; canWrite: 
                   <div className='flex justify-end gap-1'>
                     <Button variant='ghost' size='sm' aria-label={(team.can_edit && canWrite ? '编辑' : '查看') + '专家团 ' + team.name}
                       onClick={() => setSelected(team)}>{team.can_edit && canWrite ? '编辑' : '查看'}</Button>
-                    {canWrite && team.can_edit && <Button variant='ghost' size='sm' aria-label={'删除专家团 ' + team.name}
-                      onClick={() => setRemove(team)}>删除</Button>}
+                    {team.can_share && <Button variant='ghost' size='sm' onClick={() => { setSharing(true); setSelected(team) }}>共享</Button>}
+                    {team.can_unshare && <Button variant='ghost' size='sm' onClick={() => setConfirming({ team, action: 'unshare' })}>取消共享</Button>}
+                    {team.can_delete && <Button variant='ghost' size='sm' className='text-destructive'
+                      onClick={() => setConfirming({ team, action: 'delete' })}>删除</Button>}
+                    {team.pending_action && team.pending_action !== 'publish' &&
+                      <Badge variant='outline'>{team.pending_action === 'delete' ? '待审核删除' : '待审核取消共享'}</Badge>}
                   </div>
                 </TableCell>
               </TableRow>
@@ -122,43 +146,37 @@ export function ExpertTeamsPage({ scope, canWrite }: { scope: string; canWrite: 
         <Sheet open onOpenChange={(open) => { if (!open) close() }}>
           <SheetContent side='right' className='w-full gap-0 overflow-hidden sm:max-w-2xl' showCloseButton={!mutation.isPending}>
             <SheetHeader className='shrink-0 border-b pe-12'>
-              <SheetTitle>{selected === 'create' ? '新建专家团' : selected.can_edit && canWrite ? '编辑专家团' : '查看专家团'}</SheetTitle>
+              <SheetTitle>{sharing ? '共享专家团' : selected === 'create' ? '新建专家团' : selected.can_edit && canWrite ? '编辑专家团' : '查看专家团'}</SheetTitle>
               <SheetDescription>配置已发布的专家成员及协作方式。</SheetDescription>
             </SheetHeader>
             <TeamForm key={selected === 'create' ? 'create' : selected.id} team={selected === 'create' ? undefined : selected} experts={experts}
               loadingExperts={agents.isPending} expertsError={agents.error} retryExperts={() => void agents.refetch()}
-              readOnly={!canWrite || (selected !== 'create' && !selected.can_edit)}
+              readOnly={!canWrite || (selected !== 'create' && !selected.can_edit)} canShare={canShare} sharing={sharing}
               busy={mutation.isPending} error={mutation.error} onClose={close} formId={formId}
               onSave={(input) => mutation.mutate({ team: selected === 'create' ? undefined : selected, input })} />
           </SheetContent>
         </Sheet>
       )}
-      {remove && (
-        <Dialog open onOpenChange={(open) => { if (!open) close() }}>
-          <DialogContent showCloseButton={!mutation.isPending}>
-            <DialogHeader>
-              <DialogTitle>删除专家团</DialogTitle>
-              <DialogDescription>删除「{remove.name}」后将解除专家团配置，但不会删除其中的智能体。确认删除？</DialogDescription>
-            </DialogHeader>
-            {mutation.error && <Alert variant='destructive'><AlertDescription>{mutation.error.message}</AlertDescription></Alert>}
-            <DialogFooter>
-              <Button variant='outline' autoFocus disabled={mutation.isPending} onClick={close}>取消</Button>
-              <Button variant='destructive' disabled={mutation.isPending} onClick={() => mutation.mutate({ team: remove })}>删除专家团</Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      )}
+      {confirming && <DeleteConfirmation
+        title={confirming.action === 'unshare' ? '取消共享专家团' : '删除专家团'}
+        action={confirming.action === 'unshare' ? '取消共享' : '删除'}
+        name={confirming.team.name}
+        consequence={confirming.action === 'unshare' || confirming.team.visibility === 'tenant' && confirming.team.status === 'published'
+          ? '管理员通过审核后生效。' : '成员智能体将保留。'}
+        close={() => setConfirming(undefined)} remove={() => confirmAction(confirming.team, confirming.action)} />}
     </section>
   )
 }
 
-function TeamForm({ team, experts, loadingExperts, expertsError, retryExperts, readOnly, busy, error, onSave, onClose, formId }: {
+function TeamForm({ team, experts, loadingExperts, expertsError, retryExperts, readOnly, canShare, sharing, busy, error, onSave, onClose, formId }: {
   team?: Team
   experts: AgentSummary[]
   loadingExperts: boolean
   expertsError: Error | null
   retryExperts: () => void
   readOnly: boolean
+  canShare: boolean
+  sharing: boolean
   busy: boolean
   error: Error | null
   onSave: (input: TeamInput) => void
@@ -167,7 +185,8 @@ function TeamForm({ team, experts, loadingExperts, expertsError, retryExperts, r
 }) {
   const [input, setInput] = useState<TeamInput>(() => team ? {
     name: team.name, description: team.description, category: team.category, badge: team.badge,
-    tags: team.tags, visibility: team.visibility, concurrency: team.concurrency,
+    tags: team.tags, visibility: sharing ? 'tenant' : team.visibility, concurrency: team.concurrency,
+    status: team.status === 'draft' ? 'draft' : 'published',
     auto_dispatch: team.auto_dispatch, members: team.members,
   } : blank)
   const [tags, setTags] = useState(input.tags.join('，'))
@@ -191,13 +210,23 @@ function TeamForm({ team, experts, loadingExperts, expertsError, retryExperts, r
       <fieldset disabled={busy || readOnly} className='grid min-w-0 gap-4 sm:grid-cols-2'>
         <label className={field}>名称<Input required maxLength={128} value={input.name} onChange={(event) => update('name', event.target.value)} /></label>
         <label className={field}>分类<Input maxLength={128} value={input.category} onChange={(event) => update('category', event.target.value)} /></label>
-        <label className={field + ' sm:col-span-2'}>描述<textarea rows={3} className={control} maxLength={4096} value={input.description} onChange={(event) => update('description', event.target.value)} /></label>
+        <label className={field + ' sm:col-span-2'}>描述<Textarea rows={3} maxLength={4096} value={input.description} onChange={(event) => update('description', event.target.value)} /></label>
         <label className={field}>徽标文字<Input maxLength={48} value={input.badge} onChange={(event) => update('badge', event.target.value)} /></label>
         <label className={field}>标签<Input value={tags} placeholder='用逗号分隔' onChange={(event) => setTags(event.target.value)} /></label>
         <label className={field}>可见性
-          <Select disabled={readOnly || busy} value={input.visibility} onValueChange={(value) => update('visibility', value as TeamInput['visibility'])}><SelectTrigger className={control}><SelectValue/></SelectTrigger><SelectContent>
-            {Object.entries(visibilityLabels).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
-          </SelectContent></Select>
+          <Select disabled={readOnly || busy || sharing || team?.visibility === 'tenant'}
+            value={input.status === 'draft' ? 'draft' : input.visibility}
+            onValueChange={(value) => setInput((current) => ({
+              ...current, visibility: value === 'tenant' ? 'tenant' : 'private',
+              status: value === 'draft' ? 'draft' : 'published',
+            }))}>
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {!sharing && input.visibility === 'private' && <SelectItem value='draft'>草稿</SelectItem>}
+              <SelectItem value='private'>私有</SelectItem>
+              {((!team || team.status === 'draft') && canShare || input.visibility === 'tenant') && <SelectItem value='tenant'>团队</SelectItem>}
+            </SelectContent>
+          </Select>
         </label>
         <label className={field}>最大并发成员数<Input type='number' required min={1} max={100} value={input.concurrency || ''} onChange={(event) => update('concurrency', Number(event.target.value))} /></label>
         <label className='flex items-center gap-2 text-sm sm:col-span-2'>
@@ -249,7 +278,7 @@ function TeamForm({ team, experts, loadingExperts, expertsError, retryExperts, r
     </ScrollArea>
     <SheetFooter className='shrink-0 flex-row flex-wrap justify-end border-t'>
       <Button type='button' variant='outline' disabled={busy} onClick={onClose}>{readOnly ? '关闭' : '取消'}</Button>
-      {!readOnly && <Button type='submit' form={formId} disabled={busy || unavailable.length > 0 || loadingExperts || input.members.length === 0}>{busy ? '保存中…' : '保存'}</Button>}
+      {!readOnly && <Button type='submit' form={formId} disabled={busy || unavailable.length > 0 || loadingExperts || input.members.length === 0}>{busy ? '正在保存…' : input.visibility === 'tenant' && (sharing || team?.status !== 'published') ? '提交申请' : '保存'}</Button>}
     </SheetFooter>
     </>
   )

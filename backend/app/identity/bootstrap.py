@@ -1,4 +1,4 @@
-"""Create an initial tenant owner using an interactive password prompt."""
+"""Create an initial tenant administrator using an interactive password prompt."""
 
 import argparse
 from getpass import getpass
@@ -34,13 +34,13 @@ def main():
             if session.get(Tenant, args.tenant) is not None:
                 parser.error("租户已存在，请使用身份管理操作")
             create_tenant(session, args.tenant, args.tenant_name)
-            create_user(session, args.tenant, args.username, args.display_name, password, "owner")
+            create_user(session, args.tenant, args.username, args.display_name, password, "admin")
             session.commit()
     except IntegrityError:
         parser.error("租户或用户已存在")
     except ValueError as error:
         parser.error(str(error))
-    print(f"租户 {args.tenant} 的所有者账户已创建")
+    print(f"租户 {args.tenant} 的管理员账户已创建")
 
 
 if __name__ == "__main__":

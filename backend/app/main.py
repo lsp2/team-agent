@@ -25,6 +25,7 @@ from .providers import KnowledgeProvider, ModelProvider
 from .platform_domain import router as platform
 from .skills_domain import router as skills
 from .settings import Settings
+from .sharing import router as approvals
 from .storage import ObjectStore
 from .uploads import router as uploads, sweep_expired_uploads
 
@@ -119,7 +120,7 @@ def create_app(config=None, transport=None):
     async def invalid(request, exc):
         return JSONResponse({"detail": "请求参数无效", "request_id": request.state.request_id}, status_code=422)
 
-    for router in (core, integrations, identity, user_directory, role_directory, document_routes, uploads, agents, expert_teams, skills, knowledge, platform, chat):
+    for router in (core, integrations, identity, user_directory, role_directory, document_routes, uploads, agents, expert_teams, skills, knowledge, platform, chat, approvals):
         app.include_router(router, prefix="/api/v1")
     app.include_router(agent_knowledge, prefix="/api/v1")
     return app
