@@ -1,5 +1,4 @@
 import { ApprovalsPage } from '@/features/approvals'
-import { UsernameAvatar } from '@/components/username-avatar'
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
@@ -17,7 +16,7 @@ import { LayoutProvider } from '@/context/layout-provider'
 import { AgentsPage } from '@/features/agents'
 import { SkillsPage } from '@/features/skills'
 import { ExpertTeamsPage } from '@/features/expert-teams'
-import { hasPermission, type IdentitySession, SessionGate, SignOutButton } from '@/features/identity'
+import { hasPermission, type IdentitySession, SessionGate } from '@/features/identity'
 import { Link, useRoute } from '@/lib/router'
 import { ConnectorsPage } from '@/pages/connectors'
 import { KnowledgePage } from '@/pages/knowledge'
@@ -170,7 +169,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     <LayoutProvider>
       <TooltipProvider delayDuration={0}>
         <SidebarProvider>
-          <AppSidebar />
+          <AppSidebar session={session} sessionClient={sessionClient} />
           <SidebarInset>
             <Header fixed>
               <div className='flex min-w-0 items-center gap-2'>
@@ -187,11 +186,6 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
                   </Button>
                 )}
                 <SearchDialog modules={list} />
-                <div className='flex items-center gap-2' title={session.username || session.display_name} aria-label={'当前用户 ' + session.display_name}>
-                  <UsernameAvatar username={session.username || session.display_name} />
-                  <span className='hidden max-w-28 truncate text-sm text-muted-foreground lg:block'>{session.display_name}</span>
-                </div>
-                <SignOutButton sessionClient={sessionClient} />
               </div>
             </Header>
             <Main fluid={route === 'chat'}>{content()}</Main>

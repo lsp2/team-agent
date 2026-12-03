@@ -73,9 +73,3 @@ export const navGroups: NavGroup[] = [
     ],
   },
 ]
-
-export const workspaceUser = {
-  name: '集成调用身份',
-  email: 'integration-client@workspace',
-  avatar: '',
-}

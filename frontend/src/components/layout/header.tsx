@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { cn } from '@/lib/utils'
-import { Separator } from '@/components/ui/separator'
-import { SidebarTrigger } from '@/components/ui/sidebar'
+import { SidebarRail, useSidebar } from '@/components/ui/sidebar'
 
 type HeaderProps = React.HTMLAttributes<HTMLElement> & {
   fixed?: boolean
@@ -10,6 +9,7 @@ type HeaderProps = React.HTMLAttributes<HTMLElement> & {
 
 export function Header({ className, fixed, children, ...props }: HeaderProps) {
   const [offset, setOffset] = useState(0)
+  const { isMobile, openMobile } = useSidebar()
 
   useEffect(() => {
     const onScroll = () => {
@@ -39,8 +39,15 @@ export function Header({ className, fixed, children, ...props }: HeaderProps) {
             'after:absolute after:inset-0 after:-z-10 after:bg-background/20 after:backdrop-blur-lg'
         )}
       >
-        <SidebarTrigger variant='outline' className='max-md:scale-125' />
-        <Separator orientation='vertical' className='h-6' />
+        {isMobile && (
+          <SidebarRail
+            className='start-0 flex translate-x-0 md:hidden after:bg-sidebar-border focus-visible:outline-ring'
+            aria-label='切换侧栏'
+            aria-expanded={openMobile}
+            title='切换侧栏'
+            tabIndex={0}
+          />
+        )}
         {children}
       </div>
     </header>

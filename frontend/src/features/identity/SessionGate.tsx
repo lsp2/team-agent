@@ -1,5 +1,6 @@
 import { type QueryClient, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, type ReactNode, useId, useState } from 'react'
+import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -79,33 +80,22 @@ export function SessionGate({ children }: { children: (session: IdentitySession)
   return session.data ? children(session.data) : <LoginForm />
 }
 
-export function SignOutButton({ sessionClient }: { sessionClient?: QueryClient }) {
-  const nearestClient = useQueryClient()
-  const queryClient = sessionClient ?? nearestClient
+export function useSignOut(sessionClient: QueryClient) {
   const [pending, setPending] = useState(false)
-  const [error, setError] = useState('')
 
   async function logout() {
     setPending(true)
-    setError('')
     try {
       await signOut()
-      await queryClient.cancelQueries()
-      queryClient.setQueryData(identitySessionKey, null)
-      queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== 'identity' })
+      await sessionClient.cancelQueries()
+      sessionClient.setQueryData(identitySessionKey, null)
+      sessionClient.removeQueries({ predicate: (query) => query.queryKey[0] !== 'identity' })
     } catch {
-      setError('退出失败，请重试')
+      toast.error('退出失败，请重试')
     } finally {
       setPending(false)
     }
   }
 
-  return (
-    <div className="flex items-center gap-2">
-      {error && <span className="text-sm text-destructive" role="alert">{error}</span>}
-      <Button type="button" variant="ghost" size="sm" disabled={pending} onClick={() => void logout()}>
-        {pending ? '正在退出…' : '退出登录'}
-      </Button>
-    </div>
-  )
+  return { logout, pending }
 }

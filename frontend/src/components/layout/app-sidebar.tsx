@@ -1,18 +1,22 @@
+import type { QueryClient } from '@tanstack/react-query'
 import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
   SidebarHeader,
   SidebarRail,
+  useSidebar,
 } from '@/components/ui/sidebar'
 import { useLayout } from '@/context/layout-provider'
+import type { IdentitySession } from '@/features/identity'
 import { AppTitle } from './app-title'
-import { navGroups, workspaceUser } from './data/sidebar-data'
+import { navGroups } from './data/sidebar-data'
 import { NavGroup } from './nav-group'
 import { NavUser } from './nav-user'
 
-export function AppSidebar() {
+export function AppSidebar({ session, sessionClient }: { session: IdentitySession; sessionClient: QueryClient }) {
   const { collapsible, variant } = useLayout()
+  const { isMobile, open } = useSidebar()
 
   return (
     <Sidebar collapsible={collapsible} variant={variant}>
@@ -25,9 +29,17 @@ export function AppSidebar() {
         ))}
       </SidebarContent>
       <SidebarFooter>
-        <NavUser user={workspaceUser} />
+        <NavUser session={session} sessionClient={sessionClient} />
       </SidebarFooter>
-      <SidebarRail />
+      {!isMobile && (
+        <SidebarRail
+          className='focus-visible:after:bg-sidebar-ring'
+          aria-label='切换侧栏'
+          aria-expanded={open}
+          title='切换侧栏'
+          tabIndex={0}
+        />
+      )}
     </Sidebar>
   )
 }
