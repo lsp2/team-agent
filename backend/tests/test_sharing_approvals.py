@@ -92,7 +92,7 @@ def test_pending_submission_is_locked_and_only_reviewer_can_publish(client):
     assert not api.get(path, headers=headers("owner")).json()["can_edit"]
 
 
-def test_template_use_creates_private_application_and_private_sharing_copies(client):
+def test_template_use_publishes_personal_agents_and_requires_review_for_team_copies(client):
     api, _ = client
     personal = create_agent(api, "private_template")
     response = api.post("/agents/" + personal["id"] + "/publish-template", json={"version": personal["version"]})
@@ -104,8 +104,17 @@ def test_template_use_creates_private_application_and_private_sharing_copies(cli
     result = api.post("/agents/" + template["id"] + "/instantiate", headers=headers("owner"),
                       json={"name": "Copied", "version": template["version"], "visibility": "private"})
     assert result.status_code == 201, result.text
-    assert result.json()["status"] == "pending"
-    assert decide(api, latest(api, result.json()["id"])).status_code == 200
+    personal = result.json()
+    assert personal["status"] == "published" and personal["visibility"] == "private"
+    assert personal["pending_action"] is None
+    assert api.get("/approvals", headers=headers("owner")).json()["items"] == []
+    assert api.get("/agents/" + personal["id"], headers=headers("viewer")).status_code == 404
+
+    team = api.post("/agents/" + template["id"] + "/instantiate",
+                    json={"name": "Team copy", "version": template["version"], "visibility": "team"})
+    assert team.status_code == 201, team.text
+    assert team.json()["status"] == "pending"
+    assert latest(api, team.json()["id"])["action"] == "publish"
 
     private = create_agent(api, "private")
     copy = api.post("/agents/" + private["id"] + "/share", json={"name": private["name"], "version": private["version"]})
@@ -153,6 +162,9 @@ def test_private_dependencies_block_shared_agent_and_skill_unshare_removes_all_b
     for capabilities in ({"skills": ["skill"]}, {"knowledge_bases": [library_id]}):
         assert api.post("/agents", json={"name": "Denied", "visibility": "team", "capabilities": capabilities}).status_code == 422
     assert api.post("/skills/skill/publish").status_code == 200
+    pending = create_agent(api)
+    binding_path = "/skills/agents/" + pending["id"] + "/skill"
+    assert api.put(binding_path, json={"enabled": True}).status_code == 409
     owner = create_agent(api, "private", capabilities={"skills": ["skill"]})
     other = api.post("/agents", headers=headers("peer"), json={
         "name": "Peer", "capabilities": {"skills": ["skill"]},

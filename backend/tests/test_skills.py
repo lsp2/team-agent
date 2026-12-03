@@ -21,7 +21,7 @@ from app.skills_domain.models import SkillBinding, SkillRecord
 
 
 from app.platform_domain import PlatformRecord
-from app.sharing import Approval, router as approval_router
+from app.sharing import Approval
 from app.sharing_permissions import TEAM_PERMISSIONS
 
 PREFIX = "/api/v1/skills"
@@ -58,13 +58,12 @@ def client(tmp_path):
         return Principal(
             role="developer", display_name=user, session_id=user,
             tenant_id=tenants[user], user_id=actors[user],
-            permissions=frozenset({"agents.read", "agents.write", "approvals.review"} | TEAM_PERMISSIONS.keys()),
+            permissions=frozenset({"agents.read", "agents.write"} | TEAM_PERMISSIONS.keys()),
         )
 
     app.dependency_overrides[get_principal] = principal
     app.include_router(router, prefix="/api/v1")
     app.include_router(agents, prefix="/api/v1")
-    app.include_router(approval_router, prefix="/api/v1")
     try:
         with TestClient(app) as api:
             yield api, session_factory, actors
@@ -244,12 +243,7 @@ def test_agent_editor_and_template_copy_update_skill_groups(client):
     counts = {item["id"]: item["enabled_bindings"] for item in api.get(PREFIX + "/agents?filter=enabled").json()["items"]}
     assert counts[agent["id"]] == counts[template["id"]] == 1
 
-    blocked = api.put(group + "/" + skill_id, json={"enabled": False})
-    assert blocked.status_code == 409
-    approval = "/api/v1/approvals/" + agent["withdraw_approval_id"]
-    revision = api.get(approval).json()["version"]
-    assert api.patch(approval, json={"version": revision, "status": "approved"}).status_code == 200
-    agent = api.get(endpoint + "/" + agent["id"]).json()
+    assert agent["status"] == "published" and agent["withdraw_approval_id"] is None
     edited = api.put(endpoint + "/" + agent["id"], json={
         "version": agent["version"], "capabilities": {"skills": []},
     })

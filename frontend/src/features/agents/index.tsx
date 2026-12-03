@@ -239,7 +239,7 @@ function AgentConfigSheet({ mode, scope, canWrite, onClose, onSaved }: {
     mode.kind === 'new' ? isTemplate(mode.visibility) ? '新建模板' : '新建智能体' : '配置详情'
   const [trigger] = useState(() => document.activeElement)
   const description = mode.kind === 'share' ? '提交一个团队副本供管理员审核。' :
-    mode.kind === 'copy' ? mode.visibility === 'team' ? '根据模板创建团队智能体并提交审核。' : '根据模板创建个人智能体并提交审核。' :
+    mode.kind === 'copy' ? mode.visibility === 'team' ? '根据模板创建团队智能体并提交审核。' : '根据模板直接创建个人智能体。' :
     mode.kind === 'publish-template' ? mode.direct ? '创建一个团队模板副本。' : '提交团队模板副本供管理员审核。' :
     '配置模型、能力和运行参数。'
   const ready = newAgent ? defaults.isSuccess && defaults.isFetchedAfterMount : detail.isSuccess && !reloading
@@ -318,6 +318,7 @@ function VersionedEditor({ detail, mode, canWrite, onSave, ...props }: {
       mode.kind === 'save-template' ? 'private_template' : mode.kind === 'publish-template' ? 'template' : undefined}
     canSaveAsTemplate={mode.kind === 'new' && !isTemplate(mode.visibility)}
     submitLabel={mode.kind === 'publish-template' ? mode.direct ? '创建团队版' : '提交申请' :
+      mode.kind === 'copy' ? mode.visibility === 'team' ? '提交申请' : '创建个人智能体' :
       mode.kind === 'view' && snapshot?.status === 'draft' && snapshot.visibility === 'private' ? '发布个人版' : undefined}
     copying={mode.kind === 'copy'}
     readOnly={!canWrite || (mode.kind === 'view' && !snapshot?.can_edit)}

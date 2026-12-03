@@ -192,7 +192,7 @@ def validate_shared_capabilities(session, tenant_id, capabilities):
                 raise HTTPException(422, message)
 
 
-def _insert(session, principal, values, payload, *, review_private=False, direct_template=False):
+def _insert(session, principal, values, payload, *, direct_template=False):
     row = AgentRecord(id=uuid4().hex, tenant_id=principal.tenant_id, owner_id=principal.user_id, **values)
     if row.visibility == "private_template":
         row.status = "draft"
@@ -204,8 +204,6 @@ def _insert(session, principal, values, payload, *, review_private=False, direct
     elif row.visibility == "team":
         require_permission(principal, "agents.share")
         validate_shared_capabilities(session, row.tenant_id, row.capabilities)
-        row.status = "pending"
-    elif review_private:
         row.status = "pending"
 
     if row.model.get("provider_id"):
@@ -287,8 +285,6 @@ def edit_agent(agent_id: str, request: Request, payload: EditFields, principal: 
             if row.status != "published":
                 require_permission(principal, "agents.share")
                 status, action = "pending", "publish"
-        elif row.status in ("pending", "rejected") and status != "draft":
-            status, action = "pending", "publish"
         elif row.status == "published" and status == "draft":
             reject_member_change(session, row, principal)
         if status == "draft":
@@ -336,14 +332,14 @@ def delete_agent(agent_id: str, request: Request, principal: Writer, version: An
         return Response(status_code=status)
 
 
-def _copy_agent(session, principal, source, payload, visibility, *, review_private=False, direct_template=False):
+def _copy_agent(session, principal, source, payload, visibility, *, direct_template=False):
     protect_pending_request(session, principal, "agent", source.id)
     if source.version != payload.version:
         raise _conflict()
     values = _patch(source, _dump(payload, partial=True))
     defaults = {key: getattr(source, key) for key in ("name", "description", "runtime", "tags", *CONFIG_FIELDS)}
     return _insert(session, principal, defaults | values | {"visibility": visibility, "status": "published"},
-                   payload, review_private=review_private, direct_template=direct_template)
+                   payload, direct_template=direct_template)
 
 
 @router.post("/{agent_id}/instantiate", response_model=Detail, status_code=201)
@@ -353,7 +349,7 @@ def instantiate_template(agent_id: str, request: Request, payload: Instantiate, 
         source = _record(session, principal, agent_id, lock=True)
         if source.visibility not in TEMPLATE_VISIBILITIES or source.status in ("pending", "rejected"):
             raise HTTPException(409, "请选择可用的模板")
-        return _copy_agent(session, principal, source, payload, payload.visibility or "private", review_private=True)
+        return _copy_agent(session, principal, source, payload, payload.visibility or "private")
 
 
 @router.post("/{agent_id}/save-template", response_model=Detail, status_code=201)

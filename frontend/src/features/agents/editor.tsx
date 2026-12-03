@@ -285,8 +285,8 @@ export function AgentEditor({ detail, profileDefaults, newVisibility, copying, c
       {!readOnly && canSaveAsTemplate && !isTemplate(input.visibility) &&
         <Button type='button' onClick={() => save(true)} variant='outline' disabled={busy || conflict}>存为模板</Button>}
       {!readOnly && <Button type='submit' form={formId} disabled={busy || conflict}>
-        {busy ? '正在保存…' : submitLabel ?? (copying || input.visibility === 'team' && detail?.status !== 'published' ||
-          detail?.status === 'pending' || detail?.status === 'rejected' ? '提交申请' : '保存')}
+        {busy ? '正在保存…' : submitLabel ?? (input.visibility === 'team' && detail?.status !== 'published' ||
+          detail?.status === 'pending' || detail?.visibility === 'template' && detail.status === 'rejected' ? '提交申请' : '保存')}
       </Button>}
     </SheetFooter>
     </>
