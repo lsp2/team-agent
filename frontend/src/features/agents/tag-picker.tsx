@@ -1,10 +1,18 @@
 import { useState } from 'react'
-import { Check, ChevronsUpDown, Plus, X } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
+import { Plus } from 'lucide-react'
+import {
+  Combobox,
+  ComboboxChip,
+  ComboboxChips,
+  ComboboxChipsInput,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxValue,
+  useComboboxAnchor,
+} from '@/components/ui/combobox'
 import { Field, FieldLabel } from '@/components/ui/field'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 
 const maxTags = 100
 const maxTagLength = 256
@@ -16,71 +24,53 @@ export function AgentTagPicker({ id, options, value, onChange, disabled }: {
   onChange: (tags: string[]) => void
   disabled: boolean
 }) {
+  const anchor = useComboboxAnchor()
   const [query, setQuery] = useState('')
   const term = query.trim()
   const normalized = term.toLowerCase()
   const tags = [...new Set([...options, ...value])]
-  const matches = tags.filter((tag) => tag.toLowerCase().includes(normalized))
+  const exact = tags.find((tag) => tag.toLowerCase() === normalized)
   const atLimit = value.length >= maxTags
-  const canCreate = term.length > 0 && !atLimit && !tags.some((tag) => tag.toLowerCase() === normalized)
-
-  function toggle(tag: string) {
-    if (value.includes(tag)) onChange(value.filter((selected) => selected !== tag))
-    else if (!atLimit) onChange([...value, tag])
-  }
+  const newTag = term && !exact && !atLimit ? term : undefined
+  const matches = tags.filter((tag) => tag !== exact && tag.toLowerCase().includes(normalized))
+  const firstMatch = exact ?? newTag
+  const filteredItems = firstMatch ? [firstMatch, ...matches] : matches
 
   return (
     <Field className='min-w-0 gap-1.5'>
       <FieldLabel htmlFor={id}>标签</FieldLabel>
-      <Popover onOpenChange={(open) => { if (!open) setQuery('') }}>
-        <PopoverTrigger asChild>
-          <Button id={id} type='button' variant='outline' disabled={disabled} className='w-full justify-between font-normal'>
-            选择或新增标签<ChevronsUpDown aria-hidden='true' className='opacity-50' />
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent align='start' className='w-56 max-w-[var(--radix-popover-content-available-width)] p-0'>
-          <Command shouldFilter={false}>
-            <CommandInput aria-label='搜索标签' placeholder='搜索' className='h-8 py-0 focus-visible:outline-none' value={query}
-              onValueChange={setQuery} maxLength={maxTagLength} />
-            <CommandList className='max-h-[min(11rem,calc(var(--radix-popover-content-available-height)-2rem))]'>
-              <CommandEmpty className='py-3'>{atLimit ? '已达到 100 个标签上限' : '输入名称可新增标签'}</CommandEmpty>
-              {matches.length > 0 && (
-                <CommandGroup>
-                  {matches.map((tag) => {
-                    const checked = value.includes(tag)
-                    return (
-                      <CommandItem key={tag} value={'tag:' + tag} disabled={disabled || (atLimit && !checked)} onSelect={() => toggle(tag)}>
-                        <span className='min-w-0 flex-1 break-all'>{tag}</span>
-                        {checked && <><Check aria-hidden='true' /><span className='sr-only'>已添加</span></>}
-                      </CommandItem>
-                    )
-                  })}
-                </CommandGroup>
-              )}
-              {canCreate && (
-                <CommandGroup>
-                  <CommandItem value='create-tag' disabled={disabled} onSelect={() => { toggle(term); setQuery('') }}>
-                    <Plus aria-hidden='true' /><span className='min-w-0 break-all'>新增「{term}」</span>
-                  </CommandItem>
-                </CommandGroup>
-              )}
-            </CommandList>
-          </Command>
-        </PopoverContent>
-      </Popover>
-      {value.length > 0 && (
-        <ul className='flex flex-wrap gap-1.5' aria-label='已选标签'>
-          {value.map((tag) => (
-            <li key={tag} className='min-w-0'>
-              <Badge variant='secondary' className='max-w-full gap-1 whitespace-normal'>
-                <span className='min-w-0 break-all'>{tag}</span>
-                {!disabled && <Button type='button' variant='ghost' size='icon' className='size-5 shrink-0'
-                  aria-label={'移除标签 ' + tag} onClick={() => toggle(tag)}><X aria-hidden='true' className='size-3' /></Button>}
-              </Badge>
-            </li>
-          ))}
-        </ul>
-      )}
+      <Combobox multiple autoHighlight disabled={disabled} value={value} items={newTag ? [...tags, newTag] : tags}
+        filteredItems={filteredItems} inputValue={query} onInputValueChange={setQuery}
+        onValueChange={(tags) => {
+          if (tags.length <= maxTags || tags.length < value.length) onChange(tags)
+          setQuery('')
+        }}>
+        <ComboboxChips ref={anchor} className='min-w-0'>
+          <ComboboxValue>
+            {value.map((tag) => (
+              <ComboboxChip className='min-w-0 max-w-full' key={tag} showRemove={!disabled}>
+                <span className='min-w-0 truncate' title={tag}>{tag}</span>
+              </ComboboxChip>
+            ))}
+          </ComboboxValue>
+          <ComboboxChipsInput id={id} maxLength={maxTagLength} className='h-6 min-w-[5rem] focus-visible:outline-none'
+            placeholder={value.length ? '搜索' : '选择或新增标签'}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !filteredItems.length && !event.nativeEvent.isComposing) event.preventDefault()
+            }} />
+        </ComboboxChips>
+        <ComboboxContent anchor={anchor}>
+          <ComboboxEmpty>{atLimit ? '已达到 100 个标签上限' : '输入名称可新增标签'}</ComboboxEmpty>
+          <ComboboxList className='max-h-[min(11rem,var(--available-height))]'>
+            {(tag) => (
+              <ComboboxItem key={tag} value={tag} disabled={atLimit && !value.includes(tag)}>
+                {tag === newTag && <Plus aria-hidden='true' />}
+                <span className='min-w-0 break-all'>{tag === newTag ? '新增「' + tag + '」' : tag}</span>
+              </ComboboxItem>
+            )}
+          </ComboboxList>
+        </ComboboxContent>
+      </Combobox>
     </Field>
   )
 }
