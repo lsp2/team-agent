@@ -152,7 +152,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
                   <TableRowActions name={team.name} configure={() => setSelected(team)}
                     actions={[
                       ...(team.can_create_team || team.can_share ? [{
-                        label: team.can_create_team ? '直接创建团队版' : '申请发布团队版',
+                        label: '创建团队版',
                         run: () => { setTeamCreation(team.can_create_team ? 'direct' : 'request'); setSelected(team) },
                       }] : []),
                     ]}
@@ -168,12 +168,12 @@ export function ExpertTeamsPage({ scope, canWrite }: {
         <Sheet open onOpenChange={(open) => { if (!open) close() }}>
           <SheetContent side='right' className='w-full gap-0 overflow-hidden sm:max-w-2xl' showCloseButton={!mutation.isPending}>
             <SheetHeader className='shrink-0 border-b pe-12'>
-              <SheetTitle>{sharing ? direct ? '直接创建团队专家团' : '申请发布团队专家团' : selected === 'create' ? '新建专家团' : selected.can_edit && canWrite ? '编辑专家团' : '查看专家团'}</SheetTitle>
-              <SheetDescription>{sharing ? direct ? '配置已发布的团队专家成员。' : '提交独立的团队副本供管理员审核。' : '配置已发布的专家成员及协作方式。'}</SheetDescription>
+              <SheetTitle>{sharing ? '创建团队专家团' : selected === 'create' ? '新建专家团' : selected.can_edit && canWrite ? '编辑专家团' : '查看专家团'}</SheetTitle>
+              <SheetDescription>{sharing ? '为团队副本配置专家成员及协作方式。' : '配置已发布的专家成员及协作方式。'}</SheetDescription>
             </SheetHeader>
             <TeamForm key={selected === 'create' ? 'create' : selected.id} team={selected === 'create' ? undefined : selected} experts={experts}
               loadingExperts={agents.isPending} expertsError={agents.error} retryExperts={() => void agents.refetch()}
-              readOnly={!canWrite || (selected !== 'create' && !selected.can_edit)} sharing={sharing} direct={direct}
+              readOnly={!canWrite || (selected !== 'create' && !selected.can_edit)} sharing={sharing}
               busy={mutation.isPending} error={mutation.error} onClose={close} formId={formId}
               onSave={(input) => mutation.mutate({ team: selected === 'create' ? undefined : selected, input })} />
           </SheetContent>
@@ -189,7 +189,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
   )
 }
 
-function TeamForm({ team, experts, loadingExperts, expertsError, retryExperts, readOnly, sharing, direct, busy, error, onSave, onClose, formId }: {
+function TeamForm({ team, experts, loadingExperts, expertsError, retryExperts, readOnly, sharing, busy, error, onSave, onClose, formId }: {
   team?: Team
   experts: AgentSummary[]
   loadingExperts: boolean
@@ -197,7 +197,6 @@ function TeamForm({ team, experts, loadingExperts, expertsError, retryExperts, r
   retryExperts: () => void
   readOnly: boolean
   sharing: boolean
-  direct: boolean
   busy: boolean
   error: Error | null
   onSave: (input: TeamInput) => void
@@ -284,7 +283,7 @@ function TeamForm({ team, experts, loadingExperts, expertsError, retryExperts, r
     </ScrollArea>
     <SheetFooter className='shrink-0 flex-row flex-wrap justify-end border-t'>
       <Button type='button' variant='outline' disabled={busy} onClick={onClose}>{readOnly ? '关闭' : '取消'}</Button>
-      {!readOnly && <Button type='submit' form={formId} disabled={busy || unavailable.length > 0 || loadingExperts || input.members.length === 0}>{busy ? '正在保存…' : direct ? '创建团队版' : input.visibility === 'tenant' && (team?.visibility !== 'tenant' || team.status !== 'published') ? '提交申请' : team?.status === 'draft' ? '发布个人版' : '保存'}</Button>}
+      {!readOnly && <Button type='submit' form={formId} disabled={busy || unavailable.length > 0 || loadingExperts || input.members.length === 0}>{busy ? '正在保存…' : sharing ? '创建团队版' : team?.status === 'draft' ? '发布个人版' : '保存'}</Button>}
     </SheetFooter>
     </>
   )
