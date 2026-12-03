@@ -9,8 +9,10 @@ from sqlalchemy.orm import sessionmaker
 from app.agents_domain import router as agents
 from app.expert_teams import router as teams
 from app.identity import Principal, get_principal
+from app.identity.models import User
 from app.identity.service import DEFAULT_PERMISSIONS, create_tenant
 from app.knowledge import router as knowledge
+from app.platform_domain import PlatformRecord
 from app.sharing import router as approvals
 from app.skills_domain import router as skills
 from app.skills_domain.models import SkillRecord
@@ -23,10 +25,13 @@ def headers(user):
 
 @pytest.fixture
 def client(database):
+    PlatformRecord.__table__.create(database.engine, checkfirst=True)
     app = FastAPI()
     factory = sessionmaker(database.engine, expire_on_commit=False)
     with factory.begin() as db:
         create_tenant(db, "tenant", "Sharing test")
+        db.add(User(id="peer", tenant_id="tenant", role="developer", username="peer", display_name="Peer",
+                    password_hash="fixture-only"))
     app.state.db = SimpleNamespace(available=True, session=factory)
     for router in (agents, teams, knowledge, approvals, skills):
         app.include_router(router)
@@ -137,11 +142,11 @@ def test_destructive_team_requests_apply_only_after_approval_and_protect_members
     assert decide(api, latest(api, team_id)).status_code == 200
     assert api.get(team_path).status_code == 404
 
-    assert api.post(path + "/unshare", params={"version": current["version"]}).status_code == 202
+    assert api.post(path + "/unshare", params={"version": current["version"]}).status_code in (404, 405)
+    assert api.delete(path, params={"version": current["version"]}).status_code == 202
     assert api.get(path, headers=headers("viewer")).status_code == 200
     assert decide(api, latest(api, current["id"])).status_code == 200
-    assert api.get(path, headers=headers("viewer")).status_code == 404
-    assert api.get(path).json()["visibility"] == "private"
+    assert api.get(path).status_code == 404
 
 
 def test_private_dependencies_block_shared_agent_and_skill_unshare_removes_all_bindings(client):
@@ -236,5 +241,36 @@ def test_expert_team_share_creates_a_new_pending_record(client):
     assert shared["id"] != original["id"] and shared["status"] == "pending"
     assert api.get(shared_path, headers=headers("viewer")).status_code == 404
     assert decide(api, latest(api, shared["id"])).status_code == 200
-    assert api.get(shared_path, headers=headers("viewer")).json()["status"] == "published"
+    published = api.get(shared_path, headers=headers("viewer")).json()
+    assert published["status"] == "published"
+    assert api.post(shared_path + "/unshare", params={"version": published["version"]}).status_code in (404, 405)
+    assert api.delete(shared_path, params={"version": published["version"]}).status_code == 202
+    assert decide(api, latest(api, shared["id"])).status_code == 200
+    assert api.get(shared_path).status_code == 404
     assert api.get(path).json()["visibility"] == "private"
+
+def test_delete_explains_visible_expert_team_references_without_revealing_personal_ones(client):
+    api, _ = client
+    agent = create_agent(api)
+    assert decide(api, latest(api, agent["id"])).status_code == 200
+    path = "/agents/" + agent["id"]
+    version = api.get(path).json()["version"]
+    team = api.post("/expert-teams", headers=headers("peer"), json={
+        "name": "Peer personal team", "visibility": "private", "members": [agent["id"]],
+    })
+    assert team.status_code == 201, team.text
+    assert api.get("/expert-teams", headers=headers("peer")).json()["items"][0]["creator_username"] == "peer"
+
+    hidden = api.delete(path, params={"version": version})
+    assert hidden.status_code == 409
+    assert "Peer personal team" not in hidden.json()["detail"]
+    visible = api.delete(path, headers=headers("peer"), params={"version": version})
+    assert visible.status_code == 409
+    assert "Peer personal team" in visible.json()["detail"]
+    assert "移除此成员" in visible.json()["detail"]
+    assert "创建者：peer" in visible.json()["detail"]
+    diagnostic = api.delete(path, headers=headers("admin"), params={"version": version})
+    assert diagnostic.status_code == 409
+    assert "Peer personal team" in diagnostic.json()["detail"]
+    assert "创建者：peer" in diagnostic.json()["detail"]
+    assert api.get("/expert-teams/" + team.json()["id"], headers=headers("admin")).status_code == 404

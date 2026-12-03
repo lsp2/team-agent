@@ -110,7 +110,6 @@ class Summary(AgentFields):
     can_create_team_template: bool
     status: Literal["draft", "published", "pending", "rejected"] | None
     can_delete: bool
-    can_unshare: bool
     can_share: bool
     pending_action: str | None = None
     creator_username: str | None = None

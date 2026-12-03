@@ -36,7 +36,7 @@ export function AgentsPage({ canWrite, canShare, scope }: {
   const [status, setStatus] = useState('all')
   const [search, setSearch] = useState('')
   const [mode, setMode] = useState<Mode | null>(null)
-  const [confirming, setConfirming] = useState<{ row: AgentSummary; action: 'delete' | 'unshare' }>()
+  const [confirming, setConfirming] = useState<AgentSummary>()
   const templates = group === 'templates'
   const groupName = group === 'templates' ? '模板' : '智能体'
   const term = search.trim().toLowerCase()
@@ -71,14 +71,13 @@ export function AgentsPage({ canWrite, canShare, scope }: {
     setMode(null)
   }
 
-  async function confirmAction(row: AgentSummary, action: 'delete' | 'unshare') {
-    if (action === 'unshare') await agentApi.unshare(row.id, row.version)
-    else await agentApi.remove(row.id, row.version)
+  async function remove(row: AgentSummary) {
+    await agentApi.remove(row.id, row.version)
     void queryClient.invalidateQueries({ queryKey: listKey })
     void queryClient.invalidateQueries({ queryKey: ['skill-agents', scope] })
     void queryClient.invalidateQueries({ queryKey: ['skill-agent-bindings', scope] })
     void queryClient.invalidateQueries({ queryKey: ['approvals', scope] })
-    toast.success(action === 'unshare' || (row.visibility === 'template' && row.status === null || row.visibility === 'team' && row.status === 'published')
+    toast.success(usesDeletionApproval(row)
       ? '已提交审核申请' : isTemplate(row.visibility) ? '已删除模板' : '已删除智能体')
   }
 
@@ -122,20 +121,17 @@ export function AgentsPage({ canWrite, canShare, scope }: {
               <TableHead>可见性</TableHead>{!templates && <TableHead>状态</TableHead>}
               <TableHead>创建日期</TableHead><TableHead>最后编辑日期</TableHead><TableHead className='text-right'>操作</TableHead>
             </TableRow></TableHeader>
-            <TableBody>{rows.map((row) => <AgentRow key={row.id} row={row} canWrite={canWrite} canShare={canShare} onOpen={setMode} onAction={(row, action) => setConfirming({ row, action })} />)}</TableBody>
+            <TableBody>{rows.map((row) => <AgentRow key={row.id} row={row} canWrite={canWrite} canShare={canShare} onOpen={setMode} onRemove={setConfirming} />)}</TableBody>
           </Table>
         ) : <div className='rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground'>
           {term || visibility !== 'all' || status !== 'all' ? '没有符合筛选条件的结果' : '暂无' + groupName}
         </div>
       )}
       {confirming && <DeleteConfirmation
-        title={(confirming.action === 'unshare' ? '取消共享' : '删除') + (isTemplate(confirming.row.visibility) ? '模板' : '智能体')}
-        action={confirming.action === 'unshare' ? '取消共享' : '删除'}
-        name={confirming.row.name}
-        consequence={confirming.action === 'unshare' || confirming.row.visibility === 'template' && confirming.row.status === null ||
-          confirming.row.visibility === 'team' && confirming.row.status === 'published'
-          ? '管理员通过审核后生效。' : '删除后无法恢复。'}
-        close={() => setConfirming(undefined)} remove={() => confirmAction(confirming.row, confirming.action)} />}
+        title={isTemplate(confirming.visibility) ? '删除模板' : '删除智能体'}
+        name={confirming.name}
+        consequence={usesDeletionApproval(confirming) ? '管理员通过审核后删除此团队版。' : '删除后无法恢复。'}
+        close={() => setConfirming(undefined)} remove={() => remove(confirming)} />}
       {mode && (
         <AgentConfigSheet mode={mode} scope={scope} canWrite={canWrite} onClose={() => setMode(null)} onSaved={saved} />
       )}
@@ -144,12 +140,16 @@ export function AgentsPage({ canWrite, canShare, scope }: {
 }
 
 
-function AgentRow({ row, canWrite, canShare, onOpen, onAction }: {
+function usesDeletionApproval(row: AgentSummary) {
+  return row.visibility === 'template' && row.status === null || row.visibility === 'team' && row.status === 'published'
+}
+
+function AgentRow({ row, canWrite, canShare, onOpen, onRemove }: {
   row: AgentSummary
   canWrite: boolean
   canShare: boolean
   onOpen: (mode: Mode) => void
-  onAction: (row: AgentSummary, action: 'delete' | 'unshare') => void
+  onRemove: (row: AgentSummary) => void
 }) {
   const template = isTemplate(row.visibility)
   const actions = [
@@ -161,10 +161,9 @@ function AgentRow({ row, canWrite, canShare, onOpen, onAction }: {
     ...(row.can_share ? [{ label: '发布共享', run: () => onOpen({ kind: 'share', id: row.id }) }] : []),
     ...(row.can_request_team_template ? [{ label: '申请发布团队版', run: () => onOpen({ kind: 'publish-template', id: row.id, direct: false }) }] : []),
     ...(row.can_create_team_template ? [{ label: '直接创建团队版', run: () => onOpen({ kind: 'publish-template', id: row.id, direct: true }) }] : []),
-    ...(row.can_unshare ? [{ label: '取消共享', run: () => onAction(row, 'unshare') }] : []),
   ]
-  const status = row.pending_action === 'delete' || row.pending_action === 'unshare'
-    ? <StatusBadge tone='warning'>{row.pending_action === 'delete' ? '待审核删除' : '待审核取消共享'}</StatusBadge>
+  const status = row.pending_action === 'delete'
+    ? <StatusBadge tone='warning'>待审核删除</StatusBadge>
     : row.status && <StatusBadge tone={publicationTones[row.status]}>{publicationLabels[row.status]}</StatusBadge>
   return (
     <TableRow>
@@ -185,7 +184,7 @@ function AgentRow({ row, canWrite, canShare, onOpen, onAction }: {
       <TableCell className='whitespace-nowrap'><time dateTime={row.updated_at}>{formatTableDate(row.updated_at)}</time></TableCell>
       <TableCell>
         <TableRowActions name={row.name} configure={() => onOpen({ kind: 'view', id: row.id })}
-          actions={actions} remove={row.can_delete ? () => onAction(row, 'delete') : undefined} />
+          actions={actions} remove={row.can_delete ? () => onRemove(row) : undefined} />
       </TableCell>
     </TableRow>
   )

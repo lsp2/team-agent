@@ -1,17 +1,14 @@
 TEAM_PERMISSIONS = {
     "agents.request_team_template": ("智能体", "申请发布团队模板"),
     "agents.create_team_template": ("智能体", "直接创建团队模板"),
-    "agents.unshare_template": ("智能体", "申请取消共享团队模板"),
     "agents.edit_template": ("智能体", "编辑团队模板"),
     "agents.delete_template": ("智能体", "申请删除团队模板"),
     "agents.share": ("智能体", "申请发布团队智能体"),
     "agents.edit_team": ("智能体", "编辑团队智能体"),
     "agents.delete_team": ("智能体", "申请删除团队智能体"),
-    "agents.unshare_team": ("智能体", "申请取消共享团队智能体"),
     "teams.share": ("专家团", "申请发布团队专家团"),
     "teams.edit_team": ("专家团", "编辑团队专家团"),
     "teams.delete_team": ("专家团", "申请删除团队专家团"),
-    "teams.unshare_team": ("专家团", "申请取消共享团队专家团"),
     "skills.share": ("技能库", "共享或取消共享技能"),
     "knowledge.share": ("知识库", "新建团队可用的知识库"),
     "knowledge.edit_team": ("知识库", "编辑团队知识库"),
@@ -19,3 +16,7 @@ TEAM_PERMISSIONS = {
     "knowledge.unshare_team": ("知识库", "申请取消共享知识库"),
 }
 REVIEW_PERMISSION = "approvals.review"
+
+RETIRED_DUPLICATE_SHARING_PERMISSIONS = {
+    "agents.unshare_template", "agents.unshare_team", "teams.unshare_team",
+}

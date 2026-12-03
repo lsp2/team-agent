@@ -21,9 +21,8 @@ export type AgentSummary = Omit<AgentFields, 'status'> & {
   can_request_team_template: boolean
   can_create_team_template: boolean
   can_delete: boolean
-  can_unshare: boolean
   can_share: boolean
-  pending_action: 'publish' | 'delete' | 'unshare' | null
+  pending_action: 'publish' | 'delete' | null
   creator_username?: string | null
   id: string
   version: number
@@ -93,8 +92,6 @@ export const agentApi = {
     request<AgentDetail>('/' + encodeURIComponent(id) + '/publish-template', 'POST', { ...input, version, direct }),
   share: (id: string, version: number, input: AgentInput) =>
     request<AgentDetail>('/' + encodeURIComponent(id) + '/share', 'POST', { ...input, version }),
-  unshare: (id: string, version: number) =>
-    request<undefined>('/' + encodeURIComponent(id) + '/unshare?version=' + version, 'POST'),
   remove: (id: string, version: number) =>
     request<undefined>('/' + encodeURIComponent(id) + '?version=' + version, 'DELETE'),
 }

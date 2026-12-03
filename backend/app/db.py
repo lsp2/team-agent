@@ -69,6 +69,7 @@ class Database:
                     self._migrate_knowledge(connection)
                     self._migrate_sharing_roles(connection)
                     self._migrate_template_permissions(connection)
+                    self._retire_duplicate_sharing_actions(connection)
                     initialize_shared_soul(connection)
                     inspector = inspect(connection)
                     if inspector.has_table("chat_sessions") and not any(
@@ -166,7 +167,7 @@ class Database:
             for slug, permissions in roles:
                 desired = set(permissions) - {"agents.create_template"}
                 if slug == "developer":
-                    desired.update({"agents.request_team_template", "agents.unshare_template"})
+                    desired.add("agents.request_team_template")
                 elif slug == "admin":
                     desired = set(DEFAULT_PERMISSIONS["admin"])
                 elif slug != "owner" and "agents.create_template" in permissions:
@@ -181,6 +182,37 @@ class Database:
                     "ON CONFLICT (tenant_id, slug) DO UPDATE SET version = EXCLUDED.version",
                     (tenant, slug, uuid4().hex),
                 )
+
+    @staticmethod
+    def _retire_duplicate_sharing_actions(connection: Connection) -> None:
+        from uuid import uuid4
+
+        from sqlalchemy.dialects.postgresql import JSONB, insert
+
+        from app.identity.models import Role, RoleRevision
+        from app.sharing import Approval
+        from app.sharing_permissions import RETIRED_DUPLICATE_SHARING_PERMISSIONS
+
+        # An old unshare approval requested a visibility change. Never convert it into a deletion.
+        connection.execute(update(Approval).where(
+            Approval.kind.in_(("agent", "team")), Approval.action == "unshare", Approval.status == "pending",
+        ).values(
+            status="withdrawn", note="团队版取消共享已并入删除，请重新提交删除申请。",
+            version=Approval.version + 1, updated_at=datetime.now(timezone.utc),
+        ))
+        roles = connection.execute(select(Role.tenant_id, Role.slug, Role.permissions).where(or_(*(
+            Role.permissions.cast(JSONB).contains([permission])
+            for permission in RETIRED_DUPLICATE_SHARING_PERMISSIONS
+        )))).all()
+        for tenant_id, slug, permissions in roles:
+            connection.execute(update(Role).where(Role.tenant_id == tenant_id, Role.slug == slug).values(
+                permissions=sorted(set(permissions) - RETIRED_DUPLICATE_SHARING_PERMISSIONS),
+            ))
+            revision = insert(RoleRevision).values(tenant_id=tenant_id, slug=slug, version=uuid4().hex)
+            connection.execute(revision.on_conflict_do_update(
+                index_elements=[RoleRevision.tenant_id, RoleRevision.slug],
+                set_={"version": revision.excluded.version},
+            ))
 
     @staticmethod
     def _backfill_skill_bindings(connection: Connection) -> None:

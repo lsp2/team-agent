@@ -162,3 +162,33 @@ def test_sharing_role_migration_preserves_administrator_access_and_runs_once(dat
         Database._migrate_template_permissions(connection)
     with database.session() as db:
         assert db.get(Role, ("legacy", "developer")).permissions == ["agents.read"]
+
+def test_upgrade_withdraws_obsolete_unshare_requests_and_retires_only_their_permissions(database):
+    from app.db import Database
+    from app.identity.models import Role, RoleRevision
+    from app.sharing import Approval
+
+    if database.engine.dialect.name != "postgresql":
+        pytest.skip("Production role migration targets PostgreSQL")
+    with database.session() as db:
+        create_tenant(db, "legacy", "Legacy")
+        previous = {"agents.unshare_team", "teams.unshare_team", "agents.unshare_template", "knowledge.unshare_team"}
+        update_role(db, "legacy", "developer", previous)
+        approvals = [
+            Approval(id=kind, tenant_id="legacy", kind=kind, target_id=kind, action="unshare",
+                     name=kind, applicant_id="member", status="pending")
+            for kind in ("agent", "team", "knowledge")
+        ]
+        db.add_all(approvals)
+        revision = db.get(RoleRevision, ("legacy", "developer")).version
+        db.commit()
+    with database.engine.begin() as connection:
+        Database._retire_duplicate_sharing_actions(connection)
+        Database._retire_duplicate_sharing_actions(connection)
+    with database.session() as db:
+        assert db.get(Role, ("legacy", "developer")).permissions == ["knowledge.unshare_team"]
+        assert db.get(RoleRevision, ("legacy", "developer")).version != revision
+        for kind in ("agent", "team"):
+            request = db.get(Approval, kind)
+            assert request.status == "withdrawn" and request.version == 2
+        assert db.get(Approval, "knowledge").status == "pending"

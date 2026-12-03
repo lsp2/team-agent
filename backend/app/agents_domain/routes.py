@@ -77,14 +77,6 @@ def _published_template(row):
     return row.visibility == "template" and row.status not in ("pending", "rejected")
 
 
-def _can_unshare(row, principal):
-    if not principal.allows("agents.write"):
-        return False
-    if _published_template(row):
-        return permits(principal, "agents.unshare_template")
-    return row.visibility == "team" and row.status == "published" and permits(principal, "agents.unshare_team")
-
-
 def _conflict():
     return HTTPException(409, "配置已更新，请重新加载后再试")
 
@@ -103,7 +95,6 @@ def _summary(row: AgentRecord, principal: Principal, creator_username: str | Non
         "can_create_team_template": owns_personal_template and permits(principal, "agents.create_team_template"),
         "can_edit": _can_edit(row, principal) and not destructive,
         "can_delete": _can_delete(row, principal) and not destructive,
-        "can_unshare": _can_unshare(row, principal) and not destructive,
         "can_share": (row.visibility == "private" and row.status == "published"
                       and row.owner_id == principal.user_id and principal.allows("agents.write")
                       and permits(principal, "agents.share")),
@@ -277,7 +268,7 @@ def edit_agent(agent_id: str, request: Request, payload: EditFields, principal: 
         visibility = values.get("visibility", row.visibility)
         publishing_draft = row.visibility == "private" and row.status == "draft" and visibility == "team"
         if visibility != row.visibility and not publishing_draft:
-            raise HTTPException(409, "请使用共享、取消共享或保存为模板操作")
+            raise HTTPException(409, "请使用发布共享、删除或存为模板操作")
         status = values.get("status", row.status)
         action = None
         if visibility == "private_template":
@@ -291,7 +282,7 @@ def edit_agent(agent_id: str, request: Request, payload: EditFields, principal: 
                 status, action = "pending", "publish"
         elif visibility == "team":
             if row.status == "published" and status != "published":
-                raise HTTPException(409, "请提交取消共享申请")
+                raise HTTPException(409, "请提交删除申请")
             validate_shared_capabilities(session, row.tenant_id, values.get("capabilities", row.capabilities))
             if row.status != "published":
                 require_permission(principal, "agents.share")
@@ -299,7 +290,7 @@ def edit_agent(agent_id: str, request: Request, payload: EditFields, principal: 
         elif row.status in ("pending", "rejected") and status != "draft":
             status, action = "pending", "publish"
         elif row.status == "published" and status == "draft":
-            reject_member_change(session, row)
+            reject_member_change(session, row, principal)
         if status == "draft":
             cancel_publication(session, principal, "agent", row.id)
         if values.get("model", {}).get("provider_id"):
@@ -330,7 +321,7 @@ def delete_agent(agent_id: str, request: Request, principal: Writer, version: An
             raise HTTPException(403, "当前角色无权删除此智能体")
         if row.version != version:
             raise _conflict()
-        reject_member_change(session, row)
+        reject_member_change(session, row, principal)
         if _published_template(row) or (row.visibility == "team" and row.status == "published"):
             submit(session, principal, "agent", row.id, row.name, "delete")
             status = 202
@@ -340,23 +331,6 @@ def delete_agent(agent_id: str, request: Request, principal: Writer, version: An
             status = 204
         session.commit()
         return Response(status_code=status)
-
-
-@router.post("/{agent_id}/unshare", status_code=202)
-def unshare_agent(agent_id: str, request: Request, principal: Writer, version: Annotated[Version, Query()]):
-    from app.expert_teams.references import reject_member_change
-
-    with _db(request).session() as session:
-        lock_sharing(session, principal.tenant_id)
-        row = _record(session, principal, agent_id, lock=True)
-        if not _can_unshare(row, principal):
-            raise HTTPException(403, "当前角色无权取消共享此资源")
-        if row.version != version:
-            raise _conflict()
-        reject_member_change(session, row)
-        submit(session, principal, "agent", row.id, row.name, "unshare")
-        session.commit()
-        return Response(status_code=202)
 
 
 def _copy_agent(session, principal, source, payload, visibility, *, review_private=False, direct_template=False):
@@ -421,13 +395,11 @@ def apply_agent_decision(session, approval, approved):
         if approved and row.visibility in ("team", "template"):
             validate_shared_capabilities(session, row.tenant_id, row.capabilities)
         row.status = "published" if approved else "rejected"
-    elif approved:
-        reject_member_change(session, row)
-        if approval.action == "delete":
+    elif approval.action == "delete":
+        if approved:
+            reject_member_change(session, row)
             session.delete(row)
-            return
-        row.visibility = "private_template" if row.visibility == "template" else "private"
-        row.updated_at = now()
-    else:
         return
+    else:
+        raise HTTPException(409, "团队版取消共享已并入删除，请重新提交删除申请")
     row.version += 1

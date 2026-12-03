@@ -1,3 +1,4 @@
+import { ResourceCreator } from '@/components/username-avatar'
 import { publicationFilterOptions, publicationFilterValue } from '@/features/agents/list-filters'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { TableRowActions } from '@/components/table-row-actions'
@@ -33,9 +34,9 @@ type TeamInput = {
   status: 'published'
 }
 type Team = Omit<TeamInput, 'status'> & {
-  id: string; version: number; status: keyof typeof publicationLabels
-  can_edit: boolean; can_delete: boolean; can_share: boolean; can_unshare: boolean
-  pending_action: 'publish' | 'delete' | 'unshare' | null
+  id: string; creator_username?: string | null; version: number; status: keyof typeof publicationLabels
+  can_edit: boolean; can_delete: boolean; can_share: boolean
+  pending_action: 'publish' | 'delete' | null
 }
 const path = '/expert-teams'
 const visibilityLabels = { private: '个人', tenant: '团队' }
@@ -67,17 +68,15 @@ export function ExpertTeamsPage({ scope, canWrite }: {
   const [selected, setSelected] = useState<Team | 'create' | null>(null)
   const formId = useId()
   const [sharing, setSharing] = useState(false)
-  const [confirming, setConfirming] = useState<{ team: Team; action: 'delete' | 'unshare' }>()
+  const [confirming, setConfirming] = useState<Team>()
   function changed() {
     void client.invalidateQueries({ queryKey: key })
     void client.invalidateQueries({ queryKey: ['approvals', scope] })
   }
-  async function confirmAction(team: Team, action: 'delete' | 'unshare') {
-    const suffix = action === 'unshare' ? '/unshare' : ''
-    await platformRequest(path + '/' + team.id + suffix + '?version=' + team.version, action === 'delete' ? 'DELETE' : 'POST')
+  async function remove(team: Team) {
+    await platformRequest(path + '/' + team.id + '?version=' + team.version, 'DELETE')
     changed()
-    toast.success(action === 'unshare' || team.visibility === 'tenant' && team.status === 'published'
-      ? '已提交审核申请' : '已删除专家团')
+    toast.success(team.visibility === 'tenant' && team.status === 'published' ? '已提交审核申请' : '已删除专家团')
   }
   const mutation = useMutation({
     mutationFn: ({ team, input }: { team?: Team; input: TeamInput }) => {
@@ -124,7 +123,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
       {teams.isSuccess && (rows.length ? (
         <Table aria-label='专家团列表'>
           <TableHeader><TableRow>
-            <TableHead>名称</TableHead><TableHead>分类</TableHead><TableHead>可见性</TableHead><TableHead>状态</TableHead>
+            <TableHead>名称</TableHead><TableHead>创建者</TableHead><TableHead>分类</TableHead><TableHead>可见性</TableHead><TableHead>状态</TableHead>
             <TableHead>标签</TableHead><TableHead>成员专家</TableHead><TableHead>协作配置</TableHead><TableHead className='text-right'>操作</TableHead>
           </TableRow></TableHeader>
           <TableBody>
@@ -134,10 +133,11 @@ export function ExpertTeamsPage({ scope, canWrite }: {
                   <div className='font-medium'>{team.name}</div>
                   {team.description && <div className='mt-1 max-w-sm truncate text-xs text-muted-foreground'>{team.description}</div>}
                 </TableCell>
+                <TableCell><ResourceCreator username={team.creator_username} /></TableCell>
                 <TableCell>{team.category || <span className='text-muted-foreground'>未分类</span>}</TableCell>
                 <TableCell><Badge variant='outline'>{visibilityLabels[team.visibility]}</Badge></TableCell>
-                <TableCell>{team.pending_action === 'delete' || team.pending_action === 'unshare'
-                  ? <StatusBadge tone='warning'>{team.pending_action === 'delete' ? '待审核删除' : '待审核取消共享'}</StatusBadge>
+                <TableCell>{team.pending_action === 'delete'
+                  ? <StatusBadge tone='warning'>待审核删除</StatusBadge>
                   : <StatusBadge tone={publicationTones[team.status]}>{publicationLabels[team.status]}</StatusBadge>}</TableCell>
                 <TableCell>{team.tags.length ? <div className='flex flex-wrap gap-1'>{team.tags.map((tag) => <Badge key={tag} variant='outline'>{tag}</Badge>)}</div> : <span className='text-muted-foreground'>—</span>}</TableCell>
                 <TableCell>{team.members.length} 位专家</TableCell>
@@ -149,9 +149,8 @@ export function ExpertTeamsPage({ scope, canWrite }: {
                   <TableRowActions name={team.name} configure={() => setSelected(team)}
                     actions={[
                       ...(team.can_share ? [{ label: '发布共享', run: () => { setSharing(true); setSelected(team) } }] : []),
-                      ...(team.can_unshare ? [{ label: '取消共享', run: () => setConfirming({ team, action: 'unshare' }) }] : []),
                     ]}
-                    remove={team.can_delete ? () => setConfirming({ team, action: 'delete' }) : undefined} />
+                    remove={team.can_delete ? () => setConfirming(team) : undefined} />
                 </TableCell>
               </TableRow>
             ))}
@@ -173,13 +172,10 @@ export function ExpertTeamsPage({ scope, canWrite }: {
           </SheetContent>
         </Sheet>
       )}
-      {confirming && <DeleteConfirmation
-        title={confirming.action === 'unshare' ? '取消共享专家团' : '删除专家团'}
-        action={confirming.action === 'unshare' ? '取消共享' : '删除'}
-        name={confirming.team.name}
-        consequence={confirming.action === 'unshare' || confirming.team.visibility === 'tenant' && confirming.team.status === 'published'
-          ? '管理员通过审核后生效。' : '成员智能体将保留。'}
-        close={() => setConfirming(undefined)} remove={() => confirmAction(confirming.team, confirming.action)} />}
+      {confirming && <DeleteConfirmation title='删除专家团' name={confirming.name}
+        consequence={confirming.visibility === 'tenant' && confirming.status === 'published'
+          ? '管理员通过审核后删除此团队版。' : '成员智能体将保留。'}
+        close={() => setConfirming(undefined)} remove={() => remove(confirming)} />}
     </section>
   )
 }
