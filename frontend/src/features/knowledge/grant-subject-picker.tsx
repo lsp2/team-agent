@@ -40,14 +40,14 @@ export function GrantSubjectPicker({ id, libraryId, subjectType, value, disabled
   return (
     <Popover open={open && !disabled} onOpenChange={(next) => { if (next) setOpen(true); else close() }}>
       <PopoverTrigger asChild>
-        <Button id={id} type='button' variant='outline' disabled={disabled} className='w-full min-w-0 justify-between font-normal'>
+        <Button id={id} type='button' variant='outline' disabled={disabled} className='w-full min-w-0 justify-between border-input font-normal shadow-none hover:bg-background hover:text-foreground dark:hover:bg-input/30'>
           <span className='truncate'>{value?.name ?? '选择' + label}</span>
           <ChevronsUpDown aria-hidden='true' className='text-muted-foreground' />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align='start' className='w-[var(--radix-popover-trigger-width)] max-w-[var(--radix-popover-content-available-width)] p-0'
+      <PopoverContent align='start' className='w-[var(--radix-popover-trigger-width)] max-w-[var(--radix-popover-content-available-width)] border-input p-0 shadow-none'
         aria-label={'选择' + label}>
-        <Command shouldFilter={false}>
+        <Command shouldFilter={false} disablePointerSelection>
           <CommandInput value={query} onValueChange={setQuery} maxLength={128} aria-label={'搜索' + label}
             placeholder={subjectType === 'user' ? '搜索用户名或显示名' : '搜索智能体名称'} className='focus-visible:outline-none' />
           <CommandList className='max-h-56'>
