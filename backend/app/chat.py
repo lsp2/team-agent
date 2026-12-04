@@ -82,6 +82,7 @@ class ChatTurn(Base):
     attachments: Mapped[list] = mapped_column(JSON)
     libraries: Mapped[list] = mapped_column(JSON, default=list)
     model_text: Mapped[str] = mapped_column(Text, default="")
+    context_usage: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     run_trace: Mapped[list] = mapped_column(JSON, default=list)
     questions: Mapped[list] = mapped_column(JSON, default=list)
     lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -253,6 +254,7 @@ def turn_view(row):
         else {key: file[key] for key in ("id", "name", "size", "content_type")}
         for file in row.attachments
     ]
+    data["context_usage"] = row.context_usage
     data["libraries"] = row.libraries
     data["questions"] = row.questions
     data["trace"] = [
@@ -282,7 +284,7 @@ def agent_options(agent_id: str, request: Request, principal: Reader):
         return {
             "default_model": default["name"] if default else None,
             "models": [
-                {"name": item["name"], "display_name": item["display_name"]}
+                {"name": item["name"], "display_name": item["display_name"], "context_window": item.get("context_window")}
                 for item in provider.data.get("models", []) if item["kind"] == "llm"
             ] if provider else [],
             "skills": [{"id": item.id, "name": item.name} for item in skills],
@@ -653,11 +655,11 @@ def reserve_turn(request, principal, session_id, payload):
         db.commit()
         show_provider_reasoning = _provider_origin(provider.data["url"]) == ("https", "api.deepseek.com", 443)
         return (service, model, files, [{"role": "system", "content": instructions}, *history], view,
-                bool(selected.get("multimodal")), tools_enabled, session_files, skill_names, show_provider_reasoning,
+                selected.get("context_window"), bool(selected.get("multimodal")), tools_enabled, session_files, skill_names, show_provider_reasoning,
                 office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office)
 
 
-def complete_turn(db, turn_id, status, answer, source, trace=None):
+def complete_turn(db, turn_id, status, answer, source, trace=None, context_usage=None):
     with db.session() as session:
         conversation = None
         if status == "completed":
@@ -670,7 +672,7 @@ def complete_turn(db, turn_id, status, answer, source, trace=None):
             or_(ChatTurn.status == "running", and_(ChatTurn.status == "interrupted", ChatTurn.stop_requested)),
         ).values(
             status=case((ChatTurn.stop_requested, "interrupted"), else_=status),
-            answer=answer, model_text=source, run_trace=trace or [],
+            answer=answer, model_text=source, run_trace=trace or [], context_usage=context_usage,
         ).returning(ChatTurn.status))
         if final_status == "completed" and conversation is not None:
             conversation.unread_turn_id = turn_id
@@ -689,6 +691,7 @@ class TurnFeed:
     def __init__(self):
         self.pieces = []
         self.trace = {}
+        self.context_usage = None
         self.revision = 0
         self.pending = deque()
         self.changed = asyncio.Event()
@@ -705,6 +708,9 @@ class TurnFeed:
         elif kind == "trace":
             step = data["step"]
             self.trace[step["id"]] = step
+            self.revision += 1
+        elif kind == "context":
+            self.context_usage = data["context"]
             self.revision += 1
         if kind in ("error", "done", "stopped"):
             self.finished = True
@@ -738,11 +744,11 @@ def checkpoint(database, turn_id, progress, waiting_for):
         if progress is None:
             row = db.execute(select(*fields).where(*criteria)).one_or_none()
         else:
-            answer, trace = progress
+            answer, trace, context_usage = progress
             row = db.execute(update(ChatTurn).where(*criteria).values(
                 # Opening a question may have saved a newer prefix.
                 answer=case((func.length(ChatTurn.answer) > len(answer), ChatTurn.answer), else_=answer),
-                run_trace=trace,
+                run_trace=trace, context_usage=context_usage,
             ).returning(*fields)).one_or_none()
             db.commit()
         if row is None or row[0]:
@@ -756,7 +762,7 @@ async def monitor_turn(database, turn_id, feed, worker):
     while True:
         await asyncio.sleep(1)
         revision = feed.revision
-        progress = None if revision == saved_revision else ("".join(feed.pieces), list(feed.trace.values()))
+        progress = None if revision == saved_revision else ("".join(feed.pieces), list(feed.trace.values()), feed.context_usage)
         try:
             stopped, question = await anyio.to_thread.run_sync(checkpoint, database, turn_id, progress, feed.waiting_for)
             if stopped:
@@ -854,7 +860,7 @@ _file_write_slots = anyio.CapacityLimiter(8)
 
 
 async def generate_turn(database, store, payload, reservation, feed):
-    (service, model, files, messages, view, vision, tools_enabled, session_files, skill_names,
+    (service, model, files, messages, view, model_window, vision, tools_enabled, session_files, skill_names,
      show_provider_reasoning, office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office) = reservation
     turn_id = view["id"]
     monitor = asyncio.create_task(monitor_turn(database, turn_id, feed, asyncio.current_task()))
@@ -1068,6 +1074,7 @@ async def generate_turn(database, store, payload, reservation, feed):
             async with aclosing(run_agent(
                 service, model, messages, history_attachments, tools_enabled, payload.max_steps,
                 difficulty=payload.difficulty, remaining=lambda: deadline.when() - asyncio.get_running_loop().time(),
+                track_context=True,
                 session_files=session_files, skill_names=skill_names, ask_user=ask_user,
                 show_provider_reasoning=show_provider_reasoning,
                 office_tools=office_tools, read_office=model_read_office,
@@ -1078,6 +1085,8 @@ async def generate_turn(database, store, payload, reservation, feed):
                 async for kind, update in updates:
                     if kind == "trace":
                         feed.publish("trace", step=update)
+                    elif kind == "context":
+                        feed.publish("context", context={**update, "max_tokens": model_window})
                     else:
                         size += len(update)
                         if size > MAX_ANSWER:
@@ -1102,7 +1111,7 @@ async def generate_turn(database, store, payload, reservation, feed):
                  for step in feed.trace.values()]
         try:
             final_status = await anyio.to_thread.run_sync(
-                complete_turn, database, turn_id, status, "".join(feed.pieces), source, steps,
+                complete_turn, database, turn_id, status, "".join(feed.pieces), source, steps, feed.context_usage,
             )
         except Exception:
             logger.exception("Failed to finish chat turn %s", turn_id)

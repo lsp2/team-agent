@@ -82,7 +82,9 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
         return httpx.Response(
             200, headers={"Content-Type": "text/event-stream"},
             text='data: {"choices":[{"delta":{"content":"回答"},"finish_reason":null}]}\n\n'
-                 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+                 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+                 'data: {"choices":[],"usage":{"prompt_tokens":320,"completion_tokens":20,"total_tokens":340,'
+                 '"prompt_tokens_details":{"cached_tokens":64}}}\n\ndata: [DONE]\n\n',
         )
 
     app.state.platform_http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
@@ -91,7 +93,7 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
             "provider": "compatible", "display_name": "Provider", "url": "https://models.example/v1",
             "models": [
                 {"name": "default", "display_name": "Default", "kind": "llm", "enabled_by_default": True},
-                {"name": "alternate", "display_name": "Alternate", "kind": "llm"},
+                {"name": "alternate", "display_name": "Alternate", "kind": "llm", "context_window": 8192},
                 {"name": "embedding", "display_name": "Embedding", "kind": "embedding"},
             ],
         }).json()
@@ -123,6 +125,7 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
         options = api.get(f"/api/v1/conversations/agents/{agent['id']}").json()
         assert [skill["id"] for skill in options["skills"]] == ["active"]
         assert [model["name"] for model in options["models"]] == ["default", "alternate"]
+        assert options["models"][1]["context_window"] == 8192
         created = api.post("/api/v1/conversations", json={"agent_id": agent["id"]})
         assert created.status_code == 201, created.text
         endpoint = "/api/v1/conversations/" + created.json()["id"]
@@ -138,9 +141,14 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
         assert api.post(endpoint + "/turns", json={**body, "upload_ids": [str(other_upload_id)]}).status_code == 422
         response = api.post(endpoint + "/turns", json=body)
         assert response.status_code == 200, response.text
-        assert [line["type"] for line in map(json.loads, response.iter_lines())] == ["start", "trace", "trace", "delta", "done"]
+        events = list(map(json.loads, response.iter_lines()))
+        assert [line["type"] for line in events] == ["start", "trace", "trace", "delta", "context", "done"]
+        usage = {"input_tokens": 320, "output_tokens": 20, "total_tokens": 340, "cached_tokens": 64,
+                 "source": "provider", "max_tokens": 8192}
+        assert events[-2]["context"] == usage
         turn = api.get(endpoint).json()["turns"][0]
         assert turn["answer"] == "回答"
+        assert turn["context_usage"] == usage
         assert [(step["title"], step["status"]) for step in turn["trace"]] == [("准备附件", "completed")]
         listing = "/api/v1/conversations"
         assert api.get(listing).json()["items"][0]["running"] is False
@@ -458,3 +466,18 @@ def test_conversation_menu_updates_and_deletes_only_owned_sessions(tmp_path):
                 assert db.get(Upload, upload_id).status == "completed"
     finally:
         engine.dispose()
+
+
+def test_context_estimate_counts_text_and_excludes_image_bytes():
+    from app.chat_usage import estimated_context_usage
+
+    content = [{"type": "text", "text": "分析图片和历史讨论"}]
+    tools = [{"type": "function", "function": {"name": "inspect", "parameters": {}}}]
+    prompt = [{"role": "user", "content": content}]
+    text_only = estimated_context_usage(prompt, tools, 12)
+    image = {"type": "image_url", "image_url": {"url": "data:image/png;base64," + ("a" * 10000)}}
+    multimodal = estimated_context_usage([{"role": "user", "content": [*content, image]}], tools, 12)
+    assert multimodal == text_only
+    assert multimodal["source"] == "estimated"
+    assert multimodal["output_tokens"] == 3
+    assert multimodal["input_tokens"] > estimated_context_usage(prompt, [], 12)["input_tokens"]

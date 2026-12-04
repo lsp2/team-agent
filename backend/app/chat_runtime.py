@@ -14,6 +14,7 @@ from typing import Annotated, Literal
 
 from .browser_extension.jobs import BROWSER_TOOL, BROWSER_TOOL_NAME, BrowserAction
 from .chat_files import MAX_SAVE_ARGUMENTS, SAVE_FILE_NAME, SAVE_FILE_TOOL, SaveFileInput
+from .chat_usage import context_text_size, estimated_context_usage, provider_context_usage
 from .office_tools import OFFICE_FORMATS, OFFICE_INPUTS, office_tool_definition
 from .office_writes import OFFICE_WRITE_INPUTS, office_write_definition
 from .providers import model_status_message
@@ -139,11 +140,12 @@ def response_delta(event):
         data = json.loads(event)
         if not isinstance(data, dict) or "error" in data:
             raise ValueError
+        usage = provider_context_usage(data.get("usage"))
         choices = data.get("choices", [])
         if not isinstance(choices, list):
             raise ValueError
         if not choices:
-            return {}, ""
+            return ({"context_usage": usage} if usage else {}), ""
         choice = choices[0]
         if not isinstance(choice, dict):
             raise ValueError
@@ -156,6 +158,8 @@ def response_delta(event):
         finish = choice.get("finish_reason")
         if finish is not None and not isinstance(finish, str):
             raise ValueError
+        if usage or "context_usage" in delta:
+            delta = {**delta, "context_usage": usage}
         return delta, finish or ""
     except ValueError:
         raise HTTPException(502, "模型供应商返回了无法识别的数据") from None
@@ -308,7 +312,7 @@ def budget_timeout(remaining, reserve):
 
 
 async def run_agent(service, model, messages, attachments, tools_enabled, max_steps=None, *,
-                    difficulty: RunDifficulty = "medium", remaining=None,
+                    difficulty: RunDifficulty = "medium", remaining=None, track_context=False,
                     session_files=None, skill_names=None, ask_user=None, show_provider_reasoning=False,
                     office_tools=(), read_office=None, write_office=None, save_file=None, knowledge=None, browser=None,
                     mcp_tools=None, invoke_mcp=None):
@@ -401,6 +405,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
         reasoning_id = f"reasoning-{step}"
 
         timed_out = False
+        reported_usage, output_bytes = None, 0
         try:
             timeout = budget_timeout(remaining, FINAL_RESPONSE_RESERVE if can_call else 2) if tools else None
             if timeout == 0:
@@ -410,6 +415,11 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                     async for delta, _ in deltas:
                         thought = delta.get("reasoning_content") or ""
                         public = delta.get("reasoning_summary") or ""
+                        if track_context:
+                            reported_usage = delta.get("context_usage") or reported_usage
+                            output_bytes += context_text_size(thought) + context_text_size(delta.get("content") or "")
+                            if delta.get("tool_calls"):
+                                output_bytes += context_text_size(delta["tool_calls"])
                         if thought and can_call:
                             reasoning += thought
                             if len(reasoning) > MAX_REASONING:
@@ -448,6 +458,8 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
         if reasoning_started is not None and not reasoning_closed:
             yield "trace", reasoning_step(reasoning_id, "completed", reasoning_started, summary, shown_thought, truncated)
         display_remaining -= len(summary or shown_thought)
+        if track_context and not timed_out:
+            yield "context", reported_usage or estimated_context_usage(request_messages, options.get("tools"), output_bytes)
         if final_reason:
             if timed_out or not answer.strip():
                 summary = "、".join(list(completed_tools)[-5:])

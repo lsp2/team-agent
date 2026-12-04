@@ -83,6 +83,8 @@ class Database:
                             connection.exec_driver_sql("ALTER TABLE chat_sessions ADD COLUMN pinned_at TIMESTAMPTZ")
                     if inspector.has_table("chat_turns"):
                         turn_columns = {column["name"] for column in inspector.get_columns("chat_turns")}
+                        if "context_usage" not in turn_columns:
+                            connection.exec_driver_sql("ALTER TABLE chat_turns ADD COLUMN context_usage JSON")
                         if "run_trace" not in turn_columns:
                             connection.exec_driver_sql("ALTER TABLE chat_turns ADD COLUMN run_trace JSON NOT NULL DEFAULT '[]'")
                         if "stop_requested" not in turn_columns:

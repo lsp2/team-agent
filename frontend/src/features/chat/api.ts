@@ -1,6 +1,6 @@
 export type ChatAgent = { id: string; name: string; description: string; visibility: 'private' | 'team' }
 export type Skill = { id: string; name: string }
-export type ChatModel = { name: string; display_name: string }
+export type ChatModel = { name: string; display_name: string; context_window?: number | null }
 export type ChatLibrary = { id: string; name: string }
 export type SessionFile = ChatFile & { turn_id: string }
 export type Options = { default_model: string | null; models: ChatModel[]; skills: Skill[]; libraries: ChatLibrary[] }
@@ -41,6 +41,15 @@ export type ChatQuestion = {
   answer_offset?: number
   expires_at: string
 }
+export type ChatContextUsage = {
+  input_tokens: number
+  output_tokens: number
+  total_tokens: number
+  cached_tokens?: number
+  reasoning_tokens?: number
+  max_tokens: number | null
+  source: 'provider' | 'estimated'
+}
 export type Turn = {
   id: string
   text: string
@@ -52,6 +61,7 @@ export type Turn = {
   skills: Skill[]
   libraries?: ChatLibrary[]
   trace: RunStep[]
+  context_usage?: ChatContextUsage | null
   questions: ChatQuestion[]
 }
 export type History = ChatSession & { turns: Turn[]; before: string | null }
@@ -71,6 +81,7 @@ type TurnEvent =
   | { type: 'start'; turn: Turn }
   | { type: 'delta'; text: string }
   | { type: 'trace'; step: RunStep }
+  | { type: 'context'; context: ChatContextUsage }
   | { type: 'question'; question: ChatQuestion }
   | { type: 'file'; file: ChatFile }
   | { type: 'done' | 'stopped' }
