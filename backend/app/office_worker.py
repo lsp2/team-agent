@@ -2,7 +2,9 @@
 
 from bisect import bisect_right
 import os
+from pathlib import Path
 import re
+import runpy
 import resource
 import sys
 
@@ -87,6 +89,14 @@ def run():
             TOOL_DEFINITIONS.append(Tool(name=name, input_schema={
                 "type": "object", "properties": fields, "required": list(fields),
             }))
+    if "app_word_layout" in allowed:
+        path = Path(__file__).with_name("word_layout.py")
+        TOOL_HANDLERS["app_word_layout"] = runpy.run_path(str(path))["apply_word_layout"]
+        TOOL_DEFINITIONS.append(Tool(name="app_word_layout", input_schema={
+            "type": "object",
+            "properties": {"filename": {"type": "string"}, "options": {"type": "object"}},
+            "required": ["filename", "options"],
+        }))
     for name in tuple(TOOL_HANDLERS):
         if name not in allowed:
             del TOOL_HANDLERS[name]

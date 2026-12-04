@@ -3,7 +3,7 @@
 import asyncio
 from pathlib import Path, PurePath
 from tempfile import TemporaryDirectory
-from typing import Annotated, ClassVar
+from typing import Annotated, ClassVar, Literal
 from uuid import UUID
 from zipfile import BadZipFile, ZipFile
 
@@ -43,16 +43,95 @@ class OfficeWriteInput(EditInput):
         return self
 
 
+class WordMargins(EditInput):
+    top: float | None = Field(default=None, ge=5, le=50)
+    bottom: float | None = Field(default=None, ge=5, le=50)
+    left: float | None = Field(default=None, ge=5, le=50)
+    right: float | None = Field(default=None, ge=5, le=50)
+
+
+ShortLine = Annotated[str, StringConstraints(max_length=160)]
+FontName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+Alignment = Literal["left", "center", "right", "justify"]
+
+
+class WordLayout(EditInput):
+    paper: Literal["A4", "A3", "Letter", "Legal"] | None = None
+    orientation: Literal["portrait", "landscape"] | None = None
+    margins: WordMargins | None = Field(default=None, description="Page margins in millimetres.")
+    font_family: FontName | None = None
+    font_size_pt: float | None = Field(default=None, ge=8, le=36)
+    line_spacing: float | None = Field(default=None, ge=1, le=3, description="Normal paragraph line spacing multiplier.")
+    first_line_indent_mm: float | None = Field(default=None, ge=0, le=25)
+    header_text: ShortLine | None = None
+    footer_text: ShortLine | None = None
+    page_number: Literal["page", "page_and_total"] | None = Field(
+        default=None, description="Use real Word fields for page numbers and optional page count.",
+    )
+    start_page: int | None = Field(default=None, ge=1, le=999, description="First body page number. Cover and contents are unnumbered.")
+    repeat_table_headers: bool | None = Field(default=None, description="Repeat the first row of existing tables across pages.")
+
+
+class WordCover(EditInput):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
+    subtitle: ShortLine = ""
+    organization: ShortLine = ""
+    date: ShortLine = ""
+
+
+class WordTextBlock(EditInput):
+    text: Annotated[str, StringConstraints(min_length=1, max_length=4000)]
+    align: Alignment | None = None
+    font_family: FontName | None = None
+    font_size_pt: float | None = Field(default=None, ge=8, le=48)
+    bold: bool | None = None
+    italic: bool | None = None
+
+
+class WordHeading(WordTextBlock):
+    kind: Literal["heading"]
+    level: int = Field(default=1, ge=1, le=3)
+
+
+class WordParagraph(WordTextBlock):
+    kind: Literal["paragraph"]
+
+
+class WordTable(EditInput):
+    kind: Literal["table"]
+    rows: Annotated[list[Annotated[list[Text], Field(min_length=1, max_length=12)]], Field(min_length=1, max_length=100)]
+    repeat_header: bool = True
+
+    @model_validator(mode="after")
+    def rectangular(self):
+        if any(len(row) != len(self.rows[0]) for row in self.rows):
+            raise ValueError("Word 表格各行的列数必须一致")
+        return self
+
+
+class WordPageBreak(EditInput):
+    kind: Literal["page_break"]
+
+
+WordBlock = Annotated[WordHeading | WordParagraph | WordTable | WordPageBreak, Field(discriminator="kind")]
+
+
 class WordWrite(OfficeWriteInput):
     suffix = ".docx"
     title: Annotated[str, StringConstraints(max_length=160)] | None = None
     paragraphs: list[Text] = Field(default_factory=list, max_length=16)
     replacements: list[Replacement] = Field(default_factory=list, max_length=12)
+    layout: WordLayout | None = None
+    cover: WordCover | None = Field(default=None, description="Optional unnumbered cover for a new document.")
+    toc: bool = Field(default=False, description="Add a separate automatic table of contents to a new document.")
+    blocks: list[WordBlock] = Field(default_factory=list, max_length=50)
 
     @model_validator(mode="after")
     def validate_replacements(self):
         if self.replacements and not self.source_file_id:
             raise ValueError("替换内容时需要选择会话中的 Word 文件")
+        if self.source_file_id and (self.cover or self.toc):
+            raise ValueError("当前仅支持为新建文档插入独立封面与目录")
         return self
 
 
@@ -105,7 +184,7 @@ class PowerPointWrite(OfficeWriteInput):
 
 OFFICE_WRITE_INPUTS = {
     "office_write_word": (WordWrite, "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                          "Create a Word document or edit a conversation DOCX. Replace text, add a heading, or append paragraphs. Returns a downloadable DOCX."),
+                          "Create or edit a downloadable DOCX. Use layout for margins, typography, headers, footers, and page numbers. Use blocks for headings, styled paragraphs, tables, and page breaks. For new documents, cover and toc add separate unnumbered front sections."),
     "office_write_excel": (ExcelWrite, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                            "Create an Excel workbook or edit a conversation XLSX. Write one or more cell ranges and add missing worksheets. Returns a downloadable XLSX."),
     "office_write_powerpoint": (PowerPointWrite, "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -127,10 +206,16 @@ async def write_word(invoke, args, creating):
         result = await invoke("app_word_replace_text", find_text=edit.find, replace_text=edit.replace)
         if not result["replaced_count"]:
             raise OfficeError("未在 Word 文档中找到要替换的文字")
-    if args.title:
-        await invoke("word_add_heading", text=args.title, level=1)
-    for paragraph in args.paragraphs:
-        await invoke("word_add_paragraph", text=paragraph)
+    if args.layout or args.cover or args.toc or args.blocks:
+        await invoke("app_word_layout", options={
+            **args.model_dump(include={"title", "paragraphs", "layout", "cover", "toc", "blocks"}, exclude_none=True),
+            "creating": creating,
+        })
+    else:
+        if args.title:
+            await invoke("word_add_heading", text=args.title, level=1)
+        for paragraph in args.paragraphs:
+            await invoke("word_add_paragraph", text=paragraph)
 
 
 async def write_excel(invoke, args, creating):
@@ -169,7 +254,7 @@ async def write_powerpoint(invoke, args, creating):
 
 
 WRITERS = {
-    ".docx": (write_word, ("word_create_document", "app_word_replace_text", "word_add_heading", "word_add_paragraph")),
+    ".docx": (write_word, ("word_create_document", "app_word_replace_text", "app_word_layout", "word_add_heading", "word_add_paragraph")),
     ".xlsx": (write_excel, ("excel_create_workbook", "excel_get_overview", "excel_manage_sheet", "excel_write")),
     ".pptx": (write_powerpoint, ("ppt_create_presentation", "app_ppt_replace_text", "ppt_slide_notes", "ppt_add_slide", "ppt_add_text")),
 }

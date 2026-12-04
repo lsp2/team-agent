@@ -125,7 +125,7 @@ def test_chat_publishes_office_artifacts_and_rechecks_write_access(tmp_path, mon
         if message["role"] == "tool":
             completions.append(json.loads(message["content"]))
         elif "office_write_word" in options:
-            args = {"name": "计划.docx", "paragraphs": ["初版"]}
+            args = {"name": "计划.docx", "paragraphs": ["初版"], "layout": {"page_number": "page"}}
             if source_file_id:
                 args = {"name": "计划更新.docx", "source_file_id": source_file_id,
                         "replacements": [{"find": "初版", "replace": "更新版"}]}
@@ -162,7 +162,9 @@ def test_chat_publishes_office_artifacts_and_rechecks_write_access(tmp_path, mon
             second = send()
             edited = next(item["file"] for item in second if item["type"] == "file")
             second_url = f"{endpoint}/{second[0]['turn']['id']}/files/{edited['id']}"
-            assert Document(BytesIO(api.get(first_url).content)).paragraphs[0].text == "初版"
+            original = Document(BytesIO(api.get(first_url).content))
+            assert original.paragraphs[0].text == "初版"
+            assert original.sections[0].footer._element.xpath(".//w:fldSimple")
             assert Document(BytesIO(api.get(second_url).content)).paragraphs[0].text == "更新版"
             assert edited["origin"] == "generated" and store.writes == 2
 
