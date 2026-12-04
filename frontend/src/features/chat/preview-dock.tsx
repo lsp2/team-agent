@@ -4,7 +4,7 @@ import {
 } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import type { BrowserPage, BrowserTab } from '@/features/browser-extension/api'
+import { browserEmptyMessage, type BrowserPage, BrowserEmptyReason, type BrowserTab } from '@/features/browser-extension/api'
 import { Button } from '@/components/ui/button'
 import { FilePreviewSkeleton } from '@/components/file-preview-feedback'
 import { Item, ItemContent, ItemMedia, ItemTitle } from '@/components/ui/item'
@@ -99,6 +99,7 @@ type Props = {
   browserConnected: boolean
   browserLivePreview: boolean
   browserTabs: BrowserTab[]
+  browserEmptyReason?: BrowserEmptyReason
   onBrowserPage: (id: number) => Promise<void>
   canReadFiles: boolean
   canLoadOlder: boolean
@@ -108,7 +109,7 @@ type Props = {
   onReturnFocus: () => void
 }
 
-export function PreviewDock({ dock, files, scope, libraries, librariesLoading, browserConnected, browserLivePreview, browserTabs, onBrowserPage, canReadFiles, canLoadOlder, loadingOlder, onLoadOlder, onChange, onReturnFocus }: Props) {
+export function PreviewDock({ dock, files, scope, libraries, librariesLoading, browserConnected, browserLivePreview, browserTabs, browserEmptyReason, onBrowserPage, canReadFiles, canLoadOlder, loadingOlder, onLoadOlder, onChange, onReturnFocus }: Props) {
   const strip = useRef<HTMLDivElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   const [reading, setReading] = useState<number | null>(null)
@@ -196,7 +197,7 @@ export function PreviewDock({ dock, files, scope, libraries, librariesLoading, b
                   {tab.kind === 'browser' && (
                     <div className='grid gap-2'>
                       {!browserConnected ? <p className='text-sm text-muted-foreground'>请先用浏览器扩展连接当前工作台。</p>
-                        : browserTabs.length === 0 ? <p className='text-sm text-muted-foreground'>在工作台所在的 Chrome 窗口打开要操作的网页。</p>
+                        : browserTabs.length === 0 ? <p className='text-sm text-muted-foreground'>{browserEmptyMessage(browserEmptyReason)}</p>
                         : browserTabs.map((page) => (
                           <Item asChild key={page.id} size='sm' variant='outline' className='w-full text-start hover:bg-accent'>
                             <button type='button' disabled={reading !== null} onClick={() => void readPage(page.id)}>

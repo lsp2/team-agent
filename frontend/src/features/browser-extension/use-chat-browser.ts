@@ -67,5 +67,5 @@ export function useChatBrowser(scope: string, active: boolean, showPage: (sessio
     handler.current(sessionId, page)
   }
 
-  return { clientId: connected ? clientId : undefined, tabs: status.data?.tabs ?? [], connected, livePreview: status.data?.livePreview === true, read }
+  return { clientId: connected ? clientId : undefined, tabs: status.data?.tabs ?? [], emptyReason: status.data?.emptyReason, connected, livePreview: status.data?.livePreview === true, read }
 }

@@ -1,5 +1,9 @@
 const scriptId = 'team-agent-workbench';
-const webPatterns = ['http://*/*', 'https://*/*'];
+const emptyTabHints = {
+  no_web_tabs: '在工作台所在的 Chrome 窗口中打开要操作的 HTTP 或 HTTPS 网页。',
+  same_origin: '同一窗口中的其他网页与工作台使用相同的协议、主机和端口，已从可操作列表排除。',
+  site_access: 'Chrome 未向扩展开放部分标签页，请检查扩展的「网站访问权限」。',
+};
 const commandTimeout = 12_000;
 
 async function bounded(operation, timeout, message) {
@@ -21,13 +25,21 @@ const originOf = (url) => {
   }
 };
 
+function hostPattern(url) {
+  return url.protocol + '//' + url.hostname + '/*';
+}
+
+function hasHostAccess(origin) {
+  return chrome.permissions.contains({ origins: [hostPattern(new URL(origin))] });
+}
+
 async function setWorkbench(tabId, origin) {
   const url = new URL(origin);
-  if (!await hasBrowserAccess()) throw new Error('请先允许扩展访问网页');
+  if (!await hasHostAccess(origin)) throw new Error('请在 Chrome 扩展设置中允许访问工作台网站');
   const previous = await chrome.scripting.getRegisteredContentScripts({ ids: [scriptId] });
   if (previous.length) await chrome.scripting.unregisterContentScripts({ ids: [scriptId] });
   await chrome.scripting.registerContentScripts([{
-    id: scriptId, js: ['bridge.js'], matches: [url.protocol + '//' + url.hostname + '/*'],
+    id: scriptId, js: ['bridge.js'], matches: [hostPattern(url)],
     runAt: 'document_idle', persistAcrossSessions: true,
   }]);
   await chrome.storage.local.set({ workbench: origin });
@@ -37,17 +49,12 @@ async function setWorkbench(tabId, origin) {
   return {};
 }
 
-function hasBrowserAccess() {
-  return chrome.permissions.contains({ origins: webPatterns });
-}
-
 async function disconnect() {
   await chrome.storage.local.remove('workbench');
   await clearMirrors();
   await chrome.storage.session.clear();
   const scripts = await chrome.scripting.getRegisteredContentScripts({ ids: [scriptId] });
   if (scripts.length) await chrome.scripting.unregisterContentScripts({ ids: [scriptId] });
-  await chrome.permissions.remove({ origins: webPatterns });
   return {};
 }
 
@@ -56,10 +63,28 @@ function usableTab(tab, windowId, workbench) {
   return Boolean(origin && origin !== workbench && tab.windowId === windowId && !tab.incognito);
 }
 
-async function listTabs(windowId, workbench) {
-  const tabs = await chrome.tabs.query({ windowId });
-  return tabs.filter(tab => usableTab(tab, windowId, workbench)).slice(0, 20)
-    .map(tab => ({ id: tab.id, title: (tab.title || '').slice(0, 250), origin: originOf(tab.url) }));
+async function listTabs(workbenchTab, workbench) {
+  const currentWindow = await chrome.tabs.query({ windowId: workbenchTab.windowId });
+  const tabs = [];
+  let siteRestricted = false;
+  let sameOrigin = false;
+  for (const tab of currentWindow) {
+    if (tab.id === workbenchTab.id || tab.incognito) continue;
+    const origin = originOf(tab.url);
+    if (origin === workbench) {
+      sameOrigin = true;
+      continue;
+    }
+    if (!tab.url || (origin && !await hasHostAccess(origin))) {
+      siteRestricted = true;
+      continue;
+    }
+    if (origin) tabs.push({ id: tab.id, title: (tab.title || '').slice(0, 250), origin });
+    if (tabs.length === 20) break;
+  }
+  if (tabs.length) return { tabs };
+  const emptyReason = siteRestricted ? 'site_access' : sameOrigin ? 'same_origin' : 'no_web_tabs';
+  return { tabs, emptyReason };
 }
 
 function inspectPage() {
@@ -180,6 +205,7 @@ async function watchPreview(message, sender, workbench) {
 
   const tab = await chrome.tabs.get(id).catch(() => null);
   if (!usableTab(tab, sender.tab.windowId, workbench)) throw new Error('网页已关闭或离开当前窗口');
+  if (!await hasHostAccess(originOf(tab.url))) throw new Error(emptyTabHints.site_access);
   if (message.type === 'preview-focus') {
     await chrome.tabs.update(id, { active: true });
     return {};
@@ -285,11 +311,15 @@ async function execute(message, sender, workbench) {
     throw new Error('浏览器操作不受支持');
   }
   const windowId = sender.tab.windowId;
-  if (command.action === 'list') return { tabs: await listTabs(windowId, workbench) };
+  if (command.action === 'list') {
+    const { tabs, emptyReason } = await listTabs(sender.tab, workbench);
+    return emptyReason ? { tabs, name: emptyTabHints[emptyReason] } : { tabs };
+  }
   const id = command.tab_id;
   const tab = await chrome.tabs.get(id).catch(() => null);
   if (!usableTab(tab, windowId, workbench)) throw new Error('网页已关闭或不在工作台所在窗口');
   const startOrigin = originOf(tab.url);
+  if (!await hasHostAccess(startOrigin)) throw new Error(emptyTabHints.site_access);
   const deadline = Date.now() + commandTimeout;
   const waitUntil = Date.now() + 3500;
   while (busyTabs.has(id)) {
@@ -391,8 +421,10 @@ async function handle(message, sender) {
   const origin = originOf(sender.url);
   const workbench = (await chrome.storage.local.get('workbench')).workbench;
   if (sender.tab && sender.frameId === 0 && origin && origin === workbench && !sender.tab.incognito) {
-    if (!await hasBrowserAccess()) throw new Error('请在扩展工具栏重新连接工作台');
-    if (message.type === 'status') return { livePreview: true, version: chrome.runtime.getManifest().version, tabs: await listTabs(sender.tab.windowId, workbench) };
+    if (!await hasHostAccess(workbench)) throw new Error('请在 Chrome 扩展设置中允许访问工作台网站');
+    if (message.type === 'status') {
+      return { livePreview: true, version: chrome.runtime.getManifest().version, ...await listTabs(sender.tab, workbench) };
+    }
     if (message.type === 'execute') return execute(message, sender, workbench);
     if (['preview-watch', 'preview-stop', 'preview-focus'].includes(message.type)) return watchPreview(message, sender, workbench);
     throw new Error('未知工作台请求');

@@ -380,7 +380,7 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
   return (
     <ChatWorkspace
       preview={dock.open ? <PreviewDock dock={dock} files={previewFiles} canReadFiles={canReadFiles}
-        browserConnected={browser.connected} browserLivePreview={browser.livePreview} browserTabs={browser.tabs} onBrowserPage={(tabId) => browser.read(tabId, dockKey)}
+        browserConnected={browser.connected} browserLivePreview={browser.livePreview} browserTabs={browser.tabs} browserEmptyReason={browser.emptyReason} onBrowserPage={(tabId) => browser.read(tabId, dockKey)}
         scope={scope} libraries={agentOptions.isError ? [] : agentOptions.data?.libraries ?? []}
         librariesLoading={agentOptions.isFetching && !agentOptions.data}
         canLoadOlder={Boolean(before)} loadingOlder={loadingOlder} onLoadOlder={() => void loadOlder()} onChange={updateDock} onReturnFocus={() => previewToggle.current?.focus()} /> : undefined}

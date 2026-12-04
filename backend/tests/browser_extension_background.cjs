@@ -17,13 +17,13 @@ test('one connection exposes same-window tabs and a stalled screenshot does not 
   let onDebuggerEvent
   let screencasting = false
   let acks = 0
-  let granted = true
+  let deniedOrigin
   let linked = workbench
   let screenshots = 0
   let attached = false
   const chrome = {
     runtime: {
-      getManifest: () => ({ version: '1.0.2' }),
+      getManifest: () => ({ version: '1.0.3' }),
       getURL: (path) => 'chrome-extension://fixture/' + path,
       onMessage: { addListener: (fn) => { handle = fn } },
     },
@@ -31,7 +31,10 @@ test('one connection exposes same-window tabs and a stalled screenshot does not 
       local: { get: async () => ({ workbench: linked }), remove: async () => { linked = undefined } },
       session: { clear: async () => {} },
     },
-    permissions: { contains: async () => granted, remove: async () => { granted = false } },
+    permissions: {
+      contains: async ({ origins }) => !deniedOrigin || !origins.includes(deniedOrigin + '/*'),
+      remove: async () => assert.fail('Disconnect must retain the permissions declared at installation'),
+    },
     scripting: {
       executeScript: async () => [{ result: page }],
       getRegisteredContentScripts: async () => [],
@@ -104,7 +107,19 @@ test('one connection exposes same-window tabs and a stalled screenshot does not 
   assert.equal(attached, false)
   assert.ok((await send({ ...click, action: { ...click.action, tab_id: 3 } })).error)
   assert.ok((await send(click, { ...sender, url: website })).error)
+  const list = { type: 'execute', action: { action: 'list' } }
+  deniedOrigin = website
+  assert.equal((await send({ type: 'status' })).emptyReason, 'site_access')
+  assert.match((await send(list)).name, /Chrome/)
+  assert.match((await send(click)).error, /Chrome/)
+  deniedOrigin = undefined
+  delete tabs[1].url
+  assert.equal((await send({ type: 'status' })).emptyReason, 'site_access')
+  tabs[1].url = workbench + '/report'
+  assert.equal((await send({ type: 'status' })).emptyReason, 'same_origin')
+  tabs[1].url = 'chrome://settings'
+  assert.equal((await send({ type: 'status' })).emptyReason, 'no_web_tabs')
   await send({ type: 'disconnect' }, { url: 'chrome-extension://fixture/popup.html' })
-  assert.equal(granted, false)
+  assert.equal(linked, undefined)
   assert.ok((await send(click)).error)
 })

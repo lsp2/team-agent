@@ -13,7 +13,24 @@ export type BrowserRelease = {
 }
 
 export type BrowserTab = { id: number; title: string; origin: string }
-export type BrowserConnection = { version: string; tabs: BrowserTab[]; livePreview?: boolean }
+export type BrowserEmptyReason = 'no_web_tabs' | 'same_origin' | 'site_access'
+export type BrowserConnection = {
+  version: string
+  tabs: BrowserTab[]
+  livePreview?: boolean
+  emptyReason?: BrowserEmptyReason
+}
+
+export function browserEmptyMessage(reason?: BrowserEmptyReason) {
+  switch (reason) {
+    case 'same_origin':
+      return '同一窗口中的其他网页与工作台使用相同的协议、主机和端口，已从可操作列表排除。'
+    case 'site_access':
+      return 'Chrome 未向扩展开放部分标签页，请检查扩展的「网站访问权限」。'
+    default:
+      return '在工作台所在的 Chrome 窗口中打开要操作的 HTTP 或 HTTPS 网页。'
+  }
+}
 export type BrowserPage = BrowserTab & { text: string; image?: string; viewport: { width: number; height: number } }
 export type BrowserResult = {
   error?: string
