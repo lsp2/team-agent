@@ -21,9 +21,10 @@ test('one connection exposes same-window tabs and a stalled screenshot does not 
   let linked = workbench
   let screenshots = 0
   let attached = false
+  const createdTabs = []
   const chrome = {
     runtime: {
-      getManifest: () => ({ version: '1.0.3' }),
+      getManifest: () => ({ version: '1.0.4' }),
       getURL: (path) => 'chrome-extension://fixture/' + path,
       onMessage: { addListener: (fn) => { handle = fn } },
     },
@@ -42,6 +43,12 @@ test('one connection exposes same-window tabs and a stalled screenshot does not 
     tabs: {
       onUpdated: { addListener: () => {} },
       onRemoved: { addListener: () => {} },
+      create: async (options) => {
+        createdTabs.push(options)
+        const tab = { id: 6, windowId: options.windowId, url: options.url, status: 'complete', title: 'Opened' }
+        tabs.push(tab)
+        return tab
+      },
       get: async (id) => tabs.find((tab) => tab.id === id),
       query: async ({ windowId }) => tabs.filter((tab) => tab.windowId === windowId),
     },
@@ -119,6 +126,21 @@ test('one connection exposes same-window tabs and a stalled screenshot does not 
   assert.equal((await send({ type: 'status' })).emptyReason, 'same_origin')
   tabs[1].url = 'chrome://settings'
   assert.equal((await send({ type: 'status' })).emptyReason, 'no_web_tabs')
+  const target = 'http://192.168.200.181:5173/'
+  const open = { type: 'execute', action: { action: 'open', url: target } }
+  assert.match((await send({ ...open, action: { action: 'open', url: 'file:///tmp/test' } })).error, /HTTP/)
+  assert.match((await send({ ...open, action: { action: 'open', url: workbench + '/report' } })).error, /同源/)
+  deniedOrigin = 'http://192.168.200.181'
+  assert.match((await send(open)).error, /Chrome/)
+  deniedOrigin = undefined
+  assert.equal(createdTabs.length, 0)
+  const opened = await send(open)
+  assert.equal(opened.tabs[0].id, 6)
+  assert.equal(opened.tabs[0].origin, 'http://192.168.200.181:5173')
+  assert.equal(createdTabs[0].windowId, sender.tab.windowId)
+  assert.equal(createdTabs[0].active, false)
+  assert.equal((await send(open)).tabs[0].id, 6)
+  assert.equal(createdTabs.length, 1)
   await send({ type: 'disconnect' }, { url: 'chrome-extension://fixture/popup.html' })
   assert.equal(linked, undefined)
   assert.ok((await send(click)).error)

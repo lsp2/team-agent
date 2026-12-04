@@ -417,9 +417,9 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                 try:
                     arguments = BrowserAction.model_validate_json(call["function"]["arguments"])
                 except ValidationError:
-                    result = {"error": "浏览器操作参数无效，请先列出授权标签页并读取目标页面"}
+                    result = {"error": "浏览器操作参数无效，请检查网页地址或目标标签页"}
                 else:
-                    trace["input"] = arguments.model_dump(exclude={"text"}, exclude_none=True)
+                    trace["input"] = arguments.model_dump(exclude={"text", "url"}, exclude_none=True)
                     yield "trace", {**trace, "status": "running"}
                     result = await browser(arguments)
             elif (mcp_name := call["function"]["name"]) in mcp_tools and mcp_name in names:

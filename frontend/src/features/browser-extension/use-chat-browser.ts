@@ -43,6 +43,9 @@ export function useChatBrowser(scope: string, active: boolean, showPage: (sessio
         if (job && !controller.signal.aborted) {
           const result = await extensionRequest<BrowserResult>('execute', { ...job.command, session_id: job.session_id })
             .catch((error: Error): BrowserResult => ({ error: error.message }))
+          if (job.command.action === 'open' && result.error === '浏览器操作不受支持') {
+            result.error = '当前扩展版本不能打开网页，请下载并重新加载新版浏览器扩展'
+          }
           const { image, ...reply } = result
           // Screenshots remain local to the workbench tab.
           await browserApi.finish(job.id, clientId, reply)

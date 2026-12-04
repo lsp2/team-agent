@@ -13,7 +13,7 @@ def test_builtin_extension_is_a_chrome_109_package():
     with ZipFile(BytesIO(bundled_archive())) as package:
         manifest = json.loads(package.read("manifest.json"))
         assert manifest["manifest_version"] == 3
-        assert manifest["version"] == "1.0.3"
+        assert manifest["version"] == "1.0.4"
         assert manifest["host_permissions"] == ["http://*/*", "https://*/*"]
         assert "optional_host_permissions" not in manifest
         assert b"permissions.request" not in package.read("popup.js")
@@ -55,7 +55,7 @@ def test_new_versions_are_assigned_by_tenant_and_require_permission(tmp_path):
             archive.writestr("manifest.json", json.dumps({"manifest_version": 3, "version": version}))
         return file.getvalue()
 
-    data = {"fixture/1": package("1.0.4"), "fixture/2": package("1.0.0")}
+    data = {"fixture/1": package("1.0.5"), "fixture/2": package("1.0.0")}
 
     class Body(BytesIO):
         def stream(self, size):
@@ -94,22 +94,22 @@ def test_new_versions_are_assigned_by_tenant_and_require_permission(tmp_path):
     path = "/api/v1/connectors/browser-extension"
     try:
         with TestClient(app) as api:
-            assert api.get(path).json()["next_version"] == "1.0.4"
+            assert api.get(path).json()["next_version"] == "1.0.5"
             assert api.get(path, headers={"x-test-user": "reader"}).json()["can_publish"] is False
-            first = {"upload_id": str(upload_ids[0]), "version": "1.0.4", "description": "第一版更新"}
+            first = {"upload_id": str(upload_ids[0]), "version": "1.0.5", "description": "第一版更新"}
             assert api.post(path + "/releases", json=first, headers={"x-test-user": "reader"}).status_code == 403
             response = api.post(path + "/releases", json=first)
             assert response.status_code == 201, response.text
-            assert response.json()["next_version"] == "1.0.5"
-            assert api.post(path + "/releases", json=first).json()["version"] == "1.0.4"
-            second = {"upload_id": str(upload_ids[1]), "version": "1.0.4"}
+            assert response.json()["next_version"] == "1.0.6"
+            assert api.post(path + "/releases", json=first).json()["version"] == "1.0.5"
+            second = {"upload_id": str(upload_ids[1]), "version": "1.0.5"}
             assert api.post(path + "/releases", json=second).status_code == 409
-            assert api.post(path + "/releases", json={**second, "version": "1.0.5"}).json()["version"] == "1.0.5"
+            assert api.post(path + "/releases", json={**second, "version": "1.0.6"}).json()["version"] == "1.0.6"
             with ZipFile(BytesIO(api.get(path + "/download").content)) as archive:
-                assert json.loads(archive.read("manifest.json"))["version"] == "1.0.5"
+                assert json.loads(archive.read("manifest.json"))["version"] == "1.0.6"
             with ZipFile(BytesIO(data["fixture/2"])) as uploaded:
                 assert json.loads(uploaded.read("manifest.json"))["version"] == "1.0.0"
-            assert api.get(path, headers={"x-test-user": "outsider"}).json()["version"] == "1.0.3"
+            assert api.get(path, headers={"x-test-user": "outsider"}).json()["version"] == "1.0.4"
     finally:
         engine.dispose()
 
@@ -155,6 +155,25 @@ def test_browser_jobs_can_only_be_claimed_once_by_the_owning_client(tmp_path):
         engine.dispose()
 
 
+def test_open_browser_action_accepts_http_addresses_without_credentials():
+    from pydantic import ValidationError
+    from app.browser_extension.jobs import BrowserAction
+
+    address = "http://192.168.200.181:5173/"
+    assert BrowserAction(action="open", url=address).model_dump(mode="json", exclude_none=True) == {
+        "action": "open", "url": address,
+    }
+    for command in (
+        {"action": "open"},
+        {"action": "open", "url": "file:///tmp/test"},
+        {"action": "open", "url": "https://user:password@example.test/"},
+        {"action": "open", "url": address, "tab_id": 1},
+        {"action": "list", "url": address},
+    ):
+        with pytest.raises(ValidationError):
+            BrowserAction.model_validate(command)
+
+
 def test_browser_tool_round_trip_through_running_chat(tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from time import monotonic, sleep
@@ -178,6 +197,9 @@ def test_browser_tool_round_trip_through_running_chat(tmp_path, monkeypatch):
                           role="owner", display_name="owner", session_id="fixture")
     monkeypatch.setattr(jobs, "principal_for_digest", lambda session, digest: principal)
 
+    commands = [{"action": "open", "url": "http://192.168.200.181:5173/?test=private"},
+                {"action": "list"}]
+
     def model(request):
         payload = json.loads(request.content)
         if payload["messages"][-1]["role"] == "tool":
@@ -188,8 +210,8 @@ def test_browser_tool_round_trip_through_running_chat(tmp_path, monkeypatch):
             assert any(tool["function"]["name"] == "browser_action" for tool in payload["tools"])
             delta = {"tool_calls": [
                 {"index": index, "id": f"call_browser_{index}", "type": "function",
-                 "function": {"name": "browser_action", "arguments": '{"action":"list"}'}}
-                for index in range(2)
+                 "function": {"name": "browser_action", "arguments": json.dumps(command)}}
+                for index, command in enumerate(commands)
             ]}
         return httpx.Response(200, text="data: " + json.dumps({"choices": [{"delta": delta}]}) + "\n\ndata: [DONE]\n\n",
                               headers={"content-type": "text/event-stream"})
@@ -207,11 +229,11 @@ def test_browser_tool_round_trip_through_running_chat(tmp_path, monkeypatch):
             }).json()
             session = api.post("/api/v1/conversations", json={"agent_id": agent["id"]}).json()["id"]
             client_id = str(uuid4())
-            body = {"request_id": str(uuid4()), "text": "列出浏览器网页", "browser_client_id": client_id}
+            body = {"request_id": str(uuid4()), "text": "在浏览器打开 http://192.168.200.181:5173/?test=private", "browser_client_id": client_id}
             path = "/api/v1/connectors/browser-extension/jobs"
             with ThreadPoolExecutor(max_workers=1) as pool:
                 turn = pool.submit(api.post, f"/api/v1/conversations/{session}/turns", json=body)
-                for _ in range(2):
+                for command in commands:
                     deadline = monotonic() + 4
                     while monotonic() < deadline:
                         response = api.post(path + "/claim", json={"client_id": client_id})
@@ -222,7 +244,7 @@ def test_browser_tool_round_trip_through_running_chat(tmp_path, monkeypatch):
                     else:
                         pytest.fail("未收到模型请求的浏览器任务")
                     job = response.json()
-                    assert job["command"] == {"action": "list"}
+                    assert job["command"] == command
                     assert api.post(path + f"/{job['id']}/finish", json={
                         "client_id": client_id, "result": {"tabs": [{"id": 3, "title": "Approved", "origin": "https://example.com"}]},
                     }).status_code == 204
@@ -230,8 +252,9 @@ def test_browser_tool_round_trip_through_running_chat(tmp_path, monkeypatch):
                 assert events[-1]["type"] == "done"
                 assert any(event.get("text") == "已读取授权网页列表" for event in events)
                 step = next(event["step"] for event in events if event["type"] == "trace"
-                            and event["step"].get("name") == "browser_action" and event["step"]["status"] == "completed")
-                assert step["input"] == {"action": "list"}
+                            and event["step"].get("input") == {"action": "list"} and event["step"]["status"] == "completed")
+                assert any(event.get("step", {}).get("input") == {"action": "open"} for event in events)
+                assert "test=private" not in json.dumps([event for event in events if event["type"] == "trace"])
                 assert step["detail"] == "找到 1 个网页"
                 assert step["duration_ms"] >= 0
                 queued = [event["step"] for event in events if event["type"] == "trace"

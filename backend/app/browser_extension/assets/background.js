@@ -305,12 +305,39 @@ chrome.tabs.onRemoved.addListener((id) => {
   }
 });
 
+async function openTab(address, windowId, workbench) {
+  const origin = typeof address === 'string' && address.length <= 2083 && originOf(address);
+  if (!origin) throw new Error('请输入有效的 HTTP 或 HTTPS 网页地址');
+  const target = new URL(address);
+  if (target.username || target.password) throw new Error('网页地址不能包含账号凭据');
+  if (origin === workbench) throw new Error('扩展不能操作与工作台同源的网页');
+  if (!await hasHostAccess(origin)) throw new Error(emptyTabHints.site_access);
+
+  const existing = (await chrome.tabs.query({ windowId })).find(tab =>
+    !tab.incognito && (tab.url === target.href || tab.pendingUrl === target.href));
+  let tab = existing ?? await chrome.tabs.create({ url: target.href, windowId, active: false });
+  const deadline = Date.now() + 4500;
+  while ((!tab.url || tab.status === 'loading') && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 150));
+    tab = await chrome.tabs.get(tab.id);
+  }
+  if (!tab.url || tab.status === 'loading') {
+    return { name: '标签页已打开，页面仍在加载', tabs: [{ id: tab.id, title: '', origin }] };
+  }
+  if (!usableTab(tab, windowId, workbench) || !await hasHostAccess(originOf(tab.url))) {
+    throw new Error('已打开标签页，但页面跳转到了扩展无法访问的位置');
+  }
+  return { name: existing ? '已找到目标网页' : '已打开目标网页',
+    tabs: [{ id: tab.id, title: (tab.title || '').slice(0, 250), origin: originOf(tab.url) }] };
+}
+
 async function execute(message, sender, workbench) {
   const command = message.action;
-  if (!command || !['list', 'read', 'click', 'drag', 'select', 'copy', 'paste'].includes(command.action)) {
+  if (!command || !['open', 'list', 'read', 'click', 'drag', 'select', 'copy', 'paste'].includes(command.action)) {
     throw new Error('浏览器操作不受支持');
   }
   const windowId = sender.tab.windowId;
+  if (command.action === 'open') return openTab(command.url, windowId, workbench);
   if (command.action === 'list') {
     const { tabs, emptyReason } = await listTabs(sender.tab, workbench);
     return emptyReason ? { tabs, name: emptyTabHints[emptyReason] } : { tabs };
