@@ -28,9 +28,9 @@ from app.identity import Principal, require
 AgentReader = Annotated[Principal, Depends(require("agents.read"))]
 ```
 
-使用 principal.tenant_id 限定所有查询和写入，使用 principal.user_id 限定个人对象。require() 仅要求登录。未登录、会话已撤销、用户已禁用或会话过期返回 401，当前角色缺少权限返回 403，身份数据库不可用时返回 503。
+使用 principal.tenant_id 限定所有查询和写入，使用 principal.user_id 限定个人对象。require() 检查登录状态，传入权限标识时也检查该权限。未登录、会话已撤销、用户已禁用或会话过期返回 401，当前角色缺少权限返回 403，身份数据库不可用时返回 503。
 
-登录、当前会话和退出接口位于 /api/v1/auth 下。浏览器用同源 HttpOnly Cookie，会话有效期为 12 小时。代理须保留请求 Host 和端口。如果代理终止 TLS，传入的 HTTPS 协议应由应用信任的代理转发。服务端只存储会话凭证的 SHA-256 摘要。
+登录、当前会话和退出接口位于 /api/v1/auth 下。浏览器用同源 HttpOnly Cookie，会话有效期为 12 小时。登录页的「记住登录账号」仅在当前浏览器保存租户和用户名，成功登录时取消勾选可清除。代理须保留请求 Host 和端口。如果代理终止 TLS，传入的 HTTPS 协议应由应用信任的代理转发。服务端只存储会话凭证的 SHA-256 摘要。
 
 授权检查读取会话、当前用户、租户及角色。update_role、update_user 和 revoke_session 在调用方事务中执行，提交后的授权检查立即生效。禁用用户也撤销该用户现有会话，重新启用后须重新登录。已通过授权检查的在途请求可继续执行。
 

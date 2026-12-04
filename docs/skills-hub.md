@@ -4,7 +4,7 @@
 
 ## 配置
 
-在服务端环境变量中设置：
+下列变量由 API 进程读取。PM2 会从工程根目录的 `.env` 加载。Compose 部署启用此功能时，需要通过部署配置将两项变量传入 API 容器：
 
 - `SKILLS_HUB_URL`：Hub 的基地址，例如 `https://skills.internal.example`。不接受 userinfo、查询参数或片段；可包含受信任的部署路径前缀。
 - `SKILLS_URL_ALLOWLIST`：直接导入 URL 的允许来源，使用逗号分隔的完整 origin，例如 `https://skills.example,https://git.example:8443`。不带值时关闭直接 URL 导入。每项只能是 scheme 与 authority，导入链接不能带凭证、查询参数或片段，路径必须以 `SKILL.md` 结尾。

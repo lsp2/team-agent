@@ -38,7 +38,8 @@ Lucide 图标使用本地依赖。行内图标 16px，面板入口约 20px。字
 4. Dialog 标题与说明放在 DialogHeader；长内容只在 ScrollArea 内滚动，表单外层操作放在 DialogFooter。通过 useId 生成 form id，让 footer 的提交按钮使用 form 属性关联表单。短弹窗保持内容收缩，删除确认继续使用 AlertDialogHeader 与 AlertDialogFooter。
 
 
-5. 滚动区域采用最小包裹。在需要滚动的内容或列表容器外使用 Scroll Area。标题、页签、分类导航和操作区留在滚动区之外。双栏能力配置只滚动右侧内容。表单和可聚焦列表在滚动视口内留足焦点轮廓空间，默认给 ScrollArea 设置 `viewportClassName="p-1.5"`。用键盘检查视口四边的控件，尤其是首尾项，应能完整看到焦点轮廓。
+5. 问卷用官方 Questionnaire 与 Card 组合。固定选项和自填框共用平台蓝灰主题的边框、悬停、选中和聚焦配色。会话行右键使用官方 Context Menu，重命名用 Dialog，删除用 Alert Dialog。
+6. 滚动区域采用最小包裹。在需要滚动的内容或列表容器外使用 Scroll Area。标题、页签、分类导航和操作区留在滚动区之外。双栏能力配置只滚动右侧内容。表单和可聚焦列表在滚动视口内留足焦点轮廓空间，默认给 ScrollArea 设置 `viewportClassName="p-1.5"`。用键盘检查视口四边的控件，尤其是首尾项，应能完整看到焦点轮廓。
 
 ## 按任务选择页面结构
 
