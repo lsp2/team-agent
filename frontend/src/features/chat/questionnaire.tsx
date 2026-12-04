@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Questionnaire, QuestionnaireActions, QuestionnaireChoice, QuestionnaireChoices, QuestionnaireDescription,
   QuestionnaireError, QuestionnaireItem, QuestionnaireSubmit, QuestionnaireTitle,
@@ -33,10 +34,12 @@ export function ChatQuestionnaire({ question, active, onAnswer }: {
 
   if (choice !== undefined || !active) {
     return (
-      <div className='mx-auto w-full max-w-md space-y-1'>
-        <p className='font-medium'>{question.prompt}</p>
-        <p className='text-sm text-muted-foreground'>{choice === undefined ? '未作答' : '已选择 ' + question.options[choice]}</p>
-      </div>
+      <Card className='mx-auto w-full max-w-md'>
+        <CardHeader>
+          <CardTitle>{question.prompt}</CardTitle>
+          <CardDescription>{choice === undefined ? '未作答' : '已选择 ' + question.options[choice]}</CardDescription>
+        </CardHeader>
+      </Card>
     )
   }
 
@@ -47,23 +50,29 @@ export function ChatQuestionnaire({ question, active, onAnswer }: {
 
   return (
     <Questionnaire className='mx-auto max-w-md' items={items} shortcuts='letters' onSubmit={(event) => void submit(event)}>
-      <QuestionnaireItem name={question.id} required>
-        <QuestionnaireTitle>{question.prompt}</QuestionnaireTitle>
-        <QuestionnaireDescription>选择一项，提交后智能体继续执行。</QuestionnaireDescription>
-        <QuestionnaireChoices>
-          {items[0].choices.map(({ value, label }) => (
-            <QuestionnaireChoice key={value} value={value} disabled={busy}>
-              <span className='font-medium'>{label}</span>
-            </QuestionnaireChoice>
-          ))}
-        </QuestionnaireChoices>
-        <QuestionnaireError>请先选择一项。</QuestionnaireError>
-      </QuestionnaireItem>
-      <QuestionnaireActions>
-        <QuestionnaireSubmit className='h-8 px-2.5 hover:bg-primary/80' disabled={busy}>
-          {busy ? '提交中…' : '提交并继续'}
-        </QuestionnaireSubmit>
-      </QuestionnaireActions>
+      <Card className='pb-0'>
+        <QuestionnaireItem name={question.id} required>
+          <CardHeader>
+            <QuestionnaireTitle render={<CardTitle />}>{question.prompt}</QuestionnaireTitle>
+            <QuestionnaireDescription render={<CardDescription />}>选择一项，提交后智能体继续执行。</QuestionnaireDescription>
+          </CardHeader>
+          <CardContent>
+            <QuestionnaireChoices>
+              {items[0].choices.map(({ value, label }) => (
+                <QuestionnaireChoice key={value} value={value} disabled={busy}>{label}</QuestionnaireChoice>
+              ))}
+            </QuestionnaireChoices>
+            <QuestionnaireError>请先选择一项。</QuestionnaireError>
+          </CardContent>
+        </QuestionnaireItem>
+        <CardFooter className='rounded-b-xl border-t bg-muted/50 py-4'>
+          <QuestionnaireActions>
+            <QuestionnaireSubmit size='sm' disabled={busy}>
+              {busy ? '提交中…' : '提交并继续'}
+            </QuestionnaireSubmit>
+          </QuestionnaireActions>
+        </CardFooter>
+      </Card>
     </Questionnaire>
   )
 }
