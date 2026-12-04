@@ -1,11 +1,11 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, PanelRight, Plus, Search } from 'lucide-react'
+import { PanelRight, Plus, Search } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { ChatAgentPicker } from '@/features/chat/agent-picker'
 import { chatApi, type ChatFile, type ChatSession, type SendInput, type Turn } from '@/features/chat/api'
 import { ChatComposer } from '@/features/chat/composer'
 import { ConversationList } from '@/features/chat/conversation-list'
@@ -354,19 +354,8 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
     >
       <section aria-label='智能体对话' className='flex h-full min-h-0 min-w-0 flex-col'>
         <div className='flex min-h-14 shrink-0 items-center justify-between gap-3 border-b px-4 py-2'>
-          <div className='flex min-w-0 items-center gap-2'>
-            <Bot className='size-5 shrink-0 text-primary' />
-            <Select value={agentId || undefined} disabled={creating || !agents.length}
-              onValueChange={(id) => changeSession(null, id)}>
-              <SelectTrigger aria-label='选择智能体' className='h-9 min-w-0 max-w-56 border-0 px-2 font-medium shadow-none'>
-                <SelectValue placeholder={agentList.isPending ? '正在加载智能体' : '选择智能体'} />
-              </SelectTrigger>
-              <SelectContent>
-                {session && !agent && <SelectItem value={session.agent_id} disabled>{session.agent_name}（不可用）</SelectItem>}
-                {agents.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
+          <ChatAgentPicker agents={agents} value={agentId} unavailableName={session?.agent_name}
+            loading={agentList.isPending} disabled={creating} onSelect={(id) => changeSession(null, id)} />
           <Button ref={previewToggle} size='icon' variant='ghost' className='size-9' aria-label={dock.open ? '收起右侧面板' : '打开右侧面板'} title='右侧面板'
             aria-expanded={dock.open} aria-controls={dock.open ? 'chat-call-preview' : undefined}
             onClick={() => updateDock((current) => current.open ? { ...current, open: false } :

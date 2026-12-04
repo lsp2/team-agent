@@ -207,7 +207,10 @@ def turn_view(row):
 def agents(request: Request, principal: Reader):
     with _db(request).session() as db:
         rows = db.scalars(select(AgentRecord).where(*agent_access(principal)).order_by(AgentRecord.name)).all()
-        return {"items": [{"id": agent.id, "name": agent.name, "description": agent.description} for agent in rows]}
+        return {"items": [
+            {"id": agent.id, "name": agent.name, "description": agent.description, "visibility": agent.visibility}
+            for agent in rows
+        ]}
 
 
 @router.get("/agents/{agent_id}")

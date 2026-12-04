@@ -16,6 +16,31 @@ from app.skills_domain.models import SkillBinding, SkillRecord
 from test_platform_providers import make_client
 
 
+def test_chat_agent_list_returns_visibility_for_accessible_agents(tmp_path):
+    app, _, engine = make_client(tmp_path)
+    app.include_router(router, prefix="/api/v1")
+    base_principal = app.dependency_overrides[get_principal]
+
+    def principal(request: Request):
+        actor = base_principal(request)
+        return replace(actor, permissions=actor.permissions | {"agents.create_team"})
+
+    app.dependency_overrides[get_principal] = principal
+    try:
+        with TestClient(app) as api:
+            for visibility in ("private", "team"):
+                response = api.post("/api/v1/agents", json={
+                    "name": visibility, "visibility": visibility, "status": "published", "direct": visibility == "team",
+                })
+                assert response.status_code == 201, response.text
+            path = "/api/v1/conversations/agents"
+            assert [agent["visibility"] for agent in api.get(path).json()["items"]] == ["private", "team"]
+            reader_agents = api.get(path, headers={"x-test-user": "reader"}).json()["items"]
+            assert [agent["visibility"] for agent in reader_agents] == ["team"]
+    finally:
+        engine.dispose()
+
+
 def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path):
     app, _, engine = make_client(tmp_path)
     ChatSession.__table__.create(engine)

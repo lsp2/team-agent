@@ -1,4 +1,4 @@
-export type ChatAgent = { id: string; name: string; description: string }
+export type ChatAgent = { id: string; name: string; description: string; visibility: 'private' | 'team' }
 export type Skill = { id: string; name: string }
 export type ChatModel = { name: string; display_name: string }
 export type ChatLibrary = { id: string; name: string }
