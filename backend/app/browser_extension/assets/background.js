@@ -32,6 +32,7 @@ async function setWorkbench(tabId, origin) {
   }]);
   await chrome.storage.local.set({ workbench: origin });
   await chrome.storage.session.clear();
+  await clearMirrors();
   await chrome.scripting.executeScript({ target: { tabId }, files: ['bridge.js'] });
   return {};
 }
@@ -42,6 +43,7 @@ function hasBrowserAccess() {
 
 async function disconnect() {
   await chrome.storage.local.remove('workbench');
+  await clearMirrors();
   await chrome.storage.session.clear();
   const scripts = await chrome.scripting.getRegisteredContentScripts({ ids: [scriptId] });
   if (scripts.length) await chrome.scripting.unregisterContentScripts({ ids: [scriptId] });
@@ -83,7 +85,9 @@ function pageSelection(text) {
   if (text === null) return String(window.getSelection()).slice(0, 4000);
   const selection = window.getSelection();
   selection.removeAllRanges();
-  return window.find(text, false, false, true, false, false, false);
+  if (!window.find(text, false, false, true, false, false, false) || !selection.rangeCount) return null;
+  const { x, y, width, height } = selection.getRangeAt(0).getBoundingClientRect();
+  return { x, y, width, height };
 }
 
 function hasEditableFocus() {
@@ -99,6 +103,181 @@ async function inPage(tabId, func, args = []) {
 }
 
 const busyTabs = new Map();
+const debugSessions = new Map();
+const mirrors = new Map();
+let frameSequence = 0;
+
+async function acquireDebugger(id) {
+  let entry = debugSessions.get(id);
+  if (entry?.closing) {
+    await bounded(entry.closing, 2500, 'Chrome 调试连接仍在释放');
+    entry = debugSessions.get(id);
+  }
+  const target = { tabId: id };
+  if (!entry) {
+    const attaching = chrome.debugger.attach(target, '1.3');
+    entry = { users: 0, ready: bounded(attaching, 2500, '无法建立 Chrome 调试连接') };
+    debugSessions.set(id, entry);
+    void entry.ready.catch(() => {
+      // If Chrome completes an expired attach, release it before allowing another attach.
+      if (debugSessions.get(id) !== entry) return;
+      entry.closing = attaching.then(() => chrome.debugger.detach(target)).catch(() => undefined)
+        .finally(() => {
+          if (debugSessions.get(id) === entry) debugSessions.delete(id);
+        });
+    });
+  }
+  entry.users++;
+  async function release() {
+    if (--entry.users !== 0 || debugSessions.get(id) !== entry || entry.closing) return;
+    entry.closing = bounded(chrome.debugger.detach(target), 1000, '调试连接释放超时').catch(() => undefined)
+      .finally(() => {
+        if (debugSessions.get(id) === entry) debugSessions.delete(id);
+      });
+    await entry.closing;
+  }
+  try {
+    await entry.ready;
+  } catch (error) {
+    await release();
+    throw error;
+  }
+  return release;
+}
+
+function stopMirror(mirror) {
+  if (mirror.closing) return mirror.closing;
+  clearTimeout(mirror.timer);
+  mirror.closing = (async () => {
+    await mirror.starting.catch(() => undefined);
+    if (mirror.release) {
+      if (mirror.started && mirrors.get(mirror.id) === mirror) {
+        await bounded(chrome.debugger.sendCommand({ tabId: mirror.id }, 'Page.stopScreencast'), 1000, '画面流已断开')
+          .catch(() => undefined);
+      }
+      await mirror.release();
+    }
+    if (mirrors.get(mirror.id) === mirror) mirrors.delete(mirror.id);
+  })();
+  return mirror.closing;
+}
+
+async function clearMirrors() {
+  await Promise.all(Array.from(mirrors.values(), stopMirror));
+}
+
+async function watchPreview(message, sender, workbench) {
+  const { tab_id: id, viewer, after } = message.action ?? {};
+  if (!Number.isInteger(id) || typeof viewer !== 'string' || !viewer || viewer.length > 64) {
+    throw new Error('预览参数无效');
+  }
+  const owner = sender.tab.id;
+  let mirror = mirrors.get(id);
+  if (message.type === 'preview-stop') {
+    if (mirror?.owner === owner && mirror.viewer === viewer) await stopMirror(mirror);
+    return {};
+  }
+
+  const tab = await chrome.tabs.get(id).catch(() => null);
+  if (!usableTab(tab, sender.tab.windowId, workbench)) throw new Error('网页已关闭或离开当前窗口');
+  if (message.type === 'preview-focus') {
+    await chrome.tabs.update(id, { active: true });
+    return {};
+  }
+
+  const origin = originOf(tab.url);
+  if (mirror?.owner !== undefined && mirror.owner !== owner) throw new Error('此网页正在其他工作台标签预览');
+  if (mirror && (mirror.closing || mirror.viewer !== viewer || mirror.origin !== origin)) {
+    await stopMirror(mirror);
+    mirror = mirrors.get(id);
+    if (mirror) throw new Error('正在切换网页预览，请稍后重试');
+  }
+  if (!mirror) {
+    mirror = { id, owner, viewer, origin, visible: true, openedAt: Date.now() };
+    const current = mirror;
+    mirrors.set(id, current);
+    current.starting = (async () => {
+      current.release = await acquireDebugger(id);
+      await bounded(chrome.debugger.sendCommand({ tabId: id }, 'Page.startScreencast', {
+        format: 'jpeg', quality: 55, maxWidth: 1024, maxHeight: 768, everyNthFrame: 1,
+      }), 2000, 'Chrome 未能启动实时画面');
+      current.started = true;
+    })();
+  }
+  clearTimeout(mirror.timer);
+  const current = mirror;
+  current.timer = setTimeout(() => { void stopMirror(current); }, 7000);
+  try {
+    await current.starting;
+  } catch (error) {
+    await stopMirror(current);
+    return { state: 'paused', error: error.message };
+  }
+  if (current.closing) return { state: 'paused' };
+  const liveFrame = current.visible ? current.frame : null;
+  const paused = !current.visible || (!liveFrame && Date.now() - current.openedAt > 2500);
+  if (paused && !current.fallbackRequested && !busyTabs.has(id)) {
+    current.fallbackRequested = true;
+    void bounded(chrome.debugger.sendCommand({ tabId: id }, 'Page.captureScreenshot', {
+      format: 'jpeg', quality: 42,
+    }), 1500, '预览截图超时').then(({ data }) => {
+      if (!current.closing && typeof data === 'string' && data.length <= 1_500_000) {
+        const at = Date.now();
+        current.fallback = { key: at + ':' + ++frameSequence, at, image: 'data:image/jpeg;base64,' + data };
+      }
+    }).catch(() => undefined);
+  }
+  const frame = liveFrame ?? current.fallback;
+  return {
+    state: paused ? 'paused' : liveFrame ? 'live' : 'starting',
+    ...(frame && frame.key !== after ? { frame } : {}),
+    ...(current.marker?.until > Date.now() ? { marker: current.marker } : {}),
+    origin,
+  };
+}
+
+chrome.debugger.onEvent.addListener(({ tabId }, method, params) => {
+  const mirror = mirrors.get(tabId);
+  if (!mirror || mirror.closing) return;
+  if (method === 'Page.screencastVisibilityChanged') {
+    mirror.visible = params.visible;
+  } else if (method === 'Page.screencastFrame') {
+    if (mirror.visible && typeof params.data === 'string' && params.data.length <= 1_500_000 &&
+        (!mirror.frame || Date.now() - mirror.frame.at >= 100)) {
+      const at = Date.now();
+      mirror.frame = { key: at + ':' + ++frameSequence, at, image: 'data:image/jpeg;base64,' + params.data };
+    }
+    void chrome.debugger.sendCommand({ tabId }, 'Page.screencastFrameAck', { sessionId: params.sessionId }).catch(() => undefined);
+  }
+});
+
+chrome.debugger.onDetach.addListener(({ tabId }) => {
+  debugSessions.delete(tabId);
+  const mirror = mirrors.get(tabId);
+  if (mirror) {
+    clearTimeout(mirror.timer);
+    mirrors.delete(tabId);
+  }
+});
+
+chrome.tabs.onUpdated.addListener((id, changes) => {
+  if (!changes.url) return;
+  const mirror = mirrors.get(id);
+  if (mirror) {
+    mirror.frame = null;
+    mirror.marker = null;
+    mirror.fallback = null;
+    mirror.fallbackRequested = false;
+    mirror.openedAt = Date.now();
+    if (originOf(changes.url) !== mirror.origin) void stopMirror(mirror);
+  }
+});
+
+chrome.tabs.onRemoved.addListener((id) => {
+  for (const mirror of mirrors.values()) {
+    if (mirror.id === id || mirror.owner === id) void stopMirror(mirror);
+  }
+});
 
 async function execute(message, sender, workbench) {
   const command = message.action;
@@ -119,32 +298,42 @@ async function execute(message, sender, workbench) {
   let release;
   busyTabs.set(id, new Promise(resolve => { release = resolve; }));
   const target = { tabId: id };
-  let attached = false;
+  let releaseDebugger;
   const step = (operation) => bounded(operation, Math.max(1, deadline - Date.now()), '浏览器操作超时，请重新读取页面');
   async function attach() {
-    const attaching = chrome.debugger.attach(target, '1.3');
-    try {
-      await step(attaching);
-      attached = true;
-    } catch (error) {
-      void attaching.then(() => chrome.debugger.detach(target)).catch(() => undefined);
-      throw error;
-    }
+    if (!releaseDebugger) releaseDebugger = await acquireDebugger(id);
   }
   try {
     const before = await step(inPage(id, inspectPage));
     if (before.origin !== startOrigin) throw new Error('页面已切换，请重新读取页面');
+    const { width, height } = before.viewport;
+    const ratio = (value, size) => Math.max(0, Math.min(1, value / size));
+    function mark(action, x, y, endX = x, endY = y) {
+      const mirror = mirrors.get(id);
+      if (!mirror || mirror.origin !== before.origin || mirror.owner !== sender.tab.id) return;
+      mirror.marker = {
+        action, until: Date.now() + 1500,
+        ...(x === undefined ? {} : {
+          x: ratio(x, width), y: ratio(y, height), endX: ratio(endX, width), endY: ratio(endY, height),
+        }),
+      };
+    }
     const point = (x, y) => Number.isInteger(x) && Number.isInteger(y) &&
       x >= 0 && y >= 0 && x < before.viewport.width && y < before.viewport.height;
     const clipboardKey = 'clipboard:' + sender.tab.id + ':' + String(command.session_id || '').slice(0, 32);
     let copied;
     if (command.action === 'select') {
-      if (typeof command.text !== 'string' || !command.text.trim() || command.text.length > 4000 ||
-          !await step(inPage(id, pageSelection, [command.text]))) throw new Error('没有找到可选取的文本');
+      if (typeof command.text !== 'string' || !command.text.trim() || command.text.length > 4000) {
+        throw new Error('没有找到可选取的文本');
+      }
+      const selection = await step(inPage(id, pageSelection, [command.text]));
+      if (!selection) throw new Error('没有找到可选取的文本');
+      mark('select', selection.x, selection.y, selection.x + selection.width, selection.y + selection.height);
     } else if (command.action === 'copy') {
       copied = await step(inPage(id, pageSelection, [null]));
       if (!copied) throw new Error('请先在页面中选取要复制的文本');
       await chrome.storage.session.set({ [clipboardKey]: copied });
+      mark('copy');
     } else if (command.action !== 'read') {
       await attach();
       const send = (method, params) => step(chrome.debugger.sendCommand(target, method, params));
@@ -153,14 +342,18 @@ async function execute(message, sender, workbench) {
         const text = command.text ?? (await chrome.storage.session.get(clipboardKey))[clipboardKey];
         if (typeof text !== 'string' || !text.length || text.length > 4000) throw new Error('没有可粘贴的文本');
         await send('Input.insertText', { text });
+        mark('paste');
       } else {
         const { x, y, to_x: endX, to_y: endY } = command;
         if (!point(x, y) || (command.action === 'drag' && !point(endX, endY))) throw new Error('坐标超出网页视口');
         await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+        mark(command.action, x, y);
         if (command.action === 'drag') {
           for (let step = 1; step <= 8; step++) {
-            await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + (endX - x) * step / 8,
-              y: y + (endY - y) * step / 8, button: 'left', buttons: 1 });
+            const moveX = x + (endX - x) * step / 8;
+            const moveY = y + (endY - y) * step / 8;
+            await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: moveX, y: moveY, button: 'left', buttons: 1 });
+            mark('drag', x, y, moveX, moveY);
           }
         }
         await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: endX ?? x, y: endY ?? y,
@@ -188,7 +381,7 @@ async function execute(message, sender, workbench) {
     }
     return { name: page.title, page: { id, ...page }, ...(copied ? { copied } : {}), ...(image ? { image } : {}) };
   } finally {
-    if (attached) await bounded(chrome.debugger.detach(target), 1000, '调试连接释放超时').catch(() => undefined);
+    if (releaseDebugger) await releaseDebugger();
     busyTabs.delete(id);
     release();
   }
@@ -199,8 +392,9 @@ async function handle(message, sender) {
   const workbench = (await chrome.storage.local.get('workbench')).workbench;
   if (sender.tab && sender.frameId === 0 && origin && origin === workbench && !sender.tab.incognito) {
     if (!await hasBrowserAccess()) throw new Error('请在扩展工具栏重新连接工作台');
-    if (message.type === 'status') return { version: chrome.runtime.getManifest().version, tabs: await listTabs(sender.tab.windowId, workbench) };
+    if (message.type === 'status') return { livePreview: true, version: chrome.runtime.getManifest().version, tabs: await listTabs(sender.tab.windowId, workbench) };
     if (message.type === 'execute') return execute(message, sender, workbench);
+    if (['preview-watch', 'preview-stop', 'preview-focus'].includes(message.type)) return watchPreview(message, sender, workbench);
     throw new Error('未知工作台请求');
   }
   if (sender.url !== chrome.runtime.getURL('popup.html')) throw new Error('请从扩展工具栏连接工作台');

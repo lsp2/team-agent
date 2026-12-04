@@ -1,6 +1,7 @@
 import { Brain, CircleAlert, FileSearch, ListTodo, LoaderCircle } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { Button } from '@/components/ui/button'
 import {
   Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger,
   TraceDescription, TraceIcon, TraceLine, TraceTitle,
@@ -43,11 +44,12 @@ const browserActions: Record<string, string> = {
   select: '选取文本', copy: '复制', paste: '粘贴',
 }
 
-function ToolStep({ step }: { step: RunStep }) {
+function ToolStep({ step, onOpenBrowser }: { step: RunStep; onOpenBrowser: (id: number) => void }) {
   const running = step.status === 'running'
   const failed = step.status === 'failed'
   const pending = step.status === 'pending'
   const action = step.input?.action
+  const tabId = step.input?.tab_id
   const operation = typeof action === 'string' ? browserActions[action] : undefined
   const statusText = step.status === 'interrupted' ? '已中断' : failed ? '未完成' : pending ? '等待执行' : running ? '执行中' : '已完成'
   const line = (
@@ -69,12 +71,15 @@ function ToolStep({ step }: { step: RunStep }) {
           <Suspense fallback={null}><CodeBlock code={JSON.stringify(step.input, null, 2)} language='json' /></Suspense>
         )}
         {step.detail && <p className='whitespace-pre-wrap break-words'>{failed ? '失败原因 ' : '结果 '}{step.detail}</p>}
+        {step.name === 'browser_action' && typeof tabId === 'number' && (
+          <Button type='button' size='sm' variant='outline' onClick={() => onOpenBrowser(tabId)}>查看网页</Button>
+        )}
       </TraceCollapsibleContent>
     </TraceCollapsible>
   )
 }
 
-export function RunTrace({ steps }: { steps: RunStep[] }) {
+export function RunTrace({ steps, onOpenBrowser }: { steps: RunStep[]; onOpenBrowser: (id: number) => void }) {
   if (!steps.length) return null
   const groups: RunStep[][] = []
   for (const step of steps) {
@@ -88,7 +93,7 @@ export function RunTrace({ steps }: { steps: RunStep[] }) {
       {groups.map((group) => {
         const first = group[0]
         if (first.kind === 'reasoning') return <ReasoningStep key={first.id} step={first} />
-        if (group.length === 1) return <ToolStep key={first.id} step={first} />
+        if (group.length === 1) return <ToolStep key={first.id} step={first} onOpenBrowser={onOpenBrowser} />
         const finished = group.filter((step) => step.status !== 'pending' && step.status !== 'running').length
         return (
           <TraceCollapsible key={first.id} defaultOpen>
@@ -100,7 +105,7 @@ export function RunTrace({ steps }: { steps: RunStep[] }) {
               </TraceLine>
             </TraceCollapsibleTrigger>
             <TraceCollapsibleContent>
-              <Trace>{group.map((step) => <ToolStep key={step.id} step={step} />)}</Trace>
+              <Trace>{group.map((step) => <ToolStep key={step.id} step={step} onOpenBrowser={onOpenBrowser} />)}</Trace>
             </TraceCollapsibleContent>
           </TraceCollapsible>
         )

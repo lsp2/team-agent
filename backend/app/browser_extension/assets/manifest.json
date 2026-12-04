@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "智能体工作台浏览器扩展",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "minimum_chrome_version": "109",
   "description": "连接工作台后，可操作同一 Chrome 窗口中的网页。",
   "permissions": ["activeTab", "debugger", "scripting", "storage"],

@@ -99,7 +99,10 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
   const browser = useChatBrowser(scope, runningIds.size > 0 || waiting, (id, page) => {
     setPreviewDocks((current) => {
       const dock = current[id] ?? emptyDock
-      const tab = browserPageTab(page)
+      const existing = dock.tabs.find((item) => item.kind === 'browser-page' && item.page.id === page.id)
+      const tab = browserPageTab(existing?.kind === 'browser-page' && existing.page.origin === page.origin
+        ? { ...page, image: page.image ?? existing.page.image }
+        : page)
       return { ...current, [id]: openTab({ ...dock, tabs: dock.tabs.map((item) => item.id === tab.id ? tab : item) }, tab) }
     })
   })
@@ -352,6 +355,19 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
     setPreviewDocks((current) => ({ ...current, [dockKey]: update(current[dockKey] ?? emptyDock) }))
   }
 
+  async function showBrowser(tabId: number) {
+    const existing = dock.tabs.find((tab) => tab.kind === 'browser-page' && tab.page.id === tabId)
+    if (existing) {
+      updateDock((current) => openTab(current, existing))
+      return
+    }
+    try {
+      await browser.read(tabId, dockKey)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '无法打开网页预览')
+    }
+  }
+
   function showFile(turnId: string, file: ChatFile) {
     if (!sessionId || !canReadFiles) {
       toast.error('当前角色无查看附件的权限')
@@ -364,7 +380,7 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
   return (
     <ChatWorkspace
       preview={dock.open ? <PreviewDock dock={dock} files={previewFiles} canReadFiles={canReadFiles}
-        browserConnected={browser.connected} browserTabs={browser.tabs} onBrowserPage={(tabId) => browser.read(tabId, dockKey)}
+        browserConnected={browser.connected} browserLivePreview={browser.livePreview} browserTabs={browser.tabs} onBrowserPage={(tabId) => browser.read(tabId, dockKey)}
         scope={scope} libraries={agentOptions.isError ? [] : agentOptions.data?.libraries ?? []}
         librariesLoading={agentOptions.isFetching && !agentOptions.data}
         canLoadOlder={Boolean(before)} loadingOlder={loadingOlder} onLoadOlder={() => void loadOlder()} onChange={updateDock} onReturnFocus={() => previewToggle.current?.focus()} /> : undefined}
@@ -413,7 +429,7 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
         <ChatTranscript turns={turns} agentName={agent?.name ?? session?.agent_name}
           description={agent?.description || (agentList.isSuccess && !agents.length && !session ? '发布一个智能体后，即可在这里开始对话。' : undefined)}
           loading={Boolean(sessionId && history.isPending && !live)} loadingOlder={loadingOlder}
-          canLoadOlder={Boolean(before)} onLoadOlder={() => void loadOlder()} onPreview={showFile} onAnswer={answer} />
+          canLoadOlder={Boolean(before)} onLoadOlder={() => void loadOlder()} onPreview={showFile} onOpenBrowser={(id) => void showBrowser(id)} onAnswer={answer} />
         <ChatComposer key={draftKey} options={agentOptions.data} sessionFiles={sessionFiles}
           canLoadOlderFiles={canReadFiles && Boolean(before)} loadingOlderFiles={loadingOlder}
           onLoadOlderFiles={() => void loadOlder()} disabled={!agent || history.isError || agentOptions.isError} busy={busy} waiting={waiting}

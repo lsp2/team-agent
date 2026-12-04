@@ -14,13 +14,16 @@ test('one connection exposes same-window tabs and a stalled screenshot does not 
   ]
   const page = { origin: website, title: 'Docs', viewport: { width: 800, height: 600 }, text: '', targets: [] }
   let handle
+  let onDebuggerEvent
+  let screencasting = false
+  let acks = 0
   let granted = true
   let linked = workbench
   let screenshots = 0
   let attached = false
   const chrome = {
     runtime: {
-      getManifest: () => ({ version: '1.0.1' }),
+      getManifest: () => ({ version: '1.0.2' }),
       getURL: (path) => 'chrome-extension://fixture/' + path,
       onMessage: { addListener: (fn) => { handle = fn } },
     },
@@ -34,13 +37,20 @@ test('one connection exposes same-window tabs and a stalled screenshot does not 
       getRegisteredContentScripts: async () => [],
     },
     tabs: {
+      onUpdated: { addListener: () => {} },
+      onRemoved: { addListener: () => {} },
       get: async (id) => tabs.find((tab) => tab.id === id),
       query: async ({ windowId }) => tabs.filter((tab) => tab.windowId === windowId),
     },
     debugger: {
+      onEvent: { addListener: (listener) => { onDebuggerEvent = listener } },
+      onDetach: { addListener: () => {} },
       attach: async () => { assert.equal(attached, false); attached = true },
       detach: async () => { attached = false },
       sendCommand: async (_, action) => {
+        if (action === 'Page.startScreencast') screencasting = true
+        if (action === 'Page.stopScreencast') screencasting = false
+        if (action === 'Page.screencastFrameAck') acks++
         if (action === 'Page.captureScreenshot') {
           screenshots++
           return new Promise(() => {})
@@ -69,6 +79,29 @@ test('one connection exposes same-window tabs and a stalled screenshot does not 
   assert.equal(screenshots, 1)
   assert.equal(attached, false)
   assert.equal(next.page.id, 2)
+  const watch = { type: 'preview-watch', action: { tab_id: 2, viewer: 'fixture' } }
+  const watching = await send(watch)
+  assert.equal(watching.state, 'starting')
+  assert.equal(screencasting, true)
+  onDebuggerEvent({ tabId: 2 }, 'Page.screencastFrame', { sessionId: 3, data: 'YWJj' })
+  const firstFrame = (await send(watch)).frame
+  assert.equal(firstFrame.image, 'data:image/jpeg;base64,YWJj')
+  assert.equal((await send({ ...watch, action: { ...watch.action, after: firstFrame.key } })).frame, undefined)
+  assert.equal(acks, 1)
+  assert.equal((await send(click)).page.id, 2)
+  assert.equal((await send(watch)).marker.action, 'click')
+  assert.equal(attached, true)
+  assert.ok((await send(watch, { ...sender, tab: { ...sender.tab, id: 9 } })).error)
+  const replacement = { ...watch, action: { ...watch.action, viewer: 'next' } }
+  await send(replacement)
+  await send({ ...watch, type: 'preview-stop' })
+  assert.equal(screencasting, true)
+  onDebuggerEvent({ tabId: 2 }, 'Page.screencastVisibilityChanged', { visible: false })
+  assert.equal((await send(replacement)).state, 'paused')
+  assert.equal((await send(click)).page.id, 2)
+  await send({ ...replacement, type: 'preview-stop' })
+  assert.equal(screencasting, false)
+  assert.equal(attached, false)
   assert.ok((await send({ ...click, action: { ...click.action, tab_id: 3 } })).error)
   assert.ok((await send(click, { ...sender, url: website })).error)
   await send({ type: 'disconnect' }, { url: 'chrome-extension://fixture/popup.html' })

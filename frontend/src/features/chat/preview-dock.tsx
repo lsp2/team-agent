@@ -13,6 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
 import type { ChatFile, ChatLibrary } from './api'
 import { KnowledgeTree } from './knowledge-tree'
+import { BrowserLivePreview } from './browser-live-preview'
 import { libraryPath } from '@/features/knowledge/api'
 
 type PreviewFile = ChatFile & { url: string; libraryId?: string }
@@ -96,6 +97,7 @@ type Props = {
   libraries: ChatLibrary[]
   librariesLoading: boolean
   browserConnected: boolean
+  browserLivePreview: boolean
   browserTabs: BrowserTab[]
   onBrowserPage: (id: number) => Promise<void>
   canReadFiles: boolean
@@ -106,7 +108,7 @@ type Props = {
   onReturnFocus: () => void
 }
 
-export function PreviewDock({ dock, files, scope, libraries, librariesLoading, browserConnected, browserTabs, onBrowserPage, canReadFiles, canLoadOlder, loadingOlder, onLoadOlder, onChange, onReturnFocus }: Props) {
+export function PreviewDock({ dock, files, scope, libraries, librariesLoading, browserConnected, browserLivePreview, browserTabs, onBrowserPage, canReadFiles, canLoadOlder, loadingOlder, onLoadOlder, onChange, onReturnFocus }: Props) {
   const strip = useRef<HTMLDivElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   const [reading, setReading] = useState<number | null>(null)
@@ -208,16 +210,9 @@ export function PreviewDock({ dock, files, scope, libraries, librariesLoading, b
                         ))}
                     </div>
                   )}
-                  {tab.kind === 'browser-page' && (
-                    <div className='grid gap-3'>
-                      <div className='flex min-w-0 items-center justify-between gap-2'>
-                        <span className='truncate text-xs text-muted-foreground' title={tab.page.origin}>{tab.page.origin}</span>
-                        <Button type='button' size='sm' variant='outline' disabled={!browserConnected || reading !== null}
-                          onClick={() => void readPage(tab.page.id)}>刷新预览</Button>
-                      </div>
-                      {tab.page.image && <img className='w-full rounded-md border' src={tab.page.image} alt={tab.page.title || '浏览器页面预览'} />}
-                      {tab.page.text && <p className='whitespace-pre-wrap break-words text-sm'>{tab.page.text}</p>}
-                    </div>
+                  {tab.kind === 'browser-page' && dock.active === tab.id && (
+                    <BrowserLivePreview key={tab.page.id} page={tab.page} connected={browserConnected}
+                      enabled={browserLivePreview} reading={reading !== null} onRefresh={() => void readPage(tab.page.id)} />
                   )}
                   {tab.kind === 'new' && (
                     <div className='space-y-2'>

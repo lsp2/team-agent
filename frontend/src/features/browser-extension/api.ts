@@ -13,7 +13,7 @@ export type BrowserRelease = {
 }
 
 export type BrowserTab = { id: number; title: string; origin: string }
-export type BrowserConnection = { version: string; tabs: BrowserTab[] }
+export type BrowserConnection = { version: string; tabs: BrowserTab[]; livePreview?: boolean }
 export type BrowserPage = BrowserTab & { text: string; image?: string; viewport: { width: number; height: number } }
 export type BrowserResult = {
   error?: string
@@ -47,7 +47,7 @@ export const browserApi = {
     request('/jobs/' + encodeURIComponent(job) + '/finish', signal, { client_id, result }),
 }
 
-export async function extensionRequest<T>(type: 'status' | 'execute', action?: object, preview = false): Promise<T> {
+export async function extensionRequest<T>(type: 'status' | 'execute' | 'preview-watch' | 'preview-stop' | 'preview-focus', action?: object, preview = false): Promise<T> {
   const id = createRequestId()
   return new Promise((resolve, reject) => {
     const origin = location.origin
@@ -65,7 +65,7 @@ export async function extensionRequest<T>(type: 'status' | 'execute', action?: o
     const timeout = window.setTimeout(() => {
       finish()
       reject(new Error('浏览器扩展未连接或响应超时'))
-    }, type === 'status' ? 850 : 17_000)
+    }, type === 'status' ? 850 : type === 'execute' ? 17_000 : 5_000)
     window.addEventListener('message', receive)
     window.postMessage({ source: 'team-agent-web', id, type, action, preview }, origin)
   })

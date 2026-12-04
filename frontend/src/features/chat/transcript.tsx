@@ -29,10 +29,11 @@ type Props = {
   canLoadOlder: boolean
   onLoadOlder: () => void
   onPreview: (turnId: string, file: ChatFile) => void
+  onOpenBrowser: (id: number) => void
   onAnswer: (turnId: string, questionId: string, answer: QuestionAnswer) => Promise<void>
 }
 
-export function ChatTranscript({ turns, agentName, description, loading, loadingOlder, canLoadOlder, onLoadOlder, onPreview, onAnswer }: Props) {
+export function ChatTranscript({ turns, agentName, description, loading, loadingOlder, canLoadOlder, onLoadOlder, onPreview, onOpenBrowser, onAnswer }: Props) {
   return (
     <div className='min-h-0 flex-1'>
       {loading ? (
@@ -81,7 +82,7 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
                     <MessageScrollerItem messageId={turn.id + '-assistant'}>
                       <Message>
                         <MessageContent>
-                          <RunTrace steps={turn.trace ?? []} />
+                          <RunTrace steps={turn.trace ?? []} onOpenBrowser={onOpenBrowser} />
                           <AssistantReply turn={turn} onAnswer={onAnswer} />
                           <MessageFiles files={turn.files.filter((file) => file.origin === 'generated')}
                             onPreview={(file) => onPreview(turn.id, file)} />

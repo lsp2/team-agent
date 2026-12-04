@@ -5,7 +5,7 @@
     const data = event.data;
     if (event.source !== window || event.origin !== location.origin ||
         data?.source !== 'team-agent-web' || typeof data.id !== 'string' ||
-        !['status', 'execute'].includes(data.type)) return;
+        !['status', 'execute', 'preview-watch', 'preview-stop', 'preview-focus'].includes(data.type)) return;
     chrome.runtime.sendMessage({ type: data.type, action: data.action, preview: data.preview === true }, (result) => {
       const error = chrome.runtime.lastError;
       window.postMessage({ source: 'team-agent-extension', id: data.id,
