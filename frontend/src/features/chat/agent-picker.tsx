@@ -1,4 +1,4 @@
-import { Bot } from 'lucide-react'
+import { ArrowLeftRight } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
@@ -37,8 +37,8 @@ export function ChatAgentPicker({ agents, value, unavailableName, loading, disab
         <Button type='button' variant='ghost' disabled={disabled || loading}
           aria-label={active || unavailableName ? '选择智能体，当前为 ' + label : '选择智能体'}
           className='min-w-0 max-w-64 justify-start gap-2 px-2'>
-          <Bot aria-hidden='true' className='size-5 text-primary' />
           <span className='truncate'>{label}</span>
+          <ArrowLeftRight aria-hidden='true' className='size-4 text-muted-foreground' />
         </Button>
       }>
       <Command shouldFilter={false}>
