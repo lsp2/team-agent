@@ -1,6 +1,7 @@
 """Read only authorized Office attachments through the local TimeVerse MCP server."""
 
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import logging
 from pathlib import Path, PurePath
@@ -117,10 +118,10 @@ class OfficeError(Exception):
     pass
 
 
-async def mcp_read(session, name, filename, **arguments):
+async def mcp_office_call(session, name, filename, *, error_message="Office 文件损坏、已加密或指定范围不可读取", **arguments):
     result = await session.call_tool(name, {"filename": filename, **arguments})
     if result.is_error or len(result.content) != 1 or result.content[0].type != "text":
-        raise OfficeError("Office 文件损坏、已加密或指定范围不可读取")
+        raise OfficeError(error_message)
     return json.loads(result.content[0].text)
 
 
@@ -219,26 +220,16 @@ async def execute_office_tool(store, file, tool, args, *, limit=MAX_OFFICE_TEXT,
                 with TemporaryDirectory(prefix="agent-office-") as workdir:
                     path = Path(workdir, "attachment" + suffix)
                     await anyio.to_thread.run_sync(stage_file, store, file, path, required_entry)
-                    params = StdioServerParameters(
-                        command=sys.executable, args=["-I", "-c", _START_MCP], cwd=workdir,
-                        env={"OFFICE_ALLOWED_DIRS": workdir, "OFFICE_BASE_DIR": workdir,
-                             "OFFICE_TEMPLATES": str(Path(workdir, "templates")),
-                             "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"},
-                    )
-                    with open(Path(workdir, "stderr.log"), "w", encoding="utf-8") as stderr:
-                        async with stdio_client(params, errlog=stderr) as (reader, writer):
-                            async with ClientSession(reader, writer) as session:
-                                await session.initialize()
+                    async with office_mcp_session(workdir) as session:
+                        async def read(name, **arguments):
+                            return await mcp_office_call(session, name, path.name, **arguments)
 
-                                async def read(name, **arguments):
-                                    return await mcp_read(session, name, path.name, **arguments)
-
-                                if tool == "office_read_word":
-                                    text, location = await read_word(read, args)
-                                elif tool == "office_read_excel":
-                                    text, location = await read_excel(read, args, preview)
-                                else:
-                                    text, location = await read_powerpoint(read, args)
+                        if tool == "office_read_word":
+                            text, location = await read_word(read, args)
+                        elif tool == "office_read_excel":
+                            text, location = await read_excel(read, args, preview)
+                        else:
+                            text, location = await read_powerpoint(read, args)
     except TimeoutError:
         return {"error": "Office 附件解析排队或读取超时，请稍后重试"}
     except HTTPException as exc:
@@ -269,24 +260,23 @@ async def execute_office_tool(store, file, tool, args, *, limit=MAX_OFFICE_TEXT,
             "next_offset": end if end < len(text) else None}
 
 
-_START_MCP = """
-import os
-import resource
+OFFICE_READ_COMMANDS = ("word_extract_text", "excel_get_overview", "excel_read", "ppt_extract_text", "ppt_slide_notes")
 
-memory = 1024 ** 3
-resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
-resource.setrlimit(resource.RLIMIT_CPU, (12, 12))
-resource.setrlimit(resource.RLIMIT_FSIZE, (2 * 1024 ** 2, 2 * 1024 ** 2))
 
-from timeverse_office_doc_mcp.server import TOOL_HANDLERS, audit_logger, main
-
-allowed = {'word_extract_text', 'excel_get_overview', 'excel_read', 'ppt_extract_text', 'ppt_slide_notes'}
-for name in tuple(TOOL_HANDLERS):
-    if name not in allowed:
-        del TOOL_HANDLERS[name]
-audit_logger.log_path = os.path.abspath('audit.log')
-main()
-"""
+@asynccontextmanager
+async def office_mcp_session(workdir, commands=OFFICE_READ_COMMANDS, *, output_limit=2 * 1024**2):
+    worker = Path(__file__).with_name("office_worker.py")
+    params = StdioServerParameters(
+        command=sys.executable, args=["-I", str(worker), str(output_limit), *commands], cwd=workdir,
+        env={"OFFICE_ALLOWED_DIRS": workdir, "OFFICE_BASE_DIR": workdir,
+             "OFFICE_TEMPLATES": str(Path(workdir, "templates")),
+             "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"},
+    )
+    with open(Path(workdir, "stderr.log"), "w", encoding="utf-8") as stderr:
+        async with stdio_client(params, errlog=stderr) as (reader, writer):
+            async with ClientSession(reader, writer) as session:
+                await session.initialize()
+                yield session
 
 
 async def extract_pdf_index_text(store, file, limit):

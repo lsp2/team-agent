@@ -29,6 +29,12 @@ CONTENT_TYPES = {
 WINDOWS_RESERVED_NAME = re.compile(r"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)", re.IGNORECASE)
 
 
+def valid_file_name(name, extensions):
+    return (PurePath(name).suffix.lower() in extensions and name == name.strip()
+            and not name.startswith(".") and not re.search(r'[<>:"/\\|?*\x00-\x1f\x7f]', name)
+            and not WINDOWS_RESERVED_NAME.match(name))
+
+
 class SaveFileInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -38,10 +44,7 @@ class SaveFileInput(BaseModel):
 
     @model_validator(mode="after")
     def check_file(self):
-        suffix = PurePath(self.name).suffix.lower()
-        if (suffix not in CONTENT_TYPES or self.name != self.name.strip()
-                or self.name.startswith(".") or re.search(r'[<>:"/\\|?*\x00-\x1f\x7f]', self.name)
-                or WINDOWS_RESERVED_NAME.match(self.name)):
+        if not valid_file_name(self.name, CONTENT_TYPES):
             raise ValueError("Invalid file name")
         if (self.content is None) == (self.source_file_id is None):
             raise ValueError("Provide either content or source_file_id")
@@ -107,10 +110,16 @@ def save_session_file(database, store, authorize, session_id, turn_id, args):
         raise HTTPException(503, "文件存储暂时不可用")
     content_type = CONTENT_TYPES[PurePath(args.name).suffix.lower()]
     data = file_content(database, store, authorize, session_id, args, content_type)
-    file_id = uuid5(NAMESPACE_URL, f"agent-workspace:{turn_id}:{args.name}:{sha256(data).hexdigest()}")
+    return publish_session_file(database, store, authorize, session_id, turn_id, args.name, content_type, data)
+
+
+def publish_session_file(database, store, authorize, session_id, turn_id, name, content_type, data):
+    if not store.available or store._client is None:
+        raise HTTPException(503, "文件存储暂时不可用")
+    file_id = uuid5(NAMESPACE_URL, f"agent-workspace:{turn_id}:{name}:{sha256(data).hexdigest()}")
     prefix = f"{CHAT_FILE_PREFIX}{session_id}/{turn_id}/"
     object_key = prefix + str(file_id)
-    entry = {"id": str(file_id), "name": args.name, "size": len(data), "content_type": content_type,
+    entry = {"id": str(file_id), "name": name, "size": len(data), "content_type": content_type,
              "key": object_key, "origin": "generated"}
 
     # The turn lock serializes quota reservations and publication without holding a DB connection during I/O.
@@ -130,7 +139,7 @@ def save_session_file(database, store, authorize, session_id, turn_id, args):
             if count >= MAX_FILES_PER_TURN:
                 raise HTTPException(422, "每轮最多保存 8 个文件")
             db.add(Upload(id=file_id, request_id=file_id, tenant_id=principal.tenant_id, user_id=principal.user_id,
-                          name=args.name, size=len(data), content_type=content_type, status="saving",
+                          name=name, size=len(data), content_type=content_type, status="saving",
                           object_key=object_key, expires_at=now() + UPLOAD_TTL))
 
     with object_storage_errors():

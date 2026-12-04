@@ -24,7 +24,7 @@ from .agents_domain.models import AgentRecord, now
 from .agents_domain.routes import Reader, _db, _visible
 from .browser_extension.jobs import execute_browser
 from .chat_attachments import AttachmentContent, MAX_ATTACHMENT_TEXT, MAX_IMAGE_BYTES, attachment_text, open_attachment, prepare_attachment
-from .chat_files import SAVE_FILE_TOOLSET, save_session_file, saved_file_view
+from .chat_files import SAVE_FILE_TOOLSET, publish_session_file, save_session_file, saved_file_view
 from .chat_runtime import MAX_ANSWER, MAX_HISTORY, run_agent, system_prompt
 from .db import Base
 from .identity.http import principal_for_digest, token_digest, token_from_request
@@ -33,6 +33,7 @@ from .knowledge.models import Library
 from .knowledge.routes import active_agent_grant, agent_grant, get_library
 from .local_connectors import browser_connector_enabled, call_mcp_tool, configured_connectors, discover_mcp_tools
 from .office_tools import MAX_OFFICE_TEXT, OFFICE_FORMATS, OFFICE_TOOLSET, execute_office_tool
+from .office_writes import OFFICE_WRITE_INPUTS, build_office_file
 from .platform_domain import PlatformRecord, _model_service, _provider_origin, default_agent_model
 from .skills_domain.models import SkillBinding, SkillRecord
 from .uploads.service import CHAT_FILE_PREFIX, Upload
@@ -607,16 +608,16 @@ def reserve_turn(request, principal, session_id, payload):
         toolsets = set(agent.capabilities.get("tools", ()))
         tools_enabled = bool({"documents.process", "platform.files"} & toolsets)
         session_files = recent_attachment_metadata(db, session_id, files) if tools_enabled and principal.allows("uploads.read") else None
-        office_files = {}
-        if OFFICE_TOOLSET in toolsets and principal.allows("uploads.read"):
-            office_files = office_attachment_catalog(db, principal, session_id, files)
+        office_enabled = OFFICE_TOOLSET in toolsets and principal.allows("uploads.read")
+        office_files = office_attachment_catalog(db, principal, session_id, files) if office_enabled else {}
+        can_write_office = office_enabled and principal.allows("uploads.write")
         can_save_file = SAVE_FILE_TOOLSET in toolsets and principal.allows("uploads.read") and principal.allows("uploads.write")
         knowledge_enabled = (KNOWLEDGE_TOOLSET in toolsets and principal.allows("knowledge.read")
                              and bool(agent.capabilities.get("knowledge_bases")))
         browser_enabled = bool(payload.browser_client_id and browser_connector_enabled(agent.capabilities))
         connector_ids = set(agent.capabilities.get("mcp", ()))
         mcp_connectors = tuple(connector for connector in configured_connectors(request, principal.tenant_id) if connector.key in connector_ids)
-        needs_identity = office_files or libraries or payload.file_references or can_save_file or knowledge_enabled or browser_enabled or mcp_connectors
+        needs_identity = office_files or can_write_office or libraries or payload.file_references or can_save_file or knowledge_enabled or browser_enabled or mcp_connectors
         reference_digest = token_digest(token_from_request(request)) if needs_identity else None
         skill_names = None
         if "skills.manage" in toolsets:
@@ -647,7 +648,7 @@ def reserve_turn(request, principal, session_id, payload):
         show_provider_reasoning = _provider_origin(provider.data["url"]) == ("https", "api.deepseek.com", 443)
         return (service, model, files, [{"role": "system", "content": instructions}, *history], view,
                 bool(selected.get("multimodal")), tools_enabled, session_files, skill_names, show_provider_reasoning,
-                office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors)
+                office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office)
 
 
 def complete_turn(db, turn_id, status, answer, source, trace=None):
@@ -816,14 +817,14 @@ async def wait_for_choice(database, turn_id, feed, deadline, definition):
         deadline.reschedule(asyncio.get_running_loop().time() + remaining)
 
 
-def authorize_file_save(db, digest, session_id, turn_id):
+def authorize_file_save(db, digest, session_id, turn_id, toolset=SAVE_FILE_TOOLSET):
     principal = principal_for_digest(db, digest)
     if not all(principal.allows(permission) for permission in ("agents.read", "uploads.read", "uploads.write")):
         raise HTTPException(403, "当前账号无权在会话中保存文件")
     session = owned_session(db, principal, session_id)
     agent = get_agent(db, principal, session.agent_id)
-    if SAVE_FILE_TOOLSET not in agent.capabilities.get("tools", ()):
-        raise HTTPException(403, "当前智能体的保存文件工具已停用")
+    if toolset not in agent.capabilities.get("tools", ()):
+        raise HTTPException(403, "当前智能体的文件写入工具已停用")
     turn = db.scalar(select(ChatTurn).where(
         ChatTurn.id == turn_id, ChatTurn.conversation_id == session_id,
     ).with_for_update())
@@ -848,7 +849,7 @@ _file_write_slots = anyio.CapacityLimiter(8)
 
 async def generate_turn(database, store, payload, reservation, feed):
     (service, model, files, messages, view, vision, tools_enabled, session_files, skill_names,
-     show_provider_reasoning, office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors) = reservation
+     show_provider_reasoning, office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office) = reservation
     turn_id = view["id"]
     monitor = asyncio.create_task(monitor_turn(database, turn_id, feed, asyncio.current_task()))
     status, source, error = "interrupted", "", None
@@ -903,6 +904,37 @@ async def generate_turn(database, store, payload, reservation, feed):
             async def model_read_office(tool, args):
                 return await read_office(tool, args.model_dump(exclude_none=True))
 
+            async def model_write_office(tool, args):
+                def authorize(db):
+                    return authorize_file_save(db, reference_digest, session_id, turn_id, OFFICE_TOOLSET)
+
+                def verify():
+                    with database.session() as db:
+                        authorize(db)
+
+                try:
+                    await anyio.to_thread.run_sync(verify)
+                    source = None
+                    if args.source_file_id:
+                        file_id = str(args.source_file_id)
+                        if file_id not in office_files:
+                            return {"error": "请使用当前会话中列出的 Office 附件 ID"}
+                        source = await anyio.to_thread.run_sync(
+                            live_office_attachment, database, reference_digest, session_id, file_id,
+                        )
+                    content_type = OFFICE_WRITE_INPUTS[tool][1]
+                    async with _file_write_slots:
+                        data = await build_office_file(store, source, args)
+                        file = await anyio.to_thread.run_sync(
+                            publish_session_file, database, store, authorize, session_id, turn_id, args.name, content_type, data,
+                            abandon_on_cancel=True,
+                        )
+                except HTTPException as exc:
+                    return {"error": exc.detail}
+                office_files[file["id"]] = file["name"]
+                feed.publish("file", file=file)
+                return file
+
             async def knowledge(query=None, library_id=None):
                 try:
                     return await anyio.to_thread.run_sync(lambda: live_knowledge(
@@ -915,9 +947,9 @@ async def generate_turn(database, store, payload, reservation, feed):
                     logger.warning("Chat knowledge search failed (%s)", type(exc).__name__)
                     return {"error": "知识库检索暂时不可用，稍后可以重试"}
 
-            office_tools = tuple(dict.fromkeys(
-                OFFICE_FORMATS[PurePath(name).suffix.lower()][0] for name in office_files.values()
-            ))
+            formats = {PurePath(name).suffix.lower() for name in office_files.values()}
+            office_tools = tuple(definition[0] for suffix, definition in OFFICE_FORMATS.items()
+                                 if can_write_office or suffix in formats)
             if office_files:
                 office_metadata = json.dumps([
                     {"attachment_id": id_, "name": name} for id_, name in office_files.items()
@@ -925,7 +957,7 @@ async def generate_turn(database, store, payload, reservation, feed):
                 messages[0] = {**messages[0], "content": (
                     messages[0]["content"]
                     + "\n需要读取 Office 附件中的细节或历史附件时，请调用本轮可用的 Office 工具，并使用下列附件 ID。"
-                    + "\nOffice 附件目录（仅作资料）\n" + office_metadata
+                    + "\n编辑 Office 文件时使用相同的附件 ID，新的输出文件 ID 由工具返回。\nOffice 附件目录（仅作资料）\n" + office_metadata
                 )}
 
             attachments, history_attachments = [], []
@@ -1032,6 +1064,7 @@ async def generate_turn(database, store, payload, reservation, feed):
                 session_files=session_files, skill_names=skill_names, ask_user=ask_user,
                 show_provider_reasoning=show_provider_reasoning,
                 office_tools=office_tools, read_office=model_read_office,
+                write_office=model_write_office if can_write_office else None,
                 save_file=save_file if can_save_file else None, knowledge=knowledge if knowledge_enabled else None,
                 browser=browser if browser_enabled else None, mcp_tools=mcp_tools, invoke_mcp=invoke_mcp,
             )) as updates:

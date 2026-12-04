@@ -237,7 +237,7 @@ export function AgentEditor({ scope, detail, profileDefaults, newVisibility, cop
             </TabsList>
             <ScrollArea className='min-h-0 min-w-0 pb-4 pr-2' viewportClassName='p-1.5'>
             <TabsContent value='tools' className='mt-0 space-y-3'>
-              <p className='text-xs text-muted-foreground'>按智能体选择可用工具组。开启 Office 工具集后，可读取有权限的对话附件。</p>
+              <p className='text-xs text-muted-foreground'>按智能体选择可用工具组。Office 工具集可读取和编辑有权限的对话附件。</p>
               <div className='grid min-w-0 gap-3 sm:grid-cols-2'>
                 {TOOLSETS.map((toolset) => (
                   <CapabilityCard key={toolset.id} title={toolset.name} description={toolset.description}

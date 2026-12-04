@@ -13,6 +13,7 @@ from typing import Annotated
 from .browser_extension.jobs import BROWSER_TOOL, BROWSER_TOOL_NAME, BrowserAction
 from .chat_files import MAX_SAVE_ARGUMENTS, SAVE_FILE_NAME, SAVE_FILE_TOOL, SaveFileInput
 from .office_tools import OFFICE_FORMATS, OFFICE_INPUTS, office_tool_definition
+from .office_writes import OFFICE_WRITE_INPUTS, office_write_definition
 from .providers import model_status_message
 
 MAX_ANSWER = 96_000
@@ -97,6 +98,9 @@ TOOL_TITLES = {
     BROWSER_TOOL_NAME: "浏览器操作",
     "ask_user": "请用户选择",
     SAVE_FILE_NAME: "保存会话文件",
+    "office_write_word": "编辑并保存 Word",
+    "office_write_excel": "编辑并保存 Excel",
+    "office_write_powerpoint": "编辑并保存 PowerPoint",
     "read_attachment": "模型调用附件读取",
     "list_conversation_attachments": "查看会话附件",
     "list_enabled_skills": "查看已启用技能",
@@ -231,7 +235,7 @@ def collect_calls(calls, pieces):
         call["id"] += item.get("id", "")
         call["function"]["name"] += function.get("name", "")
         call["function"]["arguments"] += function.get("arguments", "")
-        argument_limit = MAX_SAVE_ARGUMENTS if call["function"]["name"] == SAVE_FILE_NAME else 8192
+        argument_limit = MAX_SAVE_ARGUMENTS if call["function"]["name"] in {SAVE_FILE_NAME, *OFFICE_WRITE_INPUTS} else 8192
         if len(call["id"]) > 128 or len(call["function"]["name"]) > 64 or len(call["function"]["arguments"]) > argument_limit:
             raise HTTPException(502, "模型工具调用参数超出限制")
 
@@ -288,7 +292,7 @@ def reasoning_step(id_, status, started, summary, shown_thought, truncated):
 
 async def run_agent(service, model, messages, attachments, tools_enabled, max_steps, *,
                     session_files=None, skill_names=None, ask_user=None, show_provider_reasoning=False,
-                    office_tools=(), read_office=None, save_file=None, knowledge=None, browser=None,
+                    office_tools=(), read_office=None, write_office=None, save_file=None, knowledge=None, browser=None,
                     mcp_tools=None, invoke_mcp=None):
     tools = []
     mcp_tools = mcp_tools or {}
@@ -307,6 +311,8 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             tools.extend((LIST_KNOWLEDGE, SEARCH_KNOWLEDGE))
         if read_office is not None:
             tools.extend(office_tool_definition(name) for name in office_tools)
+        if write_office is not None:
+            tools.extend(office_write_definition(name) for name in OFFICE_WRITE_INPUTS)
         if browser is not None:
             tools.append(BROWSER_TOOL)
         if invoke_mcp is not None:
@@ -425,6 +431,18 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                     result = {"error": "MCP 工具参数无效"}
                 else:
                     result = await invoke_mcp(mcp_tools[mcp_name], arguments)
+            elif (office_name := call["function"]["name"]) in OFFICE_WRITE_INPUTS and office_name in names:
+                raw_args = call["function"]["arguments"]
+                save_argument_budget -= len(raw_args)
+                if save_argument_budget < 0:
+                    raise HTTPException(502, "模型本轮生成的文件内容超出总长度限制")
+                schema = OFFICE_WRITE_INPUTS[office_name][0]
+                try:
+                    arguments = schema.model_validate_json(raw_args)
+                except ValidationError:
+                    result = {"error": "Office 输出文件名或编辑参数无效"}
+                else:
+                    result = await write_office(office_name, arguments)
             elif call["function"]["name"] == SAVE_FILE_NAME and SAVE_FILE_NAME in names:
                 raw_args = call["function"]["arguments"]
                 save_argument_budget -= len(raw_args)
