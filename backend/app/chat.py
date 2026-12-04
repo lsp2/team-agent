@@ -54,6 +54,8 @@ class ChatSession(Base):
     agent_id: Mapped[str] = mapped_column(String(64))
     agent_name: Mapped[str] = mapped_column(String(128))
     title: Mapped[str] = mapped_column(String(128), default="新会话")
+    custom_title: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    pinned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     unread_turn_id: Mapped[str | None] = mapped_column(String(32))
 
@@ -86,6 +88,22 @@ class ChatTurn(Base):
 
 class NewSession(BaseModel):
     agent_id: str = Field(min_length=1, max_length=64)
+
+
+class SessionUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=128)
+    pinned: bool | None = Field(default=None, strict=True)
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def trim_title(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def require_change(self):
+        if self.title is None and self.pinned is None:
+            raise ValueError("请提供会话名称或置顶状态")
+        return self
 
 
 class ReadTurn(BaseModel):
@@ -183,6 +201,7 @@ def session_view(row, running=False):
     return {
         **{key: getattr(row, key) for key in ("id", "agent_id", "agent_name", "title", "updated_at", "unread_turn_id")},
         "running": running,
+        "pinned": row.pinned_at is not None,
     }
 
 
@@ -243,7 +262,9 @@ def list_conversations(request: Request, principal: Reader, search: Annotated[st
         if term := search.strip():
             stmt = stmt.where(or_(ChatSession.title.icontains(term, autoescape=True),
                                   ChatSession.agent_name.icontains(term, autoescape=True)))
-        rows = db.execute(stmt.order_by(ChatSession.updated_at.desc(), ChatSession.id.desc()).offset(offset).limit(51)).all()
+        rows = db.execute(stmt.order_by(
+            ChatSession.pinned_at.desc().nulls_last(), ChatSession.updated_at.desc(), ChatSession.id.desc(),
+        ).offset(offset).limit(51)).all()
         return {"items": [session_view(item, active) for item, active in rows[:50]],
                 "next_offset": offset + 50 if len(rows) > 50 else None}
 
@@ -277,6 +298,40 @@ def conversation(session_id: str, request: Request, principal: Reader,
         active = bool(db.scalar(select(running_turns(row.id, now() - timedelta(seconds=LEASE_SECONDS)).exists())))
         return {**session_view(row, active), "turns": [turn_view(turn) for turn in reversed(turns[:30])],
                 "before": turns[29].id if len(turns) > 30 else None}
+
+
+@router.patch("/{session_id}")
+def update_conversation(session_id: str, payload: SessionUpdate, request: Request, principal: Reader):
+    with _db(request).session() as db:
+        row = owned_session(db, principal, session_id, lock=True)
+        if payload.title is not None:
+            row.title = payload.title
+            row.custom_title = True
+        if payload.pinned is False:
+            row.pinned_at = None
+        elif payload.pinned and row.pinned_at is None:
+            row.pinned_at = now()
+        active = db.scalar(running_turns(row.id, now() - timedelta(seconds=LEASE_SECONDS)).limit(1)) is not None
+        db.commit()
+        return session_view(row, active)
+
+
+@router.delete("/{session_id}", status_code=204)
+def delete_conversation(session_id: str, request: Request, principal: Reader):
+    with _db(request).session() as db:
+        row = owned_session(db, principal, session_id, lock=True)
+        # Lock running turns before queuing their generated files for cleanup.
+        db.execute(update(ChatTurn).where(
+            ChatTurn.conversation_id == row.id, ChatTurn.status == "running",
+        ).values(stop_requested=True))
+        db.execute(update(Upload).where(
+            Upload.tenant_id == row.tenant_id, Upload.user_id == row.owner_id,
+            Upload.object_key.startswith(f"{CHAT_FILE_PREFIX}{row.id}/", autoescape=True),
+            Upload.status == "completed",
+        ).values(status="deleting", expires_at=now()))
+        db.delete(row)
+        db.commit()
+    return Response(status_code=204)
 
 
 @router.post("/{session_id}/read", status_code=204)
@@ -550,7 +605,7 @@ def reserve_turn(request, principal, session_id, payload):
                         skills=[{"id": skill.id, "name": skill.name} for skill in skill_rows], attachments=files, libraries=libraries)
         db.add(turn)
         session.updated_at = now()
-        if session.title == "新会话":
+        if not session.custom_title and session.title == "新会话":
             session.title = (" ".join(payload.text.split()) or files[0]["name"])[:64]
         db.flush()
         view = turn_view(turn)

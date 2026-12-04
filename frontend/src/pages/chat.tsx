@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { ChatAgentPicker } from '@/features/chat/agent-picker'
-import { chatApi, type ChatFile, type ChatSession, type SendInput, type Turn } from '@/features/chat/api'
+import { chatApi, type ChatFile, type ChatSession, type SendInput, type SessionChanges, type Turn } from '@/features/chat/api'
 import { ChatComposer } from '@/features/chat/composer'
 import { useChatBrowser } from '@/features/browser-extension/use-chat-browser'
 import { ConversationList } from '@/features/chat/conversation-list'
@@ -47,6 +47,7 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
   const newSessionRequest = useRef<AbortController | null>(null)
   const olderRequest = useRef<AbortController | null>(null)
   const previewToggle = useRef<HTMLButtonElement>(null)
+  const conversationSearch = useRef<HTMLInputElement>(null)
   const agentList = useQuery({
     queryKey: ['chat', scope, 'agents'], queryFn: ({ signal }) => chatApi.agents(signal), refetchInterval: 15_000,
   })
@@ -184,6 +185,28 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
     setDraftKey((current) => current + 1)
   }
 
+  async function updateConversation(row: ChatSession, changes: SessionChanges) {
+    const { title, pinned } = await chatApi.update(row.id, changes)
+    setSelected((current) => current?.id === row.id ? { ...current, title, pinned } : current)
+    client.setQueryData<typeof history.data>(['chat', scope, 'history', row.id], (cached) =>
+      cached ? { ...cached, title, pinned } : cached)
+    await client.invalidateQueries({ queryKey: ['chat', scope, 'sessions'] })
+  }
+
+  async function deleteConversation(row: ChatSession) {
+    await chatApi.delete(row.id)
+    runs.current.get(row.id)?.abort()
+    if (sessionId === row.id) changeSession(null, row.agent_id)
+    client.removeQueries({ queryKey: ['chat', scope, 'history', row.id] })
+    client.removeQueries({ queryKey: ['chat', scope, 'turn', row.id] })
+    setPreviewDocks((current) => {
+      const next = { ...current }
+      delete next[row.id]
+      return next
+    })
+    await client.invalidateQueries({ queryKey: ['chat', scope, 'sessions'] })
+  }
+
   async function loadOlder() {
     if (!sessionId || !before || loadingOlder) return
     const controller = new AbortController()
@@ -279,10 +302,12 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
         void client.invalidateQueries({ queryKey: ['chat', scope, 'options', agentId] })
       }
     } finally {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: ['chat', scope, 'history', id] }),
-        client.invalidateQueries({ queryKey: ['chat', scope, 'sessions'] }),
-      ])
+      if (!abort.signal.aborted) {
+        await Promise.all([
+          client.invalidateQueries({ queryKey: ['chat', scope, 'history', id] }),
+          client.invalidateQueries({ queryKey: ['chat', scope, 'sessions'] }),
+        ])
+      }
       updateLive(id, () => undefined)
       runs.current.delete(id)
       setRunningIds(new Set(runs.current.keys()))
@@ -342,14 +367,15 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
               onClick={() => changeSession(null, agentId)}><Plus />新会话</Button>
             <div className='relative'>
               <Search aria-hidden='true' className='pointer-events-none absolute start-2.5 top-2.5 size-4 text-muted-foreground' />
-              <Input className='h-9 ps-8' type='search' value={search} maxLength={128}
+              <Input ref={conversationSearch} className='h-9 ps-8' type='search' value={search} maxLength={128}
                 aria-label='搜索会话' placeholder='搜索会话' onChange={(event) => setSearch(event.target.value)} />
             </div>
           </div>
           <ScrollArea className='min-h-0 min-w-0 flex-1' viewportClassName='[&>div]:!block [&>div]:min-w-0'>
             <div className='space-y-1 px-2 pb-2'>
               <ConversationList sessions={rows} selectedId={sessionId} runningIds={runningIds}
-                disabled={creating} onSelect={changeSession} />
+                disabled={creating} onSelect={changeSession} onUpdate={updateConversation} onDelete={deleteConversation}
+                onReturnFocus={() => conversationSearch.current?.focus()} />
               {sessions.data?.pages[0]?.items.length === 0 && (
                 <p className='px-2 py-3 text-xs text-muted-foreground'>{term ? '没有匹配的会话' : '暂无会话'}</p>
               )}

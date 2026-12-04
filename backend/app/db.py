@@ -73,10 +73,14 @@ class Database:
                     self._retire_duplicate_sharing_actions(connection)
                     initialize_shared_soul(connection)
                     inspector = inspect(connection)
-                    if inspector.has_table("chat_sessions") and not any(
-                        column["name"] == "unread_turn_id" for column in inspector.get_columns("chat_sessions")
-                    ):
-                        connection.exec_driver_sql("ALTER TABLE chat_sessions ADD COLUMN unread_turn_id VARCHAR(32)")
+                    if inspector.has_table("chat_sessions"):
+                        session_columns = {column["name"] for column in inspector.get_columns("chat_sessions")}
+                        if "unread_turn_id" not in session_columns:
+                            connection.exec_driver_sql("ALTER TABLE chat_sessions ADD COLUMN unread_turn_id VARCHAR(32)")
+                        if "custom_title" not in session_columns:
+                            connection.exec_driver_sql("ALTER TABLE chat_sessions ADD COLUMN custom_title BOOLEAN NOT NULL DEFAULT false")
+                        if "pinned_at" not in session_columns:
+                            connection.exec_driver_sql("ALTER TABLE chat_sessions ADD COLUMN pinned_at TIMESTAMPTZ")
                     if inspector.has_table("chat_turns"):
                         turn_columns = {column["name"] for column in inspector.get_columns("chat_turns")}
                         if "run_trace" not in turn_columns:

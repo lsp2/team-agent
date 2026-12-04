@@ -275,14 +275,14 @@ def expire_batch(database, store):
         return 0
     with database.session() as session, session.begin():
         uploads = list(session.scalars(select(Upload).where(
-            Upload.status.in_(("active", "saving")), Upload.expires_at <= now(),
+            Upload.status.in_(("active", "saving", "deleting")), Upload.expires_at <= now(),
         ).order_by(Upload.expires_at).limit(25).with_for_update(skip_locked=True)))
         cleaned = 0
         objects = MultipartStore(store)
         for upload in uploads:
             try:
                 with session.begin_nested(), object_storage_errors():
-                    if upload.status == "saving":
+                    if upload.status in ("saving", "deleting"):
                         store._client.remove_object(store.bucket, upload.object_key)
                         upload.status = "expired"
                     else:

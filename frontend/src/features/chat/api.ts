@@ -12,7 +12,9 @@ export type ChatSession = {
   updated_at: string
   running: boolean
   unread_turn_id: string | null
+  pinned: boolean
 }
+export type SessionChanges = { title: string } | { pinned: boolean }
 export type ChatFile = { id: string; name: string; size: number; content_type: string; origin?: 'generated' }
 export type RunStep = {
   id: string
@@ -91,6 +93,12 @@ export const chatApi = {
   create: (agent_id: string, signal: AbortSignal) => json<ChatSession>('', {
     method: 'POST', headers: jsonHeaders, body: JSON.stringify({ agent_id }), signal,
   }),
+  update: (id: string, changes: SessionChanges) => json<ChatSession>('/' + id, {
+    method: 'PATCH', headers: jsonHeaders, body: JSON.stringify(changes),
+  }),
+  async delete(id: string) {
+    await request('/' + id, { method: 'DELETE' })
+  },
   history: (id: string, signal: AbortSignal, before?: string) =>
     json<History>('/' + id + (before ? '?before=' + encodeURIComponent(before) : ''), { signal }),
   async markRead(id: string, turn_id: string, signal: AbortSignal) {

@@ -8,10 +8,11 @@ from uuid import uuid4
 import httpx
 from fastapi import Request
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
 from app.chat import ChatSession, ChatTurn, complete_turn, router
 from app.identity.http import get_principal
-from app.uploads.service import Upload, now
+from app.uploads.service import Upload, expire_batch, now
 from app.skills_domain.models import SkillBinding, SkillRecord
 from test_platform_providers import make_client
 
@@ -200,8 +201,9 @@ def test_refresh_disconnect_preserves_checkpoint_and_explicit_stop(tmp_path):
     ChatSession.__table__.create(engine)
     ChatTurn.__table__.create(engine)
     app.include_router(router, prefix="/api/v1")
+    Upload.__table__.create(engine)
     app.state.store = None
-    gates = [asyncio.Event(), asyncio.Event()]
+    gates = [asyncio.Event() for _ in range(5)]
     calls = []
 
     class SlowReply(httpx.AsyncByteStream):
@@ -330,6 +332,83 @@ def test_refresh_disconnect_preserves_checkpoint_and_explicit_stop(tmp_path):
             assert resumed["questions"][0]["answer_offset"] == question["answer_offset"]
             assert resumed["questions"][0]["selected"] == 1
             assert len(calls) == 4
+
+            fourth = api.portal.call(post_then_disconnect)
+            wait_for(api, f"{endpoint}/turns/{fourth}/state", lambda turn: turn.get("answer") == "partial")
+            assert api.delete(endpoint).status_code == 204
+            assert api.get(endpoint).status_code == 404
+
+            async def wait_for_cancellation():
+                async with asyncio.timeout(4):
+                    while app.state.chat_tasks:
+                        await asyncio.sleep(0.05)
+
+            api.portal.call(wait_for_cancellation)
+            assert not gates[4].is_set()
             api.portal.call(app.state.platform_http.aclose)
+    finally:
+        engine.dispose()
+
+
+def test_conversation_menu_updates_and_deletes_only_owned_sessions(tmp_path):
+    app, _, engine = make_client(tmp_path)
+    engine.dispose()
+
+    @event.listens_for(engine, "connect")
+    def enforce_foreign_keys(connection, _):
+        connection.execute("PRAGMA foreign_keys=ON")
+
+    ChatSession.__table__.create(engine)
+    ChatTurn.__table__.create(engine)
+    Upload.__table__.create(engine)
+    app.include_router(router, prefix="/api/v1")
+    path = "/api/v1/conversations"
+    try:
+        with TestClient(app) as api:
+            agent = api.post("/api/v1/agents", json={"name": "Assistant", "status": "published"}).json()
+            first = api.post(path, json={"agent_id": agent["id"]}).json()
+            second = api.post(path, json={"agent_id": agent["id"]}).json()
+            endpoint = f"{path}/{first['id']}"
+            assert api.patch(endpoint, json={"title": "  "}).status_code == 422
+            for user in ("reader", "outsider"):
+                headers = {"x-test-user": user}
+                assert api.patch(endpoint, json={"pinned": True}, headers=headers).status_code == 404
+                assert api.delete(endpoint, headers=headers).status_code == 404
+
+            renamed = api.patch(endpoint, json={"title": "  产品讨论  ", "pinned": True})
+            assert renamed.status_code == 200, renamed.text
+            assert renamed.json()["title"] == "产品讨论"
+            assert renamed.json()["pinned"] is True
+            assert [item["id"] for item in api.get(path).json()["items"]] == [first["id"], second["id"]]
+            assert api.get(path, params={"search": "产品"}).json()["items"][0]["id"] == first["id"]
+            assert api.get(endpoint).json()["title"] == "产品讨论"
+
+            assert api.patch(endpoint, json={"pinned": False}).json()["pinned"] is False
+            assert [item["id"] for item in api.get(path).json()["items"]] == [second["id"], first["id"]]
+
+            turn_id = uuid4().hex
+            generated_id, upload_id = uuid4(), uuid4()
+            generated_key = f"chat-generated/{first['id']}/{turn_id}/{generated_id}"
+            with app.state.db.session() as db:
+                db.add(ChatTurn(id=turn_id, conversation_id=first["id"], request_id=str(uuid4()),
+                                text="任务", model="default", max_steps=1, skills=[], attachments=[]))
+                for file_id, key in ((generated_id, generated_key), (upload_id, "uploads/source")):
+                    db.add(Upload(id=file_id, tenant_id="tenant-a", user_id="owner", request_id=uuid4(),
+                                  name="报告.txt", size=1, status="completed", content_type="text/plain",
+                                  object_key=key, expires_at=now() + timedelta(hours=1)))
+                db.commit()
+            assert api.get(endpoint).json()["running"] is True
+            assert api.delete(endpoint).status_code == 204
+            assert api.get(endpoint).status_code == 404
+            assert [item["id"] for item in api.get(path).json()["items"]] == [second["id"]]
+
+            removed = []
+            store = SimpleNamespace(available=True, bucket="test",
+                                    _client=SimpleNamespace(remove_object=lambda bucket, key: removed.append((bucket, key))))
+            assert expire_batch(app.state.db, store) == 1
+            assert removed == [("test", generated_key)]
+            with app.state.db.session() as db:
+                assert db.get(ChatTurn, turn_id) is None
+                assert db.get(Upload, upload_id).status == "completed"
     finally:
         engine.dispose()
