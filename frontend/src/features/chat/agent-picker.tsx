@@ -7,8 +7,8 @@ import type { ChatAgent } from './api'
 import { matchNames } from './skill-match'
 
 const groups = [
-  { visibility: 'private', label: '个人智能体' },
-  { visibility: 'team', label: '团队智能体' },
+  { visibility: 'private', label: '个人' },
+  { visibility: 'team', label: '团队' },
 ] as const
 
 export function ChatAgentPicker({ agents, value, unavailableName, loading, disabled, onSelect }: {
@@ -40,9 +40,9 @@ export function ChatAgentPicker({ agents, value, unavailableName, loading, disab
           <ChevronsUpDown aria-hidden='true' className='text-muted-foreground' />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align='start' className='w-72 max-w-[var(--radix-popover-content-available-width)] rounded-2xl p-0'
+      <PopoverContent align='start' className='w-72 max-w-[var(--radix-popover-content-available-width)] overflow-hidden rounded-3xl border-border p-0 shadow-lg ring-1 ring-foreground/5'
         aria-label='选择智能体'>
-        <Command shouldFilter={false}>
+        <Command shouldFilter={false} className='rounded-none bg-transparent'>
           <CommandInput aria-label='搜索智能体' placeholder='搜索智能体' maxLength={128}
             value={query} onValueChange={setQuery} className='focus-visible:outline-none' />
           <CommandList className='max-h-64'>
