@@ -153,7 +153,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     if (route === 'connectors') return <ConnectorsPage plugin={connectors.data!} />
     if (route === 'users') {
       return can('identity.manage') ? <UserDirectoryPage session={session} sessionClient={sessionClient} />
-        : <Alert><AlertDescription>当前角色无法管理用户目录</AlertDescription></Alert>
+        : <Alert><AlertDescription>当前角色无法访问用户管理</AlertDescription></Alert>
     }
     if (route === 'roles') {
       return can('identity.manage') ? <RolePermissionsPage session={session} sessionClient={sessionClient} />

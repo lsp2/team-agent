@@ -62,7 +62,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { title: '平台配置', url: '/platform', icon: SlidersHorizontal },
       { title: '租户', url: '/tenants', icon: Building2 },
-      { title: '用户权限', url: '/users', icon: UserRound },
+      { title: '用户管理', url: '/users', icon: UserRound },
       { title: '角色权限', url: '/roles', icon: ShieldCheck },
       { title: '外部服务接入', url: '/external', icon: Network },
       { title: '审批治理', url: '/approvals', icon: ClipboardCheck },

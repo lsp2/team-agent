@@ -34,6 +34,14 @@ AgentReader = Annotated[Principal, Depends(require("agents.read"))]
 
 授权检查读取会话、当前用户、租户及角色。update_role、update_user 和 revoke_session 在调用方事务中执行，提交后的授权检查立即生效。禁用用户也撤销该用户现有会话，重新启用后须重新登录。已通过授权检查的在途请求可继续执行。
 
+## 用户管理和密码
+
+新建用户只提交用户名、显示名和角色。API 使用 `DEFAULT_USER_PASSWORD` 设置初始密码，示例值为 `beida@2026`。修改根目录 `.env` 后，开发态执行 `sh scripts/pm2.sh restart ecosystem.config.cjs --only agent-dev-api --update-env`，Compose 环境执行 `docker compose up -d api`。新值对后续创建的账号生效。密码有效长度为 8 到 256 个字符。此设置独立于初始化管理员的 `INITIAL_ADMIN_PASSWORD`。
+
+`identity.manage` 控制用户管理的访问和创建。编辑用户、重置密码、删除以及切换启用状态还需 `identity.update_user_status`，在角色权限的「治理与安全 → 修改用户状态」中分配。管理员通过通配权限获得该权限。管理操作受当前租户和可分配角色范围约束。
+
+用户可通过账号菜单修改密码。`PUT /api/v1/auth/password` 校验 `current_password`，保存 `new_password`，并撤销当前会话以外的登录会话。管理端 `PUT /api/v1/governance/users/{id}/password` 接收 `new_password`，保存后撤销目标账号的全部会话。
+
 ## 角色权限
 
 `GET /api/v1/governance/roles` 返回当前租户的角色及版本，`GET /api/v1/governance/roles/permissions` 返回原子权限目录。持有 `identity.manage` 的用户可以创建角色及编辑其权限范围内的现有角色。保存 `PATCH /api/v1/governance/roles/{slug}` 时，在 `If-Match` 头中原样传入读取到的 `version`（包括双引号）。版本缺失返回 428，已修改的版本返回 412。

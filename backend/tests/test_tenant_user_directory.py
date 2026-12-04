@@ -4,7 +4,7 @@ from sqlalchemy import inspect, select
 
 from app.agents_domain import AgentRecord
 from app.db import Database
-from app.identity import create_tenant, create_user
+from app.identity import create_tenant, create_user, update_role
 from app.identity.models import LoginSession, Role, User
 from app.main import create_app
 from app.settings import Settings
@@ -15,7 +15,7 @@ PASSWORD = "test-only-directory-password"
 
 
 def test_user_directory_applies_tenant_and_role_boundaries(database):
-    app = create_app(Settings(tenant="workspace"))
+    app = create_app(Settings(tenant="workspace", default_user_password=PASSWORD))
     app.state.db = database
     with database.session() as db:
         create_tenant(db, "workspace", "Workspace")
@@ -42,7 +42,7 @@ def test_user_directory_applies_tenant_and_role_boundaries(database):
     assert admin.patch(f"{API}/{other_id}", json={"enabled": False}).status_code == 404
 
     payload = {"username": " Reviewer@Example.Test ", "display_name": " Reviewer ",
-               "password": PASSWORD, "role": "viewer"}
+               "role": "viewer"}
     bad_password = admin.post(API, json={**payload, "password": "secret"})
     assert bad_password.status_code == 422
     assert "secret" not in bad_password.text
@@ -172,7 +172,7 @@ def test_delete_user_releases_username_and_revokes_session(database):
     assert login(TestClient(app), "member").status_code == 401
     assert [item["id"] for item in owner.get(API, params={"after": cursor}).json()["items"]] == [owner_id]
     replacement = owner.post(API, json={
-        "username": "member", "display_name": "New Member", "password": PASSWORD, "role": "viewer",
+        "username": "member", "display_name": "New Member", "role": "viewer",
     })
     assert replacement.status_code == 201
     assert replacement.json()["id"] != user_id
@@ -250,3 +250,64 @@ def test_legacy_identity_user_schema_migration_preserves_existing_logins(databas
     assert http.post("/api/v1/auth/login", json={
         "tenant_id": "workspace", "username": "owner", "password": PASSWORD,
     }).json()["user_id"] == user_id
+
+
+def test_password_change_and_directory_mutation_permission(database, monkeypatch):
+    initial, changed, reset = "configured-user-password", "my-new-password", "manager-new-password"
+    monkeypatch.setenv("DEFAULT_USER_PASSWORD", initial)
+    app = create_app(Settings.from_env())
+    app.state.db = database
+    with database.session() as db:
+        create_tenant(db, "workspace", "Workspace")
+        update_role(db, "workspace", "developer", {"identity.manage", "agents.read"})
+        create_user(db, "workspace", "admin", "Admin", PASSWORD, "admin")
+        create_user(db, "workspace", "operator", "Operator", PASSWORD, "developer")
+        update_role(db, "workspace", "viewer", {"agents.read"})
+        db.commit()
+
+    def login(http, username, password):
+        return http.post("/api/v1/auth/login", json={
+            "tenant_id": "workspace", "username": username, "password": password,
+        })
+
+    admin, operator, member, second = (TestClient(app) for _ in range(4))
+    assert login(admin, "admin", PASSWORD).status_code == 200
+    assert login(operator, "operator", PASSWORD).status_code == 200
+    created = operator.post(API, json={"username": "new", "display_name": "New", "role": "viewer"})
+    assert created.status_code == 201, created.text
+    endpoint = f"{API}/{created.json()['id']}"
+    assert not created.json()["can_edit"] and not created.json()["can_delete"]
+    assert operator.patch(endpoint, json={"display_name": "Denied"}).status_code == 403
+    assert operator.patch(endpoint, json={"enabled": False}).status_code == 403
+    assert operator.delete(endpoint).status_code == 403
+    assert operator.put(endpoint + "/password", json={"new_password": reset}).status_code == 403
+    assert login(member, "new", initial).status_code == 200
+    assert login(second, "new", initial).status_code == 200
+
+    password_path = "/api/v1/auth/password"
+    assert member.put(password_path, json={"current_password": "wrong", "new_password": changed},
+                      headers={"Origin": "http://evil.test"}).status_code == 403
+    assert member.put(password_path, json={"current_password": "wrong", "new_password": changed}).status_code == 400
+    assert member.put(password_path, json={"current_password": initial, "new_password": changed}).status_code == 204
+    assert member.get("/api/v1/auth/me").status_code == 200
+    assert second.get("/api/v1/auth/me").status_code == 401
+    assert login(TestClient(app), "new", initial).status_code == 401
+    assert login(second, "new", changed).status_code == 200
+
+    roles_path = "/api/v1/governance/roles"
+    permission = "identity.update_user_status"
+    catalog = admin.get(roles_path + "/permissions").json()["items"]
+    assert next(item for item in catalog if item["id"] == permission)["can_grant"]
+    developer = next(item for item in admin.get(roles_path).json()["items"] if item["slug"] == "developer")
+    updated = admin.patch(roles_path + "/developer", headers={"If-Match": developer["version"]},
+                          json={"permissions": [*developer["permissions"], permission]})
+    assert updated.status_code == 200, updated.text
+    controls = next(item for item in operator.get(API).json()["items"] if item["username"] == "new")
+    assert controls["can_edit"] and controls["can_delete"]
+    admin_id = admin.get("/api/v1/auth/me").json()["user_id"]
+    assert operator.put(f"{API}/{admin_id}/password", json={"new_password": reset}).status_code == 403
+    assert operator.put(endpoint + "/password", json={"new_password": reset}).status_code == 204
+    assert member.get("/api/v1/auth/me").status_code == 401
+    assert second.get("/api/v1/auth/me").status_code == 401
+    assert login(TestClient(app), "new", changed).status_code == 401
+    assert login(member, "new", reset).status_code == 200

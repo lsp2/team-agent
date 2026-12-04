@@ -34,6 +34,13 @@ def _derive_password(password: str, salt: bytes) -> bytes:
     return scrypt(password.encode("utf-8"), salt=salt, n=2**15, r=8, p=1, maxmem=64 * 1024**2, dklen=32)
 
 
+def hash_password(password: str) -> str:
+    if not 8 <= len(password) <= 256:
+        raise ValueError("密码长度必须为 8 到 256 个字符")
+    salt = token_bytes(_LOGIN_SALT_BYTES)
+    return (salt + _derive_password(password, salt)).hex()
+
+
 def normalize_username(username: str) -> str:
     return username.strip().casefold()
 
@@ -65,14 +72,11 @@ def create_user(db: Session, tenant_id: str, username: str, display_name: str, p
     username = normalize_username(username)
     if not username or len(username) > 254 or not display_name.strip() or len(display_name) > 128:
         raise ValueError("用户名或显示名长度无效")
-    if not 8 <= len(password) <= 256:
-        raise ValueError("密码长度必须为 8 到 256 个字符")
     if db.get(Role, (tenant_id, role)) is None:
         raise LookupError("租户角色不存在")
-    salt = token_bytes(_LOGIN_SALT_BYTES)
     user = User(
         id=uuid4().hex, tenant_id=tenant_id, username=username, display_name=display_name.strip(),
-        password_hash=(salt + _derive_password(password, salt)).hex(), role=role,
+        password_hash=hash_password(password), role=role,
     )
     db.add(user)
     db.flush()
@@ -111,10 +115,34 @@ def revoke_session(db: Session, tenant_id: str, user_id: str, session_id: str) -
     ).values(revoked_at=now()))
 
 
+def lock_user(db: Session, tenant_id: str, user_id: str) -> User | None:
+    return db.scalar(select(User).where(
+        User.tenant_id == tenant_id, User.id == user_id, User.deleted_at.is_(None),
+    ).with_for_update().execution_options(populate_existing=True))
+
+
+def revoke_user_sessions(db: Session, user: User, *, keep_session_id: str | None = None) -> None:
+    query = update(LoginSession).where(
+        LoginSession.tenant_id == user.tenant_id, LoginSession.user_id == user.id,
+        LoginSession.revoked_at.is_(None),
+    )
+    if keep_session_id is not None:
+        query = query.where(LoginSession.id != keep_session_id)
+    db.execute(query.values(revoked_at=now()))
+
+
+def replace_password(db: Session, user: User, password: str, *, keep_session_id: str | None = None) -> None:
+    # Both callers hold the same account lock as login until the hash and session revocations commit.
+    user.password_hash = hash_password(password)
+    revoke_user_sessions(db, user, keep_session_id=keep_session_id)
+
+
 def update_user(
     db: Session, tenant_id: str, user_id: str, *, role: str | None = None, enabled: bool | None = None,
 ) -> None:
-    user = db.scalar(select(User).where(User.tenant_id == tenant_id, User.id == user_id, User.deleted_at.is_(None)).with_for_update())
+    user = db.scalar(select(User).where(
+        User.tenant_id == tenant_id, User.id == user_id, User.deleted_at.is_(None),
+    ).with_for_update())
     if user is None:
         raise LookupError("租户用户不存在")
     if role is not None:
@@ -124,8 +152,5 @@ def update_user(
     if enabled is not None:
         user.enabled = enabled
     if enabled is False:
-        db.execute(update(LoginSession).where(
-            LoginSession.tenant_id == tenant_id, LoginSession.user_id == user_id,
-            LoginSession.revoked_at.is_(None),
-        ).values(revoked_at=now()))
+        revoke_user_sessions(db, user)
     db.flush()

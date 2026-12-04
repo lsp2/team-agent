@@ -8,13 +8,13 @@ from typing import Annotated
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from .models import LoginSession, Role, Tenant, User
-from .service import normalize_username, now, revoke_session, verify_password
+from .service import lock_user, normalize_username, now, replace_password, revoke_session, verify_password
 
 
 COOKIE = "agent_workspace_session"
@@ -43,6 +43,15 @@ class LoginBody(BaseModel):
     tenant_id: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9][a-z0-9_-]*$")
     username: str = Field(min_length=1, max_length=254)
     password: SecretStr = Field(min_length=1, max_length=256)
+
+
+class NewPassword(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    new_password: SecretStr = Field(min_length=8, max_length=256)
+
+
+class PasswordChange(NewPassword):
+    current_password: SecretStr = Field(min_length=1, max_length=256)
 
 
 class SessionView(BaseModel):
@@ -201,6 +210,19 @@ def me(response: Response, principal: CurrentPrincipal):
         username=principal.username,
         role=principal.role, permissions=sorted(principal.permissions),
     )
+
+
+@router.put("/password", status_code=204)
+def change_password(payload: PasswordChange, request: Request, db: DatabaseSession,
+                    principal: CurrentPrincipal):
+    user = lock_user(db, principal.tenant_id, principal.user_id)
+    if user is None:
+        raise unauthorized()
+    current = principal_in_session(request, db)
+    if not verify_password(payload.current_password.get_secret_value(), user.password_hash):
+        raise HTTPException(400, "原密码不正确")
+    replace_password(db, user, payload.new_password.get_secret_value(), keep_session_id=current.session_id)
+    db.commit()
 
 
 @router.post("/logout", status_code=204)

@@ -4,6 +4,9 @@ import os
 from .local_connectors import LocalMcpConnector, parse_connectors
 
 
+DEFAULT_USER_PASSWORD = "beida@2026"
+
+
 @dataclass(frozen=True)
 class Settings:
     model_url: str = ""
@@ -23,6 +26,7 @@ class Settings:
     skills_url_allowlist: str = ""
     local_mcp_connectors: tuple[LocalMcpConnector, ...] = field(default=(), repr=False)
     initial_admin_password: str = field(default="", repr=False)
+    default_user_password: str = field(default=DEFAULT_USER_PASSWORD, repr=False)
 
     @classmethod
     def from_env(cls):
@@ -44,4 +48,5 @@ class Settings:
             skills_url_allowlist=os.getenv("SKILLS_URL_ALLOWLIST", ""),
             local_mcp_connectors=parse_connectors(os.getenv("LOCAL_MCP_CONNECTORS", "")),
             initial_admin_password=os.getenv("INITIAL_ADMIN_PASSWORD", ""),
+            default_user_password=os.getenv("DEFAULT_USER_PASSWORD", DEFAULT_USER_PASSWORD),
         )

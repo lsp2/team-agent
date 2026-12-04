@@ -5,7 +5,7 @@ from fastapi import APIRouter, Header, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from .directory import DirectoryPrincipal, MutationPrincipal, can_delegate
+from .directory import UPDATE_USER_STATUS, DirectoryPrincipal, MutationPrincipal, can_delegate
 from .governance import ensure_manager, manages_identity
 from .http import DatabaseSession, Principal
 from .models import Role, RoleRevision, User
@@ -32,6 +32,7 @@ PERMISSIONS = {
     "platform.write": ("平台", "修改平台设置"),
     "connectors.browser.publish": ("连接器", "发布浏览器扩展版本"),
     "identity.manage": ("治理与安全", "管理用户和角色"),
+    UPDATE_USER_STATUS: ("治理与安全", "修改用户状态"),
 }
 
 INITIAL_VERSION = '"0"'

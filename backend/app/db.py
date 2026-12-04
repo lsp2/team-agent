@@ -316,12 +316,14 @@ class Database:
                 existing = session.scalar(select(func.count()).select_from(Module))
                 if existing:
                     for item in catalog:
-                        if item["id"] not in ("chat", "platform", "approvals"):
+                        if item["id"] not in ("chat", "platform", "approvals", "users"):
                             continue
                         entries = json.dumps(item["entries"], ensure_ascii=False)
                         session.execute(update(Module).where(
-                            Module.id == item["id"], or_(Module.stage != item["stage"], Module.entries != entries),
-                        ).values(stage=item["stage"], entries=entries, updated_at=datetime.now(timezone.utc)))
+                            Module.id == item["id"],
+                            or_(Module.title != item["title"], Module.stage != item["stage"], Module.entries != entries),
+                        ).values(title=item["title"], stage=item["stage"], entries=entries,
+                                 updated_at=datetime.now(timezone.utc)))
                     session.commit()
                     return
                 for item in catalog:

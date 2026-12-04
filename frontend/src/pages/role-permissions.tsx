@@ -1,6 +1,6 @@
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { Plus } from 'lucide-react'
+import { Eye, Pencil, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -122,7 +122,7 @@ export function RolePermissionsPage({ session, sessionClient }: {
         <TableFilter label='角色类型' allLabel='全部类型' options={{ builtin: '内置', custom: '自定义' }} value={kind} onChange={setKind} />
         <TableRefresh busy={roles.isFetching || directory.isFetching} refresh={() => void refresh()} />
       </div>
-      {!loading && !failure && !items.length && <p className='text-sm text-muted-foreground'>当前筛选下暂无角色</p>}
+      {!loading && !failure && !items.length && <p className='text-sm text-muted-foreground'>暂无结果</p>}
       {!loading && !failure && items.length > 0 && (
         <Table aria-label='角色目录'>
           <TableHeader><TableRow>
@@ -134,13 +134,15 @@ export function RolePermissionsPage({ session, sessionClient }: {
               <TableCell className='whitespace-nowrap'><Badge variant='outline'>{role.built_in ? '内置' : '自定义'}</Badge></TableCell>
               <TableCell className='whitespace-nowrap'>{role.permissions.includes('*') ? '全部权限' : role.permissions.length + ' 项权限'}</TableCell>
               <TableCell>
-                <div className='flex justify-end gap-1 whitespace-nowrap'>
-                  <Button variant='outline' size='sm' aria-label={'查看权限 ' + roleLabel(role.slug)}
-                    onClick={(event) => { trigger.current = event.currentTarget; setViewing(role) }}>查看</Button>
-                  {role.can_edit && <Button variant='outline' size='sm' aria-label={'编辑权限 ' + roleLabel(role.slug)}
-                    onClick={(event) => openEditor(event.currentTarget, role)}>编辑</Button>}
-                  {role.can_delete && <Button variant='destructive' size='sm' aria-label={'删除角色 ' + roleLabel(role.slug)}
-                    onClick={() => setRemoving(role)}>删除</Button>}
+                <div className='flex justify-end gap-1'>
+                  <Button type='button' variant='outline' size='icon-sm' title='查看权限' aria-label={'查看权限 ' + roleLabel(role.slug)}
+                    onClick={(event) => { trigger.current = event.currentTarget; setViewing(role) }}><Eye aria-hidden='true' /></Button>
+                  <Button type='button' variant='outline' size='icon-sm' title='编辑权限' aria-label={'编辑权限 ' + roleLabel(role.slug)}
+                    disabled={!role.can_edit} onClick={(event) => openEditor(event.currentTarget, role)}><Pencil aria-hidden='true' /></Button>
+                  <Button type='button' variant='destructive' size='icon-sm' title='删除角色' aria-label={'删除角色 ' + roleLabel(role.slug)}
+                    disabled={!role.can_delete} onClick={(event) => { trigger.current = event.currentTarget; setRemoving(role) }}>
+                    <Trash2 aria-hidden='true' />
+                  </Button>
                 </div>
               </TableCell>
             </TableRow>
@@ -159,8 +161,8 @@ export function RolePermissionsPage({ session, sessionClient }: {
         </Dialog>
       )}
       {removing && <DeleteConfirmation title='删除角色' name={roleLabel(removing.slug)}
-        consequence='删除后，用户目录将不再提供此角色。'
-        close={() => setRemoving(undefined)} remove={() => remove(removing)} restoreFocus={() => createButton.current?.focus()} />}
+        consequence='删除后，用户管理将不再提供此角色。'
+        close={() => setRemoving(undefined)} remove={() => remove(removing)} restoreFocus={restoreFocus} />}
       {editor && <RoleDialog role={editor.role} catalog={catalog} save={save} refresh={refresh}
         close={() => setEditor(undefined)} restoreFocus={restoreFocus} />}
     </section>
@@ -253,7 +255,7 @@ function RoleDialog({ role, catalog, save, refresh, close, restoreFocus }: {
         <DialogHeader>
           <DialogTitle>{role ? '编辑权限 · ' + roleLabel(role.slug) : '新建角色'}</DialogTitle>
           <DialogDescription>
-            {role ? '权限在该角色用户的下一次请求中生效。' : '保存后可在用户目录分配此角色。'}
+            {role ? '权限在该角色用户的下一次请求中生效。' : '保存后可在用户管理分配此角色。'}
           </DialogDescription>
         </DialogHeader>
         <form id={id + '-form'} onSubmit={submit} className='flex min-h-0 flex-1 flex-col gap-4' aria-busy={pending}>

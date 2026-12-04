@@ -1,18 +1,19 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from .governance import ensure_manager, manages_identity
-from .http import DatabaseSession, Principal, principal_in_session, require
+from .http import DatabaseSession, NewPassword, Principal, principal_in_session, require
 from .models import Role, Tenant, User
-from .service import create_user, normalize_username, now, update_user
+from .service import create_user, lock_user, normalize_username, now, replace_password, update_user
 
 
 router = APIRouter(prefix="/governance/users", tags=["user-directory"])
 DirectoryPrincipal = Annotated[Principal, Depends(require("identity.manage"))]
+UPDATE_USER_STATUS = "identity.update_user_status"
 
 
 class UserFields(BaseModel):
@@ -21,10 +22,6 @@ class UserFields(BaseModel):
     username: str = Field(min_length=1, max_length=254)
     display_name: str = Field(min_length=1, max_length=128)
     role: str = Field(min_length=1, max_length=64)
-
-
-class UserCreate(UserFields):
-    password: SecretStr = Field(min_length=8, max_length=256)
 
 
 class UserEdit(BaseModel):
@@ -57,10 +54,11 @@ def can_delegate(actor: Principal, role: Role) -> bool:
 
 
 def view(user: User, role: Role, actor: Principal) -> UserView:
+    can_edit = actor.allows(UPDATE_USER_STATUS) and can_delegate(actor, role)
     return UserView(
         id=user.id, username=user.username, display_name=user.display_name,
-        role=role.slug, enabled=user.enabled, can_edit=can_delegate(actor, role),
-        can_delete=user.id != actor.user_id and can_delegate(actor, role),
+        role=role.slug, enabled=user.enabled, can_edit=can_edit,
+        can_delete=user.id != actor.user_id and can_edit,
     )
 
 
@@ -72,6 +70,13 @@ def mutation_principal(request: Request, actor: DirectoryPrincipal, db: Database
 
 
 MutationPrincipal = Annotated[Principal, Depends(mutation_principal)]
+
+
+def user_status_principal(actor: MutationPrincipal) -> Principal:
+    return require(UPDATE_USER_STATUS)(actor)
+
+
+UserStatusPrincipal = Annotated[Principal, Depends(user_status_principal)]
 
 
 def assignable_role(db: DatabaseSession, actor: Principal, slug: str) -> Role:
@@ -120,12 +125,15 @@ def role_options(actor: DirectoryPrincipal, db: DatabaseSession, assignable: boo
 
 
 @router.post("", response_model=UserView, status_code=201)
-def add_user(payload: UserCreate, actor: MutationPrincipal, db: DatabaseSession):
+def add_user(payload: UserFields, request: Request, actor: MutationPrincipal, db: DatabaseSession):
     role = assignable_role(db, actor, payload.role)
+    password = request.app.state.config.default_user_password
+    if not 8 <= len(password) <= 256:
+        raise HTTPException(503, "默认用户密码未正确配置")
     try:
         user = create_user(
             db, actor.tenant_id, payload.username, payload.display_name,
-            payload.password.get_secret_value(), role.slug,
+            password, role.slug,
         )
         result = view(user, role, actor)
         db.commit()
@@ -146,7 +154,7 @@ def existing_user(db: DatabaseSession, actor: Principal, user_id: str) -> User:
 
 
 @router.patch("/{user_id}", response_model=UserView)
-def edit_user(user_id: str, payload: UserEdit, actor: MutationPrincipal, db: DatabaseSession):
+def edit_user(user_id: str, payload: UserEdit, actor: UserStatusPrincipal, db: DatabaseSession):
     user = existing_user(db, actor, user_id)
     current_role = assignable_role(db, actor, user.role)
     role = current_role if payload.role is None else assignable_role(db, actor, payload.role)
@@ -180,8 +188,18 @@ def edit_user(user_id: str, payload: UserEdit, actor: MutationPrincipal, db: Dat
 
 
 
+@router.put("/{user_id}/password", status_code=204)
+def reset_user_password(user_id: str, payload: NewPassword, actor: UserStatusPrincipal, db: DatabaseSession):
+    user = lock_user(db, actor.tenant_id, user_id)
+    if user is None:
+        raise HTTPException(404, "租户用户不存在")
+    assignable_role(db, actor, user.role)
+    replace_password(db, user, payload.new_password.get_secret_value())
+    db.commit()
+
+
 @router.delete("/{user_id}", status_code=204)
-def delete_user(user_id: str, actor: MutationPrincipal, db: DatabaseSession):
+def delete_user(user_id: str, actor: UserStatusPrincipal, db: DatabaseSession):
     user = existing_user(db, actor, user_id)
     role = assignable_role(db, actor, user.role)
     if user.id == actor.user_id:

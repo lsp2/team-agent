@@ -24,7 +24,7 @@ class MemoryStore:
 
 
 def test_protected_routers_and_tenant_documents(database):
-    app = create_app(Settings(tenant="workspace"))
+    app = create_app(Settings(tenant="workspace", default_user_password="test-only-password"))
     app.state.db = database
     app.state.store = MemoryStore()
     with database.session() as db:
@@ -75,8 +75,7 @@ def test_protected_routers_and_tenant_documents(database):
             "slug": "archive-reader", "permissions": ["documents.read", "documents.legacy"],
         }).status_code == 201
         assert admin.post(endpoints + "/users", json={
-            "username": "archivist", "display_name": "Archivist",
-            "password": "test-only-password", "role": "archive-reader",
+            "username": "archivist", "display_name": "Archivist", "role": "archive-reader",
         }).status_code == 201
     assert signed_in("workspace", "archivist").get("/api/v1/documents/legacy").status_code == 200
     assert signed_in("other", "archivist").get("/api/v1/documents/legacy").status_code == 404
