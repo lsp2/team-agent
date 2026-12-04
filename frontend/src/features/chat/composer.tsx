@@ -194,7 +194,7 @@ export function ChatComposer({ options, sessionFiles, canLoadOlderFiles, loading
         <PopoverAnchor asChild>
           <div>
             <form onSubmit={(event) => { event.preventDefault(); void submit() }}>
-              <InputGroup>
+              <InputGroup className='rounded-2xl border-transparent bg-input/50 shadow-none duration-200 has-[[data-slot=input-group-control]:focus-visible]:ring-ring/30 dark:bg-input/50'>
                 {(selected.length > 0 || attachments.files.length > 0) && (
                   <InputGroupAddon align='block-start' className='flex-wrap'>
                     {selected.map((item) => {
