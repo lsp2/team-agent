@@ -266,28 +266,28 @@ export function ChatComposer({ options, sessionFiles, canLoadOlderFiles, loading
                     onClick={() => picker.current?.click()}><Plus /></InputGroupButton>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <InputGroupButton size='sm' variant='outline' className='ms-auto max-w-40 min-w-0'
+                      <InputGroupButton size='sm' variant='outline' className='ms-auto max-w-40 min-w-0 rounded-2xl'
                         disabled={disabled || busy || waiting || !options?.models.length}
                         aria-label={modelLabel ? '选择模型，当前为 ' + modelLabel : '选择模型'}>
                         <span className='truncate'>{modelLabel ?? '选择模型'}</span><ChevronDown />
                       </InputGroupButton>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align='start' className='w-48'>
+                    <DropdownMenuContent align='start' className='w-48 rounded-2xl'>
                       <DropdownMenuLabel>模型</DropdownMenuLabel>
                       <DropdownMenuRadioGroup value={activeModel ?? ''}
                         onValueChange={(value) => setModel(value === options?.default_model ? null : value)}>
-                        {options?.models.map((item) => <DropdownMenuRadioItem value={item.name} key={item.name}>{item.display_name}</DropdownMenuRadioItem>)}
+                        {options?.models.map((item) => <DropdownMenuRadioItem value={item.name} key={item.name} className='rounded-[0.75rem]'>{item.display_name}</DropdownMenuRadioItem>)}
                       </DropdownMenuRadioGroup>
                     </DropdownMenuContent>
                   </DropdownMenu>
                   <Popover>
                     <PopoverTrigger asChild>
-                      <InputGroupButton variant='outline' size='sm' aria-label='对话设置'
+                      <InputGroupButton variant='outline' size='sm' className='rounded-2xl' aria-label='对话设置'
                         disabled={disabled || busy || waiting}>设置<ChevronDown /></InputGroupButton>
                     </PopoverTrigger>
-                    <PopoverContent align='end' side='top' className='w-52 space-y-2'>
+                    <PopoverContent align='end' side='top' className='w-52 space-y-2 rounded-3xl'>
                       <Label htmlFor={stepId}>最大执行步数</Label>
-                      <Input id={stepId} type='number' min={1} max={32} value={steps} onChange={(event) => setSteps(event.target.value)} />
+                      <Input id={stepId} type='number' className='rounded-2xl' min={1} max={32} value={steps} onChange={(event) => setSteps(event.target.value)} />
                     </PopoverContent>
                   </Popover>
                   {busy || waiting ? (
