@@ -19,7 +19,7 @@ export function LibraryWorkspace({ library, scope, canUpload, onBack, onUpdated,
 }) {
   return <div className='space-y-4'>
     <header className='flex flex-wrap items-center gap-3 border-b pb-4'>
-      <Button variant='ghost' size='sm' onClick={onBack}><ArrowLeft className='mr-2 size-4' />返回资料库</Button>
+      <Button variant='ghost' size='sm' onClick={onBack}><ArrowLeft className='mr-2 size-4' />返回知识库</Button>
       <div className='min-w-0 flex-1'>
         <div className='flex flex-wrap items-center gap-2'><h2 className='truncate text-lg font-semibold'>{library.name}</h2><Badge variant='secondary'>{labels[library.visibility]}</Badge><Badge variant='outline'>{library.access}</Badge></div>
         {library.description && <p className='mt-1 truncate text-sm text-muted-foreground'>{library.description}</p>}

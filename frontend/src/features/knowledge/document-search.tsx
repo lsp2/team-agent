@@ -1,14 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
 import { ChevronDown, ChevronLeft, ChevronRight, FileText, Search } from 'lucide-react'
-import { useId, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Input } from '@/components/ui/input'
 import { Item, ItemContent, ItemMedia, ItemTitle } from '@/components/ui/item'
-import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { EmptyView } from '@/components/empty-view'
 import { searchLibraries, type SearchHit } from './api'
@@ -24,12 +22,9 @@ export function DocumentSearch({ scope, libraryId, folderId, documentId, selecti
   selection: string
   onPreview: (hit: SearchHit) => void
 }) {
-  const globalId = useId()
   const [query, setQuery] = useState('')
   const [submitted, setSubmitted] = useState('')
-  const [global, setGlobal] = useState(false)
-  const localScope = documentId ? { libraryId, documentId } : { libraryId, folderId }
-  const filters = global ? {} : localScope
+  const filters = documentId ? { libraryId, documentId } : { libraryId, folderId }
   const result = useQuery({
     queryKey: ['knowledge-document-search', scope, filters, submitted],
     enabled: Boolean(submitted),
@@ -51,8 +46,8 @@ export function DocumentSearch({ scope, libraryId, folderId, documentId, selecti
       <CardHeader className='px-4'>
         <CardTitle className='flex flex-wrap items-center gap-2 text-sm'>
           检索测试
-          <Badge variant='secondary' className='max-w-full truncate' title={global ? '全部获权知识库' : selection}>
-            {global ? '全部获权知识库' : selection}
+          <Badge variant='secondary' className='max-w-full truncate' title={selection}>
+            {selection}
           </Badge>
         </CardTitle>
       </CardHeader>
@@ -60,13 +55,6 @@ export function DocumentSearch({ scope, libraryId, folderId, documentId, selecti
         <form className='flex flex-wrap items-center gap-2' onSubmit={submit}>
           <Input className='min-w-40 flex-1' aria-label='检索词' placeholder='输入关键词' maxLength={1000}
             value={query} onChange={(event) => setQuery(event.target.value)} />
-          <Label htmlFor={globalId} className='shrink-0'>
-            <Checkbox id={globalId} checked={global} onCheckedChange={(value) => {
-              setGlobal(value === true)
-              setSubmitted(query.trim())
-            }} />
-            全局检索
-          </Label>
           <Button type='submit' size='sm' disabled={!query.trim() || result.isFetching}>
             <Search />{result.isFetching ? '检索中…' : '检索'}
           </Button>
@@ -79,7 +67,7 @@ export function DocumentSearch({ scope, libraryId, folderId, documentId, selecti
         )}
         {result.data && !result.isError && (
           <SearchResults key={JSON.stringify([filters, submitted])} hits={result.data.items} keyword={submitted}
-            partial={Boolean(result.data.partial)} global={global} onPreview={onPreview} />
+            partial={Boolean(result.data.partial)} onPreview={onPreview} />
         )}
       </CardContent>
     </Card>
@@ -87,7 +75,7 @@ export function DocumentSearch({ scope, libraryId, folderId, documentId, selecti
 }
 
 export function SearchResults({ hits, partial, global, keyword, onPreview }: {
-  hits: SearchHit[]; partial: boolean; global: boolean; keyword: string; onPreview: (hit: SearchHit) => void
+  hits: SearchHit[]; partial: boolean; global?: boolean; keyword: string; onPreview: (hit: SearchHit) => void
 }) {
   const [page, setPage] = useState(0)
   const [expanded, setExpanded] = useState<string>()

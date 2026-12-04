@@ -47,7 +47,7 @@ export function LibraryList({ scope, onOpen, canWrite, canShare }: { scope: stri
       const result = await getLibraries({ visibility: filter, q: query, permission })
       setItems(result.items)
     } catch (failure) {
-      setLoadFailed(true); toast.error('资料库加载失败，请重试。', { description: errorText(failure) })
+      setLoadFailed(true); toast.error('知识库加载失败，请重试。', { description: errorText(failure) })
     } finally { setLoading(false) }
   }, [filter, query, permission])
   useEffect(() => { void refresh() }, [refresh])
@@ -56,10 +56,10 @@ export function LibraryList({ scope, onOpen, canWrite, canShare }: { scope: stri
     event.preventDefault(); setCreating(true)
     try {
       await createLibrary({ name, description, visibility: newVisibility })
-      setName(''); setDescription(''); setCreateOpen(false); toast.success('资料库已创建')
+      setName(''); setDescription(''); setCreateOpen(false); toast.success('知识库已创建')
       await refresh()
     } catch (failure) {
-      toast.error('创建资料库失败，请重试。', { description: errorText(failure) })
+      toast.error('创建知识库失败，请重试。', { description: errorText(failure) })
     } finally { setCreating(false) }
   }
 
@@ -76,14 +76,14 @@ export function LibraryList({ scope, onOpen, canWrite, canShare }: { scope: stri
 
   return <div className='space-y-5'>
     <header className='flex flex-wrap items-end justify-between gap-3'>
-      <div className='space-y-1'><h2 className='text-lg font-semibold'>资料库</h2><p className='text-sm text-muted-foreground'>按可见性查看资料库。个人资料库仅创建者可见，共享资料库按授权开放。</p></div>
-      {canWrite && <Button onClick={() => setCreateOpen(true)}><Plus className='mr-2 size-4' />创建资料库</Button>}
+      <div className='space-y-1'><h2 className='text-lg font-semibold'>知识库</h2><p className='text-sm text-muted-foreground'>按可见性查看知识库。个人知识库仅创建者可见，共享知识库按授权开放。</p></div>
+      {canWrite && <Button onClick={() => setCreateOpen(true)}><Plus className='mr-2 size-4' />创建知识库</Button>}
     </header>
 
     <section aria-labelledby='global-search-heading' className='space-y-3 rounded-lg border p-4'>
-      <div><h3 id='global-search-heading' className='text-sm font-semibold'>全局检索</h3><p className='text-xs text-muted-foreground'>结果仅来自当前账号获权的资料库。</p></div>
+      <div><h3 id='global-search-heading' className='text-sm font-semibold'>全局检索</h3><p className='text-xs text-muted-foreground'>结果仅来自当前账号获权的知识库。</p></div>
       <form className='flex gap-2' onSubmit={submitSearch}>
-        <Input aria-label='全局检索词' placeholder='搜索所有可访问资料库' value={globalQuery} onChange={(event) => setGlobalQuery(event.target.value)} required />
+        <Input aria-label='全局检索词' placeholder='搜索所有可访问知识库' value={globalQuery} onChange={(event) => setGlobalQuery(event.target.value)} required />
         <Button type='submit' disabled={searching}>{searching ? '检索中…' : <><Search className='mr-2 size-4' />检索</>}</Button>
         {searchFailed && <Button type='button' variant='outline' onClick={(event) => { event.preventDefault(); const form = event.currentTarget.form; form?.requestSubmit() }}><RotateCw className='mr-2 size-4' />重试</Button>}
       </form>
@@ -92,14 +92,14 @@ export function LibraryList({ scope, onOpen, canWrite, canShare }: { scope: stri
     </section>
 
     <section className='space-y-3'>
-      <div><h3 className='text-sm font-semibold'>可访问的资料库</h3><p className='text-xs text-muted-foreground'>选择资料库以管理文档、授权和设置。</p></div>
+      <div><h3 className='text-sm font-semibold'>可访问的知识库</h3><p className='text-xs text-muted-foreground'>选择知识库以管理文档、授权和设置。</p></div>
       <div className='flex flex-wrap items-center gap-2'>
-        <Input className='h-8 w-44' aria-label='筛选资料库名称' placeholder='搜索名称或描述' value={query} onChange={(event) => setQuery(event.target.value)} />
-        <TableFilter label='资料库可见性' allLabel='全部可见性' options={labels} value={filter} onChange={setFilter} />
-        <TableFilter label='资料库权限' allLabel='全部权限' options={libraryPermissionLabels} value={permission} onChange={setPermission} />
+        <Input className='h-8 w-44' aria-label='筛选知识库名称' placeholder='搜索名称或描述' value={query} onChange={(event) => setQuery(event.target.value)} />
+        <TableFilter label='知识库可见性' allLabel='全部可见性' options={labels} value={filter} onChange={setFilter} />
+        <TableFilter label='知识库权限' allLabel='全部权限' options={libraryPermissionLabels} value={permission} onChange={setPermission} />
         <TableRefresh busy={loading} refresh={() => void refresh()} />
       </div>
-      {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载资料库…</p> : loadFailed ? <div className='flex items-center gap-2 text-sm text-muted-foreground'><span>无法加载资料库。</span><Button variant='outline' size='sm' onClick={() => void refresh()}><RotateCw className='mr-2 size-4' />重试</Button></div> : items.length ? (
+      {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载知识库…</p> : loadFailed ? <div className='flex items-center gap-2 text-sm text-muted-foreground'><span>无法加载知识库。</span><Button variant='outline' size='sm' onClick={() => void refresh()}><RotateCw className='mr-2 size-4' />重试</Button></div> : items.length ? (
         <Table>
           <TableHeader><TableRow><TableHead>名称</TableHead><TableHead>描述</TableHead><TableHead>创建者</TableHead><TableHead>可见性</TableHead><TableHead>权限</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
           <TableBody>{items.map((item) => <TableRow key={item.id}>
@@ -116,7 +116,7 @@ export function LibraryList({ scope, onOpen, canWrite, canShare }: { scope: stri
             </div></TableCell>
           </TableRow>)}</TableBody>
         </Table>
-      ) : <EmptyView text='没有符合条件的资料库' />}
+      ) : <EmptyView text='没有符合条件的知识库' />}
     </section>
 
     {withdrawing?.withdraw_approval_id && <WithdrawApprovalConfirmation id={withdrawing.withdraw_approval_id}
@@ -124,13 +124,13 @@ export function LibraryList({ scope, onOpen, canWrite, canShare }: { scope: stri
     <DocumentPreviewDialog source={previewSource} onClose={() => setPreviewSource(undefined)} />
     <Dialog open={createOpen} onOpenChange={setCreateOpen}>
       <DialogContent>
-        <DialogHeader><DialogTitle>创建资料库</DialogTitle><DialogDescription>设置名称、描述和初始可见性。</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>创建知识库</DialogTitle><DialogDescription>设置名称、描述和初始可见性。</DialogDescription></DialogHeader>
         <form id='create-library-form' className='grid gap-3' onSubmit={submitLibrary}>
           <label className='grid gap-1 text-sm'>名称<Input value={name} onChange={(event) => setName(event.target.value)} required maxLength={128} autoFocus /></label>
           <label className='grid gap-1 text-sm'>描述<Input value={description} onChange={(event) => setDescription(event.target.value)} maxLength={2000} /></label>
           <label className='grid gap-1 text-sm'>初始可见性<Select value={newVisibility} onValueChange={(value) => setNewVisibility(value as Visibility)}><SelectTrigger className='h-9 rounded-md border bg-background px-3'><SelectValue/></SelectTrigger><SelectContent><SelectItem value='private'>个人</SelectItem>{canShare && <><SelectItem value='shared'>授权共享</SelectItem><SelectItem value='tenant'>租户可见</SelectItem></>}</SelectContent></Select></label>
         </form>
-        <DialogFooter><Button type='button' variant='outline' onClick={() => setCreateOpen(false)}>取消</Button><Button type='submit' form='create-library-form' disabled={creating}>{creating ? '正在创建…' : '创建资料库'}</Button></DialogFooter>
+        <DialogFooter><Button type='button' variant='outline' onClick={() => setCreateOpen(false)}>取消</Button><Button type='submit' form='create-library-form' disabled={creating}>{creating ? '正在创建…' : '创建知识库'}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   </div>

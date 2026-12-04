@@ -133,11 +133,13 @@ const FileTreeFolderContext = createContext<FileTreeFolderContextType>({
 export type FileTreeFolderProps = HTMLAttributes<HTMLDivElement> & {
   path: string;
   name: string;
+  actions?: ReactNode;
 };
 
 export const FileTreeFolder = ({
   path,
   name,
+  actions,
   className,
   children,
   ...props
@@ -166,6 +168,7 @@ export const FileTreeFolder = ({
         <div
           className={cn("", className)}
           role="treeitem"
+          aria-selected={isSelected}
           tabIndex={0}
           {...props}
         >
@@ -202,6 +205,7 @@ export const FileTreeFolder = ({
               </FileTreeIcon>
               <FileTreeName>{name}</FileTreeName>
             </button>
+            {actions}
           </div>
           <CollapsibleContent>
             <div className="ml-4 border-l pl-2">{children}</div>
@@ -226,12 +230,14 @@ export type FileTreeFileProps = HTMLAttributes<HTMLDivElement> & {
   path: string;
   name: string;
   icon?: ReactNode;
+  actions?: ReactNode;
 };
 
 export const FileTreeFile = ({
   path,
   name,
   icon,
+  actions,
   className,
   children,
   ...props
@@ -265,6 +271,7 @@ export const FileTreeFile = ({
         onClick={handleClick}
         onKeyDown={handleKeyDown}
         role="treeitem"
+        aria-selected={isSelected}
         tabIndex={0}
         {...props}
       >
@@ -278,6 +285,7 @@ export const FileTreeFile = ({
             <FileTreeName>{name}</FileTreeName>
           </>
         )}
+        {actions}
       </div>
     </FileTreeFileContext.Provider>
   );

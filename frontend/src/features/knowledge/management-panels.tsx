@@ -104,7 +104,7 @@ export function GrantsPanel({ library }: { library: Library }) {
     try { await request(libraryPath(library.id) + '/grants/' + grant.subject_type + '/' + enc(grant.subject_id), { method: 'DELETE' }); await refresh() }
     catch (failure) { report('撤销授权失败，请重试。', failure) }
   }
-  if (library.access !== 'manage') return <EmptyView text='只有资料库管理员可以管理授权。' />
+  if (library.access !== 'manage') return <EmptyView text='只有知识库管理员可以管理授权。' />
   return <section className='space-y-4 pt-3'>
     <div className='flex flex-wrap items-center justify-between gap-2'>
       <p className='text-sm text-muted-foreground'>{library.visibility === 'private'
@@ -231,7 +231,7 @@ export function SettingsPanel({ library, onSaved, onDeleted }: { library: Librar
     event.preventDefault()
     try {
       const updated = await request<Library>(libraryPath(library.id), { method: 'PUT', body: JSON.stringify({ name, description }) })
-      onSaved(updated); toast.success('资料库设置已保存')
+      onSaved(updated); toast.success('知识库设置已保存')
     } catch (failure) { report('保存设置失败，请重试。', failure) }
   }
   async function checkConnection() {
@@ -248,7 +248,7 @@ export function SettingsPanel({ library, onSaved, onDeleted }: { library: Librar
       onSaved({ ...library, pending_action: action, can_edit: false, can_delete: false, can_unshare: false })
       toast.success('已提交审核申请')
     } else {
-      toast.success('资料库已删除')
+      toast.success('知识库已删除')
       onDeleted()
     }
   }
@@ -268,11 +268,11 @@ export function SettingsPanel({ library, onSaved, onDeleted }: { library: Librar
       <Button variant='outline' onClick={() => void checkConnection()}>检查 BM25 索引</Button>
       {connection && <span role='status' className='text-sm text-muted-foreground'>{connection}</span>}
       {library.can_unshare && <Button variant='outline' onClick={() => setConfirming('unshare')}>取消共享</Button>}
-      {library.can_delete && <Button variant='destructive' onClick={() => setConfirming('delete')}>删除资料库</Button>}
+      {library.can_delete && <Button variant='destructive' onClick={() => setConfirming('delete')}>删除知识库</Button>}
     </div>
-    {confirming && <DeleteConfirmation title={confirming === 'unshare' ? '取消资料库共享' : '删除资料库'} name={library.name}
+    {confirming && <DeleteConfirmation title={confirming === 'unshare' ? '取消知识库共享' : '删除知识库'} name={library.name}
       action={confirming === 'unshare' ? '取消共享' : '删除'}
-      consequence={shared ? '管理员通过审核后生效。' : '目录与资料库索引也会删除。'}
+      consequence={shared ? '管理员通过审核后生效。' : '目录与知识库索引也会删除。'}
       close={() => setConfirming(undefined)} remove={() => confirmAction(confirming)} />}
   </section>
 }

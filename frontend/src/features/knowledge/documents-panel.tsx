@@ -3,7 +3,7 @@ import { formatTableDate } from '@/lib/table-date'
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { FileText, Folder as FolderIcon, Folders, FolderPlus, Search, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
-import { FileTree, FileTreeFile, FileTreeFolder } from '@/components/ai-elements/file-tree'
+import { FileTree, FileTreeActions, FileTreeFile, FileTreeFolder } from '@/components/ai-elements/file-tree'
 import { Button } from '@/components/ui/button'
 import { StatusBadge, type StatusTone } from '@/components/status-badge'
 import { Input } from '@/components/ui/input'
@@ -124,7 +124,7 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
   async function attach(upload: CompletedUpload) {
     try {
       await request(libraryPath(library.id) + '/documents', { method: 'POST', body: JSON.stringify({ upload_id: upload.id, folder_id: folderId || null }) })
-      await refresh(); toast.success('文档已加入资料库')
+      await refresh(); toast.success('文档已加入知识库')
     } catch (failure) { toast.error('关联文档失败，请重试。', { description: errText(failure) }); throw failure }
   }
   function preview(doc: LibraryDocument) {
@@ -153,21 +153,19 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
     setDeleteFolder(undefined)
   }
 
+  const selectedPath = selectedDoc ? 'document:' + selectedDoc.id : folderId || 'all'
+
   return <div className='grid min-w-0 gap-4 pt-3 lg:grid-cols-[260px_minmax(0,1fr)]'>
     <aside className='min-w-0 space-y-3'>
       <div className='flex min-h-8 items-center justify-between gap-2'>
         <h3 className='text-sm font-semibold'>文件目录</h3>
-        {library.access !== 'read' && <div className='flex shrink-0 gap-1'>
+        {library.access !== 'read' && (
           <Button type='button' variant='ghost' size='icon-sm' title='新建目录' aria-label='新建目录'
-            onClick={() => setFolderOpen(true)}><FolderPlus /></Button>
-          <Button type='button' variant='destructive' size='icon-sm' title='删除所选目录' aria-label='删除所选目录'
-            disabled={!folderId} onClick={() => setDeleteFolder(folders.find((folder) => folder.id === folderId))}>
-            <Trash2 />
-          </Button>
-        </div>}
+            onClick={() => setFolderOpen(true)}><FolderPlus aria-hidden='true' /></Button>
+        )}
       </div>
       <ScrollArea viewportClassName='!h-auto max-h-[28rem]'>
-        <FileTree aria-label='文件目录' expanded={expandedFolders} selectedPath={selectedDoc ? 'document:' + selectedDoc.id : folderId || 'all'}
+        <FileTree aria-label='文件目录' expanded={expandedFolders} selectedPath={selectedPath}
           onExpandedChange={setExpandedFolders} onSelect={(path) => {
             if (path.startsWith('document:')) {
               const doc = documents.find((item) => 'document:' + item.id === path)
@@ -181,7 +179,8 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
             }
           }}>
           <FileTreeFile path='all' name='全部文档' icon={<Folders className='size-4 text-muted-foreground' />} />
-          <FolderTree folders={folders} documents={documents} />
+          <FolderTree folders={folders} documents={documents} selectedPath={selectedPath}
+            onDeleteFolder={library.access === 'read' ? undefined : setDeleteFolder} />
         </FileTree>
       </ScrollArea>
     </aside>
@@ -214,7 +213,7 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
     </section>
 
     <Dialog open={folderOpen} onOpenChange={setFolderOpen}>
-      <DialogContent><DialogHeader><DialogTitle>新建目录</DialogTitle><DialogDescription>{folderId ? '将在所选目录下创建子目录。' : '将在资料库根目录创建文件夹。'}</DialogDescription></DialogHeader>
+      <DialogContent><DialogHeader><DialogTitle>新建目录</DialogTitle><DialogDescription>{folderId ? '将在所选目录下创建子目录。' : '将在知识库根目录创建文件夹。'}</DialogDescription></DialogHeader>
         <form id="create-folder-form" className="grid gap-3" onSubmit={createFolder}>
           <Input aria-label="目录名称" placeholder="目录名称" value={folderName} onChange={(event) => setFolderName(event.target.value)} required maxLength={128} autoFocus />
         </form>
@@ -232,7 +231,12 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
   </div>
 }
 
-function FolderTree({ folders, documents }: { folders: Folder[]; documents: LibraryDocument[] }) {
+function FolderTree({ folders, documents, selectedPath, onDeleteFolder }: {
+  folders: Folder[]
+  documents: LibraryDocument[]
+  selectedPath: string
+  onDeleteFolder?: (folder: Folder) => void
+}) {
   const entries = new Map<string | null, { folders: Folder[]; documents: LibraryDocument[] }>()
   function childrenOf(id: string | null) {
     const children = entries.get(id) ?? { folders: [], documents: [] }
@@ -247,11 +251,24 @@ function FolderTree({ folders, documents }: { folders: Folder[]; documents: Libr
     if (!children) return null
     return (
       <>
-        {children.folders.map((folder) => entries.has(folder.id) ? (
-          <FileTreeFolder key={folder.id} path={folder.id} name={folder.name}>{render(folder.id)}</FileTreeFolder>
-        ) : (
-          <FileTreeFile key={folder.id} path={folder.id} name={folder.name} icon={<FolderIcon className='size-4 text-blue-500' />} />
-        ))}
+        {children.folders.map((folder) => {
+          const actions = selectedPath === folder.id && onDeleteFolder && (
+            <FileTreeActions className='shrink-0' aria-label='目录操作'>
+              <Button type='button' variant='destructive' size='icon-sm' title='删除目录'
+                aria-label={'删除目录 ' + folder.name} onClick={() => onDeleteFolder(folder)}>
+                <Trash2 aria-hidden='true' />
+              </Button>
+            </FileTreeActions>
+          )
+          return entries.has(folder.id) ? (
+            <FileTreeFolder key={folder.id} path={folder.id} name={folder.name} actions={actions}>
+              {render(folder.id)}
+            </FileTreeFolder>
+          ) : (
+            <FileTreeFile key={folder.id} path={folder.id} name={folder.name} actions={actions}
+              icon={<FolderIcon className='size-4 text-blue-500' />} />
+          )
+        })}
         {children.documents.map((doc) => (
           <FileTreeFile key={doc.id} path={'document:' + doc.id} name={doc.name} title={doc.name}
             icon={<FileText className='size-4 text-muted-foreground' />} />
