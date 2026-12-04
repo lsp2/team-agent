@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, and_, case, false, or_, select, update
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, and_, case, false, func, or_, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .agents_domain.models import AgentRecord, now
@@ -643,7 +643,9 @@ def checkpoint(database, turn_id, progress, waiting_for):
         else:
             answer, trace = progress
             row = db.execute(update(ChatTurn).where(*criteria).values(
-                answer=answer, run_trace=trace,
+                # Opening a question may have saved a newer prefix.
+                answer=case((func.length(ChatTurn.answer) > len(answer), ChatTurn.answer), else_=answer),
+                run_trace=trace,
             ).returning(*fields)).one_or_none()
             db.commit()
         if row is None or row[0]:
@@ -672,12 +674,13 @@ async def monitor_turn(database, turn_id, feed, worker):
         saved_revision = revision
 
 
-def open_question(database, turn_id, question):
+def open_question(database, turn_id, question, answer):
     with database.session() as db:
         turn = db.scalar(select(ChatTurn).where(ChatTurn.id == turn_id).with_for_update())
         if turn is None or turn.status != "running" or turn.stop_requested:
             return False
         turn.questions = [*turn.questions, question]
+        turn.answer = answer
         turn.lease_until = now() + timedelta(seconds=QUESTION_WAIT_SECONDS + LEASE_SECONDS)
         db.commit()
         return True
@@ -688,10 +691,18 @@ async def wait_for_choice(database, turn_id, feed, deadline, prompt, options):
     if remaining <= 0:
         raise TimeoutError
     deadline.reschedule(None)
-    question = {"id": uuid4().hex, "prompt": prompt, "options": options, "selected": None,
-                "expires_at": (now() + timedelta(seconds=QUESTION_WAIT_SECONDS)).isoformat()}
+    answer = "".join(feed.pieces)
+    question = {
+        "id": uuid4().hex,
+        "prompt": prompt,
+        "options": options,
+        "selected": None,
+        # JavaScript string slicing counts UTF-16 code units.
+        "answer_offset": len(answer.encode("utf-16-le")) // 2,
+        "expires_at": (now() + timedelta(seconds=QUESTION_WAIT_SECONDS)).isoformat(),
+    }
     try:
-        if not await anyio.to_thread.run_sync(open_question, database, turn_id, question):
+        if not await anyio.to_thread.run_sync(open_question, database, turn_id, question, answer):
             raise asyncio.CancelledError
         feed.waiting_for = question["id"]
         feed.question_answer = None

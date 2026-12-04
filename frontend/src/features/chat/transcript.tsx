@@ -82,12 +82,7 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
                       <Message>
                         <MessageContent>
                           <RunTrace steps={turn.trace ?? []} />
-                          {turn.questions?.map((question) => (
-                            <ChatQuestionnaire key={question.id} question={question} active={turn.status === 'running'}
-                              onAnswer={(choice) => onAnswer(turn.id, question.id, choice)} />
-                          ))}
-                          {turn.answer && <Streamdown isAnimating={turn.status === 'running'} components={markdownComponents}
-                            plugins={markdownPlugins} codeBlockMaxHeight={360} lineNumbers>{turn.answer}</Streamdown>}
+                          <AssistantReply turn={turn} onAnswer={onAnswer} />
                           <MessageFiles files={turn.files.filter((file) => file.origin === 'generated')}
                             onPreview={(file) => onPreview(turn.id, file)} />
                           {turn.status === 'running' && !turn.answer && !turn.trace?.some((step) => step.status === 'running') && <span role='status' className='text-muted-foreground'>正在生成…</span>}
@@ -105,6 +100,38 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
         </MessageScrollerProvider>
       )}
     </div>
+  )
+}
+
+function AssistantReply({ turn, onAnswer }: { turn: Turn; onAnswer: Props['onAnswer'] }) {
+  let previous = 0
+  const parts = (turn.questions ?? []).map((question) => {
+    const offset = Math.max(previous, Math.min(question.answer_offset ?? turn.answer.length, turn.answer.length))
+    const text = turn.answer.slice(previous, offset)
+    previous = offset
+    return { question, text }
+  })
+  const running = turn.status === 'running'
+
+  return (
+    <>
+      {parts.map(({ question, text }) => (
+        <Fragment key={question.id}>
+          <ReplyMarkdown text={text} />
+          <ChatQuestionnaire question={question} active={running}
+            onAnswer={(choice) => onAnswer(turn.id, question.id, choice)} />
+        </Fragment>
+      ))}
+      <ReplyMarkdown text={turn.answer.slice(previous)} streaming={running} />
+    </>
+  )
+}
+
+function ReplyMarkdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
+  if (!text.trim()) return null
+  return (
+    <Streamdown isAnimating={streaming} components={markdownComponents}
+      plugins={markdownPlugins} codeBlockMaxHeight={360} lineNumbers>{text}</Streamdown>
   )
 }
 

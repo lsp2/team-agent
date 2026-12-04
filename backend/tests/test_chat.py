@@ -226,7 +226,7 @@ def test_refresh_disconnect_preserves_checkpoint_and_explicit_stop(tmp_path):
             delta = {"content": "继续生成详细报告"}
         elif messages[-1]["content"] == "test questionnaire":
             assert "ask_user" in [tool["function"]["name"] for tool in json.loads(request.content)["tools"]]
-            delta = {"tool_calls": [{"index": 0, "id": "choice-1", "type": "function",
+            delta = {"content": "先确认格式 😀。\n\n", "tool_calls": [{"index": 0, "id": "choice-1", "type": "function",
                                      "function": {"name": "ask_user", "arguments": json.dumps({
                                          "prompt": "选择报告格式", "options": ["简报", "详细报告"],
                                      }, ensure_ascii=False)}}]}
@@ -315,6 +315,8 @@ def test_refresh_disconnect_preserves_checkpoint_and_explicit_stop(tmp_path):
             question = pending["questions"][0]
             assert question["selected"] is None and pending["status"] == "running"
             assert question["options"] == ["简报", "详细报告"]
+            assert pending["answer"] == "先确认格式 😀。\n\n"
+            assert question["answer_offset"] == 11
             assert len(calls) == 3
             assert api.get(endpoint).json()["turns"][-1]["questions"][0] == question
             answer_url = f"{third_url}/questions/{question['id']}/answer"
@@ -324,7 +326,8 @@ def test_refresh_disconnect_preserves_checkpoint_and_explicit_stop(tmp_path):
             assert api.post(answer_url, json={"choice": 1}).status_code == 204
             assert api.post(answer_url, json={"choice": 0}).status_code == 409
             resumed = wait_for(api, third_url + "/state", lambda turn: turn.get("status") == "completed")
-            assert resumed["answer"] == "继续生成详细报告"
+            assert resumed["answer"] == "先确认格式 😀。\n\n继续生成详细报告"
+            assert resumed["questions"][0]["answer_offset"] == question["answer_offset"]
             assert resumed["questions"][0]["selected"] == 1
             assert len(calls) == 4
             api.portal.call(app.state.platform_http.aclose)

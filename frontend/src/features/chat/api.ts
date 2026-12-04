@@ -30,6 +30,7 @@ export type ChatQuestion = {
   prompt: string
   options: string[]
   selected: number | null
+  answer_offset?: number
   expires_at: string
 }
 export type Turn = {
