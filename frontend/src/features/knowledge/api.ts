@@ -26,9 +26,12 @@ export type LibraryDocument = {
   index_status?: string
   created_at: string
 }
+export type GrantSubjectType = 'user' | 'agent'
+export type GrantSubject = { id: string; name: string; detail: string }
 export type Grant = {
-  subject_type: 'user' | 'agent'
+  subject_type: GrantSubjectType
   subject_id: string
+  subject_name?: string | null
   permission: GrantPermission
   expires_at: string | null
 }
@@ -98,3 +101,8 @@ export function searchLibraries(q: string, scope?: { libraryId?: string; folderI
 export function libraryPath(id: string) { return `/libraries/${enc(id)}` }
 
 export const libraryPermissionLabels = { read: '读', write: '读写', manage: '管理' }
+
+export function searchGrantSubjects(libraryId: string, subjectType: GrantSubjectType, q: string, signal?: AbortSignal) {
+  const params = new URLSearchParams({ subject_type: subjectType, q })
+  return request<{ items: GrantSubject[] }>(libraryPath(libraryId) + '/grants/subjects?' + params, { signal })
+}

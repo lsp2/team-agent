@@ -1,16 +1,20 @@
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { formatTableDate } from '@/lib/table-date'
 import { StatusBadge, type StatusTone } from '@/components/status-badge'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useId, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Field, FieldLabel } from '@/components/ui/field'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { RequiredMark } from '@/components/required-mark'
+import { GrantSubjectPicker } from './grant-subject-picker'
 import { EmptyView } from '@/components/empty-view'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { libraryPath, libraryPermissionLabels, request, type Delivery, type Grant, type KnowledgeGraph, type Library } from './api'
+import { libraryPath, libraryPermissionLabels, request, type Delivery, type Grant, type GrantSubject, type GrantSubjectType, type KnowledgeGraph, type Library } from './api'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 const enc = encodeURIComponent
@@ -60,8 +64,9 @@ export function GrantsPanel({ library }: { library: Library }) {
     (permissionFilter === 'all' || grant.permission === permissionFilter) &&
     (expiryFilter === 'all' || (grant.expires_at === null ? 'permanent' : Date.parse(grant.expires_at) <= currentTime ? 'expired' : 'valid') === expiryFilter)
   )
-  const [subjectType, setSubjectType] = useState<'user' | 'agent'>('user')
-  const [subjectId, setSubjectId] = useState('')
+  const formId = useId()
+  const [subjectType, setSubjectType] = useState<GrantSubjectType>('user')
+  const [subject, setSubject] = useState<GrantSubject | null>(null)
   const [permission, setPermission] = useState<Grant['permission']>('read')
   const [expiry, setExpiry] = useState('')
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -76,12 +81,24 @@ export function GrantsPanel({ library }: { library: Library }) {
   }
   useEffect(() => { void refresh() }, [library.id])
   async function add(event: FormEvent) {
-    event.preventDefault(); setAdding(true)
+    event.preventDefault()
+    if (!subject || adding) return
+    setAdding(true)
     try {
-      await request(libraryPath(library.id) + '/grants', { method: 'PUT', body: JSON.stringify({ subject_type: subjectType, subject_id: subjectId, permission, expires_at: expiry ? new Date(expiry).toISOString() : null }) })
-      setSubjectId(''); setExpiry(''); setDialogOpen(false); toast.success('授权已保存'); await refresh()
+      await request(libraryPath(library.id) + '/grants', {
+        method: 'PUT',
+        body: JSON.stringify({ subject_type: subjectType, subject_id: subject.id, permission, expires_at: expiry ? new Date(expiry).toISOString() : null }),
+      })
+      setDialogOpen(false); toast.success('授权已保存'); await refresh()
     } catch (failure) { report('添加授权失败，请检查输入后重试。', failure) }
     finally { setAdding(false) }
+  }
+  function openGrantForm() {
+    setSubjectType('user')
+    setSubject(null)
+    setPermission('read')
+    setExpiry('')
+    setDialogOpen(true)
   }
   async function revoke(grant: Grant) {
     try { await request(libraryPath(library.id) + '/grants/' + grant.subject_type + '/' + enc(grant.subject_id), { method: 'DELETE' }); await refresh() }
@@ -89,23 +106,61 @@ export function GrantsPanel({ library }: { library: Library }) {
   }
   if (library.access !== 'manage') return <EmptyView text='只有资料库管理员可以管理授权。' />
   return <section className='space-y-4 pt-3'>
-    <div className='flex flex-wrap items-center justify-between gap-2'><p className='text-sm text-muted-foreground'>授权用户或智能体读取、读写或管理资料库，可设置到期时间。</p><Button onClick={() => setDialogOpen(true)}>添加授权</Button></div>
+    <div className='flex flex-wrap items-center justify-between gap-2'>
+      <p className='text-sm text-muted-foreground'>{library.visibility === 'private'
+        ? '知识库共享后可添加授权。' : '为用户或智能体分配读取、读写或管理权限。'}</p>
+      <Button disabled={library.visibility === 'private'} onClick={openGrantForm}>添加授权</Button>
+    </div>
     <div className='flex flex-wrap items-center gap-2'>
       <TableFilter label='授权主体' allLabel='全部主体' options={{ user: '用户', agent: '智能体' }} value={subjectFilter} onChange={setSubjectFilter} />
       <TableFilter label='授权权限' allLabel='全部权限' options={libraryPermissionLabels} value={permissionFilter} onChange={setPermissionFilter} />
       <TableFilter label='授权有效期' allLabel='全部有效期' options={{ permanent: '永久', valid: '未到期', expired: '已到期' }} value={expiryFilter} onChange={setExpiryFilter} />
       <TableRefresh busy={loading} refresh={() => void refresh()} />
     </div>
-    {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载授权…</p> : rows.length ? <Table><TableHeader><TableRow><TableHead>主体</TableHead><TableHead>权限</TableHead><TableHead>到期时间</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader><TableBody>{rows.map((grant) => <TableRow key={grant.subject_type + ':' + grant.subject_id}><TableCell>{grant.subject_type === 'user' ? '用户' : '智能体'} · {grant.subject_id}</TableCell><TableCell>{libraryPermissionLabels[grant.permission]}</TableCell><TableCell>{grant.expires_at ? formatTableDate(grant.expires_at) : '永久'}</TableCell><TableCell className='text-right'><Button variant='outline' size='sm' onClick={() => void revoke(grant)}>撤销授权</Button></TableCell></TableRow>)}</TableBody></Table> : !failed ? <EmptyView text='当前筛选下暂无授权记录' /> : null}
-    <Dialog open={dialogOpen} onOpenChange={setDialogOpen}><DialogContent><DialogHeader><DialogTitle>添加授权</DialogTitle><DialogDescription>到期时间按所选时区转换为 UTC 保存。</DialogDescription></DialogHeader>
-      <form id='add-library-grant' className='grid gap-3' onSubmit={add}>
-        <label className='grid gap-1 text-sm'>授权对象<Select value={subjectType} onValueChange={(value) => setSubjectType(value as 'user' | 'agent')}><SelectTrigger className='h-9 rounded-md border bg-background px-3'><SelectValue/></SelectTrigger><SelectContent><SelectItem value='user'>用户</SelectItem><SelectItem value='agent'>智能体</SelectItem></SelectContent></Select></label>
-        <label className='grid gap-1 text-sm'>对象 ID<Input placeholder='同租户用户或智能体 ID' value={subjectId} onChange={(event) => setSubjectId(event.target.value)} required /></label>
-        <label className='grid gap-1 text-sm'>权限<Select value={permission} onValueChange={(value) => setPermission(value as Grant['permission'])}><SelectTrigger className='h-9 rounded-md border bg-background px-3'><SelectValue/></SelectTrigger><SelectContent><SelectItem value='read'>读取</SelectItem><SelectItem value='write'>读写</SelectItem><SelectItem value='manage'>管理</SelectItem></SelectContent></Select></label>
-        <label className='grid gap-1 text-sm'>到期时间<Input type='datetime-local' value={expiry} onChange={(event) => setExpiry(event.target.value)} /></label>
-      </form>
-      <DialogFooter><Button variant='outline' onClick={() => setDialogOpen(false)}>取消</Button><Button type='submit' form='add-library-grant' disabled={adding}>{adding ? '保存中…' : '添加授权'}</Button></DialogFooter>
-    </DialogContent></Dialog>
+    {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载授权…</p> : rows.length ? <Table><TableHeader><TableRow><TableHead>主体</TableHead><TableHead>权限</TableHead><TableHead>到期时间</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader><TableBody>{rows.map((grant) => <TableRow key={grant.subject_type + ':' + grant.subject_id}><TableCell>{grant.subject_type === 'user' ? '用户' : '智能体'} · <span title={grant.subject_id}>{grant.subject_name ?? grant.subject_id}</span></TableCell><TableCell>{libraryPermissionLabels[grant.permission]}</TableCell><TableCell>{grant.expires_at ? formatTableDate(grant.expires_at) : '永久'}</TableCell><TableCell className='text-right'><Button variant='outline' size='sm' onClick={() => void revoke(grant)}>撤销授权</Button></TableCell></TableRow>)}</TableBody></Table> : !failed ? <EmptyView text='当前筛选下暂无授权记录' /> : null}
+    <Dialog open={dialogOpen} onOpenChange={(open) => { if (!adding) setDialogOpen(open) }}>
+      <DialogContent showCloseButton={!adding} className='flex max-h-[calc(100dvh-2rem)] min-w-0 flex-col sm:max-w-lg'>
+        <DialogHeader>
+          <DialogTitle>添加授权</DialogTitle>
+          <DialogDescription>到期时间使用当前浏览器时区，留空为永久授权。</DialogDescription>
+        </DialogHeader>
+        <ScrollArea className='min-h-0' viewportClassName='!h-auto max-h-[calc(100dvh-12rem)] p-1.5'>
+          <form id={formId} className='grid min-w-0 gap-4 sm:grid-cols-2' onSubmit={add} aria-busy={adding}>
+            <Field className='min-w-0 gap-2'>
+              <FieldLabel htmlFor={formId + '-type'}>对象类型</FieldLabel>
+              <Select value={subjectType} disabled={adding} onValueChange={(value) => {
+                setSubjectType(value as GrantSubjectType)
+                setSubject(null)
+              }}>
+                <SelectTrigger id={formId + '-type'} className='w-full'><SelectValue /></SelectTrigger>
+                <SelectContent><SelectItem value='user'>用户</SelectItem><SelectItem value='agent'>智能体</SelectItem></SelectContent>
+              </Select>
+            </Field>
+            <Field className='min-w-0 gap-2'>
+              <FieldLabel htmlFor={formId + '-permission'}>权限</FieldLabel>
+              <Select value={permission} disabled={adding} onValueChange={(value) => setPermission(value as Grant['permission'])}>
+                <SelectTrigger id={formId + '-permission'} className='w-full'><SelectValue /></SelectTrigger>
+                <SelectContent><SelectItem value='read'>读取</SelectItem><SelectItem value='write'>读写</SelectItem><SelectItem value='manage'>管理</SelectItem></SelectContent>
+              </Select>
+            </Field>
+            <Field className='min-w-0 gap-2 sm:col-span-2'>
+              <FieldLabel htmlFor={formId + '-subject'} className='gap-0'>授权对象<RequiredMark /></FieldLabel>
+              <GrantSubjectPicker key={subjectType} id={formId + '-subject'} libraryId={library.id}
+                subjectType={subjectType} value={subject} disabled={adding} onChange={setSubject} />
+            </Field>
+            <Field className='min-w-0 gap-2 sm:col-span-2'>
+              <FieldLabel htmlFor={formId + '-expiry'}>到期时间</FieldLabel>
+              <Input id={formId + '-expiry'} type='datetime-local' disabled={adding} value={expiry}
+                onChange={(event) => setExpiry(event.target.value)} />
+            </Field>
+          </form>
+        </ScrollArea>
+        <DialogFooter className='shrink-0'>
+          <Button type='button' variant='outline' disabled={adding} onClick={() => setDialogOpen(false)}>取消</Button>
+          <Button type='submit' form={formId} disabled={adding || !subject}>{adding ? '保存中…' : '添加授权'}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </section>
 }
 

@@ -12,6 +12,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.agents_domain.models import AgentRecord
 from app.db import Base
 from app.identity import Principal, get_principal
 from app.identity.models import Role, Tenant, User
@@ -92,6 +93,38 @@ def create_upload(database, data, name="plan.txt"):
             expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
         ))
     return str(upload_id)
+
+
+def test_grant_subject_search_respects_tenant_and_library_permissions(environment):
+    client, identity, database, _, _ = environment
+    shared = create_library(client, "Shared", "shared")
+    private = create_library(client, "Personal", "private")
+    endpoint = f"/libraries/{shared}/grants/subjects"
+    with database.session() as db, db.begin():
+        db.add_all([
+            AgentRecord(id=key, tenant_id=tenant, owner_id=owner, name=name,
+                        description="", visibility=visibility, runtime="agent", status="published", tags=[],
+                        model={}, capabilities={}, profiles={})
+            for key, tenant, owner, name, visibility in (
+                ("mine", "alpha", OWNER, "企划助理", "private"),
+                ("coworker", "alpha", MEMBER, "企划成员", "private"),
+                ("team", "alpha", MEMBER, "企划团队", "team"),
+                ("other_tenant", "beta", OTHER, "企划外部", "team"),
+            )
+        ])
+    users = client.get(endpoint, params={"subject_type": "user", "q": "MEM"}).json()["items"]
+    assert users == [{"id": MEMBER, "name": MEMBER, "detail": MEMBER}]
+    assert client.get(endpoint, params={"subject_type": "user", "q": OTHER}).json()["items"] == []
+    agents = client.get(endpoint, params={"subject_type": "agent", "q": "企划"}).json()["items"]
+    assert {item["id"] for item in agents} == {"mine", "team"}
+
+    grant_path = f"/libraries/{shared}/grants"
+    assert client.put(grant_path, json={"subject_type": "user", "subject_id": MEMBER, "permission": "read"}).status_code == 200
+    assert client.get(grant_path).json()["items"][0]["subject_name"] == MEMBER
+    assert client.get(f"/libraries/{private}/grants/subjects", params={"subject_type": "user"}).status_code == 409
+
+    identity.user = MEMBER
+    assert client.get(endpoint, params={"subject_type": "user"}).status_code == 403
 
 
 def test_library_visibility_acl_directory_preview_and_search(environment):

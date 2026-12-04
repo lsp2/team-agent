@@ -1,13 +1,14 @@
 """Tenant scoped document libraries, ACLs, and streaming object access."""
 from datetime import datetime, timezone
 from io import BytesIO
+from typing import Literal
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 
 from app.identity import Principal, require
 from app.identity.creator_names import usernames_by_id
@@ -412,6 +413,37 @@ def delete_document(request: Request, library_id: str, document_id: str, princip
     return Response(status_code=204)
 
 
+def grant_subject_query(subject_type, principal):
+    if subject_type == "user":
+        return select(User.id, User.display_name, User.username).where(
+            User.tenant_id == principal.tenant_id, User.enabled.is_(True), User.deleted_at.is_(None),
+        ), User.id, User.display_name, User.username
+
+    from app.agents_domain.models import AgentRecord
+    from app.agents_domain.routes import _visible
+
+    return select(AgentRecord.id, AgentRecord.name, AgentRecord.visibility).where(
+        *_visible(principal), AgentRecord.status == "published", AgentRecord.visibility.in_(("private", "team")),
+    ), AgentRecord.id, AgentRecord.name, AgentRecord.visibility
+
+
+@router.get("/libraries/{library_id}/grants/subjects")
+def search_grant_subjects(request: Request, library_id: str, subject_type: Literal["user", "agent"],
+                          q: str = Query(default="", max_length=128), principal: Principal = writer):
+    with db_for(request).session() as session:
+        row, _ = get_library(session, library_id, principal, "manage")
+        if row.visibility == "private":
+            raise HTTPException(409, "个人知识库不能授权共享")
+        query, subject_id, name, detail = grant_subject_query(subject_type, principal)
+        if term := q.strip():
+            filters = [name.icontains(term, autoescape=True), subject_id == term]
+            if subject_type == "user":
+                filters.append(detail.icontains(term, autoescape=True))
+            query = query.where(or_(*filters))
+        rows = session.execute(query.order_by(name, subject_id).limit(24))
+        return {"items": [{"id": key, "name": label, "detail": detail} for key, label, detail in rows]}
+
+
 @router.put("/libraries/{library_id}/grants")
 def grant_access(request: Request, library_id: str, payload: GrantInput, principal: Principal = writer):
     db = db_for(request)
@@ -445,8 +477,17 @@ def list_grants(request: Request, library_id: str, principal: Principal = Depend
         grants = list(session.scalars(select(LibraryGrant).where(
             LibraryGrant.library_id == row.id, LibraryGrant.permission != REVOKED_AGENT_GRANT,
         )))
-        return {"items": [{"subject_type": g.subject_type, "subject_id": g.subject_id, "permission": g.permission,
-                           "expires_at": g.expires_at.isoformat() if g.expires_at else None} for g in grants]}
+        names = {}
+        for subject_type in ("user", "agent"):
+            ids = {grant.subject_id for grant in grants if grant.subject_type == subject_type}
+            if ids:
+                query, subject_id, _, _ = grant_subject_query(subject_type, principal)
+                names.update({(subject_type, key): label for key, label, _ in session.execute(query.where(subject_id.in_(ids)))})
+        return {"items": [
+            {"subject_type": g.subject_type, "subject_id": g.subject_id,
+             "subject_name": names.get((g.subject_type, g.subject_id)), "permission": g.permission,
+             "expires_at": g.expires_at.isoformat() if g.expires_at else None} for g in grants
+        ]}
 
 
 @router.delete("/libraries/{library_id}/grants/{subject_type}/{subject_id}", status_code=204)
