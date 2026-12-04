@@ -17,22 +17,19 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { LEGACY_DELIVERY_ID, TOOLSETS } from './toolsets'
-import { agentApi, AgentRequestError, isTemplate, type AgentDetail, type AgentInput, type Profiles, type Visibility } from './api'
+import { agentApi, AgentRequestError, isTemplate, type AgentDetail, type AgentInput, type Visibility } from './api'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 export const visibilityLabels: Record<Visibility, string> = { private: '个人', team: '团队', private_template: '个人', template: '团队' }
 
-const profileLabels: Record<keyof Profiles, string> = {
-  soul: 'SOUL 性格', user: 'USER 用户级', memory: 'MEMORY 长期记忆', agents: 'AGENTS 系统级',
-}
 const emptyModel = { provider_id: null, provider: '', name: '', url: null, multimodal: false, long_term_memory: false }
 const emptyCapabilities = { tools: [], skills: [], mcp: [], knowledge_bases: [] }
 const legacyBrowserToolset = 'browser.control'
 const browserConnectorId = 'local.browser'
 const knownToolsetIds = new Set([...TOOLSETS.map((toolset) => toolset.id), LEGACY_DELIVERY_ID, legacyBrowserToolset])
-const emptyProfiles = { soul: '', user: '', memory: '', agents: '' }
+const emptyProfiles = { agents: '' }
 
-function initialInput(detail?: AgentDetail, visibility?: Visibility, copying?: boolean, profileDefaults?: Profiles): AgentInput {
+function initialInput(detail?: AgentDetail, visibility?: Visibility, copying?: boolean): AgentInput {
   return {
     name: copying ? (detail?.name ?? '').slice(0, 120) + ' 副本' : detail?.name ?? '',
     description: detail?.description ?? '',
@@ -45,7 +42,7 @@ function initialInput(detail?: AgentDetail, visibility?: Visibility, copying?: b
       multimodal: detail.model.multimodal, long_term_memory: detail.model.long_term_memory,
     } : emptyModel,
     capabilities: detail?.capabilities ?? emptyCapabilities,
-    profiles: detail?.profiles ?? profileDefaults ?? emptyProfiles,
+    profiles: detail?.profiles ?? emptyProfiles,
   }
 }
 
@@ -53,10 +50,9 @@ function parseReferences(value: string) {
   return [...new Set(value.split(/[,，\n]/).map((item) => item.trim()).filter(Boolean))]
 }
 
-export function AgentEditor({ scope, detail, profileDefaults, newVisibility, copying, requireProvider, tagOptions, submitLabel, readOnly, busy, error, onCancel, onSave, onReload, formId }: {
+export function AgentEditor({ scope, detail, newVisibility, copying, requireProvider, tagOptions, submitLabel, readOnly, busy, error, onCancel, onSave, onReload, formId }: {
   scope: string
   detail?: AgentDetail
-  profileDefaults?: Profiles
   newVisibility?: Visibility
   copying?: boolean
   requireProvider: boolean
@@ -70,7 +66,7 @@ export function AgentEditor({ scope, detail, profileDefaults, newVisibility, cop
   onReload: () => void
   formId: string
 }) {
-  const [input, setInput] = useState(() => initialInput(detail, newVisibility, copying, profileDefaults))
+  const [input, setInput] = useState(() => initialInput(detail, newVisibility, copying))
   const [tab, setTab] = useState('general')
   const providers = useQuery({
     queryKey: ['agent-model-providers'], queryFn: agentApi.modelProviders, enabled: tab === 'model', staleTime: 0,
@@ -305,15 +301,12 @@ export function AgentEditor({ scope, detail, profileDefaults, newVisibility, cop
 
         <TabsContent value='profiles' className='min-h-0 data-[state=active]:flex'>
           <ScrollArea className='min-h-0 flex-1 px-4 pb-4 pr-5' viewportClassName='p-1.5'>
-            <fieldset disabled={readOnly || busy} className='mt-3 grid min-w-0 gap-4 sm:grid-cols-2'>
-              {(Object.keys(profileLabels) as (keyof Profiles)[]).map((field) => (
-                <Field key={field} className='min-w-0 gap-1.5'>
-                  <FieldLabel htmlFor={formId + '-profile-' + field}>{profileLabels[field]}</FieldLabel>
-                  <Textarea id={formId + '-profile-' + field} className='font-mono' rows={5} maxLength={100000} value={input.profiles[field]}
-                    onChange={(event) => update('profiles', { ...input.profiles, [field]: event.target.value })} />
-                </Field>
-              ))}
-            </fieldset>
+            <Field className='mt-3 min-w-0 gap-1.5'>
+              <FieldLabel htmlFor={formId + '-profile-agent'}>AGENT.md</FieldLabel>
+              <Textarea id={formId + '-profile-agent'} className='font-mono' rows={12} maxLength={100000}
+                value={input.profiles.agents} disabled={readOnly || busy}
+                onChange={(event) => update('profiles', { agents: event.target.value })} />
+            </Field>
           </ScrollArea>
         </TabsContent>
       </Tabs>

@@ -1,5 +1,4 @@
 import { WithdrawApprovalConfirmation } from '@/features/approvals/withdraw-confirmation'
-import { contextDefaultsKey, loadContextDefaults } from '@/features/platform/api'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { TableRowActions } from '@/components/table-row-actions'
 import { TableEmptyState } from '@/components/table-empty-state'
@@ -18,7 +17,7 @@ import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { agentApi, isTemplate, publicationLabels, publicationTones, type AgentDetail, type AgentInput, type AgentSummary, type Profiles } from './api'
+import { agentApi, isTemplate, publicationLabels, publicationTones, type AgentDetail, type AgentInput, type AgentSummary } from './api'
 import { publicationFilterOptions, publicationFilterValue, visibilityGroup, visibilityOptions } from './list-filters'
 import { AgentEditor, visibilityLabels } from './editor'
 
@@ -219,14 +218,6 @@ function AgentConfigSheet({ mode, scope, canWrite, tagOptions, onClose, onSaved 
     refetchOnWindowFocus: false,
   })
   const newAgent = mode.kind === 'new'
-  const defaults = useQuery({
-    queryKey: contextDefaultsKey(scope),
-    enabled: newAgent,
-    queryFn: loadContextDefaults,
-    staleTime: 0,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  })
   const [reloading, setReloading] = useState(false)
   const [generation, setGeneration] = useState(0)
   const mutation = useMutation({
@@ -249,10 +240,7 @@ function AgentConfigSheet({ mode, scope, canWrite, tagOptions, onClose, onSaved 
   const description = mode.kind === 'share' || mode.kind === 'publish-template' ? '创建独立的团队副本。' :
     mode.kind === 'copy' ? '基于此模板配置新智能体。' :
     '配置模型、能力和运行参数。'
-  const ready = newAgent ? defaults.isSuccess && defaults.isFetchedAfterMount : detail.isSuccess && !reloading
-  const profileDefaults: Profiles | undefined = newAgent && defaults.data
-    ? { soul: defaults.data.soul, user: defaults.data.user, memory: '', agents: '' }
-    : undefined
+  const ready = newAgent || (detail.isSuccess && !reloading)
 
   async function reload() {
     setReloading(true)
@@ -282,16 +270,9 @@ function AgentConfigSheet({ mode, scope, canWrite, tagOptions, onClose, onSaved 
             <Button size='sm' variant='outline' onClick={() => void reload()}>重新加载</Button>
           </AlertDescription></Alert>
         )}
-        {newAgent && !ready && (defaults.isError
-          ? <Alert variant='destructive' className='mx-4 mt-4 w-auto'><AlertDescription className='flex flex-wrap gap-3'>
-              {defaults.error.message}
-              <Button size='sm' variant='outline' onClick={() => void defaults.refetch()}>重新加载</Button>
-            </AlertDescription></Alert>
-          : <p role='status' className='p-4 text-sm text-muted-foreground'>正在加载上下文模板…</p>)}
         {ready && (
           <VersionedEditor key={generation}
             detail={detail.data}
-            profileDefaults={profileDefaults}
             mode={mode}
             scope={scope}
             canWrite={canWrite}
@@ -309,7 +290,6 @@ function AgentConfigSheet({ mode, scope, canWrite, tagOptions, onClose, onSaved 
 
 function VersionedEditor({ detail, mode, canWrite, onSave, ...props }: {
   detail?: AgentDetail
-  profileDefaults?: Profiles
   mode: Mode
   scope: string
   canWrite: boolean

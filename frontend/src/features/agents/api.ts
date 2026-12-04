@@ -50,7 +50,7 @@ export type LocalConnector = {
   tools: string[]
 }
 export type Capabilities = Record<'tools' | 'skills' | 'mcp' | 'knowledge_bases', string[]>
-export type Profiles = Record<'soul' | 'user' | 'memory' | 'agents', string>
+export type Profiles = { agents: string }
 export type AgentDetail = AgentSummary & {
   model: ModelConfig & { api_key_configured: boolean }
   capabilities: Capabilities

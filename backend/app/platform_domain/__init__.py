@@ -409,12 +409,18 @@ class UserContextInput(Payload):
     version: int = Field(ge=0)
 
 
+class SoulContextInput(Payload):
+    soul: Profile
+    version: int = Field(ge=0)
+
+
 class ContextDefaults(UserContextInput):
     soul: Profile
+    soul_version: int
 
 
 def initialize_shared_soul(connection):
-    # Startup already holds the database initialization lock. A stored SOUL is fixed for this deployment.
+    # Startup already holds the database initialization lock. Preserve any saved SOUL.
     if connection.scalar(select(PlatformRecord.id).where(
         PlatformRecord.tenant_id == GLOBAL_SOUL_KEY[0],
         PlatformRecord.kind == GLOBAL_SOUL_KEY[1], PlatformRecord.id == GLOBAL_SOUL_KEY[2],
@@ -439,6 +445,7 @@ def context_defaults(session, principal, *, user_record=None) -> ContextDefaults
         user_record = _find(session, principal, USER_CONTEXT_KIND, principal.user_id)
     return ContextDefaults(
         soul=soul_record.data["soul"] if soul_record else DEFAULT_SOUL,
+        soul_version=soul_record.version if soul_record else 0,
         user=user_record.data["user"] if user_record else "",
         version=user_record.version if user_record else 0,
     )
@@ -472,6 +479,31 @@ def save_platform_context(payload: UserContextInput, request: Request, principal
         else:
             row = _save(session, row, principal, payload.version, content, None)
         result = context_defaults(session, principal, user_record=row)
+        session.commit()
+        return result
+
+
+@router.put("/contexts/defaults/soul", response_model=ContextDefaults)
+def save_platform_soul(payload: SoulContextInput, request: Request, principal: Writer,
+                       response: Response) -> ContextDefaults:
+    response.headers["Cache-Control"] = "no-store"
+    with _db(request).session() as session:
+        content = {"soul": payload.soul}
+        tenant_id, kind, id_ = GLOBAL_SOUL_KEY
+        if payload.version == 0:
+            session.add(PlatformRecord(tenant_id=tenant_id, kind=kind, id=id_, data=content))
+            try:
+                session.flush()
+            except IntegrityError:
+                raise HTTPException(409, "全局 SOUL 已更新，请重新加载后再保存") from None
+        else:
+            updated = session.scalar(update(PlatformRecord).where(
+                PlatformRecord.tenant_id == tenant_id, PlatformRecord.kind == kind,
+                PlatformRecord.id == id_, PlatformRecord.version == payload.version,
+            ).values(data=content, version=payload.version + 1).returning(PlatformRecord.version))
+            if updated is None:
+                raise HTTPException(409, "全局 SOUL 已更新，请重新加载后再保存")
+        result = context_defaults(session, principal)
         session.commit()
         return result
 

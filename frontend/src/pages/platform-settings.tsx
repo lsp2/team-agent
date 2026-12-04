@@ -32,7 +32,7 @@ export function PlatformSettingsPage({ scope, canRead, canWrite }: {
             ? <ModelProviders scope={scope} canWrite={canWrite} />
             : <Alert><AlertDescription>当前角色无法查看平台配置</AlertDescription></Alert>
           : isContext
-            ? <PlatformAgentContext scope={scope} />
+            ? <PlatformAgentContext scope={scope} canWrite={canWrite} />
             : <>
               <div className='mb-2 flex items-center justify-between gap-3'>
                 <h2 className='text-sm font-semibold'>{active.name}</h2>

@@ -5,45 +5,58 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { contextDefaultsKey, loadContextDefaults, saveUserContext, type ContextDefaults, type UserContextInput } from './api'
+import { contextDefaultsKey, loadContextDefaults, saveSoulContext, saveUserContext } from './api'
 
 const contexts = [
-  { key: 'soul', title: 'SOUL', label: '全局 SOUL 模板（只读）' },
-  { key: 'user', title: 'USER', label: '个人 USER 模板' },
+  { key: 'soul', title: 'SOUL', label: '全局 SOUL' },
+  { key: 'user', title: 'USER', label: '个人 USER' },
 ] as const
 
-export function PlatformAgentContext({ scope }: { scope: string }) {
+type ContextKey = (typeof contexts)[number]['key']
+type ContextDraft = { text: string; version: number }
+
+export function PlatformAgentContext({ scope, canWrite }: { scope: string; canWrite: boolean }) {
   const client = useQueryClient()
   const queryKey = contextDefaultsKey(scope)
   const saved = useQuery({ queryKey, queryFn: loadContextDefaults })
-  const [draft, setDraft] = useState<UserContextInput>()
-  const [tab, setTab] = useState<keyof Omit<ContextDefaults, 'version'>>('soul')
+  const [drafts, setDrafts] = useState<Partial<Record<ContextKey, ContextDraft>>>({})
+  const [tab, setTab] = useState<ContextKey>('soul')
+  const canEdit = tab === 'user' || canWrite
   const id = useId()
   const update = useMutation({
-    mutationFn: saveUserContext,
-    onSuccess: (value) => {
+    mutationFn: ({ key, text, version }: ContextDraft & { key: ContextKey }) => key === 'soul'
+      ? saveSoulContext({ soul: text, version })
+      : saveUserContext({ user: text, version }),
+    onSuccess: (value, { key }) => {
       client.setQueryData(queryKey, value)
-      setDraft(undefined)
-      toast.success('个人 USER 模板已保存')
+      clearDraft(key)
+      toast.success(key === 'soul' ? '全局 SOUL 已保存' : '个人 USER 已保存')
     },
     onError: (error) => toast.error('保存失败', { description: error.message }),
   })
 
+  function clearDraft(key: ContextKey) {
+    setDrafts((current) => ({ ...current, [key]: undefined }))
+  }
+
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (draft) update.mutate(draft)
+    const draft = drafts[tab]
+    if (canEdit && draft && !update.isPending) update.mutate({ key: tab, ...draft })
   }
 
   async function reload() {
     const result = await saved.refetch()
     if (result.isSuccess) {
-      setDraft(undefined)
+      clearDraft(tab)
       update.reset()
     }
   }
 
   if (saved.isPending) return <Skeleton className='h-full min-h-32 w-full' aria-label='正在加载上下文' />
   if (!saved.data) return <Button type='button' variant='outline' onClick={() => void reload()}>重试加载上下文</Button>
+
+  const context = saved.data
 
   return (
     <form onSubmit={save} className='flex h-full min-h-0 min-w-0 flex-col gap-3'>
@@ -58,25 +71,30 @@ export function PlatformAgentContext({ scope }: { scope: string }) {
           ))}
         </TabsList>
         <div className='relative min-h-0 min-w-0'>
-          {contexts.map(({ key, label }) => (
-            <TabsContent key={key} value={key} className='h-full min-h-0 min-w-0'>
-              <Textarea id={id + '-' + key} aria-label={label}
-                value={key === 'soul' ? saved.data?.soul ?? '' : draft?.user ?? saved.data?.user ?? ''}
-                readOnly={key === 'soul'} disabled={key === 'user' && update.isPending} maxLength={100000} spellCheck={false}
-                placeholder={key === 'user' ? '输入新建智能体时默认填充的 USER 内容' : undefined}
-                className='h-full resize-none font-mono'
-                onChange={key === 'user' ? (event) => setDraft({
-                  user: event.target.value, version: draft?.version ?? saved.data?.version ?? 0,
-                }) : undefined} />
-            </TabsContent>
-          ))}
+          {contexts.map(({ key, label }) => {
+            const disabled = (key === 'soul' && !canWrite) || update.isPending
+            return (
+              <TabsContent key={key} value={key} className='h-full min-h-0 min-w-0'>
+                <Textarea id={id + '-' + key} aria-label={label}
+                  value={key === 'soul' && !canWrite ? context.soul : drafts[key]?.text ?? context[key]}
+                  disabled={disabled} maxLength={100000} spellCheck={false}
+                  placeholder={key === 'user' ? '输入个人 USER 内容' : undefined}
+                  className='h-full resize-none font-mono'
+                  onChange={(event) => {
+                    const text = event.target.value
+                    const version = key === 'soul' ? context.soul_version : context.version
+                    setDrafts((current) => ({ ...current, [key]: { text, version: current[key]?.version ?? version } }))
+                  }} />
+              </TabsContent>
+            )
+          })}
         </div>
       </Tabs>
-      {tab === 'user' && <div className='flex shrink-0 flex-wrap justify-end gap-2 border-t pt-3'>
-        {update.isError && <Button type='button' variant='outline' disabled={saved.isFetching}
+      {canEdit && <div className='flex shrink-0 flex-wrap justify-end gap-2 border-t pt-3'>
+        {update.isError && update.variables?.key === tab && <Button type='button' variant='outline' disabled={saved.isFetching}
           onClick={() => void reload()}>放弃更改并重新加载</Button>}
-        <Button type='submit' disabled={!draft || update.isPending}>
-          {update.isPending ? '保存中…' : '保存 USER 模板'}
+        <Button type='submit' disabled={!drafts[tab] || update.isPending}>
+          {update.isPending ? '保存中…' : tab === 'soul' ? '保存 SOUL' : '保存 USER'}
         </Button>
       </div>}
     </form>

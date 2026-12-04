@@ -112,7 +112,7 @@ def _detail(row: AgentRecord, principal: Principal, creator_username: str | None
         **_summary(row, principal, creator_username, pending_action),
         model={**row.model, "api_key_configured": bool(row.model_secret)},
         capabilities=row.capabilities,
-        profiles=row.profiles,
+        profiles={"agents": row.profiles.get("agents", "")},
     )
 
 
@@ -200,6 +200,7 @@ def validate_shared_capabilities(session, tenant_id, capabilities):
 
 
 def _insert(session, principal, values, payload, *, direct=False):
+    values["profiles"] = {"agents": values["profiles"].get("agents", "")}
     row = AgentRecord(id=uuid4().hex, tenant_id=principal.tenant_id, owner_id=principal.user_id, **values)
     sharing_permissions = {
         "template": ("agents.request_team_template", "agents.create_team_template"),
@@ -234,15 +235,9 @@ def _insert(session, principal, values, payload, *, direct=False):
 
 @router.post("", response_model=Detail, status_code=201)
 def create_agent(request: Request, payload: Definition, principal: Writer):
-    from app.platform_domain import context_defaults
-
     with _db(request).session() as session:
         lock_sharing(session, principal.tenant_id)
         values = _dump(payload)
-        missing = {"soul", "user"} - payload.profiles.model_fields_set
-        if missing:
-            defaults = context_defaults(session, principal)
-            values["profiles"].update({field: getattr(defaults, field) for field in missing})
         if payload.visibility in TEMPLATE_VISIBILITIES:
             values["visibility"] = "private_template"
         if payload.visibility == "private" and "visibility" in payload.model_fields_set and "status" not in payload.model_fields_set:

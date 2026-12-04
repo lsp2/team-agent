@@ -16,17 +16,11 @@
 
 外部模型适配读取 `MODEL_BASE_URL` 和 `MODEL_API_KEY`。可选外部知识服务读取 `KB_BASE_URL` 和 `KB_API_KEY`，见[外部适配协议](knowledge-protocol.md)。调用方以 `Authorization: Bearer <INTEGRATION_TOKEN>` 访问这些受信路由。未配置集成令牌时，受信路由返回 503。`TENANT_ID` 与 `SERVICE_ACTOR` 指定受信调用身份。工作台账号登录及智能体对话使用各自的身份和模型供应商配置。
 
-## 智能体上下文模板与注入
+## 智能体上下文与注入
 
-平台配置显示全局只读的 SOUL 和当前账号的 USER。USER 按租户与账号保存。新建智能体或模板时将两项默认值填入画像，允许在表单中改写或清空。使用已有模板或复制已有记录时沿用来源画像。已保存的智能体拥有独立的 SOUL、USER、MEMORY、AGENTS，后续更改平台模板只影响从空白创建的记录。MEMORY 暂由表单维护，后续由记忆模块提供初始内容。
+SOUL 由系统提供初始内容，在「平台配置 → 智能体上下文」统一维护。具备 `platform.write` 的账号可保存全局 SOUL，其他账号通过禁用的输入框查看。USER 在同一页面按租户和账号独立保存。两项分别校验版本，避免覆盖其他会话已保存的修改。
 
-对话运行时只按 SOUL、USER、MEMORY、AGENTS 顺序注入智能体已保存的非空画像。标签固定，正文转义。
-
-```xml
-<agent_context type="SOUL">智能体的 SOUL 画像</agent_context>
-```
-
-首次升级时，只有一个租户的部署会保留原租户 SOUL 作为全局模板。新部署、多租户部署或原 SOUL 为空时使用内置文本。原租户级的其他上下文留在旧配置中；个人 USER 由各账号独立填写。
+智能体和模板的配置抽屉提供 AGENT.md。每轮对话依次读取当前全局 SOUL、会话用户的 USER 和所选智能体的 AGENT.md，转义后注入非空内容。MEMORY 留待进化中心接入。历史智能体记录中的 SOUL、USER 和 MEMORY 保留在数据库中。
 
 ### 对话知识库
 

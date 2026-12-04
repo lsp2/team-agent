@@ -55,9 +55,6 @@ class Capabilities(Payload):
 
 
 class Profiles(Payload):
-    soul: Profile = ""
-    user: Profile = ""
-    memory: Profile = ""
     agents: Profile = ""
 
 

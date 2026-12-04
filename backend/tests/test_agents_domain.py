@@ -64,7 +64,7 @@ def test_visibility_template_copy_and_secret(client):
     template = api.post(PREFIX, json={
         "name": "template", "visibility": "private_template", "status": "published",
         "model": {"provider": "demo", "api_key": "hidden-value"},
-        "capabilities": {"tools": ["calculator"]}, "profiles": {"soul": "Personality"},
+        "capabilities": {"tools": ["calculator"]}, "profiles": {"agents": "Personality"},
     })
     assert template.status_code == 201, template.text
     source = template.json()
@@ -90,7 +90,7 @@ def test_visibility_template_copy_and_secret(client):
     result = api.post(copy_path, json={"version": 1, "name": "copy"}, headers=teammate)
     assert result.status_code == 201, result.text
     copied = result.json()
-    assert copied["profiles"]["soul"] == "Personality"
+    assert copied["profiles"]["agents"] == "Personality"
     assert copied["capabilities"]["tools"] == ["calculator"]
     assert copied["status"] == "published" and copied["visibility"] == "private"
     assert not copied["model"]["api_key_configured"]

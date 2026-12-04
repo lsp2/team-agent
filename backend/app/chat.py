@@ -34,7 +34,7 @@ from .knowledge.routes import active_agent_grant, agent_grant, get_library
 from .local_connectors import browser_connector_enabled, call_mcp_tool, configured_connectors, discover_mcp_tools
 from .office_tools import MAX_OFFICE_TEXT, OFFICE_FORMATS, OFFICE_TOOLSET, execute_office_tool
 from .office_writes import OFFICE_WRITE_INPUTS, build_office_file
-from .platform_domain import PlatformRecord, _model_service, _provider_origin, default_agent_model
+from .platform_domain import PlatformRecord, _model_service, _provider_origin, context_defaults, default_agent_model
 from .skills_domain.models import SkillBinding, SkillRecord
 from .uploads.service import CHAT_FILE_PREFIX, Upload
 
@@ -596,7 +596,8 @@ def reserve_turn(request, principal, session_id, payload):
         if len(skills) != len(ids):
             raise HTTPException(422, "有技能已停用或解绑，请更新技能选择")
         skill_rows = [skills[id_] for id_ in ids]
-        instructions = system_prompt(agent, skill_rows)
+        context = context_defaults(db, principal)
+        instructions = system_prompt(agent, skill_rows, soul=context.soul, user=context.user)
         files = list({file["id"]: file for file in (
             *read_uploads(db, principal, payload.upload_ids),
             *read_session_references(db, principal, session_id, payload.file_references),

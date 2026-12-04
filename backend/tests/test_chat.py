@@ -10,6 +10,7 @@ from fastapi import Request
 from fastapi.testclient import TestClient
 from sqlalchemy import event
 
+from app.agents_domain.models import AgentRecord
 from app.chat import ChatSession, ChatTurn, complete_turn, router
 from app.identity.http import get_principal
 from app.uploads.service import Upload, expire_batch, now
@@ -94,13 +95,15 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
                 {"name": "embedding", "display_name": "Embedding", "kind": "embedding"},
             ],
         }).json()
-        api.put("/api/v1/platform/contexts/defaults", json={"version": 0, "soul": "tenant profile"})
         agent = api.post("/api/v1/agents", json={
             "name": "Assistant", "status": "published", "model": {"provider_id": provider["id"]},
-            "profiles": {"soul": "agent profile"},
+            "profiles": {"agents": "agent profile"},
             "capabilities": {"tools": ["skills.manage", "platform.files"]},
         }).json()
         with app.state.db.session() as db:
+            legacy_agent = db.get(AgentRecord, agent["id"])
+            legacy_agent.profiles = {**legacy_agent.profiles, "soul": "legacy soul",
+                                     "user": "legacy user", "memory": "legacy memory"}
             for upload, owner in ((upload_id, "owner"), (other_upload_id, "reader")):
                 db.add(Upload(id=upload, tenant_id="tenant-a", user_id=owner, request_id=uuid4(),
                               name="附件.txt", size=len(text_data), status="completed",
@@ -125,6 +128,11 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
         endpoint = "/api/v1/conversations/" + created.json()["id"]
         assert api.get(endpoint, headers={"x-test-user": "reader"}).status_code == 404
         assert api.get(endpoint, headers={"x-test-user": "outsider"}).status_code == 404
+        context = "/api/v1/platform/contexts/defaults"
+        assert api.put(context + "/soul", json={"version": 0, "soul": "live soul"}).status_code == 200
+        assert api.put(context, json={"version": 0, "user": "current user"}).status_code == 200
+        assert api.put(context, json={"version": 0, "user": "other user"},
+                       headers={"x-test-user": "reader"}).status_code == 200
         body = {"request_id": "fa30a283-d21b-49e4-a99a-866ab93bf350", "text": "第一条消息",
                 "model": "alternate", "skill_ids": ["active"], "upload_ids": [str(upload_id)]}
         assert api.post(endpoint + "/turns", json={**body, "upload_ids": [str(other_upload_id)]}).status_code == 422
@@ -161,7 +169,12 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
             "read_attachment", "list_conversation_attachments", "list_enabled_skills", "ask_user", "save_session_file",
         }
         instructions = calls[0]["messages"][0]["content"]
-        assert "tenant profile" not in instructions
+        assert '<agent_context type="SOUL">live soul</agent_context>' in instructions
+        assert '<agent_context type="USER">current user</agent_context>' in instructions
+        assert '<agent_context type="AGENT">agent profile</agent_context>' in instructions
+        assert instructions.index("live soul") < instructions.index("current user") < instructions.index("agent profile")
+        assert "legacy" not in instructions
+        assert "other user" not in instructions
         assert instructions.count("agent profile") == 1
         assert instructions.index("agent profile") < instructions.index("Analyze files")
 
