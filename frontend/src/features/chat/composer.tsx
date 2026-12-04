@@ -9,11 +9,9 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Command, CommandGroup, CommandItem, CommandList } from '@/components/ui/command'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { createRequestId } from '@/features/uploads/upload-api'
-import { type Options, type SendInput, type SessionFile } from './api'
+import { type Options, type RunDifficulty, type SendInput, type SessionFile } from './api'
 import { matchNames, referenceTerm, slashTerm } from './skill-match'
 import { useChatAttachments } from './use-chat-attachments'
 
@@ -41,6 +39,8 @@ type Choice =
   | { kind: 'skill' | 'library'; id: string; name: string }
   | { kind: 'file'; id: string; name: string; turn_id: string }
 
+const executionLevels = { quick: '快速', medium: '中等', complex: '复杂' } as const
+
 const choicesLabel = { skill: '已绑定技能', library: '知识库', file: '会话附件' }
 const choiceIcons = { skill: Sparkles, library: BookOpen, file: FileText }
 const choiceKey = (item: Choice) => item.kind + ':' + item.id
@@ -52,12 +52,11 @@ export function ChatComposer({ options, sessionFiles, canLoadOlderFiles, loading
   const [activeId, setActiveId] = useState('')
   const [selected, setSelected] = useState<Choice[]>([])
   const [model, setModel] = useState<string | null>(null)
-  const [steps, setSteps] = useState('8')
+  const [difficulty, setDifficulty] = useState<RunDifficulty>('medium')
   const textarea = useRef<HTMLTextAreaElement>(null)
   const restoreCaret = useRef<number | null>(null)
   const picker = useRef<HTMLInputElement>(null)
   const menu = useRef<HTMLDivElement>(null)
-  const stepId = useId()
   const listId = useId()
   const attachments = useChatAttachments()
 
@@ -152,11 +151,6 @@ export function ChatComposer({ options, sessionFiles, canLoadOlderFiles, loading
 
   async function submit() {
     if (!canSend || busy) return
-    const maxSteps = Number(steps)
-    if (!Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 32) {
-      toast.error('最大执行步数应为 1 至 32')
-      return
-    }
     if (attachments.files.length + referencedFiles.length > 8) {
       toast.error('每条消息最多使用 8 个文件')
       return
@@ -169,7 +163,7 @@ export function ChatComposer({ options, sessionFiles, canLoadOlderFiles, loading
       return
     }
     await onSend({
-      request_id: createRequestId(), text: text.trim(), model: effectiveModel, max_steps: maxSteps,
+      request_id: createRequestId(), text: text.trim(), model: effectiveModel, difficulty,
       skill_ids: selected.filter((item) => item.kind === 'skill').map((item) => item.id),
       library_ids: selected.filter((item) => item.kind === 'library').map((item) => item.id),
       file_references: referencedFiles.map((file) => ({ turn_id: file.turn_id, file_id: file.id })),
@@ -280,16 +274,21 @@ export function ChatComposer({ options, sessionFiles, canLoadOlderFiles, loading
                       </DropdownMenuRadioGroup>
                     </DropdownMenuContent>
                   </DropdownMenu>
-                  <Popover>
-                    <PopoverTrigger asChild>
-                      <InputGroupButton variant='outline' size='sm' className='rounded-2xl' aria-label='对话设置'
-                        disabled={disabled || busy || waiting}>设置<ChevronDown /></InputGroupButton>
-                    </PopoverTrigger>
-                    <PopoverContent align='end' side='top' className='w-52 space-y-2 rounded-3xl'>
-                      <Label htmlFor={stepId}>最大执行步数</Label>
-                      <Input id={stepId} type='number' className='rounded-2xl' min={1} max={32} value={steps} onChange={(event) => setSteps(event.target.value)} />
-                    </PopoverContent>
-                  </Popover>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <InputGroupButton variant='outline' size='sm' className='rounded-2xl'
+                        aria-label={'执行强度，当前为' + executionLevels[difficulty]}
+                        disabled={disabled || busy || waiting}>{executionLevels[difficulty]}<ChevronDown /></InputGroupButton>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align='end'>
+                      <DropdownMenuLabel>执行强度</DropdownMenuLabel>
+                      <DropdownMenuRadioGroup value={difficulty} onValueChange={(value) => setDifficulty(value as RunDifficulty)}>
+                        {(Object.keys(executionLevels) as RunDifficulty[]).map((level) => (
+                          <DropdownMenuRadioItem key={level} value={level}>{executionLevels[level]}</DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                   {busy || waiting ? (
                     <InputGroupButton size='icon-sm' variant='default' className='rounded-full' onClick={onStop} disabled={!canStop}
                       aria-label='停止生成' title='停止生成'><Square /></InputGroupButton>

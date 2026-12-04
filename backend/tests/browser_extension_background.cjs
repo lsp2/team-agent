@@ -20,11 +20,12 @@ test('one connection exposes same-window tabs and a stalled screenshot does not 
   let deniedOrigin
   let linked = workbench
   let screenshots = 0
+  let snapshotAvailable = false
   let attached = false
   const createdTabs = []
   const chrome = {
     runtime: {
-      getManifest: () => ({ version: '1.0.4' }),
+      getManifest: () => ({ version: '1.0.5' }),
       getURL: (path) => 'chrome-extension://fixture/' + path,
       onMessage: { addListener: (fn) => { handle = fn } },
     },
@@ -63,6 +64,7 @@ test('one connection exposes same-window tabs and a stalled screenshot does not 
         if (action === 'Page.screencastFrameAck') acks++
         if (action === 'Page.captureScreenshot') {
           screenshots++
+          if (snapshotAvailable) return { data: 'YWJj' }
           return new Promise(() => {})
         }
       },
@@ -106,8 +108,13 @@ test('one connection exposes same-window tabs and a stalled screenshot does not 
   await send(replacement)
   await send({ ...watch, type: 'preview-stop' })
   assert.equal(screencasting, true)
+  snapshotAvailable = true
   onDebuggerEvent({ tabId: 2 }, 'Page.screencastVisibilityChanged', { visible: false })
-  assert.equal((await send(replacement)).state, 'paused')
+  await send(replacement)
+  const snapshot = await send(replacement)
+  assert.equal(snapshot.state, 'snapshot')
+  assert.equal(snapshot.frame.image, 'data:image/jpeg;base64,YWJj')
+  snapshotAvailable = false
   assert.equal((await send(click)).page.id, 2)
   await send({ ...replacement, type: 'preview-stop' })
   assert.equal(screencasting, false)

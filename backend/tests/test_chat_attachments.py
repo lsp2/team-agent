@@ -129,3 +129,92 @@ def test_agent_can_call_skill_tool_without_attachments():
     assert ("delta", "已启用报表分析") in events
     assert any(kind == "trace" and step["title"] == "查看已启用技能" and step["status"] == "completed"
                for kind, step in events)
+
+
+def test_quick_budget_extends_when_tools_keep_producing_new_results(monkeypatch):
+    import asyncio
+    import json
+
+    from app import chat_runtime
+
+    requests = []
+
+    async def model(_, __, messages, options):
+        requests.append((list(messages), options))
+        step = len(requests)
+        if step <= 5:
+            yield {"tool_calls": [{"index": 0, "id": f"query-{step}", "type": "function",
+                "function": {"name": "search_knowledge", "arguments": json.dumps({"query": f"topic-{step}"})}}]}, "tool_calls"
+        else:
+            yield {"content": "五次检索已汇总。"}, "stop"
+
+    async def knowledge(query, library_id=None):
+        return {"items": [query]}
+
+    async def collect():
+        return [event async for event in chat_runtime.run_agent(None, "model",
+            [{"role": "system", "content": "test"}, {"role": "user", "content": "检索多个问题"}],
+            [], False, None, difficulty="quick", knowledge=knowledge)]
+
+    monkeypatch.setattr(chat_runtime, "model_deltas", model)
+    updates = asyncio.run(collect())
+    assert len(requests) == 6
+    assert any(kind == "trace" and value["title"] == "自动延长执行" for kind, value in updates)
+    assert ("delta", "五次检索已汇总。") in updates
+
+
+def test_budget_stops_repeated_calls_and_still_returns_an_answer(monkeypatch):
+    import asyncio
+
+    from app import chat_runtime
+
+    requests = []
+
+    async def model(_, __, messages, options):
+        requests.append((list(messages), options))
+        yield {"tool_calls": [{"index": 0, "id": f"skills-{len(requests)}", "type": "function",
+            "function": {"name": "list_enabled_skills", "arguments": "{}"}}]}, "tool_calls"
+
+    async def collect():
+        return [event async for event in chat_runtime.run_agent(None, "model",
+            [{"role": "system", "content": "test"}, {"role": "user", "content": "查看技能"}],
+            [], False, None, difficulty="quick", skill_names=["技能"])]
+
+    monkeypatch.setattr(chat_runtime, "model_deltas", model)
+    updates = asyncio.run(collect())
+    assert len(requests) == 4
+    assert requests[-1][1]["tool_choice"] == "none"
+    assert "整理最终答复" in requests[-1][0][0]["content"]
+    assert any(kind == "delta" and "未能完成" in value for kind, value in updates)
+
+
+def test_tool_timeout_reserves_a_final_reply(monkeypatch):
+    import asyncio
+
+    from app import chat_runtime
+
+    requests = []
+
+    async def model(_, __, messages, options):
+        requests.append((list(messages), options))
+        if len(requests) == 1:
+            yield {"tool_calls": [{"index": 0, "id": "lookup", "type": "function",
+                "function": {"name": "list_knowledge_libraries", "arguments": "{}"}}]}, "tool_calls"
+        else:
+            yield {"content": "这次检索未完成，暂时无法确认知识库。"}, "stop"
+
+    async def knowledge():
+        await asyncio.sleep(5)
+
+    async def collect():
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + chat_runtime.FINAL_RESPONSE_RESERVE + 0.15
+        return [event async for event in chat_runtime.run_agent(None, "model",
+            [{"role": "system", "content": "test"}], [], False, difficulty="complex",
+            remaining=lambda: deadline - loop.time(), knowledge=knowledge)]
+
+    monkeypatch.setattr(chat_runtime, "model_deltas", model)
+    updates = asyncio.run(collect())
+    assert requests[-1][1]["tool_choice"] == "none"
+    assert '"error"' in requests[-1][0][-1]["content"]
+    assert ("delta", "这次检索未完成，暂时无法确认知识库。") in updates

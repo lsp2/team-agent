@@ -55,11 +55,12 @@ export type Turn = {
   questions: ChatQuestion[]
 }
 export type History = ChatSession & { turns: Turn[]; before: string | null }
+export type RunDifficulty = 'quick' | 'medium' | 'complex'
 export type SendInput = {
   request_id: string
   text: string
   model: string | null
-  max_steps: number
+  difficulty: RunDifficulty
   browser_client_id?: string
   skill_ids: string[]
   upload_ids: string[]

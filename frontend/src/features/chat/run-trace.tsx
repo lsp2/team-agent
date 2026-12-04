@@ -40,7 +40,7 @@ function ReasoningStep({ step }: { step: RunStep }) {
 const CodeBlock = lazy(() => import('@/components/ai-elements/code-block').then((module) => ({ default: module.CodeBlock })))
 
 const browserActions: Record<string, string> = {
-  list: '列出网页', read: '读取网页', click: '点击', drag: '拖拽',
+  open: '打开网页', list: '列出网页', read: '读取网页', click: '点击', drag: '拖拽',
   select: '选取文本', copy: '复制', paste: '粘贴',
 }
 

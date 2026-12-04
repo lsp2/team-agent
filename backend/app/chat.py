@@ -25,7 +25,7 @@ from .agents_domain.routes import Reader, _db, _visible
 from .browser_extension.jobs import execute_browser
 from .chat_attachments import AttachmentContent, MAX_ATTACHMENT_TEXT, MAX_IMAGE_BYTES, attachment_text, open_attachment, prepare_attachment
 from .chat_files import SAVE_FILE_TOOLSET, publish_session_file, save_session_file, saved_file_view
-from .chat_runtime import MAX_ANSWER, MAX_HISTORY, run_agent, system_prompt
+from .chat_runtime import MAX_ANSWER, MAX_HISTORY, RunDifficulty, initial_rounds, run_agent, system_prompt
 from .db import Base
 from .identity.http import principal_for_digest, token_digest, token_from_request
 from .knowledge.bm25 import search_index
@@ -156,12 +156,17 @@ class NewTurn(BaseModel):
     request_id: UUID
     text: str = Field(default="", max_length=24_000)
     model: str | None = Field(default=None, min_length=1, max_length=128)
-    max_steps: int = Field(default=8, ge=1, le=32)
+    difficulty: RunDifficulty = "medium"
+    max_steps: int | None = Field(default=None, ge=1, le=32)
     browser_client_id: UUID | None = None
     skill_ids: list[Annotated[str, Field(min_length=1, max_length=32)]] = Field(default_factory=list, max_length=8)
     upload_ids: list[UUID] = Field(default_factory=list, max_length=8)
     file_references: list[FileReference] = Field(default_factory=list, max_length=8)
     library_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(default_factory=list, max_length=4)
+
+    @property
+    def initial_steps(self) -> int:
+        return self.max_steps if self.max_steps is not None else initial_rounds(self.difficulty) + 1
 
     @field_validator("text")
     @classmethod
@@ -637,7 +642,7 @@ def reserve_turn(request, principal, session_id, payload):
             history.extend([{"role": "assistant", "content": old.answer}, {"role": "user", "content": source}])
         history.reverse()
         turn = ChatTurn(id=uuid4().hex, conversation_id=session_id, request_id=str(payload.request_id),
-                        text=payload.text, model=model, max_steps=payload.max_steps,
+                        text=payload.text, model=model, max_steps=payload.initial_steps,
                         skills=[{"id": skill.id, "name": skill.name} for skill in skill_rows], attachments=files, libraries=libraries)
         db.add(turn)
         session.updated_at = now()
@@ -976,7 +981,7 @@ async def generate_turn(database, store, payload, reservation, feed):
                     detail = result.get("error") or f"已读取 Office 附件 · {result['location']}"
                     truncated = result.get("next_offset") is not None
                     if truncated:
-                        if payload.max_steps > 1:
+                        if payload.initial_steps > 1:
                             detail += f"。已截断，可用 {tool} 按范围继续读取"
                         else:
                             detail += "。已截断"
@@ -1009,7 +1014,7 @@ async def generate_turn(database, store, payload, reservation, feed):
                 })
             source = attachment_text(payload.text, history_attachments)
             send_text = attachment_text(
-                payload.text, attachments, preview=4000 if tools_enabled and payload.max_steps > 1 else None,
+                payload.text, attachments, preview=4000 if tools_enabled and payload.initial_steps > 1 else None,
                 full_text_ids=office_files,
             )
             if view["libraries"]:
@@ -1045,7 +1050,7 @@ async def generate_turn(database, store, payload, reservation, feed):
                 content = send_text
             messages.append({"role": "user", "content": content})
             mcp_tools = {}
-            if mcp_connectors and payload.max_steps > 1:
+            if mcp_connectors and payload.initial_steps > 1:
                 for connector in mcp_connectors:
                     feed.publish("trace", step={
                         "id": connector.key, "kind": "tool", "title": "发现 MCP 工具", "name": connector.name,
@@ -1062,6 +1067,7 @@ async def generate_turn(database, store, payload, reservation, feed):
             size = 0
             async with aclosing(run_agent(
                 service, model, messages, history_attachments, tools_enabled, payload.max_steps,
+                difficulty=payload.difficulty, remaining=lambda: deadline.when() - asyncio.get_running_loop().time(),
                 session_files=session_files, skill_names=skill_names, ask_user=ask_user,
                 show_provider_reasoning=show_provider_reasoning,
                 office_tools=office_tools, read_office=model_read_office,

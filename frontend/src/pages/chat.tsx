@@ -101,7 +101,7 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
       const dock = current[id] ?? emptyDock
       const existing = dock.tabs.find((item) => item.kind === 'browser-page' && item.page.id === page.id)
       const tab = browserPageTab(existing?.kind === 'browser-page' && existing.page.origin === page.origin
-        ? { ...page, image: page.image ?? existing.page.image }
+        ? { ...existing.page, ...page, text: page.text ?? existing.page.text, image: page.image ?? existing.page.image }
         : page)
       return { ...current, [id]: openTab({ ...dock, tabs: dock.tabs.map((item) => item.id === tab.id ? tab : item) }, tab) }
     })

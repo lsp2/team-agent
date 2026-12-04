@@ -1,5 +1,7 @@
 """Bounded chat context and OpenAI-compatible streaming."""
+import asyncio
 from contextlib import aclosing
+from hashlib import sha256
 import json
 import re
 from time import monotonic
@@ -8,7 +10,7 @@ from xml.sax.saxutils import escape, quoteattr
 import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
-from typing import Annotated
+from typing import Annotated, Literal
 
 from .browser_extension.jobs import BROWSER_TOOL, BROWSER_TOOL_NAME, BrowserAction
 from .chat_files import MAX_SAVE_ARGUMENTS, SAVE_FILE_NAME, SAVE_FILE_TOOL, SaveFileInput
@@ -290,13 +292,32 @@ def reasoning_step(id_, status, started, summary, shown_thought, truncated):
     }
 
 
-async def run_agent(service, model, messages, attachments, tools_enabled, max_steps, *,
+RunDifficulty = Literal["quick", "medium", "complex"]
+# Each profile sets the initial tool rounds, hard ceiling and extension size.
+RUN_BUDGETS = {"quick": (3, 9, 3), "medium": (7, 17, 5), "complex": (13, 27, 7)}
+FINAL_RESPONSE_RESERVE = 30
+TIME_TO_FINALIZE = "剩余时间用于整理答复"
+
+
+def initial_rounds(difficulty: RunDifficulty) -> int:
+    return RUN_BUDGETS[difficulty][0]
+
+
+def budget_timeout(remaining, reserve):
+    return None if remaining is None else max(0, remaining() - reserve)
+
+
+async def run_agent(service, model, messages, attachments, tools_enabled, max_steps=None, *,
+                    difficulty: RunDifficulty = "medium", remaining=None,
                     session_files=None, skill_names=None, ask_user=None, show_provider_reasoning=False,
                     office_tools=(), read_office=None, write_office=None, save_file=None, knowledge=None, browser=None,
                     mcp_tools=None, invoke_mcp=None):
     tools = []
     mcp_tools = mcp_tools or {}
-    if max_steps > 1:
+    budget, ceiling, increment = RUN_BUDGETS[difficulty]
+    if max_steps is not None:
+        budget = ceiling = max_steps - 1
+    if budget:
         if ask_user is not None:
             tools.append(ASK_USER)
         if tools_enabled and any(file.text for file in attachments):
@@ -328,15 +349,47 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             "需要用户作出决定或补充信息才能继续时，调用 ask_user 等待回答。可设置 multiple 允许多选，设置 allow_text 允许自填。"
             "用户要求可点击的选项时也必须调用它。不要在普通回复里列出同样的待答选项。"
         )
+    if tools:
+        availability += " 已完成用户目标时直接给出最终答复。仅在工具操作仍能推进任务时继续，避免重复执行同一操作。"
     if messages and messages[0]["role"] == "system":
         messages[0] = {**messages[0], "content": messages[0]["content"] + "\n\n" + availability}
     display_remaining = MAX_REASONING_DISPLAY
     save_argument_budget = 256 * 1024
-    for step in range(1, max_steps + 1 if tools else 2):
+    seen_results = set()
+    last_progress_step = 0
+    completed_tools = dict()
+    step = 0
+    final_reason = None
+    while True:
+        step += 1
+        if tools and final_reason is None:
+            available_time = budget_timeout(remaining, FINAL_RESPONSE_RESERVE)
+            if available_time == 0:
+                final_reason = TIME_TO_FINALIZE
+            elif step > budget:
+                if budget < ceiling and last_progress_step and last_progress_step >= step - 2:
+                    budget = min(ceiling, budget + increment)
+                    yield "trace", {
+                        "id": f"budget-{step}", "kind": "tool", "status": "completed",
+                        "title": "自动延长执行", "detail": "近期工具结果有新进展，继续处理当前任务。",
+                    }
+                else:
+                    final_reason = "已达到本轮执行预算" if budget == ceiling else "近期工具调用没有产生新结果"
+
+        can_call = bool(tools) and final_reason is None
         options = {"tools": tools} if tools else {}
-        can_call = bool(tools) and step < max_steps
-        if tools and not can_call:
+        request_messages = messages
+        if final_reason:
             options["tool_choice"] = "none"
+            instruction = (
+                f"本轮停止调用工具。{final_reason}。请现在整理最终答复。"
+                "根据已有证据回答原请求，明确哪些已完成、哪些仍待确认。不要声称执行了未完成的操作。"
+            )
+            request_messages = [*messages]
+            if request_messages and request_messages[0]["role"] == "system":
+                request_messages[0] = {**request_messages[0], "content": request_messages[0]["content"] + "\n\n" + instruction}
+            else:
+                request_messages.insert(0, {"role": "system", "content": instruction})
         reasoning, summary, shown_thought, answer = "", "", "", ""
         display_limit = min(display_remaining, MAX_REASONING_PER_STEP)
         reasoning_started = None
@@ -347,43 +400,69 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
         calls = {}
         reasoning_id = f"reasoning-{step}"
 
-        async with aclosing(model_deltas(service, model, messages, options)) as deltas:
-            async for delta, _ in deltas:
-                thought = delta.get("reasoning_content") or ""
-                public = delta.get("reasoning_summary") or ""
-                if thought and tools:
-                    reasoning += thought
-                    if len(reasoning) > MAX_REASONING:
-                        raise HTTPException(502, "模型本轮推理超出长度限制")
-                if not reasoning_closed and (thought or public):
-                    timestamp = monotonic()
-                    if reasoning_started is None:
-                        reasoning_started = timestamp
-                    if public:
-                        summary = (summary + public[:MAX_REASONING_SUMMARY])[:min(display_limit, MAX_REASONING_SUMMARY)]
-                    if thought and show_provider_reasoning:
-                        capacity = display_limit - len(shown_thought)
-                        shown_thought += thought[:capacity]
-                        truncated = truncated or len(thought) > capacity
-                    display = summary or shown_thought
-                    if not last_trace_at or (display != last_display and timestamp - last_trace_at >= REASONING_UPDATE_INTERVAL):
-                        last_trace_at, last_display = timestamp, display
-                        yield "trace", reasoning_step(reasoning_id, "running", reasoning_started, summary, shown_thought, truncated)
-                if reasoning_started is not None and not reasoning_closed and (delta.get("content") or delta.get("tool_calls")):
-                    reasoning_closed = True
-                    yield "trace", reasoning_step(reasoning_id, "completed", reasoning_started, summary, shown_thought, truncated)
-                if text := delta.get("content"):
-                    answer += text
-                    yield "delta", text
-                if delta.get("tool_calls"):
-                    if not can_call:
-                        raise HTTPException(502, "模型在本轮可用步骤之外请求了工具")
-                    collect_calls(calls, delta["tool_calls"])
+        timed_out = False
+        try:
+            timeout = budget_timeout(remaining, FINAL_RESPONSE_RESERVE if can_call else 2) if tools else None
+            if timeout == 0:
+                raise TimeoutError
+            async with asyncio.timeout(timeout):
+                async with aclosing(model_deltas(service, model, request_messages, options)) as deltas:
+                    async for delta, _ in deltas:
+                        thought = delta.get("reasoning_content") or ""
+                        public = delta.get("reasoning_summary") or ""
+                        if thought and can_call:
+                            reasoning += thought
+                            if len(reasoning) > MAX_REASONING:
+                                raise HTTPException(502, "模型本轮推理超出长度限制")
+                        if not reasoning_closed and (thought or public):
+                            timestamp = monotonic()
+                            if reasoning_started is None:
+                                reasoning_started = timestamp
+                            if public:
+                                summary = (summary + public[:MAX_REASONING_SUMMARY])[:min(display_limit, MAX_REASONING_SUMMARY)]
+                            if thought and show_provider_reasoning:
+                                capacity = display_limit - len(shown_thought)
+                                shown_thought += thought[:capacity]
+                                truncated = truncated or len(thought) > capacity
+                            display = summary or shown_thought
+                            if not last_trace_at or (display != last_display and timestamp - last_trace_at >= REASONING_UPDATE_INTERVAL):
+                                last_trace_at, last_display = timestamp, display
+                                yield "trace", reasoning_step(reasoning_id, "running", reasoning_started, summary, shown_thought, truncated)
+                        if reasoning_started is not None and not reasoning_closed and (delta.get("content") or delta.get("tool_calls")):
+                            reasoning_closed = True
+                            yield "trace", reasoning_step(reasoning_id, "completed", reasoning_started, summary, shown_thought, truncated)
+                        if text := delta.get("content"):
+                            answer += text
+                            yield "delta", text
+                        if delta.get("tool_calls") and can_call:
+                            collect_calls(calls, delta["tool_calls"])
+                        elif delta.get("tool_calls") and not final_reason:
+                            raise HTTPException(502, "模型请求了本轮未开启的工具")
+        except TimeoutError:
+            timed_out = True
+        except HTTPException as exc:
+            if not final_reason and not (can_call and completed_tools and exc.status_code == 504):
+                raise
+            timed_out = True
 
         if reasoning_started is not None and not reasoning_closed:
             yield "trace", reasoning_step(reasoning_id, "completed", reasoning_started, summary, shown_thought, truncated)
         display_remaining -= len(summary or shown_thought)
+        if final_reason:
+            if timed_out or not answer.strip():
+                summary = "、".join(list(completed_tools)[-5:])
+                evidence = f"已完成的工具操作：{summary}。" if summary else "当前没有可确认的工具结果。"
+                yield "delta", ("\n\n" if answer.strip() or completed_tools else "") + (
+                    f"本轮未能完成全部答复。{final_reason}。{evidence}"
+                )
+            return
+        if timed_out and can_call:
+            final_reason = TIME_TO_FINALIZE
+            continue
         if not calls:
+            if tools and not answer.strip():
+                final_reason = "模型没有返回可用的文字答复"
+                continue
             return
         ordered = [calls[index] for index in sorted(calls)]
         ids = [call["id"] for call in ordered]
@@ -406,78 +485,89 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
         for call, trace in zip(ordered, trace_steps):
             started_at = monotonic()
             yield "trace", {**trace, "status": "running"}
-            if call["function"]["name"] == "ask_user" and "ask_user" in names:
-                try:
-                    question = QuestionInput.model_validate_json(call["function"]["arguments"])
-                except ValidationError:
-                    result = {"error": "请提供问题和 2 至 6 个不同的选项，或启用 allow_text 允许自填"}
-                else:
-                    result = await ask_user(question)
-            elif call["function"]["name"] == BROWSER_TOOL_NAME and BROWSER_TOOL_NAME in names:
-                try:
-                    arguments = BrowserAction.model_validate_json(call["function"]["arguments"])
-                except ValidationError:
-                    result = {"error": "浏览器操作参数无效，请检查网页地址或目标标签页"}
-                else:
-                    trace["input"] = arguments.model_dump(exclude={"text", "url"}, exclude_none=True)
-                    yield "trace", {**trace, "status": "running"}
-                    result = await browser(arguments)
-            elif (mcp_name := call["function"]["name"]) in mcp_tools and mcp_name in names:
-                try:
-                    arguments = json.loads(call["function"]["arguments"])
-                    if not isinstance(arguments, dict):
-                        raise ValueError
-                except (ValueError, RecursionError):
-                    result = {"error": "MCP 工具参数无效"}
-                else:
-                    result = await invoke_mcp(mcp_tools[mcp_name], arguments)
-            elif (office_name := call["function"]["name"]) in OFFICE_WRITE_INPUTS and office_name in names:
-                raw_args = call["function"]["arguments"]
-                save_argument_budget -= len(raw_args)
-                if save_argument_budget < 0:
-                    raise HTTPException(502, "模型本轮生成的文件内容超出总长度限制")
-                schema = OFFICE_WRITE_INPUTS[office_name][0]
-                try:
-                    arguments = schema.model_validate_json(raw_args)
-                except ValidationError:
-                    result = {"error": "Office 输出文件名或编辑参数无效"}
-                else:
-                    result = await write_office(office_name, arguments)
-            elif call["function"]["name"] == SAVE_FILE_NAME and SAVE_FILE_NAME in names:
-                raw_args = call["function"]["arguments"]
-                save_argument_budget -= len(raw_args)
-                if save_argument_budget < 0:
-                    raise HTTPException(502, "模型本轮生成的文件内容超出总长度限制")
-                try:
-                    arguments = SaveFileInput.model_validate_json(raw_args)
-                except ValidationError:
-                    result = {"error": "请输入支持的文件名，以及 UTF-8 文本或当前会话的已生成文件 ID"}
-                else:
-                    result = await save_file(arguments)
-            elif call["function"]["name"] in names and call["function"]["name"] in ("list_knowledge_libraries", "search_knowledge"):
-                raw_args = call["function"]["arguments"]
-                try:
-                    if call["function"]["name"] == "search_knowledge":
-                        arguments = KnowledgeSearchInput.model_validate_json(raw_args).model_dump()
-                    elif json.loads(raw_args) == {}:
-                        arguments = {}
+            name = call["function"]["name"]
+            try:
+                if final_reason or budget_timeout(remaining, FINAL_RESPONSE_RESERVE) == 0:
+                    raise TimeoutError
+                timeout = None if name == "ask_user" else budget_timeout(remaining, FINAL_RESPONSE_RESERVE)
+                async with asyncio.timeout(timeout):
+                    if call["function"]["name"] == "ask_user" and "ask_user" in names:
+                        try:
+                            question = QuestionInput.model_validate_json(call["function"]["arguments"])
+                        except ValidationError:
+                            result = {"error": "请提供问题和 2 至 6 个不同的选项，或启用 allow_text 允许自填"}
+                        else:
+                            result = await ask_user(question)
+                    elif call["function"]["name"] == BROWSER_TOOL_NAME and BROWSER_TOOL_NAME in names:
+                        try:
+                            arguments = BrowserAction.model_validate_json(call["function"]["arguments"])
+                        except ValidationError:
+                            result = {"error": "浏览器操作参数无效，请检查网页地址或目标标签页"}
+                        else:
+                            trace["input"] = arguments.model_dump(exclude={"text", "url"}, exclude_none=True)
+                            yield "trace", {**trace, "status": "running"}
+                            result = await browser(arguments)
+                            if arguments.action == "open" and result.get("tabs"):
+                                trace["input"]["tab_id"] = result["tabs"][0]["id"]
+                    elif (mcp_name := call["function"]["name"]) in mcp_tools and mcp_name in names:
+                        try:
+                            arguments = json.loads(call["function"]["arguments"])
+                            if not isinstance(arguments, dict):
+                                raise ValueError
+                        except (ValueError, RecursionError):
+                            result = {"error": "MCP 工具参数无效"}
+                        else:
+                            result = await invoke_mcp(mcp_tools[mcp_name], arguments)
+                    elif (office_name := call["function"]["name"]) in OFFICE_WRITE_INPUTS and office_name in names:
+                        raw_args = call["function"]["arguments"]
+                        save_argument_budget -= len(raw_args)
+                        if save_argument_budget < 0:
+                            raise HTTPException(502, "模型本轮生成的文件内容超出总长度限制")
+                        schema = OFFICE_WRITE_INPUTS[office_name][0]
+                        try:
+                            arguments = schema.model_validate_json(raw_args)
+                        except ValidationError:
+                            result = {"error": "Office 输出文件名或编辑参数无效"}
+                        else:
+                            result = await write_office(office_name, arguments)
+                    elif call["function"]["name"] == SAVE_FILE_NAME and SAVE_FILE_NAME in names:
+                        raw_args = call["function"]["arguments"]
+                        save_argument_budget -= len(raw_args)
+                        if save_argument_budget < 0:
+                            raise HTTPException(502, "模型本轮生成的文件内容超出总长度限制")
+                        try:
+                            arguments = SaveFileInput.model_validate_json(raw_args)
+                        except ValidationError:
+                            result = {"error": "请输入支持的文件名，以及 UTF-8 文本或当前会话的已生成文件 ID"}
+                        else:
+                            result = await save_file(arguments)
+                    elif call["function"]["name"] in names and call["function"]["name"] in ("list_knowledge_libraries", "search_knowledge"):
+                        raw_args = call["function"]["arguments"]
+                        try:
+                            if call["function"]["name"] == "search_knowledge":
+                                arguments = KnowledgeSearchInput.model_validate_json(raw_args).model_dump()
+                            elif json.loads(raw_args) == {}:
+                                arguments = {}
+                            else:
+                                raise ValueError
+                        except (ValueError, RecursionError):
+                            result = {"error": "知识库工具参数无效"}
+                        else:
+                            result = await knowledge(**arguments)
+                    elif call["function"]["name"] in names and call["function"]["name"] in OFFICE_INPUTS:
+                        name = call["function"]["name"]
+                        schema, _ = OFFICE_INPUTS[name]
+                        try:
+                            arguments = schema.model_validate_json(call["function"]["arguments"])
+                        except ValidationError:
+                            result = {"error": "Office 工具参数无效，请检查附件 ID 和读取范围"}
+                        else:
+                            result = await read_office(name, arguments)
                     else:
-                        raise ValueError
-                except (ValueError, RecursionError):
-                    result = {"error": "知识库工具参数无效"}
-                else:
-                    result = await knowledge(**arguments)
-            elif call["function"]["name"] in names and call["function"]["name"] in OFFICE_INPUTS:
-                name = call["function"]["name"]
-                schema, _ = OFFICE_INPUTS[name]
-                try:
-                    arguments = schema.model_validate_json(call["function"]["arguments"])
-                except ValidationError:
-                    result = {"error": "Office 工具参数无效，请检查附件 ID 和读取范围"}
-                else:
-                    result = await read_office(name, arguments)
-            else:
-                result = tool_result(call, names, attachments, session_files, skill_names)
+                        result = tool_result(call, names, attachments, session_files, skill_names)
+            except TimeoutError:
+                final_reason = TIME_TO_FINALIZE
+                result = {"error": "已为最终答复保留时间，工具操作未能确认完成"}
             error = result.get("error")
             detail = error or result.get("selection") or result.get("name")
             if detail is None:
@@ -490,4 +580,11 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                 detail = f"{detail} · {result['location']}"
             yield "trace", {**trace, "status": "failed" if error else "completed",
                             "detail": detail, "duration_ms": round((monotonic() - started_at) * 1000)}
-            messages.append({"role": "tool", "tool_call_id": call["id"], "content": json.dumps(result, ensure_ascii=False)})
+            content = json.dumps(result, ensure_ascii=False)
+            messages.append({"role": "tool", "tool_call_id": call["id"], "content": content})
+            if not error:
+                completed_tools[trace["title"]] = None
+                signature = (name, sha256(content.encode()).digest())
+                if signature not in seen_results:
+                    seen_results.add(signature)
+                    last_progress_step = step

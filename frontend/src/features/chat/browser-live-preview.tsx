@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { extensionRequest, type BrowserPage } from '@/features/browser-extension/api'
 import { createRequestId } from '@/features/uploads/upload-api'
 
-type Status = 'starting' | 'live' | 'paused'
+type Status = 'starting' | 'live' | 'snapshot' | 'paused'
 type Action = 'click' | 'drag' | 'select' | 'copy' | 'paste'
 type Marker = { action: Action; x?: number; y?: number; endX?: number; endY?: number }
 type PreviewResult = {
@@ -21,7 +21,9 @@ const actionLabels: Record<Action, string> = {
   click: '点击', drag: '拖拽', select: '选取文本', copy: '复制', paste: '粘贴',
 }
 
-const liveLabel: Record<Status, string> = { starting: '连接画面中', live: '实时画面', paused: '画面已暂停' }
+const liveLabel: Record<Status, string> = {
+  starting: '连接画面中', live: '实时画面', snapshot: '定时截图', paused: '画面已暂停',
+}
 
 function CoordinateOverlay({ marker }: { marker: Marker }) {
   const { x, y, endX, endY } = marker
@@ -57,7 +59,7 @@ export function BrowserLivePreview({ page, enabled, connected, reading, onRefres
   onRefresh: () => void
 }) {
   const [visible, setVisible] = useState(() => !document.hidden)
-  const [preview, setPreview] = useState<{ state: Status; image?: string; origin?: string; marker?: Marker }>({ state: 'starting' })
+  const [preview, setPreview] = useState<{ state: Status; image?: string; origin?: string; marker?: Marker; error?: string }>({ state: 'starting' })
 
   useEffect(() => {
     const visibility = () => setVisible(!document.hidden)
@@ -84,9 +86,10 @@ export function BrowserLivePreview({ page, enabled, connected, reading, onRefres
         if (validFrame) after = frame.key
         if (!next.state || next.state === 'paused') delay = 1500
         const state = next.state === 'starting' && Date.now() - startedAt < 2500 ? 'starting'
-          : next.state === 'live' && after ? 'live' : 'paused'
+          : (next.state === 'live' || next.state === 'snapshot') && after ? next.state : 'paused'
         setPreview((previous) => ({
           state,
+          error: next.error,
           origin: next.origin ?? previous.origin,
           image: validFrame ? frame.image : next.origin && next.origin !== previous.origin ? undefined : previous.image,
           marker: next.state === 'live' && next.marker && Object.prototype.hasOwnProperty.call(actionLabels, next.marker.action) ? next.marker : undefined,
@@ -136,7 +139,14 @@ export function BrowserLivePreview({ page, enabled, connected, reading, onRefres
           {marker && <Badge className='pointer-events-none absolute left-2 top-2'>Agent · {actionLabels[marker.action]}</Badge>}
         </div>
       )}
-      {!image && page.text && <p className='whitespace-pre-wrap break-words text-sm'>{page.text}</p>}
+      {!image && (
+        <div className='space-y-2'>
+          {state !== 'starting' && <p role='status' className='text-sm text-muted-foreground'>
+            {preview.error || 'Chrome 尚未返回网页画面。可以刷新预览，或打开原网页查看。'}
+          </p>}
+          {page.text && <p className='whitespace-pre-wrap break-words text-sm'>{page.text}</p>}
+        </div>
+      )}
     </div>
   )
 }

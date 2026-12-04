@@ -219,15 +219,19 @@ async function watchPreview(message, sender, workbench) {
     if (mirror) throw new Error('正在切换网页预览，请稍后重试');
   }
   if (!mirror) {
-    mirror = { id, owner, viewer, origin, visible: true, openedAt: Date.now() };
+    mirror = { id, owner, viewer, origin, visible: tab.active !== false, openedAt: Date.now(), captureAt: 0 };
     const current = mirror;
     mirrors.set(id, current);
     current.starting = (async () => {
       current.release = await acquireDebugger(id);
-      await bounded(chrome.debugger.sendCommand({ tabId: id }, 'Page.startScreencast', {
-        format: 'jpeg', quality: 55, maxWidth: 1024, maxHeight: 768, everyNthFrame: 1,
-      }), 2000, 'Chrome 未能启动实时画面');
-      current.started = true;
+      try {
+        await bounded(chrome.debugger.sendCommand({ tabId: id }, 'Page.startScreencast', {
+          format: 'jpeg', quality: 55, maxWidth: 1024, maxHeight: 768, everyNthFrame: 1,
+        }), 2000, 'Chrome 未能启动实时画面');
+        current.started = true;
+      } catch {
+        // Chrome can still produce screenshots when it cannot start a screencast.
+      }
     })();
   }
   clearTimeout(mirror.timer);
@@ -240,22 +244,26 @@ async function watchPreview(message, sender, workbench) {
     return { state: 'paused', error: error.message };
   }
   if (current.closing) return { state: 'paused' };
+  const timestamp = Date.now();
   const liveFrame = current.visible ? current.frame : null;
-  const paused = !current.visible || (!liveFrame && Date.now() - current.openedAt > 2500);
-  if (paused && !current.fallbackRequested && !busyTabs.has(id)) {
-    current.fallbackRequested = true;
+  const needsSnapshot = !liveFrame && (!current.visible || !current.started || timestamp - current.openedAt > 700);
+  if (needsSnapshot && !current.capturePending && timestamp - current.captureAt >= 1500 && !busyTabs.has(id)) {
+    current.captureAt = timestamp;
+    current.capturePending = true;
+    const navigation = current.navigation;
     void bounded(chrome.debugger.sendCommand({ tabId: id }, 'Page.captureScreenshot', {
       format: 'jpeg', quality: 42,
     }), 1500, '预览截图超时').then(({ data }) => {
-      if (!current.closing && typeof data === 'string' && data.length <= 1_500_000) {
+      if (!current.closing && current.navigation === navigation && typeof data === 'string' && data.length <= 1_500_000) {
         const at = Date.now();
         current.fallback = { key: at + ':' + ++frameSequence, at, image: 'data:image/jpeg;base64,' + data };
       }
-    }).catch(() => undefined);
+    }).catch(() => undefined).finally(() => { current.capturePending = false; });
   }
+  const state = liveFrame ? 'live' : current.fallback ? 'snapshot' : timestamp - current.openedAt > 2500 ? 'paused' : 'starting';
   const frame = liveFrame ?? current.fallback;
   return {
-    state: paused ? 'paused' : liveFrame ? 'live' : 'starting',
+    state,
     ...(frame && frame.key !== after ? { frame } : {}),
     ...(current.marker?.until > Date.now() ? { marker: current.marker } : {}),
     origin,
@@ -293,7 +301,8 @@ chrome.tabs.onUpdated.addListener((id, changes) => {
     mirror.frame = null;
     mirror.marker = null;
     mirror.fallback = null;
-    mirror.fallbackRequested = false;
+    mirror.navigation = (mirror.navigation ?? 0) + 1;
+    mirror.captureAt = 0;
     mirror.openedAt = Date.now();
     if (originOf(changes.url) !== mirror.origin) void stopMirror(mirror);
   }

@@ -31,7 +31,7 @@ export function browserEmptyMessage(reason?: BrowserEmptyReason) {
       return '在工作台所在的 Chrome 窗口中打开要操作的 HTTP 或 HTTPS 网页。'
   }
 }
-export type BrowserPage = BrowserTab & { text: string; image?: string; viewport: { width: number; height: number } }
+export type BrowserPage = BrowserTab & { text?: string; image?: string; viewport?: { width: number; height: number } }
 export type BrowserResult = {
   error?: string
   name?: string

@@ -29,6 +29,8 @@ export function useChatBrowser(scope: string, active: boolean, showPage: (sessio
   const status = useBrowserStatus()
   const [clientId] = useState(() => workspaceClient(scope))
   const connected = Boolean(status.data)
+  const tabs = useRef(status.data?.tabs)
+  tabs.current = status.data?.tabs
   const handler = useRef(showPage)
   handler.current = showPage
 
@@ -41,6 +43,8 @@ export function useChatBrowser(scope: string, active: boolean, showPage: (sessio
       try {
         const job = await browserApi.claim(clientId, controller.signal)
         if (job && !controller.signal.aborted) {
+          const target = tabs.current?.find((tab) => tab.id === job.command.tab_id)
+          if (target) handler.current(job.session_id, target)
           const result = await extensionRequest<BrowserResult>('execute', { ...job.command, session_id: job.session_id })
             .catch((error: Error): BrowserResult => ({ error: error.message }))
           if (job.command.action === 'open' && result.error === '浏览器操作不受支持') {
@@ -48,9 +52,10 @@ export function useChatBrowser(scope: string, active: boolean, showPage: (sessio
           }
           const { image, ...reply } = result
           // Screenshots remain local to the workbench tab.
-          await browserApi.finish(job.id, clientId, reply)
-          const page = asPreview({ ...reply, image })
+          const opened = job.command.action === 'open' ? reply.tabs?.[0] : undefined
+          const page = asPreview({ ...reply, image }) ?? opened
           if (page && !controller.signal.aborted) handler.current(job.session_id, page)
+          await browserApi.finish(job.id, clientId, reply)
           delay = 150
         }
       } catch {

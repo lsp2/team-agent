@@ -13,7 +13,7 @@ def test_builtin_extension_is_a_chrome_109_package():
     with ZipFile(BytesIO(bundled_archive())) as package:
         manifest = json.loads(package.read("manifest.json"))
         assert manifest["manifest_version"] == 3
-        assert manifest["version"] == "1.0.4"
+        assert manifest["version"] == "1.0.5"
         assert manifest["host_permissions"] == ["http://*/*", "https://*/*"]
         assert "optional_host_permissions" not in manifest
         assert b"permissions.request" not in package.read("popup.js")
@@ -55,7 +55,7 @@ def test_new_versions_are_assigned_by_tenant_and_require_permission(tmp_path):
             archive.writestr("manifest.json", json.dumps({"manifest_version": 3, "version": version}))
         return file.getvalue()
 
-    data = {"fixture/1": package("1.0.5"), "fixture/2": package("1.0.0")}
+    data = {"fixture/1": package("1.0.6"), "fixture/2": package("1.0.0")}
 
     class Body(BytesIO):
         def stream(self, size):
@@ -94,22 +94,22 @@ def test_new_versions_are_assigned_by_tenant_and_require_permission(tmp_path):
     path = "/api/v1/connectors/browser-extension"
     try:
         with TestClient(app) as api:
-            assert api.get(path).json()["next_version"] == "1.0.5"
+            assert api.get(path).json()["next_version"] == "1.0.6"
             assert api.get(path, headers={"x-test-user": "reader"}).json()["can_publish"] is False
-            first = {"upload_id": str(upload_ids[0]), "version": "1.0.5", "description": "第一版更新"}
+            first = {"upload_id": str(upload_ids[0]), "version": "1.0.6", "description": "第一版更新"}
             assert api.post(path + "/releases", json=first, headers={"x-test-user": "reader"}).status_code == 403
             response = api.post(path + "/releases", json=first)
             assert response.status_code == 201, response.text
-            assert response.json()["next_version"] == "1.0.6"
-            assert api.post(path + "/releases", json=first).json()["version"] == "1.0.5"
-            second = {"upload_id": str(upload_ids[1]), "version": "1.0.5"}
+            assert response.json()["next_version"] == "1.0.7"
+            assert api.post(path + "/releases", json=first).json()["version"] == "1.0.6"
+            second = {"upload_id": str(upload_ids[1]), "version": "1.0.6"}
             assert api.post(path + "/releases", json=second).status_code == 409
-            assert api.post(path + "/releases", json={**second, "version": "1.0.6"}).json()["version"] == "1.0.6"
+            assert api.post(path + "/releases", json={**second, "version": "1.0.7"}).json()["version"] == "1.0.7"
             with ZipFile(BytesIO(api.get(path + "/download").content)) as archive:
-                assert json.loads(archive.read("manifest.json"))["version"] == "1.0.6"
+                assert json.loads(archive.read("manifest.json"))["version"] == "1.0.7"
             with ZipFile(BytesIO(data["fixture/2"])) as uploaded:
                 assert json.loads(uploaded.read("manifest.json"))["version"] == "1.0.0"
-            assert api.get(path, headers={"x-test-user": "outsider"}).json()["version"] == "1.0.4"
+            assert api.get(path, headers={"x-test-user": "outsider"}).json()["version"] == "1.0.5"
     finally:
         engine.dispose()
 
@@ -253,7 +253,7 @@ def test_browser_tool_round_trip_through_running_chat(tmp_path, monkeypatch):
                 assert any(event.get("text") == "已读取授权网页列表" for event in events)
                 step = next(event["step"] for event in events if event["type"] == "trace"
                             and event["step"].get("input") == {"action": "list"} and event["step"]["status"] == "completed")
-                assert any(event.get("step", {}).get("input") == {"action": "open"} for event in events)
+                assert any(event.get("step", {}).get("input") == {"action": "open", "tab_id": 3} for event in events)
                 assert "test=private" not in json.dumps([event for event in events if event["type"] == "trace"])
                 assert step["detail"] == "找到 1 个网页"
                 assert step["duration_ms"] >= 0
