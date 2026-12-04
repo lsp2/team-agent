@@ -33,7 +33,10 @@ export function BrowserConnectorCard({ release, connection, checking, failed, on
         {failed && <p className='text-sm text-muted-foreground'>版本信息加载失败，请刷新。</p>}
         {release?.description && <p className='whitespace-pre-wrap break-words'>{release.description}</p>}
         {release?.published_at && <p className='text-xs text-muted-foreground'>{formatTableDate(release.published_at)}</p>}
-        {!connection && <p className='text-xs text-muted-foreground'>解压后在 Chrome 扩展管理中加载，再通过扩展工具栏连接当前工作台。</p>}
+        {!connection && <p className='text-xs text-muted-foreground'>解压后在 Chrome 扩展管理中加载，通过扩展工具栏连接工作台并一次性允许网页访问。</p>}
+        {connection && release && connection.version !== release.version && (
+          <p className='text-xs text-muted-foreground'>请下载最新版并重新加载扩展，启用一次授权。</p>
+        )}
       </CardContent>
       <CardFooter className='mt-auto flex flex-wrap gap-2'>
         {release ? <Button asChild size='sm' variant='outline'><a href={downloadUrl}><Download />下载最新版</a></Button>

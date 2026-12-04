@@ -13,7 +13,8 @@ def test_builtin_extension_is_a_chrome_109_package():
     with ZipFile(BytesIO(bundled_archive())) as package:
         manifest = json.loads(package.read("manifest.json"))
         assert manifest["manifest_version"] == 3
-        assert manifest["version"] == "1.0.0"
+        assert manifest["version"] == "1.0.1"
+        assert manifest["optional_host_permissions"] == ["http://*/*", "https://*/*"]
         assert manifest["minimum_chrome_version"] == "109"
         assert manifest["background"]["service_worker"] in package.namelist()
 
@@ -52,7 +53,7 @@ def test_new_versions_are_assigned_by_tenant_and_require_permission(tmp_path):
             archive.writestr("manifest.json", json.dumps({"manifest_version": 3, "version": version}))
         return file.getvalue()
 
-    data = {"fixture/1": package("1.0.1"), "fixture/2": package("1.0.0")}
+    data = {"fixture/1": package("1.0.2"), "fixture/2": package("1.0.0")}
 
     class Body(BytesIO):
         def stream(self, size):
@@ -91,22 +92,22 @@ def test_new_versions_are_assigned_by_tenant_and_require_permission(tmp_path):
     path = "/api/v1/connectors/browser-extension"
     try:
         with TestClient(app) as api:
-            assert api.get(path).json()["next_version"] == "1.0.1"
+            assert api.get(path).json()["next_version"] == "1.0.2"
             assert api.get(path, headers={"x-test-user": "reader"}).json()["can_publish"] is False
-            first = {"upload_id": str(upload_ids[0]), "version": "1.0.1", "description": "第一版更新"}
+            first = {"upload_id": str(upload_ids[0]), "version": "1.0.2", "description": "第一版更新"}
             assert api.post(path + "/releases", json=first, headers={"x-test-user": "reader"}).status_code == 403
             response = api.post(path + "/releases", json=first)
             assert response.status_code == 201, response.text
-            assert response.json()["next_version"] == "1.0.2"
-            assert api.post(path + "/releases", json=first).json()["version"] == "1.0.1"
-            second = {"upload_id": str(upload_ids[1]), "version": "1.0.1"}
+            assert response.json()["next_version"] == "1.0.3"
+            assert api.post(path + "/releases", json=first).json()["version"] == "1.0.2"
+            second = {"upload_id": str(upload_ids[1]), "version": "1.0.2"}
             assert api.post(path + "/releases", json=second).status_code == 409
-            assert api.post(path + "/releases", json={**second, "version": "1.0.2"}).json()["version"] == "1.0.2"
+            assert api.post(path + "/releases", json={**second, "version": "1.0.3"}).json()["version"] == "1.0.3"
             with ZipFile(BytesIO(api.get(path + "/download").content)) as archive:
-                assert json.loads(archive.read("manifest.json"))["version"] == "1.0.2"
+                assert json.loads(archive.read("manifest.json"))["version"] == "1.0.3"
             with ZipFile(BytesIO(data["fixture/2"])) as uploaded:
                 assert json.loads(uploaded.read("manifest.json"))["version"] == "1.0.0"
-            assert api.get(path, headers={"x-test-user": "outsider"}).json()["version"] == "1.0.0"
+            assert api.get(path, headers={"x-test-user": "outsider"}).json()["version"] == "1.0.1"
     finally:
         engine.dispose()
 
@@ -183,8 +184,11 @@ def test_browser_tool_round_trip_through_running_chat(tmp_path, monkeypatch):
             delta = {"content": "已读取授权网页列表"}
         else:
             assert any(tool["function"]["name"] == "browser_action" for tool in payload["tools"])
-            delta = {"tool_calls": [{"index": 0, "id": "call_browser", "type": "function",
-                                    "function": {"name": "browser_action", "arguments": '{"action":"list"}'}}]}
+            delta = {"tool_calls": [
+                {"index": index, "id": f"call_browser_{index}", "type": "function",
+                 "function": {"name": "browser_action", "arguments": '{"action":"list"}'}}
+                for index in range(2)
+            ]}
         return httpx.Response(200, text="data: " + json.dumps({"choices": [{"delta": delta}]}) + "\n\ndata: [DONE]\n\n",
                               headers={"content-type": "text/event-stream"})
 
@@ -205,22 +209,31 @@ def test_browser_tool_round_trip_through_running_chat(tmp_path, monkeypatch):
             path = "/api/v1/connectors/browser-extension/jobs"
             with ThreadPoolExecutor(max_workers=1) as pool:
                 turn = pool.submit(api.post, f"/api/v1/conversations/{session}/turns", json=body)
-                deadline = monotonic() + 4
-                while monotonic() < deadline:
-                    response = api.post(path + "/claim", json={"client_id": client_id})
-                    if response.status_code == 200:
-                        break
-                    assert response.status_code == 204, response.text
-                    sleep(0.08)
-                else:
-                    pytest.fail("未收到模型请求的浏览器任务")
-                job = response.json()
-                assert job["command"] == {"action": "list"}
-                assert api.post(path + f"/{job['id']}/finish", json={
-                    "client_id": client_id, "result": {"tabs": [{"id": 3, "title": "Approved", "origin": "https://example.com"}]},
-                }).status_code == 204
+                for _ in range(2):
+                    deadline = monotonic() + 4
+                    while monotonic() < deadline:
+                        response = api.post(path + "/claim", json={"client_id": client_id})
+                        if response.status_code == 200:
+                            break
+                        assert response.status_code == 204, response.text
+                        sleep(0.08)
+                    else:
+                        pytest.fail("未收到模型请求的浏览器任务")
+                    job = response.json()
+                    assert job["command"] == {"action": "list"}
+                    assert api.post(path + f"/{job['id']}/finish", json={
+                        "client_id": client_id, "result": {"tabs": [{"id": 3, "title": "Approved", "origin": "https://example.com"}]},
+                    }).status_code == 204
                 events = [json.loads(line) for line in turn.result(5).iter_lines()]
                 assert events[-1]["type"] == "done"
                 assert any(event.get("text") == "已读取授权网页列表" for event in events)
+                step = next(event["step"] for event in events if event["type"] == "trace"
+                            and event["step"].get("name") == "browser_action" and event["step"]["status"] == "completed")
+                assert step["input"] == {"action": "list"}
+                assert step["detail"] == "找到 1 个网页"
+                assert step["duration_ms"] >= 0
+                queued = [event["step"] for event in events if event["type"] == "trace"
+                          and event["step"]["status"] == "pending"]
+                assert len(queued) == 2 and {entry["batch"] for entry in queued} == {step["batch"]}
     finally:
         engine.dispose()

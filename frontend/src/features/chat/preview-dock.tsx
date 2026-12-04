@@ -194,7 +194,7 @@ export function PreviewDock({ dock, files, scope, libraries, librariesLoading, b
                   {tab.kind === 'browser' && (
                     <div className='grid gap-2'>
                       {!browserConnected ? <p className='text-sm text-muted-foreground'>请先用浏览器扩展连接当前工作台。</p>
-                        : browserTabs.length === 0 ? <p className='text-sm text-muted-foreground'>在扩展工具栏中授权要操作的网页。</p>
+                        : browserTabs.length === 0 ? <p className='text-sm text-muted-foreground'>在工作台所在的 Chrome 窗口打开要操作的网页。</p>
                         : browserTabs.map((page) => (
                           <Item asChild key={page.id} size='sm' variant='outline' className='w-full text-start hover:bg-accent'>
                             <button type='button' disabled={reading !== null} onClick={() => void readPage(page.id)}>

@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "智能体工作台浏览器扩展",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "minimum_chrome_version": "109",
-  "description": "将用户授权的网页标签连接到内网智能体工作台。",
+  "description": "连接工作台后，可操作同一 Chrome 窗口中的网页。",
   "permissions": ["activeTab", "debugger", "scripting", "storage"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
   "background": { "service_worker": "background.js" },

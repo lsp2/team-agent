@@ -249,7 +249,7 @@ def turn_view(row):
     data["libraries"] = row.libraries
     data["questions"] = row.questions
     data["trace"] = [
-        {**step, "status": "interrupted"} if data["status"] == "interrupted" and step["status"] == "running" else step
+        {**step, "status": "interrupted"} if data["status"] == "interrupted" and step["status"] in ("pending", "running") else step
         for step in row.run_trace
     ]
     return data
@@ -1020,7 +1020,7 @@ async def generate_turn(database, store, payload, reservation, feed):
     finally:
         monitor.cancel()
         await asyncio.gather(monitor, return_exceptions=True)
-        steps = [{**step, "status": "interrupted"} if step["status"] == "running" else step
+        steps = [{**step, "status": "interrupted"} if step["status"] in ("pending", "running") else step
                  for step in feed.trace.values()]
         try:
             final_status = await anyio.to_thread.run_sync(

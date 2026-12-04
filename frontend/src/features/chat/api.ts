@@ -19,10 +19,12 @@ export type ChatFile = { id: string; name: string; size: number; content_type: s
 export type RunStep = {
   id: string
   kind: 'reasoning' | 'tool'
-  status: 'running' | 'completed' | 'failed' | 'interrupted'
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'interrupted'
   title: string
   name?: string
-  detail?: string
+  batch?: number
+  input?: Record<string, string | number>
+  detail?: string | null
   detail_kind?: 'summary' | 'reasoning' | null
   duration_ms?: number
   truncated?: boolean

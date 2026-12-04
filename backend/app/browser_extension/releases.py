@@ -26,8 +26,9 @@ from app.identity.models import Tenant
 from app.uploads.service import MAX_SIZE, owned_upload
 
 PUBLISH_PERMISSION = "connectors.browser.publish"
-BUILTIN_VERSION = "1.0.0"
 ASSETS = Path(__file__).with_name("assets")
+BUILTIN_VERSION = json.loads((ASSETS / "manifest.json").read_text())["version"]
+BUILTIN_PATCH = int(BUILTIN_VERSION.rsplit(".", 1)[1])
 router = APIRouter(prefix="/connectors/browser-extension", tags=["browser extension"])
 
 
@@ -127,10 +128,11 @@ def version_of(row):
 
 
 def metadata(row, principal):
+    patch = max(row.patch, BUILTIN_PATCH) if row else BUILTIN_PATCH
     return {
         "version": version_of(row),
-        "next_version": f"1.0.{row.patch + 1 if row else 1}" if not row or row.patch < 65535 else None,
-        "description": row.description if row else "内置浏览器扩展首版",
+        "next_version": f"1.0.{patch + 1}" if patch < 65535 else None,
+        "description": row.description if row else "内置浏览器扩展",
         "published_at": row.published_at.isoformat() if row else None,
         "can_publish": principal.allows(PUBLISH_PERMISSION) and principal.allows("uploads.write"),
     }
@@ -230,7 +232,7 @@ def release_for_upload(session, tenant_id, upload_id):
 
 
 def expected_patch(current, version):
-    patch = current.patch + 1 if current else 1
+    patch = (max(current.patch, BUILTIN_PATCH) if current else BUILTIN_PATCH) + 1
     if patch > 65535:
         raise HTTPException(409, "当前扩展版本已到达 Chrome 支持的上限")
     if version != f"1.0.{patch}":

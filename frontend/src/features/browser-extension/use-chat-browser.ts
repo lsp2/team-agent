@@ -45,7 +45,7 @@ export function useChatBrowser(scope: string, active: boolean, showPage: (sessio
             .catch((error: Error): BrowserResult => ({ error: error.message }))
           const { image, ...reply } = result
           // Screenshots remain local to the workbench tab.
-          await browserApi.finish(job.id, clientId, reply, controller.signal)
+          await browserApi.finish(job.id, clientId, reply)
           const page = asPreview({ ...reply, image })
           if (page && !controller.signal.aborted) handler.current(job.session_id, page)
           delay = 150
@@ -61,7 +61,7 @@ export function useChatBrowser(scope: string, active: boolean, showPage: (sessio
   }, [active, clientId, connected])
 
   async function read(tabId: number, sessionId: string) {
-    const result = await extensionRequest<BrowserResult>('execute', { action: 'read', tab_id: tabId, session_id: sessionId })
+    const result = await extensionRequest<BrowserResult>('execute', { action: 'read', tab_id: tabId, session_id: sessionId }, true)
     const page = asPreview(result)
     if (!page) throw new Error(result.error || '浏览器页面暂时不可用')
     handler.current(sessionId, page)

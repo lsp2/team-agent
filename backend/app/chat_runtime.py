@@ -382,10 +382,19 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
         if reasoning:
             assistant["reasoning_content"] = reasoning
         messages.append(assistant)
+        trace_steps = []
         for index, call in enumerate(ordered):
-            tool_id = f"tool-{step}-{index}"
-            title = TOOL_TITLES.get(call["function"]["name"], "未授权的工具调用")
-            yield "trace", {"id": tool_id, "kind": "tool", "status": "running", "title": title}
+            name = call["function"]["name"]
+            trace = {"id": f"tool-{step}-{index}", "kind": "tool", "title": TOOL_TITLES.get(name, "未授权的工具调用")}
+            if name in names:
+                trace["name"] = name
+            if len(ordered) > 1:
+                trace["batch"] = step
+                yield "trace", {**trace, "status": "pending"}
+            trace_steps.append(trace)
+        for call, trace in zip(ordered, trace_steps):
+            started_at = monotonic()
+            yield "trace", {**trace, "status": "running"}
             if call["function"]["name"] == "ask_user" and "ask_user" in names:
                 try:
                     question = QuestionInput.model_validate_json(call["function"]["arguments"])
@@ -399,6 +408,8 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                 except ValidationError:
                     result = {"error": "浏览器操作参数无效，请先列出授权标签页并读取目标页面"}
                 else:
+                    trace["input"] = arguments.model_dump(exclude={"text"}, exclude_none=True)
+                    yield "trace", {**trace, "status": "running"}
                     result = await browser(arguments)
             elif call["function"]["name"] == SAVE_FILE_NAME and SAVE_FILE_NAME in names:
                 raw_args = call["function"]["arguments"]
@@ -439,12 +450,12 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             detail = error or result.get("selection") or result.get("name")
             if detail is None:
                 for key, label in (("skills", "项技能"), ("attachments", "个附件"),
-                                   ("items", "条片段"), ("libraries", "个知识库")):
+                                   ("items", "条片段"), ("libraries", "个知识库"), ("tabs", "个网页")):
                     if key in result:
                         detail = f"找到 {len(result[key])} {label}"
                         break
             if result.get("location"):
                 detail = f"{detail} · {result['location']}"
-            yield "trace", {"id": tool_id, "kind": "tool", "status": "failed" if error else "completed",
-                            "title": title, "detail": detail}
+            yield "trace", {**trace, "status": "failed" if error else "completed",
+                            "detail": detail, "duration_ms": round((monotonic() - started_at) * 1000)}
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": json.dumps(result, ensure_ascii=False)})

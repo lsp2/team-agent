@@ -1,5 +1,5 @@
-import { Brain, CircleAlert, FileSearch, LoaderCircle } from 'lucide-react'
-import { useState } from 'react'
+import { Brain, CircleAlert, FileSearch, ListTodo, LoaderCircle } from 'lucide-react'
+import { lazy, Suspense, useState } from 'react'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import {
   Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger,
@@ -36,34 +36,75 @@ function ReasoningStep({ step }: { step: RunStep }) {
   )
 }
 
+const CodeBlock = lazy(() => import('@/components/ai-elements/code-block').then((module) => ({ default: module.CodeBlock })))
+
+const browserActions: Record<string, string> = {
+  list: '列出网页', read: '读取网页', click: '点击', drag: '拖拽',
+  select: '选取文本', copy: '复制', paste: '粘贴',
+}
+
 function ToolStep({ step }: { step: RunStep }) {
   const running = step.status === 'running'
   const failed = step.status === 'failed'
-  const statusText = step.status === 'interrupted' ? '已中断' : failed ? '未完成' : running ? undefined : '已完成'
+  const pending = step.status === 'pending'
+  const action = step.input?.action
+  const operation = typeof action === 'string' ? browserActions[action] : undefined
+  const statusText = step.status === 'interrupted' ? '已中断' : failed ? '未完成' : pending ? '等待执行' : running ? '执行中' : '已完成'
   const line = (
-    <TraceLine status={running ? 'running' : failed ? 'error' : undefined}>
+    <TraceLine status={running ? 'running' : failed ? 'error' : pending ? 'pending' : undefined}>
       <TraceIcon>
         {running ? <LoaderCircle className='animate-spin motion-reduce:animate-none' /> : failed ? <CircleAlert /> : <FileSearch />}
       </TraceIcon>
-      <TraceTitle title={step.name}>{step.title}{step.name ? ' · ' + step.name : ''}</TraceTitle>
-      {statusText && <TraceDescription>{statusText}</TraceDescription>}
+      <TraceTitle title={step.name}>{step.title}{operation ? ' · ' + operation : ''}</TraceTitle>
+      <TraceDescription>{statusText}{step.duration_ms !== undefined && ' · ' + (step.duration_ms / 1000).toFixed(1) + ' 秒'}</TraceDescription>
     </TraceLine>
   )
-  return step.detail ? (
+  if (!step.input && !step.detail && !step.name) return <div>{line}</div>
+  return (
     <TraceCollapsible>
       <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
-      <TraceCollapsibleContent className='whitespace-pre-wrap'>{step.detail}</TraceCollapsibleContent>
+      <TraceCollapsibleContent className='space-y-2'>
+        {step.name && <p>工具 <code>{step.name}</code></p>}
+        {step.input && (
+          <Suspense fallback={null}><CodeBlock code={JSON.stringify(step.input, null, 2)} language='json' /></Suspense>
+        )}
+        {step.detail && <p className='whitespace-pre-wrap break-words'>{failed ? '失败原因 ' : '结果 '}{step.detail}</p>}
+      </TraceCollapsibleContent>
     </TraceCollapsible>
-  ) : <div>{line}</div>
+  )
 }
 
 export function RunTrace({ steps }: { steps: RunStep[] }) {
   if (!steps.length) return null
+  const groups: RunStep[][] = []
+  for (const step of steps) {
+    const previous = groups[groups.length - 1]
+    if (step.batch !== undefined && previous?.[0].batch === step.batch) previous.push(step)
+    else groups.push([step])
+  }
+
   return (
     <Trace aria-label='执行过程'>
-      {steps.map((step) => step.kind === 'reasoning'
-        ? <ReasoningStep key={step.id} step={step} />
-        : <ToolStep key={step.id} step={step} />)}
+      {groups.map((group) => {
+        const first = group[0]
+        if (first.kind === 'reasoning') return <ReasoningStep key={first.id} step={first} />
+        if (group.length === 1) return <ToolStep key={first.id} step={first} />
+        const finished = group.filter((step) => step.status !== 'pending' && step.status !== 'running').length
+        return (
+          <TraceCollapsible key={first.id} defaultOpen>
+            <TraceCollapsibleTrigger>
+              <TraceLine status={finished < group.length ? 'running' : undefined}>
+                <TraceIcon><ListTodo /></TraceIcon>
+                <TraceTitle>工具队列</TraceTitle>
+                <TraceDescription>{finished}/{group.length} 项已结束</TraceDescription>
+              </TraceLine>
+            </TraceCollapsibleTrigger>
+            <TraceCollapsibleContent>
+              <Trace>{group.map((step) => <ToolStep key={step.id} step={step} />)}</Trace>
+            </TraceCollapsibleContent>
+          </TraceCollapsible>
+        )
+      })}
     </Trace>
   )
 }

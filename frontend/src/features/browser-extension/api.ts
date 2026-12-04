@@ -47,7 +47,7 @@ export const browserApi = {
     request('/jobs/' + encodeURIComponent(job) + '/finish', signal, { client_id, result }),
 }
 
-export async function extensionRequest<T>(type: 'status' | 'execute', action?: object): Promise<T> {
+export async function extensionRequest<T>(type: 'status' | 'execute', action?: object, preview = false): Promise<T> {
   const id = createRequestId()
   return new Promise((resolve, reject) => {
     const origin = location.origin
@@ -67,6 +67,6 @@ export async function extensionRequest<T>(type: 'status' | 'execute', action?: o
       reject(new Error('浏览器扩展未连接或响应超时'))
     }, type === 'status' ? 850 : 17_000)
     window.addEventListener('message', receive)
-    window.postMessage({ source: 'team-agent-web', id, type, action }, origin)
+    window.postMessage({ source: 'team-agent-web', id, type, action, preview }, origin)
   })
 }
