@@ -29,7 +29,7 @@ Compose 分别运行前端、API、PostgreSQL 和 MinIO。默认 Web 端口为 8
 | 登录、角色与共享审批 | [租户身份与授权](backend/app/identity/README.md) |
 | 模型供应商 | [自定义模型供应商](docs/ops.md#自定义模型供应商) |
 | 知识库 | [BM25 与 OCR](docs/implementation.md#知识库-bm25-检索) · [可选外部知识库协议](docs/knowledge-protocol.md) |
-| 外部能力 | [浏览器扩展](docs/browser-extension.md) · [Skills Hub](docs/skills-hub.md) |
+| 外部能力 | [连接器](docs/connectors.md) · [浏览器扩展](docs/browser-extension.md) · [Skills Hub](docs/skills-hub.md) |
 | 前端样式与参考资料 | [界面开发标准](docs/ui-standard.md) · [宿主机参考资料](docs/ops.md#参考资料) |
 
 在线 OpenAPI 位于工作台同源的 `/api/v1/openapi.json`。

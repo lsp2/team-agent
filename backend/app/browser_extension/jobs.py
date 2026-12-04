@@ -14,9 +14,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db import Base
 from app.identity import Principal, require
 from app.identity.http import principal_for_digest
+from app.local_connectors import browser_connector_enabled
 from .releases import database
 
-BROWSER_TOOLSET = "browser.control"
 BROWSER_TOOL_NAME = "browser_action"
 JOB_TIMEOUT = 25
 router = APIRouter(prefix="/connectors/browser-extension", tags=["browser extension"])
@@ -134,7 +134,7 @@ def usable_turn(db, principal, session_id, turn_id):
     conversation = owned_session(db, principal, session_id)
     agent = get_agent(db, principal, conversation.agent_id)
     turn = db.get(ChatTurn, turn_id)
-    if BROWSER_TOOLSET not in agent.capabilities.get("tools", ()):
+    if not browser_connector_enabled(agent.capabilities):
         raise HTTPException(403, "当前智能体的浏览器工具已停用")
     if not turn or turn.conversation_id != session_id or turn.status != "running" or turn.stop_requested:
         raise HTTPException(409, "本轮对话已结束或停止")

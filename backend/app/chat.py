@@ -22,7 +22,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from .agents_domain.models import AgentRecord, now
 from .agents_domain.routes import Reader, _db, _visible
-from .browser_extension.jobs import BROWSER_TOOLSET, execute_browser
+from .browser_extension.jobs import execute_browser
 from .chat_attachments import AttachmentContent, MAX_ATTACHMENT_TEXT, MAX_IMAGE_BYTES, attachment_text, open_attachment, prepare_attachment
 from .chat_files import SAVE_FILE_TOOLSET, save_session_file, saved_file_view
 from .chat_runtime import MAX_ANSWER, MAX_HISTORY, run_agent, system_prompt
@@ -31,6 +31,7 @@ from .identity.http import principal_for_digest, token_digest, token_from_reques
 from .knowledge.bm25 import search_index
 from .knowledge.models import Library
 from .knowledge.routes import active_agent_grant, agent_grant, get_library
+from .local_connectors import browser_connector_enabled, call_mcp_tool, configured_connectors, discover_mcp_tools
 from .office_tools import MAX_OFFICE_TEXT, OFFICE_FORMATS, OFFICE_TOOLSET, execute_office_tool
 from .platform_domain import PlatformRecord, _model_service, _provider_origin, default_agent_model
 from .skills_domain.models import SkillBinding, SkillRecord
@@ -612,8 +613,10 @@ def reserve_turn(request, principal, session_id, payload):
         can_save_file = SAVE_FILE_TOOLSET in toolsets and principal.allows("uploads.read") and principal.allows("uploads.write")
         knowledge_enabled = (KNOWLEDGE_TOOLSET in toolsets and principal.allows("knowledge.read")
                              and bool(agent.capabilities.get("knowledge_bases")))
-        browser_enabled = bool(payload.browser_client_id and BROWSER_TOOLSET in toolsets)
-        needs_identity = office_files or libraries or payload.file_references or can_save_file or knowledge_enabled or browser_enabled
+        browser_enabled = bool(payload.browser_client_id and browser_connector_enabled(agent.capabilities))
+        connector_ids = set(agent.capabilities.get("mcp", ()))
+        mcp_connectors = tuple(connector for connector in configured_connectors(request, principal.tenant_id) if connector.key in connector_ids)
+        needs_identity = office_files or libraries or payload.file_references or can_save_file or knowledge_enabled or browser_enabled or mcp_connectors
         reference_digest = token_digest(token_from_request(request)) if needs_identity else None
         skill_names = None
         if "skills.manage" in toolsets:
@@ -644,7 +647,7 @@ def reserve_turn(request, principal, session_id, payload):
         show_provider_reasoning = _provider_origin(provider.data["url"]) == ("https", "api.deepseek.com", 443)
         return (service, model, files, [{"role": "system", "content": instructions}, *history], view,
                 bool(selected.get("multimodal")), tools_enabled, session_files, skill_names, show_provider_reasoning,
-                office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled)
+                office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors)
 
 
 def complete_turn(db, turn_id, status, answer, source, trace=None):
@@ -829,12 +832,23 @@ def authorize_file_save(db, digest, session_id, turn_id):
     return principal, turn
 
 
+def verify_mcp_access(database, digest, session_id, connector_id):
+    with database.session() as db:
+        principal = principal_for_digest(db, digest)
+        if not principal.allows("agents.read"):
+            raise HTTPException(403, "当前账号无权使用此连接器")
+        session = owned_session(db, principal, session_id)
+        agent = get_agent(db, principal, session.agent_id)
+        if connector_id not in agent.capabilities.get("mcp", ()):
+            raise HTTPException(403, "当前智能体已停用此连接器")
+
+
 _file_write_slots = anyio.CapacityLimiter(8)
 
 
 async def generate_turn(database, store, payload, reservation, feed):
     (service, model, files, messages, view, vision, tools_enabled, session_files, skill_names,
-     show_provider_reasoning, office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled) = reservation
+     show_provider_reasoning, office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors) = reservation
     turn_id = view["id"]
     monitor = asyncio.create_task(monitor_turn(database, turn_id, feed, asyncio.current_task()))
     status, source, error = "interrupted", "", None
@@ -845,6 +859,15 @@ async def generate_turn(database, store, payload, reservation, feed):
 
             async def browser(command):
                 return await execute_browser(database, reference_digest, payload.browser_client_id, session_id, turn_id, command)
+
+            async def invoke_mcp(tool, arguments):
+                try:
+                    await anyio.to_thread.run_sync(verify_mcp_access, database, reference_digest, session_id, tool.connector.key)
+                    result = await call_mcp_tool(tool, arguments)
+                    await anyio.to_thread.run_sync(verify_mcp_access, database, reference_digest, session_id, tool.connector.key)
+                    return result
+                except HTTPException as exc:
+                    return {"error": exc.detail}
 
             async def save_file(args):
                 def authorize(db):
@@ -988,6 +1011,21 @@ async def generate_turn(database, store, payload, reservation, feed):
             else:
                 content = send_text
             messages.append({"role": "user", "content": content})
+            mcp_tools = {}
+            if mcp_connectors and payload.max_steps > 1:
+                for connector in mcp_connectors:
+                    feed.publish("trace", step={
+                        "id": connector.key, "kind": "tool", "title": "发现 MCP 工具", "name": connector.name,
+                        "status": "running",
+                    })
+                listings = await asyncio.gather(*(discover_mcp_tools(item) for item in mcp_connectors))
+                for connector, listing in zip(mcp_connectors, listings):
+                    mcp_tools.update(listing)
+                    feed.publish("trace", step={
+                        "id": connector.key, "kind": "tool", "title": "发现 MCP 工具", "name": connector.name,
+                        "status": "completed" if listing else "failed",
+                        "detail": f"发现 {len(listing)} 项已授权工具" if listing else "暂未发现已授权的工具",
+                    })
             size = 0
             async with aclosing(run_agent(
                 service, model, messages, history_attachments, tools_enabled, payload.max_steps,
@@ -995,7 +1033,7 @@ async def generate_turn(database, store, payload, reservation, feed):
                 show_provider_reasoning=show_provider_reasoning,
                 office_tools=office_tools, read_office=model_read_office,
                 save_file=save_file if can_save_file else None, knowledge=knowledge if knowledge_enabled else None,
-                browser=browser if browser_enabled else None,
+                browser=browser if browser_enabled else None, mcp_tools=mcp_tools, invoke_mcp=invoke_mcp,
             )) as updates:
                 async for kind, update in updates:
                     if kind == "trace":

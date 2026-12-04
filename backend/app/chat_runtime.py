@@ -288,8 +288,10 @@ def reasoning_step(id_, status, started, summary, shown_thought, truncated):
 
 async def run_agent(service, model, messages, attachments, tools_enabled, max_steps, *,
                     session_files=None, skill_names=None, ask_user=None, show_provider_reasoning=False,
-                    office_tools=(), read_office=None, save_file=None, knowledge=None, browser=None):
+                    office_tools=(), read_office=None, save_file=None, knowledge=None, browser=None,
+                    mcp_tools=None, invoke_mcp=None):
     tools = []
+    mcp_tools = mcp_tools or {}
     if max_steps > 1:
         if ask_user is not None:
             tools.append(ASK_USER)
@@ -307,9 +309,12 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             tools.extend(office_tool_definition(name) for name in office_tools)
         if browser is not None:
             tools.append(BROWSER_TOOL)
+        if invoke_mcp is not None:
+            tools.extend(tool.definition for tool in mcp_tools.values())
     names = [tool["function"]["name"] for tool in tools]
+    titles = {**TOOL_TITLES, **{name: tool.connector.name for name, tool in mcp_tools.items()}}
     availability = (
-        "本轮可调用工具 " + "、".join(f"{TOOL_TITLES[name]}（{name}）" for name in names) + "。"
+        "本轮可调用工具 " + "、".join(f"{titles[name]}（{name}）" for name in names) + "。"
         if names else "本轮没有可调用工具。"
     )
     if "ask_user" in names:
@@ -385,7 +390,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
         trace_steps = []
         for index, call in enumerate(ordered):
             name = call["function"]["name"]
-            trace = {"id": f"tool-{step}-{index}", "kind": "tool", "title": TOOL_TITLES.get(name, "未授权的工具调用")}
+            trace = {"id": f"tool-{step}-{index}", "kind": "tool", "title": titles.get(name, "未授权的工具调用")}
             if name in names:
                 trace["name"] = name
             if len(ordered) > 1:
@@ -411,6 +416,15 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                     trace["input"] = arguments.model_dump(exclude={"text"}, exclude_none=True)
                     yield "trace", {**trace, "status": "running"}
                     result = await browser(arguments)
+            elif (mcp_name := call["function"]["name"]) in mcp_tools and mcp_name in names:
+                try:
+                    arguments = json.loads(call["function"]["arguments"])
+                    if not isinstance(arguments, dict):
+                        raise ValueError
+                except (ValueError, RecursionError):
+                    result = {"error": "MCP 工具参数无效"}
+                else:
+                    result = await invoke_mcp(mcp_tools[mcp_name], arguments)
             elif call["function"]["name"] == SAVE_FILE_NAME and SAVE_FILE_NAME in names:
                 raw_args = call["function"]["arguments"]
                 save_argument_budget -= len(raw_args)

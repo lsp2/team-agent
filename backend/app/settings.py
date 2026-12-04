@@ -1,6 +1,8 @@
 from dataclasses import dataclass, field
 import os
 
+from .local_connectors import LocalMcpConnector, parse_connectors
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -19,6 +21,7 @@ class Settings:
     s3_secure: bool = False
     skills_hub_url: str = ""
     skills_url_allowlist: str = ""
+    local_mcp_connectors: tuple[LocalMcpConnector, ...] = field(default=(), repr=False)
     initial_admin_password: str = field(default="", repr=False)
 
     @classmethod
@@ -39,5 +42,6 @@ class Settings:
             s3_secure=os.getenv("S3_SECURE", "").lower() in {"1", "true", "yes"},
             skills_hub_url=os.getenv("SKILLS_HUB_URL", ""),
             skills_url_allowlist=os.getenv("SKILLS_URL_ALLOWLIST", ""),
+            local_mcp_connectors=parse_connectors(os.getenv("LOCAL_MCP_CONNECTORS", "")),
             initial_admin_password=os.getenv("INITIAL_ADMIN_PASSWORD", ""),
         )

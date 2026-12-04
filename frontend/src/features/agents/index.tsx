@@ -293,6 +293,7 @@ function AgentConfigSheet({ mode, scope, canWrite, tagOptions, onClose, onSaved 
             detail={detail.data}
             profileDefaults={profileDefaults}
             mode={mode}
+            scope={scope}
             canWrite={canWrite}
             tagOptions={tagOptions}
             busy={mutation.isPending}
@@ -310,6 +311,7 @@ function VersionedEditor({ detail, mode, canWrite, onSave, ...props }: {
   detail?: AgentDetail
   profileDefaults?: Profiles
   mode: Mode
+  scope: string
   canWrite: boolean
   tagOptions: string[]
   busy: boolean

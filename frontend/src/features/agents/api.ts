@@ -42,6 +42,13 @@ type ModelConfig = {
   long_term_memory: boolean
 }
 
+export type LocalConnector = {
+  id: string
+  name: string
+  description: string
+  protocol: 'browser' | 'mcp'
+  tools: string[]
+}
 export type Capabilities = Record<'tools' | 'skills' | 'mcp' | 'knowledge_bases', string[]>
 export type Profiles = Record<'soul' | 'user' | 'memory' | 'agents', string>
 export type AgentDetail = AgentSummary & {
@@ -80,6 +87,7 @@ async function request<T>(path: string, method = 'GET', payload?: unknown): Prom
 }
 
 export const agentApi = {
+  localConnectors: () => request<{ items: LocalConnector[] }>('/local-connectors'),
   modelProviders: () => request<{ items: { id: string; display_name: string; default_model: string | null }[] }>('/model-providers'),
   list: () => request<{ items: AgentSummary[] }>(''),
   detail: (id: string) => request<AgentDetail>('/' + encodeURIComponent(id)),

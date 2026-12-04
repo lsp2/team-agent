@@ -7,6 +7,7 @@ from sqlalchemy import and_, or_, select
 from app.identity import Principal, require
 from app.identity.creator_names import usernames_by_id
 from app.knowledge.models import Library
+from app.local_connectors import configured_connectors, connector_catalog
 from app.sharing import (
     cancel_publication, lock_sharing, pending_for, pending_requests, permits, protect_pending_request,
     require_permission, submit, withdraw_approval_id,
@@ -145,6 +146,11 @@ def _bound_model(session, tenant_id, model):
         "provider_id": provider_id, "provider": "", "name": "", "url": None, "multimodal": False,
         "long_term_memory": model.get("long_term_memory", False),
     }
+
+
+@router.get("/local-connectors")
+def agent_local_connectors(request: Request, principal: Reader):
+    return {"items": connector_catalog(configured_connectors(request, principal.tenant_id))}
 
 
 @router.get("/model-providers")

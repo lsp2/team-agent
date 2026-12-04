@@ -23,7 +23,11 @@ export function CapabilityCard({
   const id = useId()
 
   return (
-    <Card className={cn('min-w-0 gap-3 py-3 shadow-none', checked && 'border-primary/60 bg-accent/30')}>
+    <Card className={cn('min-w-0 gap-3 py-3 shadow-none', !disabled && 'cursor-pointer', checked && 'border-primary/60 bg-accent/30')}
+      onClick={(event) => {
+        if (disabled || !(event.target instanceof Element) || event.target.closest('button, label, input, a')) return
+        onCheckedChange(!checked)
+      }}>
       <CardHeader className='grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto] gap-x-2 gap-y-1 px-3'>
         <CardTitle className='min-w-0 leading-snug'>
           <Label htmlFor={id} className={cn('block break-words leading-snug', !disabled && 'cursor-pointer')}>{title}</Label>

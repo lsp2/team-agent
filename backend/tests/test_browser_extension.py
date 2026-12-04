@@ -201,7 +201,7 @@ def test_browser_tool_round_trip_through_running_chat(tmp_path, monkeypatch):
             }).json()
             agent = api.post("/api/v1/agents", json={
                 "name": "Web", "status": "published", "model": {"provider_id": provider["id"]},
-                "capabilities": {"tools": ["browser.control"]},
+                "capabilities": {"mcp": ["local.browser"]},
             }).json()
             session = api.post("/api/v1/conversations", json={"agent_id": agent["id"]}).json()["id"]
             client_id = str(uuid4())

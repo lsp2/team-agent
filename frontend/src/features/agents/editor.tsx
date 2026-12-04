@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
-import { useId, useState, type FormEvent } from 'react'
-import { Check, Plus, Server, X } from 'lucide-react'
-import { toast } from 'sonner'
+import { useState, type FormEvent } from 'react'
+import { Check, Server, X } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { RequiredMark } from '@/components/required-mark'
 import { CapabilityCard } from './capability-card'
@@ -11,7 +11,6 @@ import { Field, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { SheetFooter } from '@/components/ui/sheet'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { ResourcePicker } from './resource-picker'
 import { AgentTagPicker } from './tag-picker'
 import { Switch } from '@/components/ui/switch'
@@ -28,7 +27,9 @@ const profileLabels: Record<keyof Profiles, string> = {
 }
 const emptyModel = { provider_id: null, provider: '', name: '', url: null, multimodal: false, long_term_memory: false }
 const emptyCapabilities = { tools: [], skills: [], mcp: [], knowledge_bases: [] }
-const knownToolsetIds = new Set([...TOOLSETS.map((toolset) => toolset.id), LEGACY_DELIVERY_ID])
+const legacyBrowserToolset = 'browser.control'
+const browserConnectorId = 'local.browser'
+const knownToolsetIds = new Set([...TOOLSETS.map((toolset) => toolset.id), LEGACY_DELIVERY_ID, legacyBrowserToolset])
 const emptyProfiles = { soul: '', user: '', memory: '', agents: '' }
 
 function initialInput(detail?: AgentDetail, visibility?: Visibility, copying?: boolean, profileDefaults?: Profiles): AgentInput {
@@ -52,15 +53,8 @@ function parseReferences(value: string) {
   return [...new Set(value.split(/[,，\n]/).map((item) => item.trim()).filter(Boolean))]
 }
 
-function McpDialog({disabled, onAdd}:{disabled:boolean;onAdd:(id:string)=>void}) {
-  const formId = useId()
-  const [id,setId]=useState('')
-  const [open,setOpen]=useState(false)
-  const add=()=>{const value=id.trim(); if(!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value)){toast.error('请输入合法 MCP 标识（字母、数字、点、下划线、冒号或连字符）');return} onAdd(value);setId('');setOpen(false);toast.success('已添加 MCP 标识')}
-  return <><Dialog open={open} onOpenChange={setOpen}><DialogTrigger asChild><Button type='button' variant='outline' disabled={disabled}><Plus className='mr-1 size-4'/>添加 MCP</Button></DialogTrigger><DialogContent><DialogHeader><DialogTitle>添加 MCP 标识</DialogTitle><DialogDescription>填写已存在的 MCP 标识，本操作只保存配置。</DialogDescription></DialogHeader><form id={formId} className='grid gap-4' onSubmit={event => { event.preventDefault(); add() }}><Input autoFocus value={id} disabled={disabled} onChange={e=>setId(e.target.value)} placeholder='例如 mcp-server-name' maxLength={128} required /></form><DialogFooter><Button type='button' variant='outline' onClick={()=>setOpen(false)}>取消</Button><Button type='submit' form={formId} disabled={disabled}>添加</Button></DialogFooter></DialogContent></Dialog></>
-}
-
-export function AgentEditor({ detail, profileDefaults, newVisibility, copying, requireProvider, tagOptions, submitLabel, readOnly, busy, error, onCancel, onSave, onReload, formId }: {
+export function AgentEditor({ scope, detail, profileDefaults, newVisibility, copying, requireProvider, tagOptions, submitLabel, readOnly, busy, error, onCancel, onSave, onReload, formId }: {
+  scope: string
   detail?: AgentDetail
   profileDefaults?: Profiles
   newVisibility?: Visibility
@@ -85,10 +79,19 @@ export function AgentEditor({ detail, profileDefaults, newVisibility, copying, r
   const provider = providerOptions.find((item) => item.id === input.model.provider_id)
 
   const [toolsTab, setToolsTab] = useState('tools')
-  const [selectedTools, setSelectedTools] = useState(() => [...new Set(input.capabilities.tools)])
+  const [selectedTools, setSelectedTools] = useState(() => [...new Set(input.capabilities.tools)].filter((id) => id !== legacyBrowserToolset))
+  const [selectedConnectors, setSelectedConnectors] = useState(() => [...new Set([
+    ...input.capabilities.mcp,
+    ...(input.capabilities.tools.includes(legacyBrowserToolset) ? [browserConnectorId] : []),
+  ])])
+  const localConnectors = useQuery({
+    queryKey: ['agent-local-connectors', scope],
+    queryFn: agentApi.localConnectors,
+    enabled: tab === 'capabilities' && toolsTab === 'mcp',
+  })
   const [references, setReferences] = useState(() => ({
     skills: input.capabilities.skills.join('\n'),
-    mcp: input.capabilities.mcp.join('\n'), knowledge_bases: input.capabilities.knowledge_bases.join('\n'),
+    knowledge_bases: input.capabilities.knowledge_bases.join('\n'),
   }))
   const [invalid, setInvalid] = useState('')
   const conflict = error instanceof AgentRequestError && error.status === 409
@@ -116,7 +119,7 @@ export function AgentEditor({ detail, profileDefaults, newVisibility, copying, r
     }
     const capabilities = {
       tools: selectedTools, skills: parseReferences(references.skills),
-      mcp: parseReferences(references.mcp), knowledge_bases: parseReferences(references.knowledge_bases),
+      mcp: selectedConnectors, knowledge_bases: parseReferences(references.knowledge_bases),
     }
     onSave({
       ...input,
@@ -224,7 +227,7 @@ export function AgentEditor({ detail, profileDefaults, newVisibility, copying, r
             <TabsList aria-label='能力类别' onKeyDown={(event) => event.stopPropagation()}
               className='flex h-auto w-full flex-wrap items-stretch justify-start gap-1 rounded-none border-b bg-transparent p-0 pb-2 sm:flex-col sm:self-start sm:border-b-0 sm:border-r sm:pb-0 sm:pr-2'>
               {[
-                ['tools', '工具集'], ['skills', '技能'], ['mcp', 'MCP'], ['knowledge_bases', '知识库'],
+                ['tools', '工具集'], ['skills', '技能'], ['mcp', '连接器'], ['knowledge_bases', '知识库'],
               ].map(([value, label]) => (
                 <TabsTrigger key={value} value={value}
                   className='justify-start rounded-md px-2.5 py-1.5 shadow-none data-[state=active]:bg-accent data-[state=active]:text-accent-foreground data-[state=active]:shadow-none sm:w-full'>
@@ -265,9 +268,36 @@ export function AgentEditor({ detail, profileDefaults, newVisibility, copying, r
                 onToggle={(id, checked) => setReferences(current => ({...current, knowledge_bases: (checked ? [...parseReferences(current.knowledge_bases), id] : parseReferences(current.knowledge_bases).filter(value => value !== id)).join('\n')}))} />
             </TabsContent>
             <TabsContent value='mcp' className='mt-0 space-y-3'>
-              <p className='text-xs text-muted-foreground'>只保存 MCP 标识；不会创建或连接服务。</p>
-              <McpDialog disabled={!!readOnly || busy} onAdd={id => setReferences(current => ({...current, mcp: [...new Set([...parseReferences(current.mcp), id])].join('\n')}))} />
-              <div className='space-y-2'>{parseReferences(references.mcp).map(id => <div key={id} className='flex items-center justify-between gap-2 rounded-md border p-3 text-sm'><code className='break-all'>{id}</code><Button type='button' size='sm' variant='ghost' disabled={readOnly || busy} onClick={() => setReferences(current => ({...current, mcp: parseReferences(current.mcp).filter(value => value !== id).join('\n')}))}><X className='mr-1 size-4'/>移除</Button></div>)}{!references.mcp.trim()&&<p className='text-sm text-muted-foreground'>尚未配置 MCP 标识</p>}</div>
+              <p className='text-xs text-muted-foreground'>启用连接器后，智能体可使用当前连接提供的工具。</p>
+              {localConnectors.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载连接器…</p>}
+              {localConnectors.isError && (
+                <Button type='button' variant='outline' size='sm' onClick={() => void localConnectors.refetch()}>重新加载连接器</Button>
+              )}
+              {localConnectors.isSuccess && (
+                <>
+                  <div className='grid min-w-0 gap-3 sm:grid-cols-2'>
+                    {localConnectors.data.items.map((connector) => (
+                      <CapabilityCard key={connector.id} title={connector.name} description={connector.description}
+                        checked={selectedConnectors.includes(connector.id)} disabled={readOnly || busy}
+                        onCheckedChange={(checked) => setSelectedConnectors((current) => checked
+                          ? [...new Set([...current, connector.id])]
+                          : current.filter((id) => id !== connector.id))}>
+                        <Badge variant='secondary'>{connector.protocol === 'mcp' ? 'MCP' : '浏览器扩展'}</Badge>
+                        <ul className='mt-2 space-y-0.5 break-all font-mono text-xs text-muted-foreground'>
+                          {connector.tools.map((tool) => <li key={tool}>{tool}</li>)}
+                        </ul>
+                      </CapabilityCard>
+                    ))}
+                  </div>
+                  {selectedConnectors.filter((id) => !localConnectors.data.items.some((item) => item.id === id)).map((id) => (
+                    <div key={id} className='flex items-center justify-between gap-2 rounded-md border border-dashed p-2 text-sm'>
+                      <span className='min-w-0'><Badge variant='outline'>未接入</Badge> <code className='break-all'>{id}</code></span>
+                      <Button type='button' variant='ghost' size='sm' disabled={readOnly || busy}
+                        onClick={() => setSelectedConnectors((current) => current.filter((value) => value !== id))}>移除</Button>
+                    </div>
+                  ))}
+                </>
+              )}
             </TabsContent>
             </ScrollArea>
           </Tabs>
