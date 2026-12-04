@@ -7,7 +7,7 @@ from xml.sax.saxutils import escape, quoteattr
 
 import httpx
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 from typing import Annotated
 
 from .browser_extension.jobs import BROWSER_TOOL, BROWSER_TOOL_NAME, BrowserAction
@@ -51,14 +51,22 @@ class QuestionInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     prompt: str = Field(min_length=1, max_length=400)
-    options: list[Annotated[str, StringConstraints(min_length=1, max_length=140)]] = Field(min_length=2, max_length=6)
+    options: list[Annotated[str, StringConstraints(min_length=1, max_length=140)]] = Field(default_factory=list, max_length=6)
+    multiple: bool = Field(default=False, description="Allow selecting more than one option.")
+    allow_text: bool = Field(default=False, description="Allow a custom answer, including when options is empty.")
+
+    @model_validator(mode="after")
+    def validate_options(self):
+        if len(set(self.options)) != len(self.options) or (not self.allow_text and len(self.options) < 2):
+            raise ValueError("用 2 至 6 个不同的选项提问，或启用自填")
+        return self
 
 
 ASK_USER = {
     "type": "function",
     "function": {
         "name": "ask_user",
-        "description": "Pause to ask the user one required single-choice question and receive their selected option. Use for clarifications or when asked to provide clickable choices.",
+        "description": "Pause for one required user answer. The default is single choice. Set multiple for multiple selections and allow_text for a custom answer. For a text-only question set allow_text and omit options.",
         "parameters": QuestionInput.model_json_schema(),
     },
 }
@@ -306,7 +314,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
     )
     if "ask_user" in names:
         availability += (
-            "需要用户从明确选项中做决定才能继续时，必须调用 ask_user 等待选择。"
+            "需要用户作出决定或补充信息才能继续时，调用 ask_user 等待回答。可设置 multiple 允许多选，设置 allow_text 允许自填。"
             "用户要求可点击的选项时也必须调用它。不要在普通回复里列出同样的待答选项。"
         )
     if messages and messages[0]["role"] == "system":
@@ -381,12 +389,10 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             if call["function"]["name"] == "ask_user" and "ask_user" in names:
                 try:
                     question = QuestionInput.model_validate_json(call["function"]["arguments"])
-                    if len(set(question.options)) != len(question.options):
-                        raise ValueError("Duplicate choices")
-                except (ValidationError, ValueError):
-                    result = {"error": "请提交一个问题和 2 至 6 个不同的选项"}
+                except ValidationError:
+                    result = {"error": "请提供问题和 2 至 6 个不同的选项，或启用 allow_text 允许自填"}
                 else:
-                    result = await ask_user(question.prompt, question.options)
+                    result = await ask_user(question)
             elif call["function"]["name"] == BROWSER_TOOL_NAME and BROWSER_TOOL_NAME in names:
                 try:
                     arguments = BrowserAction.model_validate_json(call["function"]["arguments"])

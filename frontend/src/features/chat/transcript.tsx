@@ -12,7 +12,7 @@ import {
   MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem,
   MessageScrollerProvider, MessageScrollerViewport,
 } from '@/components/ui/message-scroller'
-import { type ChatFile, type Turn } from './api'
+import { type ChatFile, type QuestionAnswer, type Turn } from './api'
 import { RunTrace } from './run-trace'
 import { ChatQuestionnaire } from './questionnaire'
 
@@ -29,7 +29,7 @@ type Props = {
   canLoadOlder: boolean
   onLoadOlder: () => void
   onPreview: (turnId: string, file: ChatFile) => void
-  onAnswer: (turnId: string, questionId: string, choice: number) => Promise<void>
+  onAnswer: (turnId: string, questionId: string, answer: QuestionAnswer) => Promise<void>
 }
 
 export function ChatTranscript({ turns, agentName, description, loading, loadingOlder, canLoadOlder, onLoadOlder, onPreview, onAnswer }: Props) {
@@ -119,7 +119,7 @@ function AssistantReply({ turn, onAnswer }: { turn: Turn; onAnswer: Props['onAns
         <Fragment key={question.id}>
           <ReplyMarkdown text={text} />
           <ChatQuestionnaire question={question} active={running}
-            onAnswer={(choice) => onAnswer(turn.id, question.id, choice)} />
+            onAnswer={(answer) => onAnswer(turn.id, question.id, answer)} />
         </Fragment>
       ))}
       <ReplyMarkdown text={turn.answer.slice(previous)} streaming={running} />

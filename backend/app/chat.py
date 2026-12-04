@@ -16,7 +16,7 @@ import anyio
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, and_, case, false, func, or_, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -110,8 +110,39 @@ class ReadTurn(BaseModel):
     turn_id: str = Field(pattern=r"^[a-f0-9]{32}$")
 
 
+ChoiceIndex = Annotated[int, Field(ge=0, le=5, strict=True)]
+
+
 class QuestionAnswer(BaseModel):
-    choice: int = Field(ge=0, le=5, strict=True)
+    model_config = ConfigDict(extra="forbid")
+
+    choice: ChoiceIndex | None = None
+    choices: list[ChoiceIndex] = Field(default_factory=list, max_length=6)
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)] | None = None
+
+    @model_validator(mode="after")
+    def validate_answer(self):
+        if self.choice is not None and self.choices:
+            raise ValueError("请使用单个选项或选项列表")
+        if len(set(self.choices)) != len(self.choices):
+            raise ValueError("选项不能重复")
+        if self.choice is None and not self.choices and self.text is None:
+            raise ValueError("请选择选项或输入回答")
+        return self
+
+    def answer(self):
+        answer = {"choices": [self.choice] if self.choice is not None else sorted(self.choices)}
+        if self.text is not None:
+            answer["text"] = self.text
+        return answer
+
+
+def stored_question_answer(question):
+    if answer := question.get("answer"):
+        return answer
+    if question.get("selected") is not None:
+        return {"choices": [question["selected"]]}
+    return None
 
 
 class FileReference(BaseModel):
@@ -625,7 +656,8 @@ def complete_turn(db, turn_id, status, answer, source, trace=None):
                 ChatTurn, ChatTurn.conversation_id == ChatSession.id,
             ).where(ChatTurn.id == turn_id).with_for_update(of=ChatSession))
         final_status = session.scalar(update(ChatTurn).where(
-            ChatTurn.id == turn_id, ChatTurn.status == "running",
+            ChatTurn.id == turn_id,
+            or_(ChatTurn.status == "running", and_(ChatTurn.status == "interrupted", ChatTurn.stop_requested)),
         ).values(
             status=case((ChatTurn.stop_requested, "interrupted"), else_=status),
             answer=answer, model_text=source, run_trace=trace or [],
@@ -720,7 +752,7 @@ async def monitor_turn(database, turn_id, feed, worker):
             if stopped:
                 worker.cancel()
                 return
-            if question and question["id"] == feed.waiting_for and question["selected"] is not None:
+            if question and question["id"] == feed.waiting_for and stored_question_answer(question) is not None:
                 feed.question_answer = question
                 feed.answered.set()
         except Exception:
@@ -741,7 +773,7 @@ def open_question(database, turn_id, question, answer):
         return True
 
 
-async def wait_for_choice(database, turn_id, feed, deadline, prompt, options):
+async def wait_for_choice(database, turn_id, feed, deadline, definition):
     remaining = deadline.when() - asyncio.get_running_loop().time()
     if remaining <= 0:
         raise TimeoutError
@@ -749,8 +781,7 @@ async def wait_for_choice(database, turn_id, feed, deadline, prompt, options):
     answer = "".join(feed.pieces)
     question = {
         "id": uuid4().hex,
-        "prompt": prompt,
-        "options": options,
+        **definition.model_dump(),
         "selected": None,
         # JavaScript string slicing counts UTF-16 code units.
         "answer_offset": len(answer.encode("utf-16-le")) // 2,
@@ -770,8 +801,13 @@ async def wait_for_choice(database, turn_id, feed, deadline, prompt, options):
             raise HTTPException(408, "等待用户选择超时，请重新发起本轮") from None
         answered = feed.question_answer
         feed.publish("question", question=answered)
-        index = answered["selected"]
-        return {"selection": options[index], "choice": index}
+        answer = stored_question_answer(answered)
+        indices = answer["choices"]
+        options = definition.options
+        if not definition.multiple and indices and "text" not in answer:
+            index = indices[0]
+            return {"selection": options[index], "choice": index}
+        return {**answer, "selections": [options[index] for index in indices]}
     finally:
         feed.waiting_for = None
         deadline.reschedule(asyncio.get_running_loop().time() + remaining)
@@ -804,8 +840,8 @@ async def generate_turn(database, store, payload, reservation, feed):
     status, source, error = "interrupted", "", None
     try:
         async with asyncio.timeout(RUN_TIMEOUT) as deadline:
-            async def ask_user(prompt, options):
-                return await wait_for_choice(database, turn_id, feed, deadline, prompt, options)
+            async def ask_user(question):
+                return await wait_for_choice(database, turn_id, feed, deadline, question)
 
             async def browser(command):
                 return await execute_browser(database, reference_digest, payload.browser_client_id, session_id, turn_id, command)
@@ -1035,18 +1071,28 @@ def turn_state(session_id: str, turn_id: str, request: Request, principal: Reade
         return turn_view(turn)
 
 
-@router.post("/{session_id}/turns/{turn_id}/stop", status_code=204)
-def stop_turn(session_id: str, turn_id: str, request: Request, principal: Reader):
+def interrupt_turns(request, principal, session_id, turn_id=None):
     with _db(request).session() as db:
-        owned_session(db, principal, session_id)
-        turn = db.get(ChatTurn, turn_id)
-        if not turn or turn.conversation_id != session_id:
-            raise HTTPException(404, "会话消息不存在")
-        db.execute(update(ChatTurn).where(
-            ChatTurn.id == turn_id, ChatTurn.status == "running",
-        ).values(stop_requested=True))
+        owned_session(db, principal, session_id, lock=True)
+        criteria = [ChatTurn.conversation_id == session_id, ChatTurn.status == "running"]
+        if turn_id is not None:
+            turn = db.get(ChatTurn, turn_id)
+            if turn is None or turn.conversation_id != session_id:
+                raise HTTPException(404, "会话消息不存在")
+            criteria.append(ChatTurn.id == turn_id)
+        db.execute(update(ChatTurn).where(*criteria).values(status="interrupted", stop_requested=True))
         db.commit()
     return Response(status_code=204)
+
+
+@router.post("/{session_id}/stop", status_code=204)
+def stop_conversation(session_id: str, request: Request, principal: Reader):
+    return interrupt_turns(request, principal, session_id)
+
+
+@router.post("/{session_id}/turns/{turn_id}/stop", status_code=204)
+def stop_turn(session_id: str, turn_id: str, request: Request, principal: Reader):
+    return interrupt_turns(request, principal, session_id, turn_id)
 
 
 @router.post("/{session_id}/turns/{turn_id}/questions/{question_id}/answer", status_code=204)
@@ -1060,16 +1106,24 @@ def answer_question(session_id: str, turn_id: str, question_id: str, payload: Qu
         question = next((item for item in turn.questions if item["id"] == question_id), None) if turn else None
         if not question:
             raise HTTPException(404, "问题不存在")
-        if question["selected"] == payload.choice:
+        answer = payload.answer()
+        choices = answer["choices"]
+        saved = stored_question_answer(question)
+        if saved == answer:
             return Response(status_code=204)
-        if turn.status != "running" or turn.stop_requested or question["selected"] is not None:
+        if turn.status != "running" or turn.stop_requested or saved is not None:
             raise HTTPException(409, "该问题已提交或会话已结束")
         if datetime.fromisoformat(question["expires_at"]) <= now():
             raise HTTPException(409, "该问题已超时")
-        if payload.choice >= len(question["options"]):
-            raise HTTPException(422, "选项无效")
+        multiple = question.get("multiple", False)
+        if (any(index >= len(question["options"]) for index in choices)
+                or (not multiple and len(choices) + int("text" in answer) > 1)
+                or ("text" in answer and not question.get("allow_text"))):
+            raise HTTPException(422, "回答不符合此问卷的选项设置")
+        selected = choices[0] if choices and not multiple else None
         turn.questions = [
-            {**item, "selected": payload.choice} if item["id"] == question_id else item for item in turn.questions
+            {**item, "selected": selected, "answer": answer} if item["id"] == question_id else item
+            for item in turn.questions
         ]
         db.commit()
     return Response(status_code=204)

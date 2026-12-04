@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { ChatAgentPicker } from '@/features/chat/agent-picker'
-import { chatApi, type ChatFile, type ChatSession, type SendInput, type SessionChanges, type Turn } from '@/features/chat/api'
+import { chatApi, type ChatFile, type ChatSession, type QuestionAnswer, type SendInput, type SessionChanges, type Turn } from '@/features/chat/api'
 import { ChatComposer } from '@/features/chat/composer'
 import { useChatBrowser } from '@/features/browser-extension/use-chat-browser'
 import { ConversationList } from '@/features/chat/conversation-list'
@@ -62,7 +62,8 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
     refetchInterval: (query) => query.state.data?.pages.some((page) => page.items.some((row) => row.running)) ? 2500 : 15000,
   })
   const rows = [...new Map(sessions.data?.pages.flatMap((page) => page.items.map((row) => [row.id, row] as const))).values()]
-  const listedUnreadId = rows.find((row) => row.id === sessionId)?.unread_turn_id
+  const listedSession = rows.find((row) => row.id === sessionId)
+  const listedUnreadId = listedSession?.unread_turn_id
   const historyKey = ['chat', scope, 'history', sessionId]
   const history = useQuery({
     queryKey: historyKey,
@@ -91,8 +92,10 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
   const viewingLatestResult = Boolean(unreadId && history.data?.turns.some((turn) => turn.id === unreadId && turn.status === 'completed'))
   const messages = [...new Map([...older, ...(history.data?.turns ?? [])].map((turn) => [turn.id, turn])).values()]
   const turns = live ? [...messages.filter((turn) => turn.id !== live.id), live] : messages
-  const runningTurn = turns.find((turn) => turn.status === 'running')
-  const waiting = !busy && Boolean(runningTurn)
+  const currentRun = live ?? persistedRun
+  const runningTurn = currentRun?.status === 'running' ? currentRun : undefined
+  const generating = Boolean(runningTurn || listedSession?.running)
+  const waiting = !busy && generating
   const browser = useChatBrowser(scope, runningIds.size > 0 || waiting, (id, page) => {
     setPreviewDocks((current) => {
       const dock = current[id] ?? emptyDock
@@ -100,7 +103,7 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
       return { ...current, [id]: openTab({ ...dock, tabs: dock.tabs.map((item) => item.id === tab.id ? tab : item) }, tab) }
     })
   })
-  const [stoppingTurn, setStoppingTurn] = useState<string>()
+  const [stoppingSession, setStoppingSession] = useState<string>()
   const before = cursor === undefined ? history.data?.before : cursor
 
   useEffect(() => {
@@ -130,10 +133,10 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
   }, [client, scope, sessionId, persistedRun, progress.data])
 
   useEffect(() => {
-    if (sessionId && listedUnreadId) {
+    if (sessionId && (listedUnreadId || listedSession?.running)) {
       void client.invalidateQueries({ queryKey: ['chat', scope, 'history', sessionId] })
     }
-  }, [client, scope, sessionId, listedUnreadId])
+  }, [client, scope, sessionId, listedUnreadId, listedSession?.running])
 
   useEffect(() => {
     if (!visible || !viewingLatestResult || !sessionId || !unreadId) return
@@ -315,21 +318,26 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
   }
 
   async function stop() {
-    if (!sessionId || !runningTurn || stoppingTurn === runningTurn.id) return
-    const id = runningTurn.id
-    setStoppingTurn(id)
+    if (!sessionId || !generating || stoppingSession === sessionId) return
+    const id = sessionId
+    setStoppingSession(id)
     try {
-      await chatApi.stopTurn(sessionId, id)
+      await chatApi.stopConversation(id)
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['chat', scope, 'history', id] }),
+        client.invalidateQueries({ queryKey: ['chat', scope, 'turn', id] }),
+        client.invalidateQueries({ queryKey: ['chat', scope, 'sessions'] }),
+      ])
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '停止失败，请重试')
     } finally {
-      setStoppingTurn((current) => current === id ? undefined : current)
+      setStoppingSession((current) => current === id ? undefined : current)
     }
   }
 
-  async function answer(turnId: string, questionId: string, choice: number) {
+  async function answer(turnId: string, questionId: string, response: QuestionAnswer) {
     if (!sessionId) throw new Error('会话不可用')
-    await chatApi.answerQuestion(sessionId, turnId, questionId, choice)
+    await chatApi.answerQuestion(sessionId, turnId, questionId, response)
     void client.invalidateQueries({ queryKey: ['chat', scope, 'turn', sessionId, turnId] })
   }
 
@@ -409,7 +417,7 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
         <ChatComposer key={draftKey} options={agentOptions.data} sessionFiles={sessionFiles}
           canLoadOlderFiles={canReadFiles && Boolean(before)} loadingOlderFiles={loadingOlder}
           onLoadOlderFiles={() => void loadOlder()} disabled={!agent || history.isError || agentOptions.isError} busy={busy} waiting={waiting}
-          canUpload={canUpload} canStop={Boolean(runningTurn && stoppingTurn !== runningTurn.id)}
+          canUpload={canUpload} canStop={generating && stoppingSession !== sessionId}
           onStop={() => void stop()} onSend={send} />
       </section>
     </ChatWorkspace>

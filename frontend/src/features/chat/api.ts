@@ -27,11 +27,15 @@ export type RunStep = {
   duration_ms?: number
   truncated?: boolean
 }
+export type QuestionAnswer = { choices: number[]; text?: string }
 export type ChatQuestion = {
   id: string
   prompt: string
   options: string[]
   selected: number | null
+  multiple?: boolean
+  allow_text?: boolean
+  answer?: QuestionAnswer
   answer_offset?: number
   expires_at: string
 }
@@ -106,12 +110,12 @@ export const chatApi = {
   },
   turnState: (sessionId: string, turnId: string, signal: AbortSignal) =>
     json<Turn>('/' + sessionId + '/turns/' + turnId + '/state', { signal }),
-  async stopTurn(sessionId: string, turnId: string) {
-    await request('/' + sessionId + '/turns/' + turnId + '/stop', { method: 'POST' })
+  async stopConversation(id: string) {
+    await request('/' + id + '/stop', { method: 'POST' })
   },
-  async answerQuestion(sessionId: string, turnId: string, questionId: string, choice: number) {
+  async answerQuestion(sessionId: string, turnId: string, questionId: string, answer: QuestionAnswer) {
     await request('/' + sessionId + '/turns/' + turnId + '/questions/' + questionId + '/answer', {
-      method: 'POST', headers: jsonHeaders, body: JSON.stringify({ choice }),
+      method: 'POST', headers: jsonHeaders, body: JSON.stringify(answer),
     })
   },
   fileUrl: (sessionId: string, turnId: string, fileId: string) =>
