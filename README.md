@@ -16,6 +16,8 @@ pnpm run status
 
 开发态从宿主机工程根目录运行，进程统一由 PM2 管理：pnpm start 启动、pnpm run status 查看、pnpm run logs 查看日志、pnpm run restart 应用环境变量变更、pnpm stop 停止。scripts/pm2.sh 自行解析 Node 20 与 uv 的绝对路径，使用默认 PM2 主目录 ~/.pm2，因此 pm2 list 与工程脚本看到同一组进程。服务器默认 PATH 不含 Node 20 与 pnpm，首次使用需执行一次 source ~/.profile 加载 ~/.local/bin 下的 pm2 与 pnpm 入口。Vite 监听 5173 并将 /api 转发到回环地址的 8000 端口。当前主机环境的配置见 docs/ops.md。
 
+浏览器扩展的安装、网页授权和发布流程见[浏览器扩展说明](docs/browser-extension.md)。
+
 开发环境只使用 PM2，不重建镜像：除明确要求外，不执行 docker compose build、up 或 restart，也不重启已运行的容器。容器仅用于内网交付验收。
 
 自定义模型供应商的出站白名单、内网地址示例和配置生效步骤见[模型供应商部署说明](docs/ops.md#模型供应商出站白名单)。

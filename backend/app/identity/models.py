@@ -14,6 +14,12 @@ class Tenant(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
+class BrowserPublishDefault(Base):
+    __tablename__ = "browser_extension_publish_v1"
+
+    tenant_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+
+
 class Role(Base):
     __tablename__ = "identity_roles"
 

@@ -69,6 +69,7 @@ class Database:
                     self._migrate_knowledge(connection)
                     self._migrate_sharing_roles(connection)
                     self._migrate_template_permissions(connection)
+                    self._migrate_browser_publish_permission(connection)
                     self._retire_duplicate_sharing_actions(connection)
                     initialize_shared_soul(connection)
                     inspector = inspect(connection)
@@ -187,6 +188,32 @@ class Database:
                     "ON CONFLICT (tenant_id, slug) DO UPDATE SET version = EXCLUDED.version",
                     (tenant, slug, uuid4().hex),
                 )
+
+    @staticmethod
+    def _migrate_browser_publish_permission(connection: Connection) -> None:
+        from uuid import uuid4
+
+        from sqlalchemy.dialects.postgresql import insert
+
+        from app.identity.models import Role, RoleRevision
+
+        tenants = connection.exec_driver_sql("""
+            INSERT INTO browser_extension_publish_v1 (tenant_id)
+            SELECT tenant_id FROM identity_roles WHERE slug = 'developer'
+            ON CONFLICT DO NOTHING RETURNING tenant_id
+        """).scalars().all()
+        for tenant_id in tenants:
+            criteria = (Role.tenant_id == tenant_id, Role.slug == "developer")
+            permissions = set(connection.scalar(select(Role.permissions).where(*criteria)))
+            if "connectors.browser.publish" in permissions:
+                continue
+            permissions.add("connectors.browser.publish")
+            connection.execute(update(Role).where(*criteria).values(permissions=sorted(permissions)))
+            revision = insert(RoleRevision).values(tenant_id=tenant_id, slug="developer", version=uuid4().hex)
+            connection.execute(revision.on_conflict_do_update(
+                index_elements=[RoleRevision.tenant_id, RoleRevision.slug],
+                set_={"version": revision.excluded.version},
+            ))
 
     @staticmethod
     def _retire_duplicate_sharing_actions(connection: Connection) -> None:

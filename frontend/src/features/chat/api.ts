@@ -51,6 +51,7 @@ export type SendInput = {
   text: string
   model: string | null
   max_steps: number
+  browser_client_id?: string
   skill_ids: string[]
   upload_ids: string[]
   library_ids: string[]

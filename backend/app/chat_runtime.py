@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 from typing import Annotated
 
+from .browser_extension.jobs import BROWSER_TOOL, BROWSER_TOOL_NAME, BrowserAction
 from .chat_files import MAX_SAVE_ARGUMENTS, SAVE_FILE_NAME, SAVE_FILE_TOOL, SaveFileInput
 from .office_tools import OFFICE_FORMATS, OFFICE_INPUTS, office_tool_definition
 from .providers import model_status_message
@@ -85,6 +86,7 @@ SEARCH_KNOWLEDGE = {
 
 
 TOOL_TITLES = {
+    BROWSER_TOOL_NAME: "浏览器操作",
     "ask_user": "请用户选择",
     SAVE_FILE_NAME: "保存会话文件",
     "read_attachment": "模型调用附件读取",
@@ -278,7 +280,7 @@ def reasoning_step(id_, status, started, summary, shown_thought, truncated):
 
 async def run_agent(service, model, messages, attachments, tools_enabled, max_steps, *,
                     session_files=None, skill_names=None, ask_user=None, show_provider_reasoning=False,
-                    office_tools=(), read_office=None, save_file=None, knowledge=None):
+                    office_tools=(), read_office=None, save_file=None, knowledge=None, browser=None):
     tools = []
     if max_steps > 1:
         if ask_user is not None:
@@ -295,6 +297,8 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             tools.extend((LIST_KNOWLEDGE, SEARCH_KNOWLEDGE))
         if read_office is not None:
             tools.extend(office_tool_definition(name) for name in office_tools)
+        if browser is not None:
+            tools.append(BROWSER_TOOL)
     names = [tool["function"]["name"] for tool in tools]
     availability = (
         "本轮可调用工具 " + "、".join(f"{TOOL_TITLES[name]}（{name}）" for name in names) + "。"
@@ -383,6 +387,13 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                     result = {"error": "请提交一个问题和 2 至 6 个不同的选项"}
                 else:
                     result = await ask_user(question.prompt, question.options)
+            elif call["function"]["name"] == BROWSER_TOOL_NAME and BROWSER_TOOL_NAME in names:
+                try:
+                    arguments = BrowserAction.model_validate_json(call["function"]["arguments"])
+                except ValidationError:
+                    result = {"error": "浏览器操作参数无效，请先列出授权标签页并读取目标页面"}
+                else:
+                    result = await browser(arguments)
             elif call["function"]["name"] == SAVE_FILE_NAME and SAVE_FILE_NAME in names:
                 raw_args = call["function"]["arguments"]
                 save_argument_budget -= len(raw_args)

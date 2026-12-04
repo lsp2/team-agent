@@ -22,6 +22,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from .agents_domain.models import AgentRecord, now
 from .agents_domain.routes import Reader, _db, _visible
+from .browser_extension.jobs import BROWSER_TOOLSET, execute_browser
 from .chat_attachments import AttachmentContent, MAX_ATTACHMENT_TEXT, MAX_IMAGE_BYTES, attachment_text, open_attachment, prepare_attachment
 from .chat_files import SAVE_FILE_TOOLSET, save_session_file, saved_file_view
 from .chat_runtime import MAX_ANSWER, MAX_HISTORY, run_agent, system_prompt
@@ -105,6 +106,7 @@ class NewTurn(BaseModel):
     text: str = Field(default="", max_length=24_000)
     model: str | None = Field(default=None, min_length=1, max_length=128)
     max_steps: int = Field(default=8, ge=1, le=32)
+    browser_client_id: UUID | None = None
     skill_ids: list[Annotated[str, Field(min_length=1, max_length=32)]] = Field(default_factory=list, max_length=8)
     upload_ids: list[UUID] = Field(default_factory=list, max_length=8)
     file_references: list[FileReference] = Field(default_factory=list, max_length=8)
@@ -524,7 +526,8 @@ def reserve_turn(request, principal, session_id, payload):
         can_save_file = SAVE_FILE_TOOLSET in toolsets and principal.allows("uploads.read") and principal.allows("uploads.write")
         knowledge_enabled = (KNOWLEDGE_TOOLSET in toolsets and principal.allows("knowledge.read")
                              and bool(agent.capabilities.get("knowledge_bases")))
-        needs_identity = office_files or libraries or payload.file_references or can_save_file or knowledge_enabled
+        browser_enabled = bool(payload.browser_client_id and BROWSER_TOOLSET in toolsets)
+        needs_identity = office_files or libraries or payload.file_references or can_save_file or knowledge_enabled or browser_enabled
         reference_digest = token_digest(token_from_request(request)) if needs_identity else None
         skill_names = None
         if "skills.manage" in toolsets:
@@ -555,7 +558,7 @@ def reserve_turn(request, principal, session_id, payload):
         show_provider_reasoning = _provider_origin(provider.data["url"]) == ("https", "api.deepseek.com", 443)
         return (service, model, files, [{"role": "system", "content": instructions}, *history], view,
                 bool(selected.get("multimodal")), tools_enabled, session_files, skill_names, show_provider_reasoning,
-                office_files, reference_digest, session_id, can_save_file, knowledge_enabled)
+                office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled)
 
 
 def complete_turn(db, turn_id, status, answer, source, trace=None):
@@ -729,7 +732,7 @@ _file_write_slots = anyio.CapacityLimiter(8)
 
 async def generate_turn(database, store, payload, reservation, feed):
     (service, model, files, messages, view, vision, tools_enabled, session_files, skill_names,
-     show_provider_reasoning, office_files, reference_digest, session_id, can_save_file, knowledge_enabled) = reservation
+     show_provider_reasoning, office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled) = reservation
     turn_id = view["id"]
     monitor = asyncio.create_task(monitor_turn(database, turn_id, feed, asyncio.current_task()))
     status, source, error = "interrupted", "", None
@@ -737,6 +740,9 @@ async def generate_turn(database, store, payload, reservation, feed):
         async with asyncio.timeout(RUN_TIMEOUT) as deadline:
             async def ask_user(prompt, options):
                 return await wait_for_choice(database, turn_id, feed, deadline, prompt, options)
+
+            async def browser(command):
+                return await execute_browser(database, reference_digest, payload.browser_client_id, session_id, turn_id, command)
 
             async def save_file(args):
                 def authorize(db):
@@ -887,6 +893,7 @@ async def generate_turn(database, store, payload, reservation, feed):
                 show_provider_reasoning=show_provider_reasoning,
                 office_tools=office_tools, read_office=model_read_office,
                 save_file=save_file if can_save_file else None, knowledge=knowledge if knowledge_enabled else None,
+                browser=browser if browser_enabled else None,
             )) as updates:
                 async for kind, update in updates:
                     if kind == "trace":

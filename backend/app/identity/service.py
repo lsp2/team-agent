@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.sharing_permissions import DIRECT_CREATION_PERMISSIONS, TEAM_PERMISSIONS
 
-from .models import LoginSession, Role, RoleRevision, Tenant, User
+from .models import BrowserPublishDefault, LoginSession, Role, RoleRevision, Tenant, User
 
 
 _LOGIN_SALT_BYTES = 16
@@ -20,7 +20,7 @@ READ_PERMISSIONS = {"agents.read", "documents.read", "knowledge.read", "platform
 WRITE_PERMISSIONS = {"agents.write", "documents.write", "knowledge.write", "uploads.write"}
 DEFAULT_PERMISSIONS = {
     "viewer": READ_PERMISSIONS,
-    "developer": READ_PERMISSIONS | WRITE_PERMISSIONS | (TEAM_PERMISSIONS.keys() - DIRECT_CREATION_PERMISSIONS),
+    "developer": READ_PERMISSIONS | WRITE_PERMISSIONS | {"connectors.browser.publish"} | (TEAM_PERMISSIONS.keys() - DIRECT_CREATION_PERMISSIONS),
     "admin": {"*"},
     "owner": READ_PERMISSIONS | WRITE_PERMISSIONS,
 }
@@ -56,6 +56,7 @@ def create_tenant(db: Session, tenant_id: str, name: str) -> Tenant:
         Role(tenant_id=tenant_id, slug=slug, permissions=sorted(permissions))
         for slug, permissions in DEFAULT_PERMISSIONS.items()
     ])
+    db.add(BrowserPublishDefault(tenant_id=tenant_id))
     db.flush()
     return tenant
 

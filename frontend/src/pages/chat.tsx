@@ -8,9 +8,10 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { ChatAgentPicker } from '@/features/chat/agent-picker'
 import { chatApi, type ChatFile, type ChatSession, type SendInput, type Turn } from '@/features/chat/api'
 import { ChatComposer } from '@/features/chat/composer'
+import { useChatBrowser } from '@/features/browser-extension/use-chat-browser'
 import { ConversationList } from '@/features/chat/conversation-list'
 import { ChatTranscript } from '@/features/chat/transcript'
-import { directoryTab, emptyDock, fileTab, guideTab, openTab, PreviewDock, type DockState } from '@/features/chat/preview-dock'
+import { browserPageTab, directoryTab, emptyDock, fileTab, guideTab, openTab, PreviewDock, type DockState } from '@/features/chat/preview-dock'
 import { ChatWorkspace } from '@/features/chat/workspace'
 
 type Props = { scope: string; canUpload: boolean; canReadFiles: boolean }
@@ -91,6 +92,13 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
   const turns = live ? [...messages.filter((turn) => turn.id !== live.id), live] : messages
   const runningTurn = turns.find((turn) => turn.status === 'running')
   const waiting = !busy && Boolean(runningTurn)
+  const browser = useChatBrowser(scope, runningIds.size > 0 || waiting, (id, page) => {
+    setPreviewDocks((current) => {
+      const dock = current[id] ?? emptyDock
+      const tab = browserPageTab(page)
+      return { ...current, [id]: openTab({ ...dock, tabs: dock.tabs.map((item) => item.id === tab.id ? tab : item) }, tab) }
+    })
+  })
   const [stoppingTurn, setStoppingTurn] = useState<string>()
   const before = cursor === undefined ? history.data?.before : cursor
 
@@ -231,7 +239,7 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
     setRunningIds(new Set(runs.current.keys()))
     let subscribed = false
     try {
-      await chatApi.stream(id, input, abort.signal, (event) => {
+      await chatApi.stream(id, { ...input, browser_client_id: browser.clientId }, abort.signal, (event) => {
         if (event.type === 'start') {
           subscribed = true
           updateLive(id, () => event.turn)
@@ -323,6 +331,7 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
   return (
     <ChatWorkspace
       preview={dock.open ? <PreviewDock dock={dock} files={previewFiles} canReadFiles={canReadFiles}
+        browserConnected={browser.connected} browserTabs={browser.tabs} onBrowserPage={(tabId) => browser.read(tabId, dockKey)}
         scope={scope} libraries={agentOptions.isError ? [] : agentOptions.data?.libraries ?? []}
         librariesLoading={agentOptions.isFetching && !agentOptions.data}
         canLoadOlder={Boolean(before)} loadingOlder={loadingOlder} onLoadOlder={() => void loadOlder()} onChange={updateDock} onReturnFocus={() => previewToggle.current?.focus()} /> : undefined}
