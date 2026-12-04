@@ -1,4 +1,4 @@
-import { ArrowUp, BookOpen, ChevronDown, FileText, Plus, RotateCw, Settings2, Sparkles, Square, X } from 'lucide-react'
+import { ArrowUp, BookOpen, ChevronDown, FileText, Plus, RotateCw, Sparkles, Square, X } from 'lucide-react'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment'
@@ -18,6 +18,11 @@ import { matchNames, referenceTerm, slashTerm } from './skill-match'
 import { useChatAttachments } from './use-chat-attachments'
 
 const defaultModelValue = 'default'
+
+function resizePromptTextarea(element: HTMLTextAreaElement) {
+  element.style.height = 'auto'
+  element.style.height = element.scrollHeight + 'px'
+}
 
 type Props = {
   options?: Options
@@ -81,6 +86,24 @@ export function ChatComposer({ options, sessionFiles, canLoadOlderFiles, loading
   const canSend = !disabled && !waiting && filesReady && Boolean(
     text.trim() || (!hasLibrary && (attachments.files.length || referencedFiles.length)),
   )
+
+  useLayoutEffect(() => {
+    const element = textarea.current
+    if (element && !CSS.supports('field-sizing', 'content')) resizePromptTextarea(element)
+  }, [text])
+
+  useLayoutEffect(() => {
+    const element = textarea.current
+    if (!element || CSS.supports('field-sizing', 'content')) return
+    let width = element.clientWidth
+    const observer = new ResizeObserver(() => {
+      if (element.clientWidth === width) return
+      width = element.clientWidth
+      resizePromptTextarea(element)
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
 
   useLayoutEffect(() => {
     if (restoreCaret.current === null) return
@@ -211,7 +234,8 @@ export function ChatComposer({ options, sessionFiles, canLoadOlderFiles, loading
                     })}
                   </InputGroupAddon>
                 )}
-                <InputGroupTextarea ref={textarea} value={text} rows={3} maxLength={24_000} className='p-3'
+                <InputGroupTextarea ref={textarea} value={text} rows={1} maxLength={24_000}
+                    className='max-h-40 p-3 focus-visible:outline-none [field-sizing:content]'
                     readOnly={busy || waiting} disabled={disabled}
                     aria-label='消息内容' aria-controls={open ? listId : undefined} aria-autocomplete='list'
                     placeholder={disabled ? '选择智能体后开始对话' : '发消息，/ 选择技能，@ 引用资料'}
@@ -259,8 +283,8 @@ export function ChatComposer({ options, sessionFiles, canLoadOlderFiles, loading
                   </DropdownMenu>
                   <Popover>
                     <PopoverTrigger asChild>
-                      <InputGroupButton variant='outline' size='icon-sm' aria-label='对话设置'
-                        title='对话设置' disabled={disabled || busy || waiting}><Settings2 /></InputGroupButton>
+                      <InputGroupButton variant='outline' size='sm' aria-label='对话设置'
+                        disabled={disabled || busy || waiting}>设置<ChevronDown /></InputGroupButton>
                     </PopoverTrigger>
                     <PopoverContent align='end' side='top' className='w-52 space-y-2'>
                       <Label htmlFor={stepId}>最大执行步数</Label>
