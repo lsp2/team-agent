@@ -304,6 +304,7 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
             <Field className='mt-3 min-w-0 gap-1.5'>
               <FieldLabel htmlFor={formId + '-profile-agent'}>AGENT.md</FieldLabel>
               <Textarea id={formId + '-profile-agent'} className='font-mono' rows={12} maxLength={100000}
+                placeholder='在此处写下该智能体必须遵守的原则、工作指导'
                 value={input.profiles.agents} disabled={readOnly || busy}
                 onChange={(event) => update('profiles', { agents: event.target.value })} />
             </Field>
