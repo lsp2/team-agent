@@ -17,8 +17,6 @@ import { type Options, type SendInput, type SessionFile } from './api'
 import { matchNames, referenceTerm, slashTerm } from './skill-match'
 import { useChatAttachments } from './use-chat-attachments'
 
-const defaultModelValue = 'default'
-
 function resizePromptTextarea(element: HTMLTextAreaElement) {
   element.style.height = 'auto'
   element.style.height = element.scrollHeight + 'px'
@@ -79,7 +77,8 @@ export function ChatComposer({ options, sessionFiles, canLoadOlderFiles, loading
   const choices = matched.flatMap((group) => group.items)
   const active = choices.find((item) => choiceKey(item) === activeId) ?? choices[0]
   const effectiveModel = model && options?.models.some((item) => item.name === model) ? model : null
-  const modelLabel = options?.models.find((item) => item.name === (effectiveModel ?? options.default_model))?.display_name || '默认模型'
+  const activeModel = effectiveModel ?? options?.default_model
+  const modelLabel = options?.models.find((item) => item.name === activeModel)?.display_name
   const filesReady = attachments.files.every((item) => item.status === 'ready')
   const hasLibrary = selected.some((item) => item.kind === 'library')
   const referencedFiles = selected.filter((item) => item.kind === 'file')
@@ -268,16 +267,16 @@ export function ChatComposer({ options, sessionFiles, canLoadOlderFiles, loading
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <InputGroupButton size='sm' variant='outline' className='ms-auto max-w-40 min-w-0'
-                        disabled={disabled || busy || waiting || !options?.models.length} aria-label={'选择模型，当前为 ' + modelLabel}>
-                        <span className='truncate'>{modelLabel}</span><ChevronDown />
+                        disabled={disabled || busy || waiting || !options?.models.length}
+                        aria-label={modelLabel ? '选择模型，当前为 ' + modelLabel : '选择模型'}>
+                        <span className='truncate'>{modelLabel ?? '选择模型'}</span><ChevronDown />
                       </InputGroupButton>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align='start' className='w-48'>
                       <DropdownMenuLabel>模型</DropdownMenuLabel>
-                      <DropdownMenuRadioGroup value={effectiveModel === null ? defaultModelValue : 'model:' + effectiveModel}
-                        onValueChange={(value) => setModel(value === defaultModelValue ? null : value.slice(6))}>
-                        <DropdownMenuRadioItem value={defaultModelValue}>默认模型</DropdownMenuRadioItem>
-                        {options?.models.map((item) => <DropdownMenuRadioItem value={'model:' + item.name} key={item.name}>{item.display_name}</DropdownMenuRadioItem>)}
+                      <DropdownMenuRadioGroup value={activeModel ?? ''}
+                        onValueChange={(value) => setModel(value === options?.default_model ? null : value)}>
+                        {options?.models.map((item) => <DropdownMenuRadioItem value={item.name} key={item.name}>{item.display_name}</DropdownMenuRadioItem>)}
                       </DropdownMenuRadioGroup>
                     </DropdownMenuContent>
                   </DropdownMenu>
