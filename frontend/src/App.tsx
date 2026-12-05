@@ -189,7 +189,13 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
           <AppSidebar session={session} sessionClient={sessionClient} />
           <SidebarInset>
             <Header fixed>
-              <h1 className='min-w-0 truncate text-base font-semibold'>{current?.title ?? '工作台'}</h1>
+              <div className='min-w-0'>
+                <h1 className='truncate text-base font-semibold'>{current?.title ?? '工作台'}</h1>
+                {route === 'personal-files' &&
+                  <p className='truncate text-xs text-muted-foreground' title='存放用户上传或智能体工作时产生的文件'>
+                    存放用户上传或智能体工作时产生的文件
+                  </p>}
+              </div>
               <div className='ms-auto flex shrink-0 items-center gap-2'>
                 {route === 'overview' && (
                   <Button variant='outline' size='sm' disabled={busy} onClick={refresh}>

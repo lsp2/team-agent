@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, BookOpen, ChevronRight, Download, Ellipsis, Folder, FolderInput, FolderPlus, Home, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronRight, Download, Ellipsis, Folder, FolderInput, FolderPlus, Home, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react'
 import { Fragment, lazy, Suspense, useEffect, useRef, useState, type DragEvent, type HTMLAttributes } from 'react'
 import { toast } from 'sonner'
 import { FilePreviewSkeleton } from '@/components/file-preview-feedback'
@@ -49,15 +49,13 @@ function EntryMenuItems({ item, writable, onEdit, onAddToKnowledge, MenuItem }: 
 }) {
   return (
     <>
-      <MenuItem asChild className='gap-2'>
+      <MenuItem asChild>
         <a href={item.kind === 'folder' ? personalFiles.archive([item.id]) : personalFiles.download(item.id)} download>
-          <Download className='size-4' />{item.kind === 'folder' ? '打包下载' : '下载'}
+          {item.kind === 'folder' ? '打包下载' : '下载'}
         </a>
       </MenuItem>
       {item.kind === 'file' && onAddToKnowledge && (
-        <MenuItem className='gap-2' onSelect={() => onAddToKnowledge(item)}>
-          <BookOpen className='size-4' />添加到知识库
-        </MenuItem>
+        <MenuItem onSelect={() => onAddToKnowledge(item)}>添加到知识库</MenuItem>
       )}
       {writable && <>
         <MenuItem onSelect={() => onEdit({ kind: 'rename', item })}>重命名</MenuItem>
@@ -123,6 +121,10 @@ export function PersonalFilesPage({ selectedFolder, writable, canAddToKnowledge 
     getNextPageParam: (page) => page.next_offset ?? undefined,
   })
   const items = listing.data?.pages.flatMap((page) => page.items) ?? []
+  const itemIds = new Set(items.map((item) => item.id))
+  const selectedIds = new Set(selection)
+  const selectedRows = selection.filter((id) => itemIds.has(id)).length
+  const allChecked = itemIds.size > 0 && selectedRows === itemIds.size
   const preview = previewed && (items.find((item) => item.id === previewed.id) ?? previewed)
 
   function refresh() {
@@ -153,6 +155,17 @@ export function PersonalFilesPage({ selectedFolder, writable, canAddToKnowledge 
     setSelection((current) => {
       if (current.includes(id)) return current.filter((item) => item !== id)
       return current.length < MAX_SELECTION ? [...current, id] : current
+    })
+  }
+
+  function toggleAllRows() {
+    setSelection((current) => {
+      const checkedIds = new Set(current)
+      const remaining = [...itemIds].filter((id) => !checkedIds.has(id))
+      if (!remaining.length || current.length >= MAX_SELECTION) {
+        return current.filter((id) => !itemIds.has(id))
+      }
+      return [...current, ...remaining.slice(0, MAX_SELECTION - current.length)]
     })
   }
 
@@ -374,11 +387,16 @@ export function PersonalFilesPage({ selectedFolder, writable, canAddToKnowledge 
                 : !items.length ? <TableEmptyState /> :
                   <Table aria-label='当前目录内容'>
                     <TableHeader><TableRow>
-                      <TableHead className='w-10'><span className='sr-only'>选择</span></TableHead>
+                      <TableHead className='w-10'>
+                        <Checkbox aria-label='全选已加载项目' title={'全选已加载项目（最多 ' + MAX_SELECTION + ' 项）'}
+                          checked={allChecked || (selectedRows > 0 ? 'indeterminate' : false)}
+                          disabled={busy || (selection.length >= MAX_SELECTION && selectedRows === 0)}
+                          onCheckedChange={toggleAllRows} />
+                      </TableHead>
                       <TableHead>名称</TableHead><TableHead>修改时间</TableHead><TableHead>大小</TableHead><TableHead className='w-12 text-right'>操作</TableHead>
                     </TableRow></TableHeader>
                     <TableBody>{items.map((item) => {
-                      const checked = selection.includes(item.id)
+                      const checked = selectedIds.has(item.id)
                       const isFolder = item.kind === 'folder'
                       const location = query && item.parent_id !== parent
                         ? folderChain(byId, item.parent_id).slice(path.length).map((folder) => folder.name).join(' / ')
