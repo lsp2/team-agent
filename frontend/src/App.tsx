@@ -139,7 +139,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
         <AlertTitle>无法加载概览</AlertTitle>
         <AlertDescription><Button size='sm' variant='outline' onClick={() => void overview.refetch()}>重新加载</Button></AlertDescription>
       </Alert>
-      return <OverviewPage data={overview.data} canReadFiles={can('uploads.read')} />
+      return <OverviewPage data={overview.data} />
     }
     if (route === 'approvals') return <ApprovalsPage scope={scope} canReview={can('approvals.review')} />
     if (route === 'teams') {
