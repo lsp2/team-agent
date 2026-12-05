@@ -2,7 +2,7 @@ import { Blocks, Download, Upload } from 'lucide-react'
 import { useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardAction, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
 import { formatTableDate } from '@/lib/table-date'
 import { downloadUrl, type BrowserConnection, type BrowserRelease } from './api'
 import { BrowserReleaseDrawer } from './release-drawer'
@@ -17,13 +17,15 @@ export function BrowserConnectorCard({ release, connection, checking, failed, on
   const [uploading, setUploading] = useState(false)
   const status = checking ? '正在连接' : connection?.taskWindows ? '已连接' : connection ? '待更新' : '未连接'
   return (
-    <Card className='gap-4'>
+    <Card>
       <CardHeader>
-        <div className='flex items-center justify-between gap-2'>
-          <Blocks className='size-5 text-primary' aria-hidden='true' />
+        <CardTitle className='flex items-center gap-2'>
+          <Blocks className='size-4 shrink-0 text-primary' aria-hidden='true' />
+          浏览器扩展
+        </CardTitle>
+        <CardAction>
           <Badge variant={connection?.taskWindows ? 'default' : 'secondary'}>{status}</Badge>
-        </div>
-        <CardTitle className='text-sm'>浏览器扩展</CardTitle>
+        </CardAction>
       </CardHeader>
       <CardContent className='grid gap-2 text-sm'>
         <div className='flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground'>
@@ -38,7 +40,7 @@ export function BrowserConnectorCard({ release, connection, checking, failed, on
           <p className='text-xs text-muted-foreground'>请下载最新版并在 Chrome 扩展管理中重新加载。</p>
         )}
       </CardContent>
-      <CardFooter className='mt-auto flex flex-wrap gap-2'>
+      <CardFooter className='mt-auto flex-wrap gap-2'>
         {release ? <Button asChild size='sm' variant='outline'><a href={downloadUrl}><Download />下载最新版</a></Button>
           : <Button disabled size='sm' variant='outline'><Download />下载最新版</Button>}
         {release?.can_publish && <Button size='sm' disabled={!release.next_version} onClick={() => setUploading(true)}><Upload />上传版本</Button>}

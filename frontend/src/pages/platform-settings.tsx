@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { ModuleTabs } from '@/components/module-tabs'
-import { Badge } from '@/components/ui/badge'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { ModelProviders } from '@/features/platform/providers'
 import { PlatformAgentContext } from '@/features/platform/agent-context'
@@ -34,10 +33,7 @@ export function PlatformSettingsPage({ scope, canRead, canWrite }: {
           : isContext
             ? <PlatformAgentContext scope={scope} canWrite={canWrite} />
             : <>
-              <div className='mb-2 flex items-center justify-between gap-3'>
-                <h2 className='text-sm font-semibold'>{active.name}</h2>
-                <Badge variant='secondary'>待接入</Badge>
-              </div>
+              <h2 className='mb-2 text-sm font-semibold'>{active.name}</h2>
               <ul className='divide-y'>
                 {active.fields.map((field) => (
                   <li key={field} className='flex min-h-11 items-center py-2 text-sm'>{field}</li>

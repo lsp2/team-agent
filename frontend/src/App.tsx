@@ -11,7 +11,6 @@ import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { SearchDialog } from '@/components/search-dialog'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
@@ -189,12 +188,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
           <AppSidebar session={session} sessionClient={sessionClient} />
           <SidebarInset>
             <Header fixed>
-              <div className='flex min-w-0 items-center gap-2'>
-                <h1 className='truncate text-base font-semibold'>{current?.title ?? '工作台'}</h1>
-                {current && route !== 'overview' && route !== 'users' && route !== 'roles' && (
-                  <Badge variant='secondary'>{current.stage}</Badge>
-                )}
-              </div>
+              <h1 className='min-w-0 truncate text-base font-semibold'>{current?.title ?? '工作台'}</h1>
               <div className='ms-auto flex shrink-0 items-center gap-2'>
                 {route === 'overview' && (
                   <Button variant='outline' size='sm' disabled={busy} onClick={refresh}>

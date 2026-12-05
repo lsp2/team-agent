@@ -1,9 +1,10 @@
 import { KeyRound, Monitor, Network, RefreshCw } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { ModuleTabs } from '@/components/module-tabs'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Card, CardAction, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { BrowserConnectorCard } from '@/features/browser-extension/connector-card'
 import { browserApi, releaseKey } from '@/features/browser-extension/api'
 import { useBrowserStatus } from '@/features/browser-extension/use-browser-status'
@@ -24,36 +25,44 @@ export function ConnectorsPage({ plugin }: { plugin: ConnectorStatus }) {
   const release = useQuery({ queryKey: releaseKey, queryFn: ({ signal }) => browserApi.release(signal) })
   const localStatus = useBrowserStatus()
   const refreshing = release.isFetching || localStatus.isFetching
-  const items =
-    selected === '本地化插件' ? local.filter((item) => plugin.providers.includes(item.id)) : remote
+  const groups = [
+    { label: '本地化插件', items: local.filter((item) => plugin.providers.includes(item.id)), status: plugin.enabled ? '已启用' : '未接入' },
+    { label: '远程与授权', items: remote, status: '待接入' },
+  ]
 
   return (
-    <div className='flex min-w-0 flex-col'>
+    <Tabs value={selected} onValueChange={setSelected} className='min-w-0'>
       <div className='flex flex-wrap items-center justify-between gap-3'>
-        <ModuleTabs labels={['本地化插件', '远程与授权']} value={selected} onChange={setSelected} />
+        <TabsList aria-label='连接器类型'>
+          {groups.map((group) => <TabsTrigger key={group.label} value={group.label}>{group.label}</TabsTrigger>)}
+        </TabsList>
         <Button size='sm' variant='outline' disabled={refreshing}
           onClick={() => void client.invalidateQueries({ queryKey: ['connectors'] })}>
           <RefreshCw className={refreshing ? 'animate-spin' : undefined} />刷新
         </Button>
       </div>
-      <div className='grid gap-3 pt-4 sm:grid-cols-2 lg:grid-cols-3'>
-        {selected === '本地化插件' && plugin.providers.includes('browser-extension') && (
-          <BrowserConnectorCard release={release.data} connection={localStatus.data} checking={localStatus.isPending}
-            failed={release.isError} onPublished={(next) => client.setQueryData(releaseKey, next)} />
-        )}
-        {items.map((item) => (
-          <article key={item.id} className='rounded-lg border p-4'>
-            <div className='flex items-center justify-between'>
-              <item.icon className='size-5 text-primary' aria-hidden='true' />
-              <Badge variant='secondary'>
-                {selected === '本地化插件' ? (plugin.enabled ? '已启用' : '未接入') : '待接入'}
-              </Badge>
-            </div>
-            <h2 className='mt-3 text-sm font-semibold'>{item.name}</h2>
-            <p className='mt-1 text-xs text-muted-foreground'>{item.desc}</p>
-          </article>
-        ))}
-      </div>
-    </div>
+      {groups.map((group) => (
+        <TabsContent key={group.label} value={group.label}>
+          <div className='grid gap-3 pt-2 sm:grid-cols-2 lg:grid-cols-3'>
+            {group.label === '本地化插件' && plugin.providers.includes('browser-extension') && (
+              <BrowserConnectorCard release={release.data} connection={localStatus.data} checking={localStatus.isPending}
+                failed={release.isError} onPublished={(next) => client.setQueryData(releaseKey, next)} />
+            )}
+            {group.items.map((item) => (
+              <Card key={item.id}>
+                <CardHeader>
+                  <CardTitle className='flex items-center gap-2'>
+                    <item.icon className='size-4 shrink-0 text-primary' aria-hidden='true' />
+                    {item.name}
+                  </CardTitle>
+                  <CardDescription>{item.desc}</CardDescription>
+                  <CardAction><Badge variant='secondary'>{group.status}</Badge></CardAction>
+                </CardHeader>
+              </Card>
+            ))}
+          </div>
+        </TabsContent>
+      ))}
+    </Tabs>
   )
 }
