@@ -207,10 +207,10 @@ export function ModelProviders({ scope, canWrite }: { scope: string; canWrite: b
             </section>
             <div className='grid gap-4 border-t pt-4 sm:grid-cols-2'>
               <section className='min-w-0'>
-                <h3 className='text-sm font-semibold'>引用智能体</h3>
+                <h3 className='text-sm font-semibold'>使用情况</h3>
                 {selected.agents.length ? (
                   <ScrollArea className='-mx-1.5 mt-0.5' viewportClassName='!h-auto max-h-80 p-1.5 [&>div]:!block'>
-                    <ItemGroup className='gap-2' aria-label='引用智能体'>
+                    <ItemGroup className='gap-2' aria-label='使用情况'>
                       {selected.agents.map((agent) => {
                         const template = isTemplate(agent.visibility)
                         const Icon = template ? LayoutTemplate : Bot
@@ -239,7 +239,7 @@ export function ModelProviders({ scope, canWrite }: { scope: string; canWrite: b
                       })}
                     </ItemGroup>
                   </ScrollArea>
-                ) : <p className='mt-2 text-sm text-muted-foreground'>暂无引用</p>}
+                ) : <p className='mt-2 text-sm text-muted-foreground'>暂无使用记录</p>}
               </section>
               <section className='min-w-0'>
                 <h3 className='text-sm font-semibold'>最近变更</h3>
