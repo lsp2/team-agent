@@ -1,12 +1,13 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, Download, Ellipsis, Folder, FolderInput, FolderPlus, Home, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react'
-import { lazy, Suspense, useEffect, useRef, useState, type DragEvent, type HTMLAttributes } from 'react'
+import { Fragment, lazy, Suspense, useEffect, useRef, useState, type DragEvent, type HTMLAttributes } from 'react'
 import { toast } from 'sonner'
 import { FileTree, FileTreeActions, FileTreeFile, FileTreeFolder } from '@/components/ai-elements/file-tree'
 import { FilePreviewSkeleton } from '@/components/file-preview-feedback'
 import { FileTypeIcon } from '@/components/file-type-icon'
 import { personalUploadAccept } from '@/lib/file-formats'
 import { TableEmptyState } from '@/components/table-empty-state'
+import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -263,15 +264,23 @@ export function PersonalFilesPage({ selectedFolder, writable }: { selectedFolder
       <section className={cn('flex min-h-0 min-w-0 flex-col', dropTarget === (parent ?? ROOT) && 'bg-accent/30')}
         aria-label='目录内容' {...dropProps(parent)}>
         <div className='grid shrink-0 gap-3 border-b p-3'>
-          <nav aria-label='当前目录' className='flex min-w-0 flex-wrap items-center gap-1 text-sm'>
-            <Button size='sm' variant={parent ? 'ghost' : 'secondary'} onClick={() => openFolder(null)}>根目录</Button>
-            {path.map((item) => <span key={item.id} className='flex min-w-0 items-center gap-1'>
-              <span aria-hidden='true' className='text-muted-foreground'>/</span>
-              <Button size='sm' variant={parent === item.id ? 'secondary' : 'ghost'} title={item.name}
-                aria-current={parent === item.id ? 'location' : undefined} onClick={() => openFolder(item.id)}
-                className='max-w-44 min-w-0'><span className='truncate'>{item.name}</span></Button>
-            </span>)}
-          </nav>
+          <Breadcrumb aria-label='当前目录'>
+            <BreadcrumbList>
+              <BreadcrumbItem>
+                {parent ? <BreadcrumbLink href='#personal-files'>根目录</BreadcrumbLink> : <BreadcrumbPage>根目录</BreadcrumbPage>}
+              </BreadcrumbItem>
+              {path.map((item) => (
+                <Fragment key={item.id}>
+                  <BreadcrumbSeparator />
+                  <BreadcrumbItem className='min-w-0'>
+                    {parent === item.id
+                      ? <BreadcrumbPage title={item.name} className='max-w-44 truncate'>{item.name}</BreadcrumbPage>
+                      : <BreadcrumbLink href={'#' + folderPath(item.id).slice(1)} title={item.name} className='max-w-44 truncate'>{item.name}</BreadcrumbLink>}
+                  </BreadcrumbItem>
+                </Fragment>
+              ))}
+            </BreadcrumbList>
+          </Breadcrumb>
           <div className='flex flex-wrap items-center gap-2'>
             <div className='relative w-full max-w-60'>
               <Search aria-hidden='true' className='pointer-events-none absolute start-3 top-2.5 size-4 text-muted-foreground' />
@@ -332,17 +341,24 @@ export function PersonalFilesPage({ selectedFolder, writable }: { selectedFolder
                               onCheckedChange={() => choose(item.id, true)} />
                           </TableCell>
                           <TableCell className='w-full min-w-36'>
-                            <Button type='button' variant='ghost' size='sm' className='h-auto min-h-9 max-w-full justify-start whitespace-normal px-1 text-left'
-                              title={item.name} onClick={(event) => {
+                            <a href={isFolder ? '#' + folderPath(item.id).slice(1) : personalFiles.download(item.id)}
+                              title={item.name} className='inline-flex max-w-full items-center gap-2 hover:underline'
+                              draggable={false} onClick={(event) => {
                                 event.stopPropagation()
-                                if (event.ctrlKey || event.metaKey) choose(item.id, true)
-                                else if (!isFolder) setPreviewed(item)
-                                else if (event.detail === 0) openFolder(item.id)
-                                else choose(item.id, false)
+                                if (event.ctrlKey || event.metaKey) {
+                                  event.preventDefault()
+                                  choose(item.id, true)
+                                } else if (!isFolder) {
+                                  event.preventDefault()
+                                  setPreviewed(item)
+                                } else if (event.detail !== 0) {
+                                  event.preventDefault()
+                                  choose(item.id, false)
+                                }
                               }}>
-                              {isFolder ? <Folder className='text-blue-500' /> : <FileTypeIcon file={item} />}
+                              {isFolder ? <Folder className='size-4 shrink-0 text-blue-500' /> : <FileTypeIcon file={item} />}
                               <span className='min-w-0 break-all'>{item.name}</span>
-                            </Button>
+                            </a>
                           </TableCell>
                           <TableCell className='whitespace-nowrap tabular-nums'>{formatTableDate(item.updated_at)}</TableCell>
                           <TableCell className='whitespace-nowrap text-muted-foreground'>{fileSize(item.size)}</TableCell>
