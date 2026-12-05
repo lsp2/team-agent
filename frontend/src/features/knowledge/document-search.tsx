@@ -46,7 +46,7 @@ export function DocumentSearch({ scope, libraryId, folderId, documentId, selecti
       <CardHeader className='px-4'>
         <CardTitle className='flex flex-wrap items-center gap-2 text-sm'>
           检索测试
-          <Badge variant='secondary' className='max-w-full truncate' title={selection}>
+          <Badge variant='outline' className='max-w-full truncate' title={selection}>
             {selection}
           </Badge>
         </CardTitle>

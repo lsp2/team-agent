@@ -227,7 +227,7 @@ export function ModelProviders({ scope, canWrite }: { scope: string; canWrite: b
                               <ResourceCreator username={agent.creator_username} />
                             </div>
                             {agent.tags.length > 0 && <div className='flex flex-wrap items-center gap-1'>
-                              {agent.tags.slice(0, 3).map((tag) => <Badge key={tag} variant='secondary' className='max-w-full truncate'>{tag}</Badge>)}
+                              {agent.tags.slice(0, 3).map((tag) => <Badge key={tag} variant='outline' className='max-w-full truncate'>{tag}</Badge>)}
                               {agent.tags.length > 3 && <span className='text-xs text-muted-foreground' title={agent.tags.slice(3).join('、')}>+{agent.tags.length - 3}</span>}
                             </div>}
                           </ItemContent>

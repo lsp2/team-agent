@@ -38,7 +38,7 @@ export function GraphPanel({ libraryId }: { libraryId: string }) {
   const nodes = (graph?.nodes ?? []).filter(node => nodeType === 'all' || node.type === nodeType)
   const edges = (graph?.edges ?? []).filter(edge => relation === 'all' || 'relation:' + edge.relation === relation)
   return <section className='space-y-3 pt-3'>
-    {graph && <Badge variant='secondary'>{graph.configured ? '图谱服务已配置' : '图谱服务未配置'}</Badge>}
+    {graph && <Badge variant='outline'>{graph.configured ? '图谱服务已配置' : '图谱服务未配置'}</Badge>}
     <p className='text-sm text-muted-foreground'>未配置图谱服务时展示目录与文档的包含关系。</p>
     <div className='flex flex-wrap items-center gap-2'>
       <TableFilter label='图谱节点类型' allLabel='全部节点类型' options={{ folder: '目录', document: '文档' }} value={nodeType} onChange={setNodeType} />

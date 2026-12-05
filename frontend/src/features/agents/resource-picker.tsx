@@ -80,7 +80,7 @@ export function ResourcePicker({ kind, selected, disabled, onToggle }: {
               <div className='flex flex-wrap gap-1.5'>
                 {item.source && <Badge variant='outline'>{item.source === 'builtin' ? '内置' : '租户创建'}</Badge>}
                 {item.visibility === 'private' || item.visibility === 'team' ? <ScopeBadge scope={item.visibility} /> :
-                  <Badge variant='secondary'>{visibilityNames[item.visibility] ?? item.visibility}</Badge>}
+                  <Badge variant='outline'>{visibilityNames[item.visibility] ?? item.visibility}</Badge>}
               </div>
               <code className='mt-2 block break-all text-xs text-muted-foreground'>{item.id}</code>
             </CapabilityCard>

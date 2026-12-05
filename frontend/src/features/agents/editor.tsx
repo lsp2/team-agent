@@ -279,7 +279,7 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
                         onCheckedChange={(checked) => setSelectedConnectors((current) => checked
                           ? [...new Set([...current, connector.id])]
                           : current.filter((id) => id !== connector.id))}>
-                        <Badge variant='secondary'>{connector.protocol === 'mcp' ? 'MCP' : '浏览器扩展'}</Badge>
+                        <Badge variant='outline'>{connector.protocol === 'mcp' ? 'MCP' : '浏览器扩展'}</Badge>
                         <ul className='mt-2 space-y-0.5 break-all font-mono text-xs text-muted-foreground'>
                           {connector.tools.map((tool) => <li key={tool}>{tool}</li>)}
                         </ul>

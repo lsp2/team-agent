@@ -73,7 +73,7 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
                               {(turn.skills.length > 0 || Boolean(turn.libraries?.length)) && (
                                 <div className='mb-2 flex flex-wrap gap-1.5'>
                                   {turn.skills.map((skill) => <Badge key={skill.id} variant='outline'>{skill.name}</Badge>)}
-                                  {turn.libraries?.map((library) => <Badge key={library.id} variant='secondary'>{library.name}</Badge>)}
+                                  {turn.libraries?.map((library) => <Badge key={library.id} variant='outline'>{library.name}</Badge>)}
                                 </div>
                               )}
                               {turn.text && <p className='whitespace-pre-wrap break-words'>{turn.text}</p>}

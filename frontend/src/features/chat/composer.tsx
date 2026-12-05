@@ -215,7 +215,7 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, canRe
                   <InputGroupAddon align='block-start' className='flex-wrap'>
                     {selected.map((item) => {
                       return (
-                        <Badge key={choiceKey(item)} variant='secondary' className='max-w-full gap-1 ps-2 pe-1'>
+                        <Badge key={choiceKey(item)} variant='outline' className='max-w-full gap-1 ps-2 pe-1'>
                           {item.kind === 'file' && <FileTypeIcon file={item} className='size-3' />}
                           {item.kind === 'library' && <BookOpen className='size-3' />}
                           <span className='truncate' title={item.name}>{item.name}</span>

@@ -147,7 +147,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
                 <TableCell>{team.members.length} 位专家</TableCell>
                 <TableCell className='text-sm text-muted-foreground'>
                   并发 {team.concurrency} · {team.auto_dispatch ? '自动调度' : '手动调度'}
-                  {team.badge && <Badge className='ms-2'>{team.badge}</Badge>}
+                  {team.badge && <Badge variant='outline' className='ms-2'>{team.badge}</Badge>}
                 </TableCell>
                 <TableCell className='text-right'>
                   <TableRowActions name={team.name} configure={() => setSelected(team)}

@@ -45,7 +45,7 @@ function Column({ title, actions, children }: { title: string; actions?: ReactNo
 }
 
 function TaskState({ task }: { task: Task }) {
-  return <Badge variant={task.running || task.queued ? 'secondary' : task.enabled && task.next_run_at ? 'default' : 'outline'}>
+  return <Badge variant='outline'>
     {taskStatus(task)}
   </Badge>
 }
@@ -55,7 +55,7 @@ function RunLog({ run, timezone }: { run: Run; timezone: string }) {
   const row = (
     <>
       <div className='flex min-w-0 flex-wrap items-center gap-2 text-left'>
-        <Badge variant={run.status === 'failed' ? 'destructive' : run.status === 'completed' ? 'default' : 'secondary'}>
+        <Badge variant='outline'>
           {runStatus[run.status]}
         </Badge>
         <time dateTime={run.started_at} className='text-xs tabular-nums'>{scheduleTime(run.started_at, timezone, true)}</time>

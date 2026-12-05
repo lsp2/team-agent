@@ -24,7 +24,7 @@ export function BrowserConnectorCard({ release, connection, checking, failed, on
           浏览器扩展
         </CardTitle>
         <CardAction>
-          <Badge variant={connection?.taskWindows ? 'default' : 'secondary'}>{status}</Badge>
+          <Badge variant='outline'>{status}</Badge>
         </CardAction>
       </CardHeader>
       <CardContent className='grid gap-2 text-sm'>

@@ -56,7 +56,7 @@ export function ConnectorsPage({ plugin }: { plugin: ConnectorStatus }) {
                     {item.name}
                   </CardTitle>
                   <CardDescription>{item.desc}</CardDescription>
-                  <CardAction><Badge variant='secondary'>{group.status}</Badge></CardAction>
+                  <CardAction><Badge variant='outline'>{group.status}</Badge></CardAction>
                 </CardHeader>
               </Card>
             ))}
