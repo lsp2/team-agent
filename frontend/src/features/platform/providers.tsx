@@ -12,7 +12,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from '@/components/ui/item'
+import { Item, ItemContent, ItemDescription, ItemFooter, ItemGroup, ItemHeader, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Switch } from '@/components/ui/switch'
@@ -212,11 +212,15 @@ export function ModelProviders({ scope, canWrite }: { scope: string; canWrite: b
                   {selected.agents.map((agent) => {
                     const template = isTemplate(agent.visibility)
                     const Icon = template ? LayoutTemplate : Bot
-                    return <Item key={agent.id} role='listitem' size='sm' variant='outline' className='flex-nowrap'>
-                      <ItemMedia variant='icon' aria-hidden='true'><Icon /></ItemMedia>
-                      <ItemContent className='min-w-0'>
-                        <ItemTitle className='block w-full break-words'>{agent.name}</ItemTitle>
-                        {agent.description && <ItemDescription className='break-words' title={agent.description}>{agent.description}</ItemDescription>}
+                    return <Item key={agent.id} role='listitem' size='sm' variant='outline'>
+                      <ItemHeader className='min-w-0'>
+                        <ItemMedia variant='icon' aria-hidden='true'><Icon /></ItemMedia>
+                        <ItemContent className='min-w-0'>
+                          <ItemTitle className='block w-full break-words'>{agent.name}</ItemTitle>
+                          {agent.description && <ItemDescription className='break-words' title={agent.description}>{agent.description}</ItemDescription>}
+                        </ItemContent>
+                      </ItemHeader>
+                      <ItemFooter className='min-w-0 flex-col items-start'>
                         <div className='flex flex-wrap items-center gap-2'>
                           <ScopeBadge scope={visibilityGroup(agent.visibility)} />
                           {template && <Badge variant='outline'>模板</Badge>}
@@ -228,7 +232,7 @@ export function ModelProviders({ scope, canWrite }: { scope: string; canWrite: b
                           {agent.tags.slice(0, 3).map((tag) => <Badge key={tag} variant='outline' className='max-w-full truncate'>{tag}</Badge>)}
                           {agent.tags.length > 3 && <span className='text-xs text-muted-foreground' title={agent.tags.slice(3).join('、')}>+{agent.tags.length - 3}</span>}
                         </div>}
-                      </ItemContent>
+                      </ItemFooter>
                     </Item>
                   })}
                 </ItemGroup> : <p className='mt-2 text-sm text-muted-foreground'>暂无引用</p>}
