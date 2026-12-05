@@ -76,7 +76,7 @@ export function LibraryList({ scope, onOpen, canWrite, canShare }: { scope: stri
 
   return <div className='space-y-5'>
     <header className='flex flex-wrap items-end justify-between gap-3'>
-      <div className='space-y-1'><h2 className='text-lg font-semibold'>知识库</h2><p className='text-sm text-muted-foreground'>按可见性查看知识库。个人知识库仅创建者可见，共享知识库按授权开放。</p></div>
+      <p className='text-sm text-muted-foreground'>个人知识库仅创建者可见，共享知识库按授权开放。</p>
       {canWrite && <Button onClick={() => setCreateOpen(true)}><Plus className='mr-2 size-4' />创建知识库</Button>}
     </header>
 
