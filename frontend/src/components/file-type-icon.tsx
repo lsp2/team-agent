@@ -25,5 +25,5 @@ export function FileTypeIcon({ file, className }: { file: { name: string; conten
           codeLanguages.has(extension) ? [FileCode, 'text-sky-700'] :
             category === 'text' ? [FileText, 'text-muted-foreground'] : [File, 'text-muted-foreground']
   )
-  return <Icon aria-hidden='true' className={cn('size-4 shrink-0', color, className)} />
+  return <Icon aria-hidden='true' data-file-type-icon='' className={cn('size-4 shrink-0', color, className)} />
 }

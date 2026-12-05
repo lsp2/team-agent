@@ -9,7 +9,7 @@ export type Entry = {
   updated_at: string
 }
 
-export type FileMention = { id: string; name: string; location: string }
+export type FileMention = Pick<Entry, 'id' | 'name' | 'content_type'> & { location: string }
 
 export type Listing = { items: Entry[]; next_offset: number | null }
 export type Directory = Listing & { folder: Entry | null }

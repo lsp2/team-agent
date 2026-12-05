@@ -3,7 +3,7 @@ import type { RunDifficulty } from './api'
 
 export type ChatDraftChoice =
   | { kind: 'skill' | 'library'; id: string; name: string }
-  | { kind: 'file'; id: string; name: string; turn_id?: string; location?: string }
+  | { kind: 'file'; id: string; name: string; turn_id?: string; location?: string; content_type?: string | null }
 
 export type ChatDraft = {
   text: string

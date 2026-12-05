@@ -199,7 +199,7 @@ def test_mentions_are_file_only_tenant_scoped_and_limited(tmp_path):
             create_entry(db, owner, sub.id, f"匹配{index}.txt", upload_id=upload_id)
         results = mention_files(db, owner, "匹配")
         assert len(results) == 10
-        assert all(item["name"].endswith(".txt") for item in results)
+        assert all(item["name"].endswith(".txt") and item["content_type"] == "text/plain" for item in results)
         assert all(item["location"] == "根目录 / 匹配目录 / 二级" for item in results)
         assert mention_files(db, guest, "匹配") == []
         with pytest.raises(HTTPException) as denied:

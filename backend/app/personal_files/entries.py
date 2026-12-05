@@ -223,7 +223,7 @@ def list_entries(db, actor, parent, *, query="", sort="name", reverse=False, off
 
 
 def mention_files(db, actor, query):
-    statement = select(Entry).join(Upload, Upload.id == Entry.upload_id).where(
+    statement = select(Entry, Upload.content_type).join(Upload, Upload.id == Entry.upload_id).where(
         *visible(actor), Upload.tenant_id == actor.tenant_id, Upload.user_id == actor.user_id, Upload.status == "completed",
     )
     term = name_key(query)
@@ -231,11 +231,11 @@ def mention_files(db, actor, query):
         statement = statement.where(Entry.name_key.contains(term, autoescape=True)).order_by(
             case((Entry.name_key.startswith(term, autoescape=True), 0), else_=1),
         )
-    rows = db.scalars(statement.order_by(Entry.updated_at.desc(), Entry.id).limit(10)).all()
+    rows = db.execute(statement.order_by(Entry.updated_at.desc(), Entry.id).limit(10)).all()
     return [{
-        "id": row.id, "name": row.name,
+        "id": row.id, "name": row.name, "content_type": content_type,
         "location": " / ".join(["根目录", *(item.name for item in reversed(list(ancestry(db, actor, row))))]),
-    } for row in rows]
+    } for row, content_type in rows]
 
 
 def read_file_references(db, actor, ids):

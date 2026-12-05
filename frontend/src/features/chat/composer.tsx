@@ -5,6 +5,7 @@ import { ArrowUp, BookOpen, ChevronDown, FileText, Plus, RotateCw, Sparkles, Squ
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment'
+import { FileTypeIcon } from '@/components/file-type-icon'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '@/components/ui/input-group'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
@@ -49,7 +50,6 @@ const executionLevels = {
 } as const
 
 const choicesLabel = { skill: '已绑定技能', library: '知识库', file: '个人文件' }
-const choiceIcons = { skill: Sparkles, library: BookOpen, file: FileText }
 const choiceKey = (item: Choice) => item.kind + ':' + item.id
 
 export function ChatComposer({ options, draft, onDraftChange, attachments, canReadFiles, disabled, busy, waiting, canUpload, canStop, onStop, onSend }: Props) {
@@ -214,10 +214,10 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, canRe
                 {(selected.length > 0 || attachments.files.length > 0) && (
                   <InputGroupAddon align='block-start' className='flex-wrap'>
                     {selected.map((item) => {
-                      const Icon = choiceIcons[item.kind]
                       return (
                         <Badge key={choiceKey(item)} variant='secondary' className='max-w-full gap-1 ps-2 pe-1'>
-                          {item.kind !== 'skill' && <Icon className='size-3' />}
+                          {item.kind === 'file' && <FileTypeIcon file={item} className='size-3' />}
+                          {item.kind === 'library' && <BookOpen className='size-3' />}
                           <span className='truncate' title={item.name}>{item.name}</span>
                           <Button type='button' variant='ghost' size='icon' className='size-5' disabled={busy}
                             aria-label={'移除 ' + item.name}
@@ -346,21 +346,18 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, canRe
               <CommandList ref={menu} id={listId} className='max-h-56'>
                 {matched.map(({ kind, items }) => items.length > 0 && (
                   <CommandGroup key={kind} heading={choicesLabel[kind]}>
-                    {items.map((item) => {
-                      const Icon = choiceIcons[item.kind]
-                      return (
-                        <CommandItem key={choiceKey(item)} value={choiceKey(item)}
-                          onMouseDown={(event) => event.preventDefault()} onSelect={() => choose(item)}>
-                          <Icon />
-                          <span className='grid min-w-0'>
-                            <span className='truncate'>{item.name}</span>
-                            {item.kind === 'file' && item.location && (
-                              <span className='truncate text-xs text-muted-foreground' title={item.location}>{item.location}</span>
-                            )}
-                          </span>
-                        </CommandItem>
-                      )
-                    })}
+                    {items.map((item) => (
+                      <CommandItem key={choiceKey(item)} value={choiceKey(item)}
+                        onMouseDown={(event) => event.preventDefault()} onSelect={() => choose(item)}>
+                        {item.kind === 'file' ? <FileTypeIcon file={item} /> : item.kind === 'library' ? <BookOpen /> : <Sparkles />}
+                        <span className='grid min-w-0'>
+                          <span className='truncate'>{item.name}</span>
+                          {item.kind === 'file' && item.location && (
+                            <span className='truncate text-xs text-muted-foreground' title={item.location}>{item.location}</span>
+                          )}
+                        </span>
+                      </CommandItem>
+                    ))}
                   </CommandGroup>
                 ))}
               </CommandList>
