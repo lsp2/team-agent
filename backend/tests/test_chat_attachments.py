@@ -218,3 +218,62 @@ def test_tool_timeout_reserves_a_final_reply(monkeypatch):
     assert requests[-1][1]["tool_choice"] == "none"
     assert '"error"' in requests[-1][0][-1]["content"]
     assert ("delta", "这次检索未完成，暂时无法确认知识库。") in updates
+
+
+def test_raw_tool_markup_is_never_streamed_or_executed(monkeypatch):
+    import asyncio
+
+    from app import chat_runtime
+
+    requests = []
+    attempted_actions = []
+
+    async def model(_, __, messages, options):
+        requests.append((messages, options))
+        if len(requests) == 1:
+            yield {"content": "已定位页面。<｜"}, ""
+            yield {"content": "｜DSM"}, ""
+            yield {"content": "L｜｜ calls>synthetic-sensitive-field"}, "stop"
+        else:
+            yield {"content": "下一步需要在浏览器完成验证。"}, "stop"
+
+    async def browser(action):
+        attempted_actions.append(action)
+        return {"tabs": []}
+
+    monkeypatch.setattr(chat_runtime, "model_deltas", model)
+
+    async def collect():
+        return [event async for event in chat_runtime.run_agent(None, "model",
+            [{"role": "system", "content": "test"}, {"role": "user", "content": "查看网页"}],
+            [], False, browser=browser)]
+
+    events = asyncio.run(collect())
+    assert [text for kind, text in events if kind == "delta"] == ["已定位页面。", "下一步需要在浏览器完成验证。"]
+    assert requests[1][1]["tool_choice"] == "none"
+    assert not attempted_actions
+    assert "synthetic-sensitive-field" not in str(events)
+
+
+def test_repeated_tool_markup_ends_with_safe_reply(monkeypatch):
+    import asyncio
+
+    from app import chat_runtime
+
+    calls = 0
+
+    async def model(*_):
+        nonlocal calls
+        calls += 1
+        yield {"content": "<|DSML|function_calls>raw payload"}, "stop"
+
+    monkeypatch.setattr(chat_runtime, "model_deltas", model)
+
+    async def collect():
+        return [event async for event in chat_runtime.run_agent(None, "model",
+            [{"role": "user", "content": "查看网页"}], [], False)]
+
+    events = asyncio.run(collect())
+    assert calls == 2
+    assert any(kind == "delta" and "未能完成" in text for kind, text in events)
+    assert "raw payload" not in str(events)

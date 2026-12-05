@@ -14,6 +14,7 @@ from typing import Annotated, Literal
 
 from .browser_extension.jobs import BROWSER_TOOL, BROWSER_TOOL_NAME, BrowserAction
 from .chat_files import MAX_SAVE_ARGUMENTS, SAVE_FILE_NAME, SAVE_FILE_TOOL, SaveFileInput
+from .chat_tool_markup import BLOCKED_TOOL_NOTE, ToolMarkupFilter
 from .chat_usage import context_text_size, estimated_context_usage, provider_context_usage
 from .office_tools import OFFICE_FORMATS, OFFICE_INPUTS, office_tool_definition
 from .office_writes import OFFICE_WRITE_INPUTS, office_write_definition
@@ -301,6 +302,7 @@ RunDifficulty = Literal["quick", "medium", "complex"]
 RUN_BUDGETS = {"quick": (3, 9, 3), "medium": (7, 17, 5), "complex": (13, 27, 7)}
 FINAL_RESPONSE_RESERVE = 30
 TIME_TO_FINALIZE = "剩余时间用于整理答复"
+TOOL_FORMAT_RECOVERY = "模型返回了无效的工具调用格式"
 
 
 def initial_rounds(difficulty: RunDifficulty) -> int:
@@ -354,7 +356,10 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             "用户要求可点击的选项时也必须调用它。不要在普通回复里列出同样的待答选项。"
         )
     if tools:
-        availability += " 已完成用户目标时直接给出最终答复。仅在工具操作仍能推进任务时继续，避免重复执行同一操作。"
+        availability += (
+            " 已完成用户目标时直接给出最终答复。仅在工具操作仍能推进任务时继续，避免重复执行同一操作。"
+            "工具只能通过结构化工具调用请求，禁止把工具协议、调用参数或凭据写进正文。"
+        )
     if messages and messages[0]["role"] == "system":
         messages[0] = {**messages[0], "content": messages[0]["content"] + "\n\n" + availability}
     display_remaining = MAX_REASONING_DISPLAY
@@ -364,6 +369,8 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
     completed_tools = dict()
     step = 0
     final_reason = None
+    recovery_used = False
+    closing_noted = False
     while True:
         step += 1
         if tools and final_reason is None:
@@ -384,10 +391,18 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
         options = {"tools": tools} if tools else {}
         request_messages = messages
         if final_reason:
-            options["tool_choice"] = "none"
+            if tools:
+                options["tool_choice"] = "none"
+            if max_steps is None and not closing_noted and final_reason != TOOL_FORMAT_RECOVERY:
+                closing_noted = True
+                yield "trace", {
+                    "id": "budget-final", "kind": "tool", "status": "completed",
+                    "title": "整理最终答复", "detail": final_reason,
+                }
             instruction = (
                 f"本轮停止调用工具。{final_reason}。请现在整理最终答复。"
-                "根据已有证据回答原请求，明确哪些已完成、哪些仍待确认。不要声称执行了未完成的操作。"
+                "只输出自然语言答复。根据已有证据回答原请求，明确哪些已完成、哪些仍待确认。"
+                "禁止输出工具调用标记、参数或凭据，不要声称执行了未完成的操作。"
             )
             request_messages = [*messages]
             if request_messages and request_messages[0]["role"] == "system":
@@ -395,6 +410,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             else:
                 request_messages.insert(0, {"role": "system", "content": instruction})
         reasoning, summary, shown_thought, answer = "", "", "", ""
+        answer_filter, thought_filter, summary_filter = ToolMarkupFilter(), ToolMarkupFilter(), ToolMarkupFilter()
         display_limit = min(display_remaining, MAX_REASONING_PER_STEP)
         reasoning_started = None
         last_trace_at = 0.0
@@ -407,14 +423,14 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
         timed_out = False
         reported_usage, output_bytes = None, 0
         try:
-            timeout = budget_timeout(remaining, FINAL_RESPONSE_RESERVE if can_call else 2) if tools else None
+            timeout = budget_timeout(remaining, FINAL_RESPONSE_RESERVE if can_call else 2) if tools or final_reason else None
             if timeout == 0:
                 raise TimeoutError
             async with asyncio.timeout(timeout):
                 async with aclosing(model_deltas(service, model, request_messages, options)) as deltas:
                     async for delta, _ in deltas:
-                        thought = delta.get("reasoning_content") or ""
-                        public = delta.get("reasoning_summary") or ""
+                        thought = thought_filter.feed(delta.get("reasoning_content") or "")
+                        public = summary_filter.feed(delta.get("reasoning_summary") or "")
                         if track_context:
                             reported_usage = delta.get("context_usage") or reported_usage
                             output_bytes += context_text_size(thought) + context_text_size(delta.get("content") or "")
@@ -441,7 +457,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                         if reasoning_started is not None and not reasoning_closed and (delta.get("content") or delta.get("tool_calls")):
                             reasoning_closed = True
                             yield "trace", reasoning_step(reasoning_id, "completed", reasoning_started, summary, shown_thought, truncated)
-                        if text := delta.get("content"):
+                        if text := answer_filter.feed(delta.get("content") or ""):
                             answer += text
                             yield "delta", text
                         if delta.get("tool_calls") and can_call:
@@ -455,11 +471,26 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                 raise
             timed_out = True
 
+        if text := answer_filter.finish():
+            answer += text
+            yield "delta", text
+
         if reasoning_started is not None and not reasoning_closed:
             yield "trace", reasoning_step(reasoning_id, "completed", reasoning_started, summary, shown_thought, truncated)
         display_remaining -= len(summary or shown_thought)
         if track_context and not timed_out:
             yield "context", reported_usage or estimated_context_usage(request_messages, options.get("tools"), output_bytes)
+        if answer_filter.blocked and not calls:
+            if not recovery_used and budget_timeout(remaining, 2) != 0:
+                recovery_used = True
+                final_reason = TOOL_FORMAT_RECOVERY
+                yield "trace", {
+                    "id": "tool-format", "kind": "tool", "status": "failed",
+                    "title": "模型工具调用格式无效", "detail": BLOCKED_TOOL_NOTE,
+                }
+                continue
+            yield "delta", "\n\n本轮未能完成答复。" + BLOCKED_TOOL_NOTE
+            return
         if final_reason:
             if timed_out or not answer.strip():
                 summary = "、".join(list(completed_tools)[-5:])

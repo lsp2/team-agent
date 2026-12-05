@@ -126,6 +126,11 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
         assert [skill["id"] for skill in options["skills"]] == ["active"]
         assert [model["name"] for model in options["models"]] == ["default", "alternate"]
         assert options["models"][1]["context_window"] == 8192
+        assert options["execution_levels"] == {
+            "quick": {"initial_rounds": 3, "max_rounds": 9},
+            "medium": {"initial_rounds": 7, "max_rounds": 17},
+            "complex": {"initial_rounds": 13, "max_rounds": 27},
+        }
         created = api.post("/api/v1/conversations", json={"agent_id": agent["id"]})
         assert created.status_code == 201, created.text
         endpoint = "/api/v1/conversations/" + created.json()["id"]
@@ -149,6 +154,12 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
         turn = api.get(endpoint).json()["turns"][0]
         assert turn["answer"] == "回答"
         assert turn["context_usage"] == usage
+        with app.state.db.session() as db:
+            db.get(ChatTurn, turn["id"]).answer += "<｜｜DSML｜｜ calls>synthetic historical payload"
+            db.commit()
+        historical = api.get(endpoint).json()["turns"][0]["answer"]
+        assert historical.startswith("回答")
+        assert "synthetic historical payload" not in historical
         assert [(step["title"], step["status"]) for step in turn["trace"]] == [("准备附件", "completed")]
         listing = "/api/v1/conversations"
         assert api.get(listing).json()["items"][0]["running"] is False
@@ -210,6 +221,7 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
             "list_conversation_attachments", "list_enabled_skills", "ask_user", "save_session_file",
         }
         assert calls[-1]["messages"][-2]["content"] == "新结果"
+        assert "synthetic historical payload" not in json.dumps(calls[-1]["messages"])
         assert "Analyze files" not in calls[-1]["messages"][0]["content"]
     engine.dispose()
 

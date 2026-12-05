@@ -3,7 +3,14 @@ export type Skill = { id: string; name: string }
 export type ChatModel = { name: string; display_name: string; context_window?: number | null }
 export type ChatLibrary = { id: string; name: string }
 export type SessionFile = ChatFile & { turn_id: string }
-export type Options = { default_model: string | null; models: ChatModel[]; skills: Skill[]; libraries: ChatLibrary[] }
+type ExecutionLevel = { initial_rounds: number; max_rounds: number }
+export type Options = {
+  default_model: string | null
+  models: ChatModel[]
+  skills: Skill[]
+  libraries: ChatLibrary[]
+  execution_levels?: Record<RunDifficulty, ExecutionLevel>
+}
 export type ChatSession = {
   id: string
   agent_id: string

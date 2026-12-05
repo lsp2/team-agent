@@ -25,7 +25,8 @@ from .agents_domain.routes import Reader, _db, _visible
 from .browser_extension.jobs import execute_browser
 from .chat_attachments import AttachmentContent, MAX_ATTACHMENT_TEXT, MAX_IMAGE_BYTES, attachment_text, open_attachment, prepare_attachment
 from .chat_files import SAVE_FILE_TOOLSET, publish_session_file, save_session_file, saved_file_view
-from .chat_runtime import MAX_ANSWER, MAX_HISTORY, RunDifficulty, initial_rounds, run_agent, system_prompt
+from .chat_runtime import MAX_ANSWER, MAX_HISTORY, RUN_BUDGETS, RunDifficulty, initial_rounds, run_agent, system_prompt
+from .chat_tool_markup import BLOCKED_TOOL_NOTE, strip_tool_markup
 from .db import Base
 from .identity.http import principal_for_digest, token_digest, token_from_request
 from .knowledge.bm25 import search_index
@@ -254,6 +255,9 @@ def session_view(row, running=False):
 
 def turn_view(row):
     data = {key: getattr(row, key) for key in ("id", "text", "answer", "status", "model", "skills", "created_at")}
+    answer = strip_tool_markup(row.answer)
+    if answer != row.answer:
+        data["answer"] = (answer + "\n\n" if answer else "") + BLOCKED_TOOL_NOTE
     lease = row.lease_until or row.created_at + timedelta(seconds=LEASE_SECONDS)
     if row.status == "running" and lease.replace(tzinfo=now().tzinfo) < now():
         data["status"] = "interrupted"
@@ -266,10 +270,13 @@ def turn_view(row):
     data["context_usage"] = row.context_usage
     data["libraries"] = row.libraries
     data["questions"] = row.questions
-    data["trace"] = [
-        {**step, "status": "interrupted"} if data["status"] == "interrupted" and step["status"] in ("pending", "running") else step
-        for step in row.run_trace
-    ]
+    data["trace"] = []
+    for step in row.run_trace:
+        if data["status"] == "interrupted" and step["status"] in ("pending", "running"):
+            step = {**step, "status": "interrupted"}
+        if step.get("kind") == "reasoning" and isinstance(step.get("detail"), str):
+            step = {**step, "detail": strip_tool_markup(step["detail"])}
+        data["trace"].append(step)
     return data
 
 
@@ -292,6 +299,10 @@ def agent_options(agent_id: str, request: Request, principal: Reader):
         skills = db.scalars(bound_skills(db, agent, principal).order_by(SkillRecord.name, SkillRecord.id)).all()
         return {
             "default_model": default["name"] if default else None,
+            "execution_levels": {
+                level: {"initial_rounds": budget[0], "max_rounds": budget[1]}
+                for level, budget in RUN_BUDGETS.items()
+            },
             "models": [
                 {"name": item["name"], "display_name": item["display_name"], "context_window": item.get("context_window")}
                 for item in provider.data.get("models", []) if item["kind"] == "llm"
@@ -708,10 +719,13 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None):
         history_roots = db.scalars(history_query.order_by(ChatTurn.created_at.desc(), ChatTurn.id.desc()).limit(20)).all()
         for old in latest_replies(db, session_id, history_roots, completed=True):
             source = old.model_text or old.text
-            remaining -= len(source) + len(old.answer)
+            answer = strip_tool_markup(old.answer)
+            if old.answer and not answer:
+                answer = BLOCKED_TOOL_NOTE
+            remaining -= len(source) + len(answer)
             if remaining < 0:
                 break
-            history.extend([{"role": "assistant", "content": old.answer}, {"role": "user", "content": source}])
+            history.extend([{"role": "assistant", "content": answer}, {"role": "user", "content": source}])
         history.reverse()
         turn = ChatTurn(id=uuid4().hex, conversation_id=session_id, request_id=str(payload.request_id),
                         text=payload.text, model=model, max_steps=payload.initial_steps,
