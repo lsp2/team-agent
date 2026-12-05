@@ -85,6 +85,8 @@ class Database:
                             connection.exec_driver_sql("ALTER TABLE chat_sessions ADD COLUMN pinned_at TIMESTAMPTZ")
                     if inspector.has_table("chat_turns"):
                         turn_columns = {column["name"] for column in inspector.get_columns("chat_turns")}
+                        if "feedback" not in turn_columns:
+                            connection.exec_driver_sql("ALTER TABLE chat_turns ADD COLUMN feedback JSON")
                         if "failure_message" not in turn_columns:
                             connection.exec_driver_sql("ALTER TABLE chat_turns ADD COLUMN failure_message TEXT")
                         if "retry_of" not in turn_columns:

@@ -21,7 +21,7 @@ from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, Stri
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .agents_domain.models import AgentRecord, now
-from .agents_domain.routes import Reader, _db, _visible
+from .agents_domain.routes import Reader, Writer, _db, _visible
 from .automation.tools import AUTOMATION_TOOLSET, execute_automation_tool
 from .browser_extension.jobs import execute_browser
 from .chat_attachments import AttachmentContent, MAX_ATTACHMENT_TEXT, MAX_IMAGE_BYTES, attachment_text, open_attachment, prepare_attachment
@@ -29,6 +29,7 @@ from .chat_files import SAVE_FILE_TOOLSET, publish_session_file, save_session_fi
 from .chat_runtime import MAX_ANSWER, MAX_HISTORY, RUN_BUDGETS, RunDifficulty, initial_rounds, run_agent, system_prompt
 from .chat_tool_markup import BLOCKED_TOOL_NOTE, strip_tool_markup
 from .db import Base
+from .evolution.feedback import FeedbackInput, queue_feedback
 from .evolution.memory import inline_rule, requests_rule, submit_rule
 from .identity.creator_names import usernames_by_id
 from .identity.http import principal_for_digest, token_digest, token_from_request
@@ -83,6 +84,7 @@ class ChatTurn(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     status: Mapped[str] = mapped_column(String(16), default="running")
     failure_message: Mapped[str | None] = mapped_column(Text)
+    feedback: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     text: Mapped[str] = mapped_column(Text)
     answer: Mapped[str] = mapped_column(Text, default="")
     model: Mapped[str] = mapped_column(String(128))
@@ -281,6 +283,7 @@ def turn_view(row):
     ]
     data["root_id"] = row.retry_of or row.id
     data["context_usage"] = row.context_usage
+    data["feedback"] = row.feedback
     data["libraries"] = row.libraries
     data["questions"] = row.questions
     data["trace"] = []
@@ -1356,6 +1359,14 @@ async def start_turn(session_id, payload, request, principal, *, retry_id=None):
     task.add_done_callback(tasks.discard)
     return StreamingResponse(feed.stream(reservation[4]), media_type="application/x-ndjson",
                              headers={"X-Accel-Buffering": "no"})
+
+
+@router.post("/{session_id}/turns/{turn_id}/feedback", status_code=202)
+def submit_feedback(session_id: str, turn_id: str, payload: FeedbackInput, request: Request, principal: Writer):
+    if not principal.allows("agents.read"):
+        raise HTTPException(403, "没有读取会话的权限")
+    with _db(request).session() as db, db.begin():
+        return queue_feedback(db, principal, session_id, turn_id, payload)
 
 
 @router.get("/{session_id}/turns/{turn_id}/state")

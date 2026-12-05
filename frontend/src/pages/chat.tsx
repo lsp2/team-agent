@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { ChatAgentPicker } from '@/features/chat/agent-picker'
-import { chatApi, type ChatFile, type ChatSession, type QuestionAnswer, type RetryInput, type SendInput, type SessionChanges, type Turn } from '@/features/chat/api'
+import { chatApi, type ChatFile, type ChatSession, type FeedbackRating, type QuestionAnswer, type RetryInput, type SendInput, type SessionChanges, type Turn } from '@/features/chat/api'
 import { ChatComposer } from '@/features/chat/composer'
 import { ChatContext } from '@/features/chat/chat-context'
 import { useChatDrafts } from '@/features/chat/chat-drafts'
@@ -17,9 +17,9 @@ import { ChatTranscript } from '@/features/chat/transcript'
 import { emptyDock, fileTab, guideTab, openTab, PreviewDock, type DockState } from '@/features/chat/preview-dock'
 import { ChatWorkspace } from '@/features/chat/workspace'
 
-type Props = { scope: string; browserClientId?: string; canUpload: boolean; canReadFiles: boolean }
+type Props = { scope: string; browserClientId?: string; canUpload: boolean; canReadFiles: boolean; canFeedback: boolean }
 
-export function ChatPage({ scope, browserClientId, canUpload, canReadFiles }: Props) {
+export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canFeedback }: Props) {
   const client = useQueryClient()
   const [search, setSearch] = useState('')
   const [term, setTerm] = useState('')
@@ -400,6 +400,18 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles }: Pr
     }
   }
 
+  async function submitFeedback(turnId: string, rating: FeedbackRating, reason: string) {
+    if (!sessionId) throw new Error('会话不可用')
+    const feedback = await chatApi.feedback(sessionId, turnId, rating, reason)
+    const withFeedback = (turn: Turn) => turn.id === turnId ? { ...turn, feedback } : turn
+    client.setQueryData<typeof history.data>(['chat', scope, 'history', sessionId], (cached) =>
+      cached ? { ...cached, turns: cached.turns.map(withFeedback) } : cached)
+    setOlder((turns) => turns.map(withFeedback))
+    updateLive(sessionId, (turn) => turn && withFeedback(turn))
+    void client.invalidateQueries({ queryKey: ['evolution', scope] })
+    return feedback
+  }
+
   async function answer(turnId: string, questionId: string, response: QuestionAnswer) {
     if (!sessionId) throw new Error('会话不可用')
     await chatApi.answerQuestion(sessionId, turnId, questionId, response)
@@ -474,7 +486,7 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles }: Pr
           description={agent?.description || (agentList.isSuccess && !agents.length && !session ? '发布一个智能体后，即可在这里开始对话。' : undefined)}
           loading={Boolean(sessionId && history.isPending && !live)} loadingOlder={loadingOlder}
           canLoadOlder={Boolean(before)} onLoadOlder={() => void loadOlder()} retryDisabled={busy || waiting || generating || !sessionId}
-          onRetry={retryTurn} onPreview={showFile} onAnswer={answer} />
+          onRetry={retryTurn} onFeedback={canFeedback ? submitFeedback : undefined} onPreview={showFile} onAnswer={answer} />
         <ChatComposer key={draftKey} options={agentOptions.data} draft={drafts.draft} onDraftChange={drafts.update}
           attachments={attachments} canReadFiles={canReadFiles} disabled={!agent || history.isError || agentOptions.isError} busy={busy} waiting={waiting}
           canUpload={canUpload} canStop={generating && stoppingSession !== sessionId}

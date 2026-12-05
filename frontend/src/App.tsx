@@ -149,7 +149,8 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     }
     if (route === 'chat') return can('agents.read')
       ? <Suspense fallback={<Skeleton className='h-40 w-full' />}>
-        <ChatPage key={scope} scope={scope} browserClientId={browserClientId} canUpload={can('uploads.write')} canReadFiles={can('uploads.read')} />
+        <ChatPage key={scope} scope={scope} browserClientId={browserClientId} canUpload={can('uploads.write')} canReadFiles={can('uploads.read')}
+          canFeedback={can('agents.write')} />
       </Suspense>
       : <Alert><AlertDescription>当前角色无法使用智能体对话</AlertDescription></Alert>
     if (route === 'workflow') return <WorkflowPage />

@@ -4,16 +4,18 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
-export function ChatMessageAction({ label, disabled, onClick, children }: {
+export function ChatMessageAction({ label, disabled, pressed, onClick, children }: {
   label: string
   disabled?: boolean
+  pressed?: boolean
   onClick: () => void
   children: ReactNode
 }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button type='button' variant='ghost' size='icon-sm' className='rounded-full' aria-label={label} disabled={disabled} onClick={onClick}>
+        <Button type='button' variant={pressed ? 'secondary' : 'ghost'} size='icon-sm' className='rounded-full'
+          aria-label={label} aria-pressed={pressed} disabled={disabled} onClick={onClick}>
           {children}
         </Button>
       </TooltipTrigger>

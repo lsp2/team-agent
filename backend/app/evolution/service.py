@@ -29,10 +29,14 @@ def settings(db, tenant):
     return row.data if row else {"provider_id": None, "model": None, "strategy": "standard"}
 
 
-def source_file(db, principal, source):
+def source_file(db, principal, source, *, include_feedback=False):
     kind = source.get("kind")
     if kind in ("correction", "release", None):
         return None
+    if kind == "feedback":
+        from .feedback import feedback_material
+
+        return feedback_material(db, principal, source, include_text=include_feedback)
     if kind == "knowledge":
         if not principal.allows("knowledge.read"):
             raise HTTPException(403, "没有读取知识库资料的权限")

@@ -39,12 +39,18 @@ PROMPT = (
     "trigger 写适用条件，guidance 写操作建议，verification 写可核验结果。没有高质量经验时返回空数组。"
 )
 
+FEEDBACK_PROMPT = (
+    "根据用户对单轮回答的反馈提炼可复用的个人经验。好评提炼应保留的做法，差评提炼问题和具体改进。"
+    "以用户反馈为依据，禁止仅凭好评或差评把模型原答案的说法视为事实，也不要把一次性内容变成长期要求。"
+    "用户未给出可复用的理由时返回空数组。"
+)
+
 
 class Extracted(Payload):
     items: list[Content] = Field(max_length=3)
 
 
-def claim(database):
+def claim(database, allow_files=True):
     instant = now()
     with database.session() as db, db.begin():
         db.execute(update(LearningJob).where(LearningJob.status == "running", LearningJob.attempts >= 2,
@@ -55,7 +61,8 @@ def claim(database):
             active.tenant_id == LearningJob.tenant_id, active.id != LearningJob.id,
             active.status == "running", active.lease_until > instant,
         ).correlate(LearningJob).exists()
-        item = db.scalar(select(LearningJob).where(~tenant_busy, or_(LearningJob.status == "queued",
+        available = True if allow_files else LearningJob.source["kind"].as_string() == "feedback"
+        item = db.scalar(select(LearningJob).where(available, ~tenant_busy, or_(LearningJob.status == "queued",
                          and_(LearningJob.status == "running", LearningJob.lease_until <= instant,
                               LearningJob.attempts < 2)))
                          .order_by(LearningJob.created_at, LearningJob.id).limit(1).with_for_update(skip_locked=True))
@@ -75,13 +82,13 @@ def claim(database):
         return item.id, item.lease
 
 
-def authorize(db, job):
+def authorize(db, job, *, include_feedback=False):
     actor = principal_for_account(db, job.tenant_id, job.owner_id)
     if not all(actor.allows(key) for key in ("agents.read", "agents.write")):
         raise HTTPException(403, "学习任务发起者已失去权限")
     agent = get_agent(db, actor, job.agent_id)
     direction = db.get(Direction, job.direction_id) if job.direction_id else None
-    return actor, agent, direction, source_file(db, actor, job.source)
+    return actor, agent, direction, source_file(db, actor, job.source, include_feedback=include_feedback)
 
 
 def prepare(state, id_, lease):
@@ -89,7 +96,7 @@ def prepare(state, id_, lease):
         job = db.get(LearningJob, id_)
         if not job or job.lease != lease:
             return None
-        _, agent, direction, file = authorize(db, job)
+        _, agent, direction, file = authorize(db, job, include_feedback=True)
         config = settings(db, job.tenant_id)
         if config["provider_id"]:
             provider = db.get(PlatformRecord, (job.tenant_id, "provider", config["provider_id"]))
@@ -132,7 +139,7 @@ def evidence_key(text):
     return " ".join(text.split())
 
 
-def parse_candidates(response, text):
+def parse_candidates(response, text, *, min_evidence=4):
     raw = response.choices[0].message.content.strip() if response.choices else ""
     raw = re.sub(r"^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$", "", raw, flags=re.IGNORECASE)
     try:
@@ -145,7 +152,7 @@ def parse_candidates(response, text):
     for item in items:
         title = evidence_key(item.title).casefold()
         evidence = evidence_key(item.evidence)
-        if title not in titles and len(evidence) >= 4 and evidence in source:
+        if title not in titles and len(evidence) >= min_evidence and evidence in source:
             candidates.append(item.model_dump())
             titles.add(title)
     return candidates
@@ -170,9 +177,9 @@ def complete(database, id_, lease, proposals, error):
 
 
 async def run_next(state):
-    if not state.db.available or not state.store.available:
+    if not state.db.available:
         return False
-    task = await anyio.to_thread.run_sync(claim, state.db)
+    task = await anyio.to_thread.run_sync(claim, state.db, state.store.available)
     if task is None:
         return False
     proposals = []
@@ -183,14 +190,20 @@ async def run_next(state):
             if prepared is None:
                 return True
             service, model, target, file, indexed = prepared
-            text = indexed or await read_source(state.store, file)
-            if not text:
-                raise HTTPException(422, "资料没有可读取的文本，或超过此格式的解析上限")
+            feedback = file.get("feedback")
+            if feedback is not None:
+                text = "\n".join(feedback[key] for key in ("反馈原因", "用户问题", "智能体回答"))
+                material = {"学习目标": target, "回答反馈": feedback}
+            else:
+                text = indexed or await read_source(state.store, file)
+                if not text:
+                    raise HTTPException(422, "资料没有可读取的文本，或超过此格式的解析上限")
+                material = {"学习目标": target, "资料": text}
             response = await service.chat(Chat(model=model, messages=[
-                {"role": "system", "content": PROMPT},
-                {"role": "user", "content": json.dumps({"学习目标": target, "资料": text}, ensure_ascii=False)},
+                {"role": "system", "content": PROMPT + (FEEDBACK_PROMPT if feedback else "")},
+                {"role": "user", "content": json.dumps(material, ensure_ascii=False)},
             ]))
-            proposals = parse_candidates(response, text)
+            proposals = parse_candidates(response, text, min_evidence=2 if feedback else 4)
     except HTTPException as exc:
         error = str(exc.detail)
     except TimeoutError:

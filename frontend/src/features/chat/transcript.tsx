@@ -13,10 +13,11 @@ import {
   MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem,
   MessageScrollerProvider, MessageScrollerViewport,
 } from '@/components/ui/message-scroller'
-import { type ChatFile, type QuestionAnswer, type Turn } from './api'
+import { type ChatFile, type Feedback, type FeedbackRating, type QuestionAnswer, type Turn } from './api'
 import { RunTrace } from './run-trace'
 import { ChatQuestionnaire } from './questionnaire'
 import { ChatMessageAction, CopyMessageAction } from './message-actions'
+import { ReplyFeedback } from './reply-feedback'
 
 const markdownComponents = { img: ({ alt }: { alt?: string }) => <span>{alt || '图片链接'}</span> }
 
@@ -32,11 +33,12 @@ type Props = {
   retryDisabled: boolean
   onLoadOlder: () => void
   onRetry: (turn: Turn) => void
+  onFeedback?: (turnId: string, rating: FeedbackRating, reason: string) => Promise<Feedback>
   onPreview: (turnId: string, file: ChatFile) => void
   onAnswer: (turnId: string, questionId: string, answer: QuestionAnswer) => Promise<void>
 }
 
-export function ChatTranscript({ turns, agentName, description, loading, loadingOlder, canLoadOlder, retryDisabled, onLoadOlder, onRetry, onPreview, onAnswer }: Props) {
+export function ChatTranscript({ turns, agentName, description, loading, loadingOlder, canLoadOlder, retryDisabled, onLoadOlder, onRetry, onFeedback, onPreview, onAnswer }: Props) {
   return (
     <div className='min-h-0 flex-1'>
       {loading ? (
@@ -99,6 +101,10 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
                             <ChatMessageAction label='重新执行' disabled={retryDisabled} onClick={() => onRetry(turn)}>
                               <RefreshCcw aria-hidden='true' />
                             </ChatMessageAction>
+                            {onFeedback && turn.status === 'completed' && turn.answer.trim() && (
+                              <ReplyFeedback key={turn.id} feedback={turn.feedback}
+                                submit={(rating, reason) => onFeedback(turn.id, rating, reason)} />
+                            )}
                           </MessageFooter>}
                         </MessageContent>
                       </Message>

@@ -8,7 +8,7 @@ export type Content = {
   verification: string
   evidence: string
 }
-export type Source = { kind: string; name: string; note?: string; id?: string; library_id?: string }
+export type Source = { kind: string; name: string; note?: string; reason?: string; id?: string; library_id?: string }
 export type Experience = {
   id: string
   agent_id: string

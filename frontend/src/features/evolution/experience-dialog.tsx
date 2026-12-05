@@ -68,6 +68,7 @@ export function ExperienceDialog({ operation, agents, teamAgents, directions, mu
           </Select> : null}
           <DetailList>
             {source && <Detail label='经验来源'>{source.name}{source.note ? '\n' + source.note : ''}</Detail>}
+            {source?.reason && <Detail label='用户反馈'>{source.reason}</Detail>}
             {row?.decision && <Detail label='审核意见'>{row.decision}</Detail>}
             <ContentDetails content={selected?.content ?? content} />
           </DetailList>
@@ -82,6 +83,7 @@ export function ExperienceDialog({ operation, agents, teamAgents, directions, mu
           </>}
           {review && <>
             <Detail label='经验来源'>{row?.source.name}{row?.source.note ? '\n' + row.source.note : ''}</Detail>
+            {row?.source.reason && <Detail label='用户反馈'>{row.source.reason}</Detail>}
             <Picker label='审核结论' value={action} set={setAction} disabled={busy}
               items={[{ id: 'approve', name: '通过' }, { id: 'return', name: '退回补充' }, { id: 'reject', name: '驳回' }]} />
           </>}

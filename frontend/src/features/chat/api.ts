@@ -62,6 +62,8 @@ export type ChatContextUsage = {
   max_tokens: number | null
   source: 'provider' | 'estimated'
 }
+export type FeedbackRating = 'good' | 'bad'
+export type Feedback = { rating: FeedbackRating; job_id: string }
 export type Turn = {
   id: string
   root_id?: string
@@ -77,6 +79,7 @@ export type Turn = {
   libraries?: ChatLibrary[]
   trace: RunStep[]
   context_usage?: ChatContextUsage | null
+  feedback?: Feedback | null
   questions: ChatQuestion[]
 }
 export type History = ChatSession & { turns: Turn[]; before: string | null }
@@ -142,6 +145,10 @@ export const chatApi = {
   },
   turnState: (sessionId: string, turnId: string, signal: AbortSignal) =>
     json<Turn>('/' + sessionId + '/turns/' + turnId + '/state', { signal }),
+  feedback: (sessionId: string, turnId: string, rating: FeedbackRating, reason: string) =>
+    json<Feedback>('/' + sessionId + '/turns/' + turnId + '/feedback', {
+      method: 'POST', headers: jsonHeaders, body: JSON.stringify({ rating, reason }),
+    }),
   async stopConversation(id: string) {
     await request('/' + id + '/stop', { method: 'POST' })
   },
