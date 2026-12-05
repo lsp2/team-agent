@@ -268,11 +268,11 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, sessi
                         <span className='truncate'>{modelLabel ?? '选择模型'}</span><ChevronDown />
                       </InputGroupButton>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align='start' className='w-48 rounded-2xl'>
+                    <DropdownMenuContent align='end'>
                       <DropdownMenuLabel>模型</DropdownMenuLabel>
                       <DropdownMenuRadioGroup value={activeModel ?? ''}
                         onValueChange={(value) => onDraftChange({ model: value === options?.default_model ? null : value })}>
-                        {options?.models.map((item) => <DropdownMenuRadioItem value={item.name} key={item.name} className='rounded-[0.75rem]'>{item.display_name}</DropdownMenuRadioItem>)}
+                        {options?.models.map((item) => <DropdownMenuRadioItem value={item.name} key={item.name}>{item.display_name}</DropdownMenuRadioItem>)}
                       </DropdownMenuRadioGroup>
                     </DropdownMenuContent>
                   </DropdownMenu>
