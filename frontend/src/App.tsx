@@ -1,3 +1,4 @@
+import { AutomationPage } from '@/features/automation'
 import { ApprovalsPage } from '@/features/approvals'
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
@@ -144,8 +145,10 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
       </Suspense>
       : <Alert><AlertDescription>当前角色无法使用智能体对话</AlertDescription></Alert>
     if (route === 'workflow') return <WorkflowPage />
-    if (route === 'collaboration' || route === 'automation')
-      return <OperationsPage board={route === 'collaboration'} />
+    if (route === 'automation') return can('agents.read')
+      ? <AutomationPage canWrite={can('agents.write')} />
+      : <Alert><AlertDescription>当前角色无法查看自动化任务</AlertDescription></Alert>
+    if (route === 'collaboration') return <OperationsPage />
     if (route === 'knowledge') {
       return <KnowledgePage scope={scope} canWrite={can('knowledge.write')} canShare={can('knowledge.share')}
         canUpload={can('uploads.write') && can('uploads.read')} />
@@ -188,7 +191,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
                 <SearchDialog modules={list} />
               </div>
             </Header>
-            <Main fluid={route === 'chat'}>{content()}</Main>
+            <Main fluid={route === 'chat' || route === 'automation'}>{content()}</Main>
           </SidebarInset>
         </SidebarProvider>
       </TooltipProvider>

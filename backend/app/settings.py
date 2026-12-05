@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 import os
+from zoneinfo import ZoneInfo
 
 from .local_connectors import LocalMcpConnector, parse_connectors
 
@@ -26,7 +27,11 @@ class Settings:
     skills_url_allowlist: str = ""
     local_mcp_connectors: tuple[LocalMcpConnector, ...] = field(default=(), repr=False)
     initial_admin_password: str = field(default="", repr=False)
+    automation_timezone: str = "Asia/Shanghai"
     default_user_password: str = field(default=DEFAULT_USER_PASSWORD, repr=False)
+
+    def __post_init__(self):
+        ZoneInfo(self.automation_timezone)
 
     @classmethod
     def from_env(cls):
@@ -48,5 +53,6 @@ class Settings:
             skills_url_allowlist=os.getenv("SKILLS_URL_ALLOWLIST", ""),
             local_mcp_connectors=parse_connectors(os.getenv("LOCAL_MCP_CONNECTORS", "")),
             initial_admin_password=os.getenv("INITIAL_ADMIN_PASSWORD", ""),
+            automation_timezone=os.getenv("AUTOMATION_TIMEZONE", "Asia/Shanghai"),
             default_user_password=os.getenv("DEFAULT_USER_PASSWORD", DEFAULT_USER_PASSWORD),
         )

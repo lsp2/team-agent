@@ -147,6 +147,22 @@ def principal_for_digest(db: Session, digest: str) -> Principal:
         display_name=user.display_name, session_id=session.id, username=user.username,
     )
 
+def principal_for_account(db: Session, tenant_id: str, user_id: str) -> Principal:
+    """Resolve the current role for background work owned by an account."""
+    record = db.execute(
+        select(User, Role)
+        .join(Tenant, Tenant.id == User.tenant_id)
+        .join(Role, (Role.tenant_id == User.tenant_id) & (Role.slug == User.role))
+        .where(User.tenant_id == tenant_id, User.id == user_id, User.enabled.is_(True),
+               User.deleted_at.is_(None), Tenant.enabled.is_(True))
+    ).one_or_none()
+    if record is None:
+        raise HTTPException(403, "任务创建账号已停用或不可用")
+    user, role = record
+    return Principal(tenant_id=user.tenant_id, user_id=user.id, permissions=frozenset(role.permissions),
+                     role=user.role, display_name=user.display_name, session_id="", username=user.username)
+
+
 CurrentPrincipal = Annotated[Principal, Depends(get_principal)]
 
 

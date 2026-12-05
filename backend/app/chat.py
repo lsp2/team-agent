@@ -22,6 +22,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from .agents_domain.models import AgentRecord, now
 from .agents_domain.routes import Reader, _db, _visible
+from .automation.tools import AUTOMATION_TOOLSET, execute_automation_tool
 from .browser_extension.jobs import execute_browser
 from .chat_attachments import AttachmentContent, MAX_ATTACHMENT_TEXT, MAX_IMAGE_BYTES, attachment_text, open_attachment, prepare_attachment
 from .chat_files import SAVE_FILE_TOOLSET, publish_session_file, save_session_file, saved_file_view
@@ -503,26 +504,29 @@ def live_knowledge(database, digest, session_id, *, question=None, library_id=No
                 return [{"id": library.id, "name": library.name}]
             return available_chat_libraries(db, principal, agent)
 
-        libraries = authorize()
-        if question is None:
-            return {"libraries": libraries}
-        ids = {library["id"] for library in libraries}
-        result = search_index(db, sorted(ids), question, 4)
-        db.expire_all()
-        current_libraries = authorize()
-        current = {library["id"] for library in current_libraries}
-        if ids - current:
-            result["items"] = [hit for hit in result["items"] if hit["library_id"] in current]
-            result["partial"] = False
-        return {
-            **result,
-            "libraries": current_libraries,
-            "items": [{
-                "library_id": hit["library_id"], "library_name": hit["library_name"],
-                "document_name": hit["document_name"], "text": hit["text"][:1400],
-            } for hit in result["items"]],
-        }
+        return authorized_knowledge(db, authorize, question)
 
+
+def authorized_knowledge(db, authorize, question):
+    libraries = authorize()
+    if question is None:
+        return {"libraries": libraries}
+    ids = {library["id"] for library in libraries}
+    result = search_index(db, sorted(ids), question, 4)
+    db.expire_all()
+    current_libraries = authorize()
+    current = {library["id"] for library in current_libraries}
+    if ids - current:
+        result["items"] = [hit for hit in result["items"] if hit["library_id"] in current]
+        result["partial"] = False
+    return {
+        **result,
+        "libraries": current_libraries,
+        "items": [{
+            "library_id": hit["library_id"], "library_name": hit["library_name"],
+            "document_name": hit["document_name"], "text": hit["text"][:1400],
+        } for hit in result["items"]],
+    }
 
 async def library_context(database, digest, session_id, libraries, question, feed):
     blocks = []
@@ -705,7 +709,8 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None):
         browser_enabled = bool(payload.browser_client_id and browser_connector_enabled(agent.capabilities))
         connector_ids = set(agent.capabilities.get("mcp", ()))
         mcp_connectors = tuple(connector for connector in configured_connectors(request, principal.tenant_id) if connector.key in connector_ids)
-        needs_identity = office_files or can_write_office or libraries or payload.file_references or can_save_file or knowledge_enabled or browser_enabled or mcp_connectors
+        automation_zone = request.app.state.config.automation_timezone if AUTOMATION_TOOLSET in toolsets else None
+        needs_identity = automation_zone or office_files or can_write_office or libraries or payload.file_references or can_save_file or knowledge_enabled or browser_enabled or mcp_connectors
         reference_digest = token_digest(token_from_request(request)) if needs_identity else None
         skill_names = None
         if "skills.manage" in toolsets:
@@ -749,7 +754,7 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None):
         show_provider_reasoning = _provider_origin(provider.data["url"]) == ("https", "api.deepseek.com", 443)
         return payload, (service, model, files, [{"role": "system", "content": instructions}, *history], view,
                 selected.get("context_window"), bool(selected.get("multimodal")), tools_enabled, session_files, skill_names, show_provider_reasoning,
-                office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office)
+                office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone)
 
 
 def complete_turn(db, turn_id, status, answer, source, trace=None, context_usage=None, failure_message=None):
@@ -956,7 +961,7 @@ _file_write_slots = anyio.CapacityLimiter(8)
 
 async def generate_turn(database, store, payload, reservation, feed):
     (service, model, files, messages, view, model_window, vision, tools_enabled, session_files, skill_names,
-     show_provider_reasoning, office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office) = reservation
+     show_provider_reasoning, office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone) = reservation
     turn_id = view["id"]
     monitor = asyncio.create_task(monitor_turn(database, turn_id, feed, asyncio.current_task()))
     status, source, error = "interrupted", "", None
@@ -967,6 +972,11 @@ async def generate_turn(database, store, payload, reservation, feed):
 
             async def browser(command):
                 return await execute_browser(database, reference_digest, payload.browser_client_id, session_id, turn_id, command)
+
+            async def automation(name, arguments):
+                return await anyio.to_thread.run_sync(
+                    execute_automation_tool, database, reference_digest, session_id, turn_id, automation_zone, name, arguments,
+                )
 
             async def invoke_mcp(tool, arguments):
                 try:
@@ -1176,6 +1186,7 @@ async def generate_turn(database, store, payload, reservation, feed):
                 write_office=model_write_office if can_write_office else None,
                 save_file=save_file if can_save_file else None, knowledge=knowledge if knowledge_enabled else None,
                 browser=browser if browser_enabled else None, mcp_tools=mcp_tools, invoke_mcp=invoke_mcp,
+                automation=automation if automation_zone else None,
             )) as updates:
                 async for kind, update in updates:
                     if kind == "trace":

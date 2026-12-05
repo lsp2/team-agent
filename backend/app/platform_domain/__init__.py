@@ -269,7 +269,7 @@ def _provider_origin(url: str):
         return None
 
 
-def _model_service(request, row):
+def model_service(state, row):
     url = row.data["url"]
     if _provider_origin(url) is None:
         raise HTTPException(422, "请填写有效的模型供应商 HTTP 或 HTTPS 基础地址")
@@ -279,10 +279,14 @@ def _model_service(request, row):
         key = unseal(row.secret, context=_context(row)) if row.secret else ""
     except ValueError:
         raise HTTPException(503, "无法读取供应商密钥") from None
-    client = getattr(request.app.state, "platform_http", None)
+    client = getattr(state, "platform_http", None)
     if client is None:
-        client = request.app.state.model.client
+        client = state.model.client
     return ModelProvider(client, url, key)
+
+
+def _model_service(request, row):
+    return model_service(request.app.state, row)
 
 
 def default_agent_model(provider):
@@ -292,6 +296,10 @@ def default_agent_model(provider):
 
 
 def resolve_agent_model(request, session, agent):
+    return resolve_agent_model_for_state(request.app.state, session, agent)
+
+
+def resolve_agent_model_for_state(state, session, agent):
     """Resolve a previously authorized agent's model against the latest tenant configuration."""
     provider_id = agent.model.get("provider_id")
     if not provider_id:
@@ -302,7 +310,7 @@ def resolve_agent_model(request, session, agent):
     model = default_agent_model(provider)
     if model is None:
         raise HTTPException(409, "请在平台配置为所选供应商设置一个默认 LLM")
-    return _model_service(request, provider), model["name"]
+    return model_service(state, provider), model["name"]
 
 
 async def _discover(request, principal, provider_id):

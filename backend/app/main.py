@@ -11,6 +11,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 import httpx
 
 from .agents_domain import router as agents
+from .automation.routes import router as automation
+from .automation.runner import maintain_automation
 from .browser_extension.jobs import router as browser_jobs
 from .browser_extension.releases import router as browser_releases
 from .chat import router as chat, shutdown_chat_tasks
@@ -93,7 +95,7 @@ def create_app(config=None, transport=None):
                                           config.s3_secret_key, config.s3_bucket, config.s3_secure)
             app.state.store.connect()
             async with (sweep_expired_uploads(app.state.db, app.state.store),
-                        maintain_index(app.state.db, app.state.store)):
+                        maintain_index(app.state.db, app.state.store), maintain_automation(app)):
                 try:
                     yield
                 finally:
@@ -125,7 +127,7 @@ def create_app(config=None, transport=None):
     async def invalid(request, exc):
         return JSONResponse({"detail": "请求参数无效", "request_id": request.state.request_id}, status_code=422)
 
-    for router in (core, integrations, identity, user_directory, role_directory, document_routes, uploads, agents, expert_teams, skills, knowledge, platform, chat, approvals, browser_releases, browser_jobs):
+    for router in (core, integrations, identity, user_directory, role_directory, document_routes, uploads, agents, expert_teams, skills, knowledge, platform, chat, approvals, browser_releases, browser_jobs, automation):
         app.include_router(router, prefix="/api/v1")
     app.include_router(agent_knowledge, prefix="/api/v1")
     return app

@@ -328,7 +328,7 @@ class Database:
                 existing = session.scalar(select(func.count()).select_from(Module))
                 if existing:
                     for item in catalog:
-                        if item["id"] not in ("chat", "platform", "approvals", "users"):
+                        if item["id"] not in ("chat", "platform", "approvals", "users", "automation"):
                             continue
                         entries = json.dumps(item["entries"], ensure_ascii=False)
                         session.execute(update(Module).where(

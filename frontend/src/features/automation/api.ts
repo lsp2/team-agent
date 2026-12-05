@@ -1,0 +1,63 @@
+import type { ChatAgent } from '@/features/chat/api'
+
+export type Schedule =
+  | { kind: 'periodic'; period: 'day' | 'week' | 'month' | 'year'; time: string; weekday?: number; day?: number; month?: number }
+  | { kind: 'interval'; every: number; unit: 'hour' | 'minute' | 'second'; weekdays: number[] }
+  | { kind: 'once'; date: string; time: string }
+
+export type AutomationAgent = Omit<ChatAgent, 'visibility'> & {
+  visibility: ChatAgent['visibility'] | null
+  available: boolean
+}
+
+export type TaskFields = { name: string; description: string; skill_ids: string[]; schedule: Schedule }
+export type Task = TaskFields & {
+  id: string
+  agent_id: string
+  timezone: string
+  enabled: boolean
+  running: boolean
+  queued: boolean
+  next_run_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type Run = {
+  id: string
+  trigger: 'manual' | 'schedule'
+  status: 'running' | 'completed' | 'failed' | 'interrupted'
+  scheduled_at: string
+  started_at: string
+  finished_at: string | null
+  output: string | null
+  error: string | null
+}
+
+export type TaskOperation = 'run' | 'pause' | 'resume' | 'delete'
+
+async function request<T>(path: string, options?: RequestInit) {
+  const response = await fetch('/api/v1/automation' + path, { credentials: 'same-origin', ...options })
+  if (!response.ok) {
+    const result = await response.json().catch(() => null) as { detail?: unknown } | null
+    throw new Error(typeof result?.detail === 'string' ? result.detail : '自动化请求失败，请重试')
+  }
+  return response.json() as Promise<T>
+}
+
+function json(method: 'POST' | 'PUT', body: object): RequestInit {
+  return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+}
+
+export const automationApi = {
+  agents: (signal: AbortSignal) => request<{ items: AutomationAgent[]; timezone: string }>('/agents', { signal }),
+  tasks: (agentId: string, offset: number, signal: AbortSignal) =>
+    request<{ items: Task[]; next_offset: number | null }>(
+      '/tasks?' + new URLSearchParams({ agent_id: agentId, offset: String(offset) }), { signal },
+    ),
+  detail: (id: string, signal: AbortSignal) => request<{ task: Task; runs: Run[] }>('/tasks/' + id, { signal }),
+  save: (agentId: string, fields: TaskFields, id?: string) => id
+    ? request<Task>('/tasks/' + id, json('PUT', fields))
+    : request<Task>('/tasks', json('POST', { ...fields, agent_id: agentId })),
+  operate: (id: string, action: TaskOperation) => request('/tasks/' + id + '/operation', json('POST', { action })),
+}

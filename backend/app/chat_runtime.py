@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 from typing import Annotated, Literal
 
+from .automation.tools import AUTOMATION_TITLES, AUTOMATION_TOOLS
 from .browser_extension.jobs import BROWSER_TOOL, BROWSER_TOOL_NAME, BrowserAction
 from .chat_files import MAX_SAVE_ARGUMENTS, SAVE_FILE_NAME, SAVE_FILE_TOOL, SaveFileInput
 from .chat_tool_markup import BLOCKED_TOOL_NOTE, ToolMarkupFilter
@@ -322,7 +323,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                     difficulty: RunDifficulty = "medium", remaining=None, track_context=False,
                     session_files=None, skill_names=None, ask_user=None, show_provider_reasoning=False,
                     office_tools=(), read_office=None, write_office=None, save_file=None, knowledge=None, browser=None,
-                    mcp_tools=None, invoke_mcp=None):
+                    mcp_tools=None, invoke_mcp=None, automation=None):
     tools = []
     mcp_tools = mcp_tools or {}
     budget, ceiling, increment = RUN_BUDGETS[difficulty]
@@ -345,12 +346,14 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             tools.extend(office_tool_definition(name) for name in office_tools)
         if write_office is not None:
             tools.extend(office_write_definition(name) for name in OFFICE_WRITE_INPUTS)
+        if automation is not None:
+            tools.extend(AUTOMATION_TOOLS)
         if browser is not None:
             tools.append(BROWSER_TOOL)
         if invoke_mcp is not None:
             tools.extend(tool.definition for tool in mcp_tools.values())
     names = [tool["function"]["name"] for tool in tools]
-    titles = {**TOOL_TITLES, **{name: tool.connector.name for name, tool in mcp_tools.items()}}
+    titles = {**TOOL_TITLES, **AUTOMATION_TITLES, **{name: tool.connector.name for name, tool in mcp_tools.items()}}
     availability = (
         "本轮可调用工具 " + "、".join(f"{titles[name]}（{name}）" for name in names) + "。"
         if names else "本轮没有可调用工具。"
@@ -547,6 +550,8 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                             result = {"error": "请提供问题和 2 至 6 个不同的选项，或启用 allow_text 允许自填"}
                         else:
                             result = await ask_user(question)
+                    elif name in AUTOMATION_TITLES and name in names:
+                        result = await automation(name, call["function"]["arguments"])
                     elif call["function"]["name"] == BROWSER_TOOL_NAME and BROWSER_TOOL_NAME in names:
                         try:
                             arguments = BrowserAction.model_validate_json(call["function"]["arguments"])

@@ -1,0 +1,73 @@
+"""The automation workbench shares task services with the agent toolset."""
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy import func, select
+
+from app.agents_domain.models import AgentRecord
+from app.agents_domain.routes import _db
+from app.identity import Principal, require
+from .tasks import (
+    READ, WRITE, TASK_ID, AutomationTask, NewTask, Operation, TaskPatch,
+    create_task, detail, find_task, list_tasks, operate, owned_tasks, task_view, update_task,
+)
+
+router = APIRouter(prefix="/automation", tags=["automation"])
+Reader = Annotated[Principal, Depends(require(READ))]
+Writer = Annotated[Principal, Depends(require(WRITE))]
+
+
+def require_reader(principal):
+    if not principal.allows(READ):
+        raise HTTPException(403, "权限不足")
+
+
+@router.get("/agents")
+def agents(request: Request, principal: Reader):
+    from app.chat import agent_access
+
+    with _db(request).session() as db:
+        agents = db.scalars(select(AgentRecord).where(*agent_access(principal)).order_by(AgentRecord.name))
+        items = [{"id": agent.id, "name": agent.name, "description": agent.description,
+                  "visibility": agent.visibility, "available": True} for agent in agents]
+        known = {item["id"] for item in items}
+        historical = owned_tasks(principal).with_only_columns(
+            AutomationTask.agent_id, func.max(AutomationTask.agent_name),
+        ).group_by(AutomationTask.agent_id)
+        items.extend({"id": id_, "name": name, "description": "", "visibility": None, "available": False}
+                     for id_, name in db.execute(historical) if id_ not in known)
+    return {"items": items, "timezone": request.app.state.config.automation_timezone}
+
+
+@router.get("/tasks")
+def list_items(request: Request, principal: Reader, agent_id: Annotated[str, Query(min_length=1, max_length=64)],
+               offset: Annotated[int, Query(ge=0)] = 0):
+    with _db(request).session() as db:
+        return list_tasks(db, principal, agent_id, offset)
+
+
+@router.get("/tasks/{task_id}")
+def get_item(task_id: TASK_ID, request: Request, principal: Reader):
+    with _db(request).session() as db:
+        return detail(db, find_task(db, principal, task_id))
+
+
+@router.post("/tasks", status_code=201)
+def new_item(payload: NewTask, request: Request, principal: Writer):
+    require_reader(principal)
+    with _db(request).session() as db, db.begin():
+        return task_view(create_task(db, principal, payload.agent_id, payload, request.app.state.config.automation_timezone))
+
+
+@router.put("/tasks/{task_id}")
+def edit_item(task_id: TASK_ID, payload: TaskPatch, request: Request, principal: Writer):
+    require_reader(principal)
+    with _db(request).session() as db, db.begin():
+        return task_view(update_task(db, principal, find_task(db, principal, task_id, lock=True), payload))
+
+
+@router.post("/tasks/{task_id}/operation")
+def operate_item(task_id: TASK_ID, payload: Operation, request: Request, principal: Writer):
+    require_reader(principal)
+    with _db(request).session() as db, db.begin():
+        return operate(db, principal, find_task(db, principal, task_id, lock=True), payload.action)
