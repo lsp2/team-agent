@@ -4,17 +4,16 @@
 
 ## 开发态
 
-当前开发目录是 `192.168.31.6:/home/ubuntu/team-agent`，工作台入口为 [5173 开发服务](http://192.168.31.6:5173/)。准备 Node 20、pnpm 10.28.2、Python 3.11 和 uv。在工程根目录执行：
+当前开发目录是 `192.168.1.61:/home/ubuntu/team-agent`，工作台入口为 [5173 开发服务](http://192.168.1.61:5173/)。准备 Node 20、pnpm 10.28.2、Python 3.11 和 uv。在工程根目录执行：
 
 ```sh
 npm ci
 (cd backend && uv sync --frozen)
 pnpm --dir frontend install --frozen-lockfile
-pnpm start
-pnpm run status
+./start-dev.sh
 ```
 
-根目录的依赖用于 PM2，前端使用自己的 pnpm 锁文件。首次启动前按 [运维与部署](docs/ops.md) 准备 `.env`、PostgreSQL 和 MinIO。Vite 监听 5173，并将 `/api` 转发到本机 8000。通过 `pnpm run logs` 查看日志，通过 `pnpm run restart` 重新读取环境配置。
+根目录的依赖用于 PM2，前端使用自己的 pnpm 锁文件。首次启动前按 [运维与部署](docs/ops.md) 准备 `.env`。安装依赖后，日常开发直接运行 `./start-dev.sh`。脚本会等待 PostgreSQL 和 MinIO 就绪，再启动前后端并检查服务。Vite 监听 5173，并将 `/api` 转发到本机 8000。通过 `pnpm run logs` 查看日志，通过 `pnpm run restart` 重新读取环境配置。
 
 ## Compose 部署
 

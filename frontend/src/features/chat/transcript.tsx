@@ -1,4 +1,4 @@
-import { FileText, Loader2, MessageCircleDashed } from 'lucide-react'
+import { FileText, Loader2, MessageCircleDashed, RefreshCcw } from 'lucide-react'
 import { Fragment } from 'react'
 import { Streamdown } from 'streamdown'
 import { code } from '@streamdown/code'
@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import { Bubble, BubbleContent } from '@/components/ui/bubble'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
-import { Message, MessageContent } from '@/components/ui/message'
+import { Message, MessageContent, MessageFooter } from '@/components/ui/message'
 import {
   MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem,
   MessageScrollerProvider, MessageScrollerViewport,
@@ -15,6 +15,7 @@ import {
 import { type ChatFile, type QuestionAnswer, type Turn } from './api'
 import { RunTrace } from './run-trace'
 import { ChatQuestionnaire } from './questionnaire'
+import { ChatMessageAction, CopyMessageAction } from './message-actions'
 
 const markdownComponents = { img: ({ alt }: { alt?: string }) => <span>{alt || '图片链接'}</span> }
 
@@ -27,13 +28,15 @@ type Props = {
   loading: boolean
   loadingOlder: boolean
   canLoadOlder: boolean
+  retryDisabled: boolean
   onLoadOlder: () => void
+  onRetry: (turn: Turn) => void
   onPreview: (turnId: string, file: ChatFile) => void
   onOpenBrowser: (id: number) => void
   onAnswer: (turnId: string, questionId: string, answer: QuestionAnswer) => Promise<void>
 }
 
-export function ChatTranscript({ turns, agentName, description, loading, loadingOlder, canLoadOlder, onLoadOlder, onPreview, onOpenBrowser, onAnswer }: Props) {
+export function ChatTranscript({ turns, agentName, description, loading, loadingOlder, canLoadOlder, retryDisabled, onLoadOlder, onRetry, onPreview, onOpenBrowser, onAnswer }: Props) {
   return (
     <div className='min-h-0 flex-1'>
       {loading ? (
@@ -59,8 +62,8 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
                   </Button>
                 )}
                 {turns.map((turn) => (
-                  <Fragment key={turn.id}>
-                    <MessageScrollerItem messageId={turn.id + '-user'} scrollAnchor>
+                  <Fragment key={turn.root_id ?? turn.id}>
+                    <MessageScrollerItem messageId={(turn.root_id ?? turn.id) + '-user'} scrollAnchor>
                       <Message align='end'>
                         <MessageContent>
                           <Bubble align='end' variant='muted'>
@@ -76,6 +79,9 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
                                 onPreview={(file) => onPreview(turn.id, file)} />
                             </BubbleContent>
                           </Bubble>
+                          {turn.text.trim() && <MessageFooter>
+                            <CopyMessageAction text={turn.text} label='复制消息' />
+                          </MessageFooter>}
                         </MessageContent>
                       </Message>
                     </MessageScrollerItem>
@@ -89,6 +95,12 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
                           {turn.status === 'running' && !turn.answer && !turn.trace?.some((step) => step.status === 'running') && <span role='status' className='text-muted-foreground'>正在生成…</span>}
                           {turn.status === 'interrupted' && <Badge variant='outline' className='self-start'>已停止</Badge>}
                           {turn.status === 'failed' && <Badge variant='outline' className='self-start'>回复未完成</Badge>}
+                          {turn.status !== 'running' && <MessageFooter>
+                            {turn.answer.trim() && <CopyMessageAction text={turn.answer} label='复制回复' />}
+                            <ChatMessageAction label='重新执行' disabled={retryDisabled} onClick={() => onRetry(turn)}>
+                              <RefreshCcw aria-hidden='true' />
+                            </ChatMessageAction>
+                          </MessageFooter>}
                         </MessageContent>
                       </Message>
                     </MessageScrollerItem>

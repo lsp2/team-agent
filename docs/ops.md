@@ -2,7 +2,7 @@
 
 | 环境 | 宿主机工程目录 | 开发入口 |
 | --- | --- | --- |
-| 当前开发主机 | `192.168.31.6:/home/ubuntu/team-agent` | [31.6:5173](http://192.168.31.6:5173/) |
+| 当前开发主机 | `192.168.1.61:/home/ubuntu/team-agent` | [1.61:5173](http://192.168.1.61:5173/) |
 | 原开发主机 | `192.168.200.181:/srv/agent-dev` | 旧工作目录及参考资料来源 |
 
 源码、Git 历史、参考资料和离线交付包保存在宿主机。Docker 卷只保存 PostgreSQL 和 MinIO 服务数据。用 `findmnt -T /home/ubuntu/team-agent` 查看当前承载文件系统。原主机用 `findmnt -T /srv/agent-dev` 核对 /dev/vdb 的挂载，再用 `test -w /srv/agent-dev` 核对写权限。
@@ -20,18 +20,17 @@
 
 ## 开发态
 
-在工程根目录通过 PM2 管理 Vite 和 Uvicorn。31.6 当前使用 Node 20.19.2、pnpm 10.28.2、Python 3.11。若非交互 shell 的 PATH 找不到 Node 或 pnpm，先用 nvm 加载 Node。PM2 CLI 来自根目录的依赖，脚本使用同一默认守护进程目录 `~/.pm2`。可用 `sh scripts/pm2.sh status` 检查。
+在工程根目录通过 PM2 管理 Vite 和 Uvicorn。当前开发主机使用 Node 20.19.2、pnpm 10.28.2、Python 3.11。若非交互 shell 的 PATH 找不到 Node 或 pnpm，先用 nvm 加载 Node。PM2 CLI 来自根目录的依赖，脚本使用同一默认守护进程目录 `~/.pm2`。可用 `sh scripts/pm2.sh status` 检查。
 
 ```sh
 cd /home/ubuntu/team-agent
 npm ci
 (cd backend && uv sync --frozen --python 3.11)
 pnpm --dir frontend install --frozen-lockfile
-pnpm start
-pnpm run status
+./start-dev.sh
 ```
 
-31.6 的应用进程由 PM2 管理，PostgreSQL 与 MinIO 已在容器中运行。API 监听回环地址的 8000，Vite 对内网开放 5173。排查时区分 `/api/v1/health` 的 API 进程状态和 `/api/v1/storage/status` 的数据库、对象存储状态。
+首次启动前按持久化服务说明准备 `.env`。之后直接执行 `./start-dev.sh`，统一启动 Compose 的 PostgreSQL 和 MinIO，以及 PM2 的 API 和 Vite。脚本会等待服务健康，已运行的 PM2 进程在重复启动时继续运行。API 监听回环地址的 8000，Vite 对内网开放 5173。排查时区分 `/api/v1/health` 的 API 进程状态和 `/api/v1/storage/status` 的数据库、对象存储状态。
 
 ## Compose 部署
 

@@ -481,3 +481,58 @@ def test_context_estimate_counts_text_and_excludes_image_bytes():
     assert multimodal["source"] == "estimated"
     assert multimodal["output_tokens"] == 3
     assert multimodal["input_tokens"] > estimated_context_usage(prompt, [], 12)["input_tokens"]
+
+
+def test_retry_reuses_original_input_without_adding_a_user_message(tmp_path):
+    app, _, engine = make_client(tmp_path)
+    ChatSession.__table__.create(engine)
+    ChatTurn.__table__.create(engine)
+    app.include_router(router, prefix="/api/v1")
+    app.state.store = SimpleNamespace()
+    prompts = []
+
+    def reply(request):
+        prompts.append(json.loads(request.content))
+        data = {"choices": [{"delta": {"content": f"回复 {len(prompts)}"}, "finish_reason": "stop"}]}
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"},
+                              text="data: " + json.dumps(data) + "\n\ndata: [DONE]\n\n")
+
+    app.state.platform_http = httpx.AsyncClient(transport=httpx.MockTransport(reply))
+    try:
+        with TestClient(app) as api:
+            provider = api.post("/api/v1/platform/providers", json={
+                "provider": "compatible", "display_name": "Provider", "url": "https://models.example/v1",
+                "models": [
+                    {"name": "default", "display_name": "Default", "kind": "llm", "enabled_by_default": True},
+                    {"name": "alternate", "display_name": "Alternate", "kind": "llm"},
+                ],
+            }).json()
+            agent = api.post("/api/v1/agents", json={
+                "name": "Assistant", "status": "published", "model": {"provider_id": provider["id"]},
+            }).json()
+            conversation = api.post("/api/v1/conversations", json={"agent_id": agent["id"]}).json()
+            root = f'/api/v1/conversations/{conversation["id"]}'
+            for text, model in [("原始消息", "alternate"), ("后续消息", "default")]:
+                assert api.post(root + "/turns", json={"request_id": str(uuid4()), "text": text,
+                                                       "model": model, "difficulty": "complex"}).status_code == 200
+            first, later = api.get(root).json()["turns"]
+            retry = f'{root}/turns/{first["id"]}/retry'
+            assert api.post(retry, json={"request_id": str(uuid4())}, headers={"x-test-user": "reader"}).status_code == 404
+            request = {"request_id": str(uuid4())}
+            result = api.post(retry, json=request)
+            assert result.status_code == 200, result.text
+            assert api.post(retry, json=request).status_code == 409
+            again, unchanged = api.get(root).json()["turns"]
+            assert unchanged["id"] == later["id"]
+            assert again["root_id"] == first["id"] and again["id"] != first["id"]
+            assert again["answer"] == "回复 3"
+            assert prompts[-1]["model"] == "alternate"
+            with app.state.db.session() as db:
+                assert db.get(ChatTurn, again["id"]).run_input["difficulty"] == "complex"
+            assert [message["content"] for message in prompts[-1]["messages"] if message["role"] != "system"] == ["原始消息"]
+            assert api.post(root + "/turns", json={"request_id": str(uuid4()), "text": "继续"}).status_code == 200
+            assert [message["content"] for message in prompts[-1]["messages"] if message["role"] != "system"] == [
+                "原始消息", "回复 3", "后续消息", "回复 2", "继续",
+            ]
+    finally:
+        engine.dispose()

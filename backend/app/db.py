@@ -83,6 +83,14 @@ class Database:
                             connection.exec_driver_sql("ALTER TABLE chat_sessions ADD COLUMN pinned_at TIMESTAMPTZ")
                     if inspector.has_table("chat_turns"):
                         turn_columns = {column["name"] for column in inspector.get_columns("chat_turns")}
+                        if "retry_of" not in turn_columns:
+                            connection.exec_driver_sql("ALTER TABLE chat_turns ADD COLUMN retry_of VARCHAR(32)")
+                        if "run_input" not in turn_columns:
+                            connection.exec_driver_sql("ALTER TABLE chat_turns ADD COLUMN run_input JSON")
+                        connection.exec_driver_sql(
+                            "CREATE INDEX IF NOT EXISTS ix_chat_turn_retry ON chat_turns "
+                            "(conversation_id, retry_of, created_at, id)"
+                        )
                         if "context_usage" not in turn_columns:
                             connection.exec_driver_sql("ALTER TABLE chat_turns ADD COLUMN context_usage JSON")
                         if "run_trace" not in turn_columns:

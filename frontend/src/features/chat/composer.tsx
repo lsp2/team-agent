@@ -13,7 +13,8 @@ import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { createRequestId } from '@/features/uploads/upload-api'
 import { type Options, type RunDifficulty, type SendInput, type SessionFile } from './api'
 import { matchNames, referenceTerm, slashTerm } from './skill-match'
-import { useChatAttachments } from './use-chat-attachments'
+import { emptyChatDraft, type ChatDraft, type ChatDraftChoice } from './chat-drafts'
+import type { useChatAttachments } from './use-chat-attachments'
 
 function resizePromptTextarea(element: HTMLTextAreaElement) {
   element.style.height = 'auto'
@@ -22,6 +23,9 @@ function resizePromptTextarea(element: HTMLTextAreaElement) {
 
 type Props = {
   options?: Options
+  draft: ChatDraft
+  onDraftChange: (patch: Partial<ChatDraft>) => void
+  attachments: ReturnType<typeof useChatAttachments>
   sessionFiles: SessionFile[]
   canLoadOlderFiles: boolean
   loadingOlderFiles: boolean
@@ -35,9 +39,7 @@ type Props = {
   onSend: (message: SendInput, accepted: () => void) => Promise<void>
 }
 
-type Choice =
-  | { kind: 'skill' | 'library'; id: string; name: string }
-  | { kind: 'file'; id: string; name: string; turn_id: string }
+type Choice = ChatDraftChoice
 
 const executionLevels = { quick: '快速', medium: '中等', complex: '复杂' } as const
 
@@ -45,20 +47,16 @@ const choicesLabel = { skill: '已绑定技能', library: '知识库', file: '�
 const choiceIcons = { skill: Sparkles, library: BookOpen, file: FileText }
 const choiceKey = (item: Choice) => item.kind + ':' + item.id
 
-export function ChatComposer({ options, sessionFiles, canLoadOlderFiles, loadingOlderFiles, onLoadOlderFiles, disabled, busy, waiting, canUpload, canStop, onStop, onSend }: Props) {
-  const [text, setText] = useState('')
+export function ChatComposer({ options, draft, onDraftChange, attachments, sessionFiles, canLoadOlderFiles, loadingOlderFiles, onLoadOlderFiles, disabled, busy, waiting, canUpload, canStop, onStop, onSend }: Props) {
+  const { text, selected, model, difficulty } = draft
   const [caret, setCaret] = useState(0)
   const [closed, setClosed] = useState(false)
   const [activeId, setActiveId] = useState('')
-  const [selected, setSelected] = useState<Choice[]>([])
-  const [model, setModel] = useState<string | null>(null)
-  const [difficulty, setDifficulty] = useState<RunDifficulty>('medium')
   const textarea = useRef<HTMLTextAreaElement>(null)
   const restoreCaret = useRef<number | null>(null)
   const picker = useRef<HTMLInputElement>(null)
   const menu = useRef<HTMLDivElement>(null)
   const listId = useId()
-  const attachments = useChatAttachments()
 
   const mention = referenceTerm(text, caret)
   const slash = slashTerm(text, caret)
@@ -123,10 +121,9 @@ export function ChatComposer({ options, sessionFiles, canLoadOlderFiles, loading
       return
     }
     restoreCaret.current = term.from
-    setText(text.slice(0, term.from) + text.slice(term.to))
+    onDraftChange({ text: text.slice(0, term.from) + text.slice(term.to), selected: [...selected, item] })
     setCaret(term.from)
     setClosed(true)
-    setSelected((current) => [...current, item])
   }
 
   function keyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -156,7 +153,8 @@ export function ChatComposer({ options, sessionFiles, canLoadOlderFiles, loading
       return
     }
     if (selected.some((item) => {
-      const available = item.kind === 'skill' ? options?.skills : item.kind === 'library' ? options?.libraries : sessionFiles
+      if (item.kind === 'file') return false
+      const available = item.kind === 'skill' ? options?.skills : options?.libraries
       return !available?.some((current) => current.id === item.id)
     })) {
       toast.error('有选中的技能或引用已不可用，请移除后重试')
@@ -169,10 +167,9 @@ export function ChatComposer({ options, sessionFiles, canLoadOlderFiles, loading
       file_references: referencedFiles.map((file) => ({ turn_id: file.turn_id, file_id: file.id })),
       upload_ids: attachments.files.flatMap((file) => file.record.uploadId ? [file.record.uploadId] : []),
     }, () => {
-      setText('')
+      onDraftChange({ ...emptyChatDraft, model, difficulty })
       setCaret(0)
       setClosed(false)
-      setSelected([])
       attachments.clear()
     })
   }
@@ -198,7 +195,7 @@ export function ChatComposer({ options, sessionFiles, canLoadOlderFiles, loading
                           <span className='truncate' title={item.name}>{item.name}</span>
                           <Button type='button' variant='ghost' size='icon' className='size-5' disabled={busy}
                             aria-label={'移除 ' + item.name}
-                            onClick={() => setSelected((items) => items.filter((picked) => choiceKey(picked) !== choiceKey(item)))}><X className='size-3' /></Button>
+                            onClick={() => onDraftChange({ selected: selected.filter((picked) => choiceKey(picked) !== choiceKey(item)) })}><X className='size-3' /></Button>
                         </Badge>
                       )
                     })}
@@ -233,7 +230,7 @@ export function ChatComposer({ options, sessionFiles, canLoadOlderFiles, loading
                     aria-label='消息内容' aria-controls={open ? listId : undefined} aria-autocomplete='list'
                     placeholder={disabled ? '选择智能体后开始对话' : '发消息，/ 选择技能，@ 引用资料'}
                     onChange={(event) => {
-                      setText(event.currentTarget.value)
+                      onDraftChange({ text: event.currentTarget.value })
                       setCaret(event.currentTarget.selectionStart)
                       setActiveId('')
                       setClosed(false)
@@ -269,7 +266,7 @@ export function ChatComposer({ options, sessionFiles, canLoadOlderFiles, loading
                     <DropdownMenuContent align='start' className='w-48 rounded-2xl'>
                       <DropdownMenuLabel>模型</DropdownMenuLabel>
                       <DropdownMenuRadioGroup value={activeModel ?? ''}
-                        onValueChange={(value) => setModel(value === options?.default_model ? null : value)}>
+                        onValueChange={(value) => onDraftChange({ model: value === options?.default_model ? null : value })}>
                         {options?.models.map((item) => <DropdownMenuRadioItem value={item.name} key={item.name} className='rounded-[0.75rem]'>{item.display_name}</DropdownMenuRadioItem>)}
                       </DropdownMenuRadioGroup>
                     </DropdownMenuContent>
@@ -282,7 +279,7 @@ export function ChatComposer({ options, sessionFiles, canLoadOlderFiles, loading
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align='end'>
                       <DropdownMenuLabel>执行强度</DropdownMenuLabel>
-                      <DropdownMenuRadioGroup value={difficulty} onValueChange={(value) => setDifficulty(value as RunDifficulty)}>
+                      <DropdownMenuRadioGroup value={difficulty} onValueChange={(value) => onDraftChange({ difficulty: value as RunDifficulty })}>
                         {(Object.keys(executionLevels) as RunDifficulty[]).map((level) => (
                           <DropdownMenuRadioItem key={level} value={level}>{executionLevels[level]}</DropdownMenuRadioItem>
                         ))}

@@ -6,9 +6,12 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { ChatAgentPicker } from '@/features/chat/agent-picker'
-import { chatApi, type ChatFile, type ChatSession, type QuestionAnswer, type SendInput, type SessionChanges, type Turn } from '@/features/chat/api'
+import { chatApi, type ChatFile, type ChatSession, type QuestionAnswer, type RetryInput, type SendInput, type SessionChanges, type Turn } from '@/features/chat/api'
 import { ChatComposer } from '@/features/chat/composer'
 import { ChatContext } from '@/features/chat/chat-context'
+import { useChatDrafts } from '@/features/chat/chat-drafts'
+import { useChatAttachments } from '@/features/chat/use-chat-attachments'
+import { createRequestId } from '@/features/uploads/upload-api'
 import { useChatBrowser } from '@/features/browser-extension/use-chat-browser'
 import { ConversationList } from '@/features/chat/conversation-list'
 import { ChatTranscript } from '@/features/chat/transcript'
@@ -33,7 +36,6 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
     return undefined
   })
   const [newAgentId, setNewAgentId] = useState('')
-  const [draftKey, setDraftKey] = useState(0)
   const [liveTurns, setLiveTurns] = useState(() => new Map<string, Turn>())
   const [runningIds, setRunningIds] = useState<ReadonlySet<string>>(() => new Set())
   const [creating, setCreating] = useState(false)
@@ -74,6 +76,9 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
   const session = history.data ?? selected
   const agentId = session?.agent_id ?? (sessionId ? '' : agents.some((item) => item.id === newAgentId) ? newAgentId : agents[0]?.id ?? '')
   const agent = agents.find((item) => item.id === agentId)
+  const draftKey = sessionId ?? 'new:' + agentId
+  const drafts = useChatDrafts(scope, draftKey)
+  const attachments = useChatAttachments(scope + ':' + draftKey)
   const agentOptions = useQuery({
     queryKey: ['chat', scope, 'options', agentId],
     queryFn: ({ signal }) => chatApi.options(agentId, signal),
@@ -90,10 +95,12 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
   })
   const live = localTurn ?? (persistedRun && progress.data?.id === persistedRun.id ? progress.data : undefined)
   const unreadId = history.data?.unread_turn_id
-  const viewingLatestResult = Boolean(unreadId && history.data?.turns.some((turn) => turn.id === unreadId && turn.status === 'completed'))
-  const messages = [...new Map([...older, ...(history.data?.turns ?? [])].map((turn) => [turn.id, turn])).values()]
-  const turns = live ? [...messages.filter((turn) => turn.id !== live.id), live] : messages
-  const contextTurn = live?.context_usage ? live : history.data?.turns.slice().reverse().find((turn) => turn.context_usage)
+  const messages = new Map([...older, ...(history.data?.turns ?? [])].map((turn) => [turn.root_id ?? turn.id, turn]))
+  if (live) messages.set(live.root_id ?? live.id, live)
+  const turns = [...messages.values()]
+  const viewingLatestResult = Boolean(unreadId && turns.some((turn) => turn.id === unreadId && turn.status === 'completed'))
+  const contextTurn = turns.reduce<Turn | undefined>((latest, turn) =>
+    turn.context_usage && (!latest || Date.parse(turn.created_at) >= Date.parse(latest.created_at)) ? turn : latest, undefined)
   const contextModel = agentOptions.data?.models.find((model) =>
     model.name === (contextTurn?.model ?? agentOptions.data?.default_model))
   const currentRun = live ?? persistedRun
@@ -192,7 +199,6 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
     setCursor(undefined)
     selectSession(next)
     if (nextAgent !== undefined) setNewAgentId(nextAgent)
-    setDraftKey((current) => current + 1)
   }
 
   async function updateConversation(row: ChatSession, changes: SessionChanges) {
@@ -206,6 +212,8 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
   async function deleteConversation(row: ChatSession) {
     await chatApi.delete(row.id)
     runs.current.get(row.id)?.abort()
+    drafts.clear(row.id)
+    attachments.discard(scope + ':' + row.id)
     if (sessionId === row.id) changeSession(null, row.agent_id)
     client.removeQueries({ queryKey: ['chat', scope, 'history', row.id] })
     client.removeQueries({ queryKey: ['chat', scope, 'turn', row.id] })
@@ -247,36 +255,51 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
     })
   }
 
-  async function send(input: SendInput, accepted: () => void) {
+  async function send(input: SendInput | RetryInput, accepted?: () => void) {
     if (!agentId || newSessionRequest.current || (sessionId && (waiting || runs.current.has(sessionId)))) return
     const abort = new AbortController()
-    let current = session
-    if (!current) {
-      newSessionRequest.current = abort
-      setCreating(true)
-      try {
-        current = await chatApi.create(agentId, abort.signal)
-        if (abort.signal.aborted) return
-        selectSession(current)
-      } catch (error) {
-        if (!abort.signal.aborted) toast.error(error instanceof Error ? error.message : '无法创建会话')
-        return
-      } finally {
+    function releaseNewSession() {
+      if (newSessionRequest.current === abort) {
         newSessionRequest.current = null
         setCreating(false)
       }
     }
+    let target = session
+    if (!target) {
+      if ('retry_turn_id' in input) return
+      newSessionRequest.current = abort
+      setCreating(true)
+      try {
+        target = await chatApi.create(agentId, abort.signal)
+        if (abort.signal.aborted) {
+          releaseNewSession()
+          return
+        }
+      } catch (error) {
+        releaseNewSession()
+        if (!abort.signal.aborted) toast.error(error instanceof Error ? error.message : '无法创建会话')
+        return
+      }
+    }
 
+    const current = target
     const id = current.id
     runs.current.set(id, abort)
     setRunningIds(new Set(runs.current.keys()))
     let subscribed = false
+    let streamedTurn: Turn | undefined
     try {
       await chatApi.stream(id, { ...input, browser_client_id: browser.clientId }, abort.signal, (event) => {
         if (event.type === 'start') {
           subscribed = true
+          streamedTurn = event.turn
           updateLive(id, () => event.turn)
-          accepted()
+          accepted?.()
+          if (newSessionRequest.current === abort) {
+            drafts.initializeSession(id, false)
+            selectSession(current)
+            releaseNewSession()
+          }
           void client.invalidateQueries({ queryKey: ['chat', scope, 'sessions'] })
         } else if (event.type === 'delta') {
           updateLive(id, (turn) => turn ? { ...turn, answer: turn.answer + event.text } : turn)
@@ -314,7 +337,18 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
         void client.invalidateQueries({ queryKey: ['chat', scope, 'options', agentId] })
       }
     } finally {
+      if (newSessionRequest.current === abort && !subscribed && !abort.signal.aborted) {
+        drafts.initializeSession(id, true)
+        attachments.moveReadyTo(scope + ':' + id)
+        selectSession(current)
+      }
+      releaseNewSession()
       if (!abort.signal.aborted) {
+        if ('retry_turn_id' in input && streamedTurn) {
+          const persisted = await chatApi.turnState(id, streamedTurn.id, abort.signal).catch(() => undefined)
+          if (persisted) setOlder((items) => items.map((turn) =>
+            (turn.root_id ?? turn.id) === (persisted.root_id ?? persisted.id) ? persisted : turn))
+        }
         await Promise.all([
           client.invalidateQueries({ queryKey: ['chat', scope, 'history', id] }),
           client.invalidateQueries({ queryKey: ['chat', scope, 'sessions'] }),
@@ -324,6 +358,11 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
       runs.current.delete(id)
       setRunningIds(new Set(runs.current.keys()))
     }
+  }
+
+  function retryTurn(turn: Turn) {
+    if (!sessionId || busy || waiting || generating || turn.status === 'running') return
+    void send({ request_id: createRequestId(), retry_turn_id: turn.id })
   }
 
   async function stop() {
@@ -438,8 +477,10 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
         <ChatTranscript turns={turns} agentName={agent?.name ?? session?.agent_name}
           description={agent?.description || (agentList.isSuccess && !agents.length && !session ? '发布一个智能体后，即可在这里开始对话。' : undefined)}
           loading={Boolean(sessionId && history.isPending && !live)} loadingOlder={loadingOlder}
-          canLoadOlder={Boolean(before)} onLoadOlder={() => void loadOlder()} onPreview={showFile} onOpenBrowser={(id) => void showBrowser(id)} onAnswer={answer} />
-        <ChatComposer key={draftKey} options={agentOptions.data} sessionFiles={sessionFiles}
+          canLoadOlder={Boolean(before)} onLoadOlder={() => void loadOlder()} retryDisabled={busy || waiting || generating || !sessionId}
+          onRetry={retryTurn} onPreview={showFile} onOpenBrowser={(id) => void showBrowser(id)} onAnswer={answer} />
+        <ChatComposer key={draftKey} options={agentOptions.data} draft={drafts.draft} onDraftChange={drafts.update}
+          attachments={attachments} sessionFiles={sessionFiles}
           canLoadOlderFiles={canReadFiles && Boolean(before)} loadingOlderFiles={loadingOlder}
           onLoadOlderFiles={() => void loadOlder()} disabled={!agent || history.isError || agentOptions.isError} busy={busy} waiting={waiting}
           canUpload={canUpload} canStop={generating && stoppingSession !== sessionId}

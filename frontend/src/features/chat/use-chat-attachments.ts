@@ -11,35 +11,46 @@ export type DraftFile = {
   bytes: number
 }
 
-export function useChatAttachments() {
-  const [files, setFiles] = useState<DraftFile[]>([])
-  const current = useRef(new Map<string, DraftFile>())
+export function useChatAttachments(draftKey: string) {
+  const [draftFiles, setDraftFiles] = useState(() => new Map<string, DraftFile[]>())
+  const current = useRef(new Map<string, Map<string, DraftFile>>())
   const queue = useRef(Promise.resolve())
 
+  function cancel(item: DraftFile) {
+    item.controller.abort()
+    if (item.record.uploadId && item.status !== 'ready') void abortUpload(item.record.uploadId).catch(() => {})
+  }
+
   useEffect(() => () => {
-    for (const item of current.current.values()) {
-      item.controller.abort()
-      if (item.record.uploadId && item.status !== 'ready') void abortUpload(item.record.uploadId).catch(() => {})
+    for (const draft of current.current.values()) {
+      for (const item of draft.values()) cancel(item)
     }
     current.current.clear()
   }, [])
 
-  function publish() {
-    setFiles([...current.current.values()].map((item) => ({ ...item })))
+  function publish(key: string) {
+    const draft = current.current.get(key)
+    const files = draft && [...draft.values()].map((item) => ({ ...item }))
+    setDraftFiles((previous) => {
+      const next = new Map(previous)
+      if (files?.length) next.set(key, files)
+      else next.delete(key)
+      return next
+    })
   }
 
-  function schedule(item: DraftFile) {
+  function schedule(key: string, item: DraftFile) {
     const { signal } = item.controller
     queue.current = queue.current.then(async () => {
       if (signal.aborted) return
       item.status = 'uploading'
-      publish()
+      publish(key)
       try {
         const upload = await initiateUpload(item.record, signal)
         item.record.uploadId = upload.id
         await uploadFileParts(item.file, upload, signal, (bytes) => {
           item.bytes = bytes
-          if (!signal.aborted) publish()
+          if (!signal.aborted) publish(key)
         })
         item.status = 'ready'
       } catch (error) {
@@ -47,7 +58,7 @@ export function useChatAttachments() {
         item.status = 'failed'
         toast.error(error instanceof Error ? error.message : '附件上传失败')
       }
-      if (!signal.aborted) publish()
+      if (!signal.aborted) publish(key)
     })
   }
 
@@ -55,38 +66,51 @@ export function useChatAttachments() {
     const invalid = selected.some((file) => !file.size || file.size > MAX_UPLOAD_SIZE)
     if (invalid) toast.error('请选择大于 0 字节且不超过 512 MiB 的文件')
     const valid = selected.filter((file) => file.size && file.size <= MAX_UPLOAD_SIZE)
-    const available = 8 - current.current.size
+    const draft = current.current.get(draftKey) ?? new Map<string, DraftFile>()
+    current.current.set(draftKey, draft)
+    const available = 8 - draft.size
     if (valid.length > available) toast.error('每条消息最多附加 8 个文件')
     for (const file of valid.slice(0, available)) {
       const record = createRecord(file)
       const item: DraftFile = { file, record, controller: new AbortController(), status: 'queued', bytes: 0 }
-      current.current.set(record.requestId, item)
-      schedule(item)
+      draft.set(record.requestId, item)
+      schedule(draftKey, item)
     }
-    publish()
+    publish(draftKey)
   }
 
   function remove(id: string) {
-    const item = current.current.get(id)
+    const draft = current.current.get(draftKey)
+    const item = draft?.get(id)
     if (!item) return
-    current.current.delete(id)
-    item.controller.abort()
-    if (item.record.uploadId && item.status !== 'ready') void abortUpload(item.record.uploadId).catch(() => {})
-    publish()
+    draft?.delete(id)
+    cancel(item)
+    publish(draftKey)
   }
 
   function retry(id: string) {
-    const item = current.current.get(id)
+    const item = current.current.get(draftKey)?.get(id)
     if (!item || item.status !== 'failed') return
     item.status = 'queued'
-    publish()
-    schedule(item)
+    publish(draftKey)
+    schedule(draftKey, item)
   }
 
-  function clear() {
-    current.current.clear()
-    publish()
+  function discard(key: string) {
+    const draft = current.current.get(key)
+    if (draft) for (const item of draft.values()) cancel(item)
+    current.current.delete(key)
+    publish(key)
   }
 
-  return { files, add, remove, retry, clear }
+  function moveReadyTo(key: string) {
+    const draft = current.current.get(draftKey)
+    if (!draft?.size) return
+    current.current.set(key, draft)
+    current.current.delete(draftKey)
+    publish(key)
+    publish(draftKey)
+  }
+
+  return { files: draftFiles.get(draftKey) ?? [], add, remove, retry, clear: () => discard(draftKey), discard, moveReadyTo }
 }

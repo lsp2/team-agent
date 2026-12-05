@@ -67,6 +67,7 @@ class ChatTurn(Base):
     __table_args__ = (
         UniqueConstraint("conversation_id", "request_id"),
         Index("ix_chat_turn_order", "conversation_id", "created_at", "id"),
+        Index("ix_chat_turn_retry", "conversation_id", "retry_of", "created_at", "id"),
     )
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
@@ -78,6 +79,8 @@ class ChatTurn(Base):
     answer: Mapped[str] = mapped_column(Text, default="")
     model: Mapped[str] = mapped_column(String(128))
     max_steps: Mapped[int] = mapped_column(Integer)
+    retry_of: Mapped[str | None] = mapped_column(String(32))
+    run_input: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     skills: Mapped[list] = mapped_column(JSON)
     attachments: Mapped[list] = mapped_column(JSON)
     libraries: Mapped[list] = mapped_column(JSON, default=list)
@@ -151,6 +154,11 @@ def stored_question_answer(question):
 class FileReference(BaseModel):
     turn_id: str = Field(pattern=r"^[a-f0-9]{32}$")
     file_id: UUID
+
+
+class RetryTurn(BaseModel):
+    request_id: UUID
+    browser_client_id: UUID | None = None
 
 
 class NewTurn(BaseModel):
@@ -254,6 +262,7 @@ def turn_view(row):
         else {key: file[key] for key in ("id", "name", "size", "content_type")}
         for file in row.attachments
     ]
+    data["root_id"] = row.retry_of or row.id
     data["context_usage"] = row.context_usage
     data["libraries"] = row.libraries
     data["questions"] = row.questions
@@ -322,21 +331,48 @@ def create_conversation(payload: NewSession, request: Request, principal: Reader
         return data
 
 
+def latest_replies(db, session_id, roots, *, completed=False):
+    if not roots:
+        return []
+    attempts = select(
+        ChatTurn.id, func.row_number().over(
+            partition_by=ChatTurn.retry_of,
+            order_by=(ChatTurn.created_at.desc(), ChatTurn.id.desc()),
+        ).label("position"),
+    ).where(ChatTurn.conversation_id == session_id, ChatTurn.retry_of.in_([row.id for row in roots]))
+    if completed:
+        attempts = attempts.where(ChatTurn.status == "completed")
+    ranked = attempts.subquery()
+    retries = {row.retry_of: row for row in db.scalars(select(ChatTurn).join(
+        ranked, ranked.c.id == ChatTurn.id,
+    ).where(ranked.c.position == 1))}
+    return [retries.get(root.id, root) for root in roots]
+
+
+def previous_roots(turn):
+    return or_(ChatTurn.created_at < turn.created_at,
+               and_(ChatTurn.created_at == turn.created_at, ChatTurn.id < turn.id))
+
+
 @router.get("/{session_id}")
 def conversation(session_id: str, request: Request, principal: Reader,
                  before: Annotated[str | None, Query(max_length=32)] = None):
     with _db(request).session() as db:
         row = owned_session(db, principal, session_id)
-        stmt = select(ChatTurn).where(ChatTurn.conversation_id == row.id)
+        stmt = select(ChatTurn).where(ChatTurn.conversation_id == row.id, ChatTurn.retry_of.is_(None))
         if before:
             cursor = db.get(ChatTurn, before)
             if cursor is None or cursor.conversation_id != row.id:
                 raise HTTPException(404, "会话消息不存在")
-            stmt = stmt.where(or_(ChatTurn.created_at < cursor.created_at,
-                                  and_(ChatTurn.created_at == cursor.created_at, ChatTurn.id < cursor.id)))
+            if cursor.retry_of:
+                cursor = db.get(ChatTurn, cursor.retry_of)
+                if cursor is None or cursor.conversation_id != row.id:
+                    raise HTTPException(404, "会话消息不存在")
+            stmt = stmt.where(previous_roots(cursor))
         turns = db.scalars(stmt.order_by(ChatTurn.created_at.desc(), ChatTurn.id.desc()).limit(31)).all()
         active = bool(db.scalar(select(running_turns(row.id, now() - timedelta(seconds=LEASE_SECONDS)).exists())))
-        return {**session_view(row, active), "turns": [turn_view(turn) for turn in reversed(turns[:30])],
+        replies = latest_replies(db, row.id, turns[:30])
+        return {**session_view(row, active), "turns": [turn_view(turn) for turn in reversed(replies)],
                 "before": turns[29].id if len(turns) > 30 else None}
 
 
@@ -572,10 +608,36 @@ def live_office_attachment(database, digest, session_id, file_id):
         return {"id": file_id, "name": file.name, "key": file.object_key, "size": file.size}
 
 
-def reserve_turn(request, principal, session_id, payload):
+def retry_input(db, session_id, turn_id, request):
+    source = db.get(ChatTurn, turn_id)
+    if source is None or source.conversation_id != session_id:
+        raise HTTPException(404, "会话消息不存在")
+    root = db.get(ChatTurn, source.retry_of) if source.retry_of else source
+    if root is None or root.conversation_id != session_id:
+        raise HTTPException(404, "会话消息不存在")
+    inputs = root.run_input
+    if inputs is None:
+        inputs = {
+            "max_steps": root.max_steps,
+            "file_references": [
+                {"turn_id": root.id, "file_id": file["id"]} for file in root.attachments
+                if file.get("origin") != "generated"
+            ],
+        }
+    return root, NewTurn(
+        **inputs, request_id=request.request_id, browser_client_id=request.browser_client_id,
+        text=root.text, model=root.model, skill_ids=[item["id"] for item in root.skills],
+        library_ids=[item["id"] for item in root.libraries],
+    )
+
+
+def reserve_turn(request, principal, session_id, payload, retry_id=None):
     cutoff = now() - timedelta(seconds=LEASE_SECONDS)
     with _db(request).session() as db:
         session = owned_session(db, principal, session_id, lock=True)
+        root = None
+        if retry_id is not None:
+            root, payload = retry_input(db, session_id, retry_id, payload)
         agent = get_agent(db, principal, session.agent_id)
         provider = configured_provider(db, agent)
         if provider is None:
@@ -634,9 +696,17 @@ def reserve_turn(request, principal, session_id, payload):
             ).order_by(SkillRecord.name, SkillRecord.id).limit(100)))
         history = []
         remaining = MAX_HISTORY
-        for old in db.scalars(select(ChatTurn).where(
-            ChatTurn.conversation_id == session_id, ChatTurn.status == "completed",
-        ).order_by(ChatTurn.created_at.desc(), ChatTurn.id.desc()).limit(20)):
+        completed_retries = select(ChatTurn.retry_of).where(
+            ChatTurn.conversation_id == session_id, ChatTurn.retry_of.is_not(None), ChatTurn.status == "completed",
+        )
+        history_query = select(ChatTurn).where(
+            ChatTurn.conversation_id == session_id, ChatTurn.retry_of.is_(None),
+            or_(ChatTurn.status == "completed", ChatTurn.id.in_(completed_retries)),
+        )
+        if root is not None:
+            history_query = history_query.where(previous_roots(root))
+        history_roots = db.scalars(history_query.order_by(ChatTurn.created_at.desc(), ChatTurn.id.desc()).limit(20)).all()
+        for old in latest_replies(db, session_id, history_roots, completed=True):
             source = old.model_text or old.text
             remaining -= len(source) + len(old.answer)
             if remaining < 0:
@@ -645,6 +715,8 @@ def reserve_turn(request, principal, session_id, payload):
         history.reverse()
         turn = ChatTurn(id=uuid4().hex, conversation_id=session_id, request_id=str(payload.request_id),
                         text=payload.text, model=model, max_steps=payload.initial_steps,
+                        retry_of=root.id if root else None,
+                        run_input=payload.model_dump(mode="json", include={"difficulty", "max_steps", "upload_ids", "file_references"}),
                         skills=[{"id": skill.id, "name": skill.name} for skill in skill_rows], attachments=files, libraries=libraries)
         db.add(turn)
         session.updated_at = now()
@@ -654,7 +726,7 @@ def reserve_turn(request, principal, session_id, payload):
         view = turn_view(turn)
         db.commit()
         show_provider_reasoning = _provider_origin(provider.data["url"]) == ("https", "api.deepseek.com", 443)
-        return (service, model, files, [{"role": "system", "content": instructions}, *history], view,
+        return payload, (service, model, files, [{"role": "system", "content": instructions}, *history], view,
                 selected.get("context_window"), bool(selected.get("multimodal")), tools_enabled, session_files, skill_names, show_provider_reasoning,
                 office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office)
 
@@ -1135,7 +1207,16 @@ async def shutdown_chat_tasks(app):
 
 @router.post("/{session_id}/turns")
 async def send_turn(session_id: str, payload: NewTurn, request: Request, principal: Reader):
-    reservation = await anyio.to_thread.run_sync(reserve_turn, request, principal, session_id, payload)
+    return await start_turn(session_id, payload, request, principal)
+
+
+@router.post("/{session_id}/turns/{turn_id}/retry")
+async def retry_turn(session_id: str, turn_id: str, payload: RetryTurn, request: Request, principal: Reader):
+    return await start_turn(session_id, payload, request, principal, retry_id=turn_id)
+
+
+async def start_turn(session_id, payload, request, principal, *, retry_id=None):
+    payload, reservation = await anyio.to_thread.run_sync(reserve_turn, request, principal, session_id, payload, retry_id)
     state = request.app.state
     tasks = getattr(state, "chat_tasks", None)
     if tasks is None:

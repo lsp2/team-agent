@@ -52,6 +52,7 @@ export type ChatContextUsage = {
 }
 export type Turn = {
   id: string
+  root_id?: string
   text: string
   answer: string
   status: 'running' | 'completed' | 'interrupted' | 'failed'
@@ -77,6 +78,7 @@ export type SendInput = {
   library_ids: string[]
   file_references: { turn_id: string; file_id: string }[]
 }
+export type RetryInput = { request_id: string; retry_turn_id: string; browser_client_id?: string }
 type TurnEvent =
   | { type: 'start'; turn: Turn }
   | { type: 'delta'; text: string }
@@ -134,9 +136,12 @@ export const chatApi = {
   },
   fileUrl: (sessionId: string, turnId: string, fileId: string) =>
     base + '/' + sessionId + '/turns/' + turnId + '/files/' + fileId,
-  async stream(id: string, input: SendInput, signal: AbortSignal, onEvent: (event: TurnEvent) => void) {
-    const response = await request('/' + id + '/turns', {
-      method: 'POST', headers: jsonHeaders, body: JSON.stringify(input), signal,
+  async stream(id: string, input: SendInput | RetryInput, signal: AbortSignal, onEvent: (event: TurnEvent) => void) {
+    const path = '/' + id + '/turns'
+    const retry = 'retry_turn_id' in input ? input : undefined
+    const payload = retry ? { request_id: retry.request_id, browser_client_id: retry.browser_client_id } : input
+    const response = await request(retry ? path + '/' + encodeURIComponent(retry.retry_turn_id) + '/retry' : path, {
+      method: 'POST', headers: jsonHeaders, body: JSON.stringify(payload), signal,
     })
     const reader = response.body?.getReader()
     if (!reader) throw new Error('无法读取模型回复')
