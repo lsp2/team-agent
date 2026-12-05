@@ -13,18 +13,18 @@ pnpm --dir frontend install --frozen-lockfile
 ./start-dev.sh
 ```
 
-根目录的依赖用于 PM2，前端使用自己的 pnpm 锁文件。首次启动前按 [运维与部署](docs/ops.md) 准备 `.env`。安装依赖后，日常开发直接运行 `./start-dev.sh`。脚本会等待 PostgreSQL 和 MinIO 就绪，再启动前后端并检查服务。Vite 监听 5173，并将 `/api` 转发到本机 8000。通过 `pnpm run logs` 查看日志，通过 `pnpm run restart` 重新读取环境配置。
+根目录的依赖用于 PM2，前端使用自己的 pnpm 锁文件。首次启动前按 [运维与部署](docs/ops.md) 准备 `.env`。安装依赖后，日常开发直接运行 `./start-dev.sh`。脚本会等待 PostgreSQL 和 MinIO 就绪，再通过 PM2 启动 Vite、API 和对话 Worker，并检查数据库和对象存储。Vite 监听 5173，将 `/api` 转发到本机 8000。对话 Worker 的健康检查监听本机 8001。通过 `pnpm run logs` 查看日志，通过 `pnpm run restart` 重新读取环境配置。
 
 ## Compose 部署
 
-Compose 分别运行前端、API、PostgreSQL 和 MinIO。默认 Web 端口为 8180。在线构建、离线镜像以及初始管理员配置见 [运维与部署](docs/ops.md)。
+Compose 分别运行前端、API、对话 Worker、PostgreSQL 和 MinIO。API 与 Worker 共用后端镜像。默认 Web 端口为 8180。在线构建、离线镜像以及初始管理员配置见 [运维与部署](docs/ops.md)。
 
 ## 文档入口
 
 | 主题 | 文档 |
 | --- | --- |
 | 原始需求与实施进度 | [功能范围](docs/functional-scope.txt) · [实现与待办](docs/implementation.md) · [更新日志](CHANGELOG.md) |
-| 系统架构、会话与问卷 | [架构说明](docs/architecture.md) |
+| 系统架构、会话与问卷 | [架构说明](docs/architecture.md) · [对话队列与排查](docs/ops.md#对话队列与排查) |
 | 登录、角色与共享审批 | [租户身份与授权](backend/app/identity/README.md) |
 | 模型供应商 | [自定义模型供应商](docs/ops.md#自定义模型供应商) |
 | 知识库 | [BM25 与 OCR](docs/implementation.md#知识库-bm25-检索) · [可选外部知识库协议](docs/knowledge-protocol.md) |

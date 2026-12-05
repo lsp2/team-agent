@@ -49,11 +49,13 @@ export function ConnectorsPage({ plugin }: { plugin: ConnectorStatus }) {
                 failed={release.isError} onPublished={(next) => client.setQueryData(releaseKey, next)} />
             )}
             {group.items.map((item) => (
-              <Card key={item.id} className='min-w-0 gap-3 py-3'>
-                <CardHeader className='px-3'>
-                  <CardTitle className='flex items-center gap-2'>
-                    <item.icon className='size-4 shrink-0 text-primary' aria-hidden='true' />
-                    {item.name}
+              <Card key={item.id}>
+                <CardHeader>
+                  <CardTitle>
+                    <span className='flex items-center gap-2'>
+                      <item.icon className='size-4 shrink-0 text-primary' aria-hidden='true' />
+                      {item.name}
+                    </span>
                   </CardTitle>
                   <CardDescription>{item.desc}</CardDescription>
                   <CardAction><Badge variant='outline'>{group.status}</Badge></CardAction>

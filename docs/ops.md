@@ -30,11 +30,38 @@ pnpm --dir frontend install --frozen-lockfile
 ./start-dev.sh
 ```
 
-首次启动前按持久化服务说明准备 `.env`。之后直接执行 `./start-dev.sh`，统一启动 Compose 的 PostgreSQL 和 MinIO，以及 PM2 的 API 和 Vite。脚本会等待服务健康，已运行的 PM2 进程在重复启动时继续运行。API 监听回环地址的 8000，Vite 对内网开放 5173。排查时区分 `/api/v1/health` 的 API 进程状态和 `/api/v1/storage/status` 的数据库、对象存储状态。
+首次启动前按持久化服务说明准备 `.env`。之后直接执行 `./start-dev.sh`，统一启动 Compose 的 PostgreSQL 和 MinIO，以及 PM2 的 API、对话 Worker 和 Vite。脚本会等待服务健康，已运行的 PM2 进程在重复启动时继续运行。API 和 Worker 的健康检查入口分别监听回环地址的 8000 和 8001，Vite 对内网开放 5173。排查时区分 `/api/v1/health` 的 API 进程状态和 `/api/v1/storage/status` 的数据库、对象存储状态。
 
 ## Compose 部署
 
-从 `.env.example` 准备部署配置，并设置内网入口 `WEB_BIND`、`WEB_PORT`。构建环境先提供 `docker/minio/minio` 所需的 Linux 二进制，再执行 `docker compose up -d --build --wait`。默认 Web 端口为 8180，前端容器通过 Compose 网络访问 API。检查同源的 `/api/v1/health`、`/api/v1/storage/status` 和 `/api/v1/openapi.json`。
+从 `.env.example` 准备部署配置，并设置内网入口 `WEB_BIND`、`WEB_PORT`。构建环境先提供 `docker/minio/minio` 所需的 Linux 二进制，再执行 `docker compose up -d --build --wait`。默认 Web 端口为 8180，前端容器通过 Compose 网络访问 API。对话服务使用独立的 `chat-worker`，与 `api` 共用后端镜像和数据库、对象存储配置。Worker 无需映射宿主机端口。检查同源的 `/api/v1/health`、`/api/v1/storage/status` 和 `/api/v1/openapi.json`。
+
+## 对话队列与排查
+
+每个对话 Worker 的并发轮数由 `CHAT_WORKER_SLOTS` 控制，默认 4，可配置 1–32。等待用户回答问卷的轮次也占一个名额。每个用户最多等待 8 轮，达到上限后新提交返回 HTTP 429。等待超过 5 分钟的轮次显示中断。此并发配置的单位是执行轮次，实际容量还取决于模型供应商和共享存储。
+
+开发态升级时先运行 `./start-dev.sh`，补启动新增加的 Worker，再执行 `pnpm run restart`，让原来正在运行的 API 与 Worker 都读取当前进程配置。重启前可等待正在执行的轮次结束。待执行的轮次可保留在 PostgreSQL，已经开始的轮次在进程中断后需要用户决定是否重跑。
+
+```sh
+sh scripts/pm2.sh status
+sh scripts/pm2.sh logs agent-dev-chat-worker --lines 50 --nostream
+curl -fsS http://127.0.0.1:5173/api/v1/storage/status
+curl -fsS http://127.0.0.1:8001/api/v1/storage/status
+```
+
+```sh
+docker compose ps api chat-worker
+docker compose logs --tail 50 api chat-worker
+```
+
+| 现象 | 排查方式 |
+| --- | --- |
+| 一直显示「正在排队」 | 检查 Worker 是否运行、数据库是否可用，并查看执行名额是否被模型请求或问卷占用。工作台可访问仅说明 Web 与 API 链路可用。 |
+| 收到 HTTP 429 | 等待已有任务开始，或取消不再需要的排队轮次。 |
+| 已领取的轮次中断 | 查看 Worker 的退出及模型调用日志。先确认文件写入或外部操作的结果，再决定是否重新执行。 |
+| 轮次执行前提示登录或权限已变更 | 确认原登录会话仍有效，账号权限和智能体绑定仍允许执行。恢复权限后可重新提交。 |
+
+API 和 Worker 必须访问同一 PostgreSQL 与 MinIO，并使用同一套解密密钥和本地连接器配置。高并发验收应混合测试对话、自动化和 512 MiB 上传，记录排队耗时、执行耗时、完成率及数据库连接占用。当前未给出压测容量上限。
 
 ## 离线部署
 
@@ -58,11 +85,11 @@ Compose 提供 postgres 与 minio 两个服务，仅绑定回环地址，供容�
 
 `docker/minio/Dockerfile` 使用构建上下文中的 `minio` 二进制生成 `agent-dev-minio:local`。裸 Git 工作区缺少二进制，可使用已有的交付镜像或在构建机提供匹配目标架构的二进制。
 
-开发态由 `ecosystem.config.cjs` 读取根目录 `.env`，使用 `DATABASE_URL` 和 `S3_ENDPOINT` 连接宿主机端口。Compose 中的 API 使用容器服务名连接同一组服务，参数以 `compose.yaml` 为准。移机时分别备份 PostgreSQL、MinIO 数据和部署密钥。
+开发态由 `ecosystem.config.cjs` 读取根目录 `.env`，使用 `DATABASE_URL` 和 `S3_ENDPOINT` 连接宿主机端口。Compose 中的 API 与对话 Worker 使用容器服务名连接同一组服务，参数以 `compose.yaml` 为准。移机时分别备份 PostgreSQL、MinIO 数据和部署密钥。
 
 ## 身份初始化与加密
 
-开发环境的 .env 由 PM2 读取，保持文件权限为 0600。AGENT_SECRET_KEY 由运维生成一次并在各 API 进程使用相同值，随其他环境密钥一起备份。可在新主机的终端中运行以下命令，把生成值直接写入 .env。已有值时继续使用该值，已保存的智能体 API Key 需要原值解密。
+开发环境的 .env 由 PM2 读取，保持文件权限为 0600。AGENT_SECRET_KEY 由运维生成一次并在 API 与对话 Worker 进程使用相同值，随其他环境密钥一起备份。可在新主机的终端中运行以下命令，把生成值直接写入 .env。已有值时继续使用该值，已保存的智能体 API Key 需要原值解密。
 
 ```sh
 cd /home/ubuntu/team-agent
@@ -75,12 +102,12 @@ fi
 
 首次使用时可按 [身份初始化说明](../backend/app/identity/README.md) 通过部署配置自动创建租户和初始管理员，也可在受控终端手动初始化。登录后可从知识库的文档页发起分片上传，单文件上限为 512 MiB。内网入口经代理时保留原请求的 Host 与端口，单个分片的请求体上限为 5 MiB。新的文本文档元数据与对象路径均按租户区分。旧文档仅对 TENANT_ID 对应租户内持有 documents.legacy 权限的用户可见。
 
-更改 .env 后需要让对应 API 进程重新读取环境变量。开发环境可执行 `sh scripts/pm2.sh restart ecosystem.config.cjs --only agent-dev-api --update-env` 前先确认进程的定义，或从工程根目录使用 `pnpm run restart` 重新加载 ecosystem.config.cjs。
+更改 `.env` 后，应让使用该配置的 API 和 Worker 重新读取环境变量。开发环境在工程根目录运行 `pnpm run restart`。Compose 环境在部署目录运行 `docker compose up -d --force-recreate api chat-worker`。
 
 ## 自定义模型供应商
 
-1. 在「平台配置 → 模型管理」填写供应商的 HTTP 或 HTTPS API 基础地址，例如 `http://models.intra:8000/v1`，并保存对应的 API Key。API 进程必须能解析并访问该地址。
+1. 在「平台配置 → 模型管理」填写供应商的 HTTP 或 HTTPS API 基础地址，例如 `http://models.intra:8000/v1`，并保存对应的 API Key。API 测试连接时和 Worker 执行对话时都必须能解析并访问该地址。
 2. 在供应商详情测试连接、发现或同步模型。填写模型时使用供应商返回的模型 ID，并可点击「测试连通性」发起模型请求。平台自动拼接具体接口路径，模型请求不会跟随重定向。
 3. 为供应商设置默认 LLM，并在智能体配置中选择该供应商。供应商与 API Key 按租户管理。
 
-平台模型管理已允许自定义 HTTP 和 HTTPS 供应商。需由 API 宿主机或容器访问该地址，容器内的 `localhost` 指向容器自身。知识库 BM25 和本地 OCR 无需配置 Embedding。
+平台模型管理已允许自定义 HTTP 和 HTTPS 供应商。API 和 Worker 所在宿主机或容器都需能访问该地址，容器内的 `localhost` 指向容器自身。知识库 BM25 和本地 OCR 无需配置 Embedding。
