@@ -96,7 +96,7 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
                             onPreview={(file) => onPreview(turn.id, file)} />
                           {turn.status === 'running' && !turn.answer && !turn.trace?.some((step) => step.status === 'running') && <span role='status' className='text-muted-foreground'>{turn.queued ? '正在排队…' : '正在生成…'}</span>}
                           <TurnStatusAlert turn={turn} />
-                          {turn.status !== 'running' && <MessageFooter className='px-0'>
+                          {turn.status !== 'running' && <MessageFooter className='gap-1 px-0'>
                             {turn.answer.trim() && <CopyMessageAction text={turn.answer} label='复制回复' />}
                             {onFeedback && turn.status === 'completed' && turn.answer.trim() && (
                               <ReplyFeedback key={turn.id} feedback={turn.feedback}
