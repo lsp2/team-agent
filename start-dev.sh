@@ -14,7 +14,7 @@ if [ ! -f node_modules/pm2/bin/pm2 ] || [ ! -f frontend/node_modules/vite/bin/vi
 fi
 
 docker compose up -d --wait --wait-timeout 90 postgres minio
-for app in agent-dev-api agent-dev-web; do
+for app in agent-dev-api agent-dev-chat-worker agent-dev-web; do
   pid=$(sh scripts/pm2.sh pid "$app")
   if [ "$pid" = 0 ] || ! kill -0 "$pid" 2>/dev/null; then
     sh scripts/pm2.sh start ecosystem.config.cjs --only "$app"
@@ -23,7 +23,9 @@ done
 
 deadline=$(($(date +%s) + 60))
 while [ "$(date +%s)" -lt "$deadline" ]; do
-  if status=$(curl --noproxy '*' -fs --max-time 2 http://127.0.0.1:5173/api/v1/storage/status) &&
+  if worker_status=$(curl --noproxy '*' -fs --max-time 2 http://127.0.0.1:8001/api/v1/storage/status) &&
+     printf '%s' "$worker_status" | python3 -c 'import json, sys; status = json.load(sys.stdin); sys.exit(not (status.get("database") and status.get("object_store")))' 2>/dev/null &&
+     status=$(curl --noproxy '*' -fs --max-time 2 http://127.0.0.1:5173/api/v1/storage/status) &&
      printf '%s' "$status" | python3 -c 'import json, sys; status = json.load(sys.stdin); sys.exit(not (status.get("database") and status.get("object_store")))' 2>/dev/null; then
     printf '%s\n' '开发环境已启动，工作台端口为 5173。'
     exit 0

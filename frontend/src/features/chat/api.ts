@@ -67,6 +67,7 @@ export type Feedback = { rating: FeedbackRating; job_id: string }
 export type Turn = {
   id: string
   root_id?: string
+  queued?: boolean
   text: string
   answer: string
   status: 'running' | 'completed' | 'interrupted' | 'failed'
@@ -99,6 +100,7 @@ export type SendInput = {
 export type RetryInput = { request_id: string; retry_turn_id: string; browser_client_id?: string }
 type TurnEvent =
   | { type: 'start'; turn: Turn }
+  | { type: 'snapshot'; turn: Turn }
   | { type: 'delta'; text: string }
   | { type: 'trace'; step: RunStep }
   | { type: 'context'; context: ChatContextUsage }

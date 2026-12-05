@@ -18,7 +18,6 @@ import { Textarea } from '@/components/ui/textarea'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { LEGACY_DELIVERY_ID, TOOLSETS } from './toolsets'
 import { agentApi, AgentRequestError, isTemplate, type AgentDetail, type AgentInput, type Visibility } from './api'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 const emptyModel = { provider_id: null, provider: '', name: '', url: null, multimodal: false, long_term_memory: false }
 const emptyCapabilities = { tools: [], skills: [], mcp: [], knowledge_bases: [] }
@@ -152,12 +151,6 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
                 <FieldLabel htmlFor={formId + '-description'}>描述</FieldLabel>
                 <Textarea id={formId + '-description'} rows={3} maxLength={4096} value={input.description}
                   onChange={(event) => update('description', event.target.value)} />
-              </Field>
-              <Field className='min-w-0 gap-1.5'>
-                <FieldLabel htmlFor={formId + '-runtime'}>默认运行时</FieldLabel>
-                <Select disabled={readOnly || busy} value={input.runtime} onValueChange={(value) => update('runtime', value as AgentInput['runtime'])}><SelectTrigger id={formId + '-runtime'}><SelectValue/></SelectTrigger><SelectContent>
-                  <SelectItem value='agent'>智能体运行时</SelectItem><SelectItem value='user'>用户运行时</SelectItem>
-                </SelectContent></Select>
               </Field>
             </fieldset>
           </ScrollArea>

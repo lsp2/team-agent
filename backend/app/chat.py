@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, and_, case, false, func, or_, select, update
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, and_, case, delete, false, func, or_, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .agents_domain.models import AgentRecord, now
@@ -33,6 +33,7 @@ from .evolution.feedback import FeedbackInput, queue_feedback
 from .evolution.memory import inline_rule, requests_rule, submit_rule
 from .identity.creator_names import usernames_by_id
 from .identity.http import principal_for_digest, token_digest, token_from_request
+from .identity.models import User
 from .knowledge.bm25 import search_index
 from .knowledge.models import Library
 from .knowledge.routes import active_agent_grant, agent_grant, get_library
@@ -49,6 +50,9 @@ from .uploads.service import AUTOMATION_FILE_PREFIX, CHAT_FILE_PREFIX, Upload
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 RUN_TIMEOUT = 180
 LEASE_SECONDS = RUN_TIMEOUT + 60
+QUEUE_TIMEOUT = 300
+MAX_QUEUED_PER_USER = 8
+WORKER_LEASE_SECONDS = 20
 QUESTION_WAIT_SECONDS = 15 * 60
 KNOWLEDGE_TOOLSET = "knowledge.search"
 logger = logging.getLogger(__name__)
@@ -100,6 +104,16 @@ class ChatTurn(Base):
     questions: Mapped[list] = mapped_column(JSON, default=list)
     lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     stop_requested: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+
+
+class ChatJob(Base):
+    __tablename__ = "chat_jobs"
+    __table_args__ = (Index("ix_chat_job_enqueued", "enqueued_at", "turn_id"),)
+
+    turn_id: Mapped[str] = mapped_column(ForeignKey("chat_turns.id", ondelete="CASCADE"), primary_key=True)
+    authorization_digest: Mapped[str] = mapped_column(String(64))
+    browser_client_id: Mapped[str | None] = mapped_column(String(36))
+    enqueued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class NewSession(BaseModel):
@@ -267,7 +281,7 @@ def session_view(row, running=False):
     }
 
 
-def turn_view(row):
+def turn_view(row, *, queued=False):
     data = {key: getattr(row, key) for key in ("id", "text", "answer", "status", "model", "skills", "created_at")}
     answer = strip_tool_markup(row.answer)
     data["answer"] = answer
@@ -276,6 +290,9 @@ def turn_view(row):
     lease = row.lease_until or row.created_at + timedelta(seconds=LEASE_SECONDS)
     if row.status == "running" and lease.replace(tzinfo=now().tzinfo) < now():
         data["status"] = "interrupted"
+        data["failure_message"] = "本轮等待执行超时" if queued else "执行进程已中断，请重新发起本轮"
+    if queued:
+        data["queued"] = data["status"] == "running"
     data["files"] = [
         saved_file_view(file) if file.get("origin") == "generated"
         else {key: file[key] for key in ("id", "name", "size", "content_type")}
@@ -404,7 +421,11 @@ def conversation(session_id: str, request: Request, principal: Reader,
         turns = db.scalars(stmt.order_by(ChatTurn.created_at.desc(), ChatTurn.id.desc()).limit(31)).all()
         active = bool(db.scalar(select(running_turns(row.id, now() - timedelta(seconds=LEASE_SECONDS)).exists())))
         replies = latest_replies(db, row.id, turns[:30])
-        return {**session_view(row, active), "turns": [turn_view(turn) for turn in reversed(replies)],
+        pending_ids = [turn.id for turn in replies if turn.status == "running"]
+        queued = set(db.scalars(select(ChatJob.turn_id).where(ChatJob.turn_id.in_(pending_ids)))) if (
+            pending_ids and getattr(request.app.state, "chat_queue_enabled", False)
+        ) else set()
+        return {**session_view(row, active), "turns": [turn_view(turn, queued=turn.id in queued) for turn in reversed(replies)],
                 "before": turns[29].id if len(turns) > 30 else None}
 
 
@@ -691,13 +712,19 @@ def retry_input(db, session_id, turn_id, request):
     )
 
 
-def reserve_turn(request, principal, session_id, payload, retry_id=None):
+def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqueue=False,
+                 claimed_turn_id=None, authorization_digest=None):
     cutoff = now() - timedelta(seconds=LEASE_SECONDS)
     with _db(request).session() as db:
         session = owned_session(db, principal, session_id, lock=True)
         root = None
         if retry_id is not None:
             root, payload = retry_input(db, session_id, retry_id, payload)
+        claimed_turn = db.get(ChatTurn, claimed_turn_id) if claimed_turn_id else None
+        if claimed_turn_id and (claimed_turn is None or claimed_turn.status != "running" or claimed_turn.stop_requested):
+            raise HTTPException(409, "本轮对话已结束或停止")
+        if claimed_turn is not None and claimed_turn.retry_of:
+            root = db.get(ChatTurn, claimed_turn.retry_of)
         agent = get_agent(db, principal, session.agent_id)
         provider = configured_provider(db, agent)
         if provider is None:
@@ -711,21 +738,21 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None):
         if selected is None:
             raise HTTPException(409, "请在平台配置为该供应商指定默认 LLM，或选择一个可用模型")
         model, service = selected["name"], _model_service(request, provider)
-        if db.scalar(select(ChatTurn.id).where(ChatTurn.conversation_id == session_id,
-                                             ChatTurn.request_id == str(payload.request_id))):
-            raise HTTPException(409, "该消息已接收，请查看会话记录")
-        if db.scalar(running_turns(session_id, cutoff).limit(1)):
-            raise HTTPException(409, "该会话正在生成回复，请稍候")
-        db.execute(update(ChatTurn).where(
-            ChatTurn.conversation_id == session_id, ChatTurn.status == "running", ~active_lease(cutoff),
-        ).values(status="interrupted"))
+        if claimed_turn is None:
+            if db.scalar(select(ChatTurn.id).where(ChatTurn.conversation_id == session_id,
+                                                 ChatTurn.request_id == str(payload.request_id))):
+                raise HTTPException(409, "该消息已接收，请查看会话记录")
+            if db.scalar(running_turns(session_id, cutoff).limit(1)):
+                raise HTTPException(409, "该会话正在生成回复，请稍候")
+            db.execute(update(ChatTurn).where(
+                ChatTurn.conversation_id == session_id, ChatTurn.status == "running", ~active_lease(cutoff),
+            ).values(status="interrupted"))
 
         ids = list(dict.fromkeys(payload.skill_ids))
         skills = {skill.id: skill for skill in db.scalars(bound_skills(db, agent, principal).where(SkillRecord.id.in_(ids)))} if ids else {}
         if len(skills) != len(ids):
             raise HTTPException(422, "有技能已停用或解绑，请更新技能选择")
         skill_rows = [skills[id_] for id_ in ids]
-        context = context_defaults(db, principal)
         if payload.upload_ids:
             lock_tree(db, principal)
         files = list({file["id"]: file for file in (
@@ -737,6 +764,36 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None):
             {"id": library.id, "name": library.name}
             for library in (require_chat_library(db, principal, agent, id_) for id_ in dict.fromkeys(payload.library_ids))
         ]
+        turn = claimed_turn or ChatTurn(id=uuid4().hex, conversation_id=session_id, request_id=str(payload.request_id),
+                        text=payload.text, model=model, max_steps=payload.initial_steps,
+                        retry_of=root.id if root else None,
+                        run_input=payload.model_dump(mode="json", include={"difficulty", "max_steps", "upload_ids", "file_references", "personal_file_ids"}),
+                        skills=[{"id": skill.id, "name": skill.name} for skill in skill_rows], attachments=files, libraries=libraries)
+        if claimed_turn is None:
+            if payload.upload_ids:
+                conversation_folder(db, principal, session, payload.upload_ids)
+            db.add(turn)
+            session.updated_at = now()
+            if not session.custom_title and session.title == "新会话":
+                session.title = (" ".join(payload.text.split()) or files[0]["name"])[:64]
+        if enqueue:
+            # Serialize admission across API processes for the same account.
+            db.execute(select(User.id).where(User.tenant_id == principal.tenant_id,
+                                            User.id == principal.user_id).with_for_update()).scalar_one()
+            queued = db.scalar(select(func.count(ChatJob.turn_id)).join(ChatTurn).join(ChatSession).where(
+                ChatSession.tenant_id == principal.tenant_id, ChatSession.owner_id == principal.user_id,
+                ChatTurn.lease_until >= now(),
+            ))
+            if queued >= MAX_QUEUED_PER_USER:
+                raise HTTPException(429, "待执行的对话过多，请等待已有任务开始")
+            turn.lease_until = now() + timedelta(seconds=QUEUE_TIMEOUT)
+            db.flush()
+            db.add(ChatJob(turn_id=turn.id, authorization_digest=authorization_digest or token_digest(token_from_request(request)),
+                           browser_client_id=str(payload.browser_client_id) if payload.browser_client_id else None))
+            view = {**turn_view(turn), "queued": True}
+            db.commit()
+            return view
+        context = context_defaults(db, principal)
         toolsets = set(agent.capabilities.get("tools", ()))
         tools_enabled = bool(FILE_TOOLSETS & toolsets)
         session_files = recent_attachment_metadata(db, session_id, files) if tools_enabled and principal.allows("uploads.read") else None
@@ -753,7 +810,9 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None):
         automation_zone = request.app.state.config.automation_timezone if AUTOMATION_TOOLSET in toolsets else None
         needs_identity = can_personal_file or automation_zone or office_files or can_write_office or libraries or payload.file_references or payload.personal_file_ids or can_save_file or knowledge_enabled or browser_enabled or mcp_connectors
         can_remember = requests_rule(payload.text) and principal.allows("agents.write")
-        reference_digest = token_digest(token_from_request(request)) if needs_identity or can_remember else None
+        reference_digest = authorization_digest
+        if reference_digest is None and (needs_identity or can_remember):
+            reference_digest = token_digest(token_from_request(request))
         skill_names = None
         if "skills.manage" in toolsets:
             skill_names = list(db.scalars(bound_skills(db, agent, principal).with_only_columns(
@@ -781,21 +840,10 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None):
                 break
             history.extend([{"role": "assistant", "content": answer}, {"role": "user", "content": source}])
         history.reverse()
-        turn = ChatTurn(id=uuid4().hex, conversation_id=session_id, request_id=str(payload.request_id),
-                        text=payload.text, model=model, max_steps=payload.initial_steps,
-                        retry_of=root.id if root else None,
-                        run_input=payload.model_dump(mode="json", include={"difficulty", "max_steps", "upload_ids", "file_references", "personal_file_ids"}),
-                        skills=[{"id": skill.id, "name": skill.name} for skill in skill_rows], attachments=files, libraries=libraries)
         from .evolution.service import recall
 
         memory = recall(db, principal, agent, payload.text, "chat", turn.id, session_id)
         instructions = system_prompt(agent, skill_rows, soul=context.soul, user=context.user, memory=memory)
-        if payload.upload_ids:
-            conversation_folder(db, principal, session, payload.upload_ids)
-        db.add(turn)
-        session.updated_at = now()
-        if not session.custom_title and session.title == "新会话":
-            session.title = (" ".join(payload.text.split()) or files[0]["name"])[:64]
         db.flush()
         view = turn_view(turn)
         db.commit()
@@ -885,34 +933,37 @@ class TurnFeed:
             self.pending.clear()
 
 
-def checkpoint(database, turn_id, progress, waiting_for):
+def checkpoint(database, turn_id, progress, waiting_for, managed_lease=False):
     with database.session() as db:
         criteria = (ChatTurn.id == turn_id, ChatTurn.status == "running")
         fields = (ChatTurn.stop_requested, ChatTurn.questions) if waiting_for else (ChatTurn.stop_requested,)
-        if progress is None:
-            row = db.execute(select(*fields).where(*criteria)).one_or_none()
-        else:
+        changes = {}
+        if managed_lease:
+            criteria += (ChatTurn.lease_until >= now(),)
+            changes["lease_until"] = now() + timedelta(seconds=WORKER_LEASE_SECONDS)
+        if progress is not None:
             answer, trace, context_usage = progress
-            row = db.execute(update(ChatTurn).where(*criteria).values(
-                # Opening a question may have saved a newer prefix.
-                answer=case((func.length(ChatTurn.answer) > len(answer), ChatTurn.answer), else_=answer),
-                run_trace=trace, context_usage=context_usage,
-            ).returning(*fields)).one_or_none()
+            changes.update(answer=case((func.length(ChatTurn.answer) > len(answer), ChatTurn.answer), else_=answer),
+                           run_trace=trace, context_usage=context_usage)
+        if changes:
+            row = db.execute(update(ChatTurn).where(*criteria).values(**changes).returning(*fields)).one_or_none()
             db.commit()
+        else:
+            row = db.execute(select(*fields).where(*criteria)).one_or_none()
         if row is None or row[0]:
             return True, None
         question = next((item for item in row[1] if item["id"] == waiting_for), None) if waiting_for else None
         return False, question
 
 
-async def monitor_turn(database, turn_id, feed, worker):
+async def monitor_turn(database, turn_id, feed, worker, managed_lease):
     saved_revision = 0
     while True:
         await asyncio.sleep(1)
         revision = feed.revision
         progress = None if revision == saved_revision else ("".join(feed.pieces), list(feed.trace.values()), feed.context_usage)
         try:
-            stopped, question = await anyio.to_thread.run_sync(checkpoint, database, turn_id, progress, feed.waiting_for)
+            stopped, question = await anyio.to_thread.run_sync(checkpoint, database, turn_id, progress, feed.waiting_for, managed_lease)
             if stopped:
                 worker.cancel()
                 return
@@ -925,19 +976,20 @@ async def monitor_turn(database, turn_id, feed, worker):
         saved_revision = revision
 
 
-def open_question(database, turn_id, question, answer):
+def open_question(database, turn_id, question, answer, managed_lease=False):
     with database.session() as db:
         turn = db.scalar(select(ChatTurn).where(ChatTurn.id == turn_id).with_for_update())
         if turn is None or turn.status != "running" or turn.stop_requested:
             return False
         turn.questions = [*turn.questions, question]
         turn.answer = answer
-        turn.lease_until = now() + timedelta(seconds=QUESTION_WAIT_SECONDS + LEASE_SECONDS)
+        if not managed_lease:
+            turn.lease_until = now() + timedelta(seconds=QUESTION_WAIT_SECONDS + LEASE_SECONDS)
         db.commit()
         return True
 
 
-async def wait_for_choice(database, turn_id, feed, deadline, definition):
+async def wait_for_choice(database, turn_id, feed, deadline, definition, managed_lease=False):
     remaining = deadline.when() - asyncio.get_running_loop().time()
     if remaining <= 0:
         raise TimeoutError
@@ -952,7 +1004,7 @@ async def wait_for_choice(database, turn_id, feed, deadline, definition):
         "expires_at": (now() + timedelta(seconds=QUESTION_WAIT_SECONDS)).isoformat(),
     }
     try:
-        if not await anyio.to_thread.run_sync(open_question, database, turn_id, question, answer):
+        if not await anyio.to_thread.run_sync(open_question, database, turn_id, question, answer, managed_lease):
             raise asyncio.CancelledError
         feed.waiting_for = question["id"]
         feed.question_answer = None
@@ -1009,11 +1061,11 @@ def verify_mcp_access(database, digest, session_id, connector_id):
 _file_write_slots = anyio.CapacityLimiter(8)
 
 
-async def generate_turn(database, store, payload, reservation, feed):
+async def generate_turn(database, store, payload, reservation, feed, *, managed_lease=False):
     (service, model, files, messages, view, model_window, vision, tools_enabled, session_files, skill_names,
      show_provider_reasoning, office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone, can_personal_file, can_remember) = reservation
     turn_id = view["id"]
-    monitor = asyncio.create_task(monitor_turn(database, turn_id, feed, asyncio.current_task()))
+    monitor = asyncio.create_task(monitor_turn(database, turn_id, feed, asyncio.current_task(), managed_lease))
     status, source, error = "interrupted", "", None
     try:
         async with asyncio.timeout(RUN_TIMEOUT) as deadline:
@@ -1052,7 +1104,7 @@ async def generate_turn(database, store, payload, reservation, feed):
                 messages[0]["content"] += "\n\n" + memory_error + "。请如实告知用户。"
 
             async def ask_user(question):
-                return await wait_for_choice(database, turn_id, feed, deadline, question)
+                return await wait_for_choice(database, turn_id, feed, deadline, question, managed_lease)
 
             async def browser(command):
                 return await execute_browser(database, reference_digest, payload.browser_client_id, session_id, turn_id, command)
@@ -1348,8 +1400,17 @@ async def retry_turn(session_id: str, turn_id: str, payload: RetryTurn, request:
 
 
 async def start_turn(session_id, payload, request, principal, *, retry_id=None):
-    payload, reservation = await anyio.to_thread.run_sync(reserve_turn, request, principal, session_id, payload, retry_id)
     state = request.app.state
+    if getattr(state, "chat_queue_enabled", False):
+        from functools import partial
+        from .chat_queue import stream_job
+
+        view = await anyio.to_thread.run_sync(
+            partial(reserve_turn, request, principal, session_id, payload, retry_id, enqueue=True),
+        )
+        return StreamingResponse(stream_job(_db(request), view, token_digest(token_from_request(request))), media_type="application/x-ndjson",
+                                 headers={"X-Accel-Buffering": "no"})
+    payload, reservation = await anyio.to_thread.run_sync(reserve_turn, request, principal, session_id, payload, retry_id)
     tasks = getattr(state, "chat_tasks", None)
     if tasks is None:
         tasks = state.chat_tasks = set()
@@ -1376,7 +1437,8 @@ def turn_state(session_id: str, turn_id: str, request: Request, principal: Reade
         turn = db.get(ChatTurn, turn_id)
         if not turn or turn.conversation_id != session_id:
             raise HTTPException(404, "会话消息不存在")
-        return turn_view(turn)
+        queued = getattr(request.app.state, "chat_queue_enabled", False) and db.get(ChatJob, turn_id) is not None
+        return turn_view(turn, queued=queued)
 
 
 def interrupt_turns(request, principal, session_id, turn_id=None):
@@ -1388,7 +1450,11 @@ def interrupt_turns(request, principal, session_id, turn_id=None):
             if turn is None or turn.conversation_id != session_id:
                 raise HTTPException(404, "会话消息不存在")
             criteria.append(ChatTurn.id == turn_id)
-        db.execute(update(ChatTurn).where(*criteria).values(status="interrupted", stop_requested=True))
+        stopped = db.scalars(update(ChatTurn).where(*criteria).values(
+            status="interrupted", stop_requested=True,
+        ).returning(ChatTurn.id)).all()
+        if stopped and getattr(request.app.state, "chat_queue_enabled", False):
+            db.execute(delete(ChatJob).where(ChatJob.turn_id.in_(stopped)))
         db.commit()
     return Response(status_code=204)
 

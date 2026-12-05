@@ -1,0 +1,94 @@
+import asyncio
+import json
+from datetime import timedelta
+from types import SimpleNamespace
+from uuid import uuid4
+
+import httpx
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+from app.chat import ChatJob, ChatSession, ChatTurn, NewTurn, TurnFeed, generate_turn, now, reserve_turn, router
+from app.chat_queue import claim_job, prepare_job, snapshot, stream_job
+from app.identity.http import principal_for_digest
+from app.identity.models import LoginSession, Role, Tenant, User
+from test_platform_providers import make_client
+
+
+def test_waiting_turn_is_claimed_once_and_permission_is_rechecked(tmp_path):
+    app, _, engine = make_client(tmp_path)
+    for model in (LoginSession, ChatSession, ChatTurn, ChatJob):
+        model.__table__.create(engine)
+    app.include_router(router, prefix="/api/v1")
+    app.state.chat_queue_enabled = True
+    app.state.store = None
+    digest = "a" * 64
+    with app.state.db.session() as db:
+        db.add(Tenant(id="tenant-a", name="测试"))
+        db.add(Role(tenant_id="tenant-a", slug="owner", permissions=["agents.read", "agents.write"]))
+        db.add(User(id="owner", tenant_id="tenant-a", username="owner", display_name="测试", password_hash="fixture", role="owner"))
+        db.add(LoginSession(id="login", tenant_id="tenant-a", user_id="owner", token_digest=digest,
+                            expires_at=now() + timedelta(hours=1)))
+        db.commit()
+        actor = principal_for_digest(db, digest)
+
+    async def generate(job):
+        def respond(request):
+            return httpx.Response(200, headers={"Content-Type": "text/event-stream"},
+                                  text='data: {"choices":[{"delta":{"content":"排队后完成"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as model_client:
+            app.state.platform_http = model_client
+            payload, reservation = prepare_job(app, *job)
+            await generate_turn(app.state.db, app.state.store, payload, reservation, TurnFeed(), managed_lease=True)
+
+    try:
+        with TestClient(app) as api:
+            provider = api.post("/api/v1/platform/providers", json={
+                "provider": "compatible", "display_name": "测试模型", "url": "https://models.example/v1",
+                "models": [{"name": "default", "display_name": "默认", "kind": "llm", "enabled_by_default": True}],
+            }).json()
+            agent = api.post("/api/v1/agents", json={"name": "助手", "status": "published",
+                                 "model": {"provider_id": provider["id"]}}).json()
+            session = api.post("/api/v1/conversations", json={"agent_id": agent["id"]}).json()
+
+            def enqueue():
+                return reserve_turn(SimpleNamespace(app=app), actor, session["id"],
+                                    NewTurn(request_id=uuid4(), text="你好"), enqueue=True, authorization_digest=digest)
+
+            turn = enqueue()
+            assert snapshot(app.state.db, turn["id"], digest)["queued"]
+            with pytest.raises(HTTPException, match="正在生成"):
+                enqueue()
+            job = claim_job(app.state.db)
+            assert job[0] == turn["id"]
+            assert not snapshot(app.state.db, turn["id"])["queued"]
+            assert claim_job(app.state.db) is None
+            asyncio.run(generate(job))
+            completed = snapshot(app.state.db, turn["id"])
+            assert completed["status"] == "completed"
+            assert "排队后完成" in completed["answer"]
+
+            async def replay():
+                return [json.loads(chunk) async for chunk in stream_job(app.state.db, turn, digest) if chunk.strip()]
+
+            events = asyncio.run(replay())
+            assert [item["type"] for item in events] == ["start", "snapshot", "done"]
+            assert events[1]["turn"]["answer"] == completed["answer"]
+
+            cancelled = enqueue()
+            assert api.post(f"/api/v1/conversations/{session['id']}/stop").status_code == 204
+            assert snapshot(app.state.db, cancelled["id"])["stopped_by_user"]
+            assert claim_job(app.state.db) is None
+
+            turn = enqueue()
+            job = claim_job(app.state.db)
+            assert job[0] == turn["id"]
+            with app.state.db.session() as db:
+                db.get(LoginSession, "login").revoked_at = now()
+                db.commit()
+            with pytest.raises(HTTPException) as forbidden:
+                prepare_job(app, *job)
+            assert forbidden.value.status_code == 401
+    finally:
+        engine.dispose()

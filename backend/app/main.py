@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 import json
+import os
 from pathlib import Path
 import re
 from uuid import uuid4
@@ -16,6 +17,7 @@ from .automation.runner import maintain_automation
 from .browser_extension.jobs import router as browser_jobs
 from .browser_extension.releases import router as browser_releases
 from .chat import router as chat, shutdown_chat_tasks
+from .chat_queue import maintain_chat_queue
 from .db import Database
 from .documents import router as document_routes
 from .expert_teams import Team as _ExpertTeam, router as expert_teams  # Register its table before create_all.
@@ -98,7 +100,11 @@ def create_app(config=None, transport=None):
             app.state.store = ObjectStore(config.s3_endpoint, config.s3_access_key,
                                           config.s3_secret_key, config.s3_bucket, config.s3_secure)
             app.state.store.connect()
-            async with (sweep_expired_uploads(app.state.db, app.state.store),
+            if os.getenv("CHAT_PROCESS_ROLE") == "worker":
+                async with maintain_chat_queue(app):
+                    yield
+                return
+            async with (maintain_chat_queue(app), sweep_expired_uploads(app.state.db, app.state.store),
                         maintain_index(app.state.db, app.state.store), maintain_automation(app), maintain_learning(app)):
                 try:
                     yield

@@ -377,6 +377,9 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canF
             selectSession(current)
             releaseNewSession()
           }
+        } else if (event.type === 'snapshot') {
+          updateLive(id, () => event.turn)
+          openGeneratedFiles(id, event.turn.id, event.turn.files)
         } else if (event.type === 'delta') {
           updateLive(id, (turn) => turn ? { ...turn, answer: turn.answer + event.text } : turn)
         } else if (event.type === 'context') {

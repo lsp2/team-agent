@@ -189,7 +189,6 @@ def read_approval(approval_id: str, request: Request,
                 result["description"] = target.description
                 result["details"] = {
                     "可见范围": [{"team": "团队", "template": "团队模板", "private_template": "个人模板", "private": "个人"}[target.visibility]],
-                    "默认运行时": ["智能体运行时" if target.runtime == "agent" else "用户运行时"],
                 }
                 if row.action == "publish" or permits(actor, REVIEW_PERMISSION):
                     provider_id = target.model.get("provider_id")

@@ -262,8 +262,7 @@ function TeamForm({ team, experts, loadingExperts, expertsError, retryExperts, r
                           {expert && <ScopeBadge scope={expert.visibility === 'team' ? 'team' : 'private'} />}
                         </ItemTitle>
                         {expert?.description && <ItemDescription className='break-words text-xs'>{expert.description}</ItemDescription>}
-                        {expert && <div className='flex flex-wrap items-center gap-1 text-xs text-muted-foreground'>
-                          <span>{expert.runtime === 'agent' ? '智能体运行时' : '用户运行时'}</span>
+                        {expert && expert.tags.length > 0 && <div className='flex flex-wrap items-center gap-1 text-xs text-muted-foreground'>
                           {expert.tags.slice(0, 3).map((tag) => <Badge key={tag} variant='outline' className='max-w-full truncate'>{tag}</Badge>)}
                           {expert.tags.length > 3 && <span title={expert.tags.slice(3).join('、')}>+{expert.tags.length - 3}</span>}
                         </div>}

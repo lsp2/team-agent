@@ -5,24 +5,26 @@ services:
     build: ./backend
     restart: unless-stopped
     environment:
-      MODEL_BASE_URL: ${MODEL_BASE_URL:-}
-      MODEL_API_KEY: ${MODEL_API_KEY:-}
-      KB_BASE_URL: ${KB_BASE_URL:-}
-      KB_API_KEY: ${KB_API_KEY:-}
-      LOCAL_MCP_CONNECTORS: "${LOCAL_MCP_CONNECTORS:-[]}"
-      INTEGRATION_TOKEN: ${INTEGRATION_TOKEN:-}
-      AGENT_SECRET_KEY: ${AGENT_SECRET_KEY:-}
-      TENANT_ID: ${TENANT_ID:-workspace}
-      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
-      DEFAULT_USER_PASSWORD: "${DEFAULT_USER_PASSWORD-beida@2026}"
-      AUTOMATION_TIMEZONE: ${AUTOMATION_TIMEZONE:-Asia/Shanghai}
-      SERVICE_ACTOR: ${SERVICE_ACTOR:-integration-client}
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-agent}:${POSTGRES_PASSWORD:-agent}@postgres:5432/${POSTGRES_DB:-agent}
-      S3_ENDPOINT: minio:9000
-      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-agent}
-      S3_SECRET_KEY: ${S3_SECRET_KEY:-agent-secret}
-      S3_BUCKET: ${S3_BUCKET:-agent-dev}
-    depends_on:
+      <<: &backend-env
+        MODEL_BASE_URL: ${MODEL_BASE_URL:-}
+        MODEL_API_KEY: ${MODEL_API_KEY:-}
+        KB_BASE_URL: ${KB_BASE_URL:-}
+        KB_API_KEY: ${KB_API_KEY:-}
+        LOCAL_MCP_CONNECTORS: "${LOCAL_MCP_CONNECTORS:-[]}"
+        INTEGRATION_TOKEN: ${INTEGRATION_TOKEN:-}
+        AGENT_SECRET_KEY: ${AGENT_SECRET_KEY:-}
+        TENANT_ID: ${TENANT_ID:-workspace}
+        INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
+        DEFAULT_USER_PASSWORD: "${DEFAULT_USER_PASSWORD-beida@2026}"
+        AUTOMATION_TIMEZONE: ${AUTOMATION_TIMEZONE:-Asia/Shanghai}
+        SERVICE_ACTOR: ${SERVICE_ACTOR:-integration-client}
+        DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-agent}:${POSTGRES_PASSWORD:-agent}@postgres:5432/${POSTGRES_DB:-agent}
+        S3_ENDPOINT: minio:9000
+        S3_ACCESS_KEY: ${S3_ACCESS_KEY:-agent}
+        S3_SECRET_KEY: ${S3_SECRET_KEY:-agent-secret}
+        S3_BUCKET: ${S3_BUCKET:-agent-dev}
+      CHAT_PROCESS_ROLE: api
+    depends_on: &backend-dependencies
       postgres:
         condition: service_healthy
       minio:
@@ -33,6 +35,19 @@ services:
       timeout: 5s
       retries: 3
       start_period: 5s
+  chat-worker:
+    image: agent-dev-api:0.1.0
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    environment:
+      <<: *backend-env
+      CHAT_PROCESS_ROLE: worker
+      CHAT_WORKER_SLOTS: ${CHAT_WORKER_SLOTS:-4}
+    depends_on:
+      <<: *backend-dependencies
+      api:
+        condition: service_healthy
   web:
     image: agent-dev-web:0.2.0
     build: ./frontend

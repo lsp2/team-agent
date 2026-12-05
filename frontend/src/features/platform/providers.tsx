@@ -227,7 +227,6 @@ export function ModelProviders({ scope, canWrite }: { scope: string; canWrite: b
                               <ScopeBadge scope={visibilityGroup(agent.visibility)} />
                               {template && <Badge variant='outline'>模板</Badge>}
                               {agent.status && <StatusBadge tone={publicationTones[agent.status]}>{publicationLabels[agent.status]}</StatusBadge>}
-                              <span className='text-xs text-muted-foreground'>{agent.runtime === 'agent' ? '智能体运行时' : '用户运行时'}</span>
                               <ResourceCreator username={agent.creator_username} />
                             </div>
                             {agent.tags.length > 0 && <div className='flex flex-wrap items-center gap-1'>

@@ -57,7 +57,16 @@ module.exports = {
       script: uv || 'uv',
       args: 'run --frozen --offline uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload',
       interpreter: 'none',
-      env: { UV_PYTHON_INSTALL_DIR: path.join(toolRoot, 'python'), ...loadEnv() },
+      env: { UV_PYTHON_INSTALL_DIR: path.join(toolRoot, 'python'), ...loadEnv(), CHAT_PROCESS_ROLE: 'api' },
+    },
+    {
+      name: 'agent-dev-chat-worker',
+      cwd: path.join(__dirname, 'backend'),
+      script: uv || 'uv',
+      args: 'run --frozen --offline uvicorn app.main:app --host 127.0.0.1 --port 8001 --reload',
+      interpreter: 'none',
+      kill_timeout: 5000,
+      env: { UV_PYTHON_INSTALL_DIR: path.join(toolRoot, 'python'), ...loadEnv(), CHAT_PROCESS_ROLE: 'worker' },
     },
     {
       name: 'agent-dev-web',
