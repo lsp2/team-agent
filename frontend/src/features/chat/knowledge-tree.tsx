@@ -55,7 +55,7 @@ export function KnowledgeTree({ libraries, scope, loading, onPreview }: {
   }
 
   return (
-    <FileTree aria-label='知识库文件目录' className='w-full min-w-0' expanded={expanded}
+    <FileTree aria-label='知识库文件目录' className='w-full min-w-0 rounded-none border-0 bg-transparent [&>div]:p-0' expanded={expanded}
       selectedPath={selected} onExpandedChange={setExpanded} onSelect={select}>
       {libraries.map((library, index) => {
         const query = queries[index]
