@@ -280,6 +280,7 @@ def abort_upload(database, store, principal, upload_id):
 def expire_batch(database, store):
     if not database.available or not store.available:
         return 0
+    from app.knowledge.models import LibraryDocument
     from app.personal_files.entries import Entry
 
     with database.session() as session, session.begin():
@@ -296,6 +297,11 @@ def expire_batch(database, store):
                     if upload.status == "completed" and session.scalar(select(Entry.id).where(
                         Entry.upload_id == upload.id, Entry.deleted_at.is_(None),
                     ).limit(1)) is not None:
+                        continue
+                    if upload.status == "deleting" and session.scalar(select(LibraryDocument.id).where(
+                        LibraryDocument.object_key == upload.object_key,
+                    ).limit(1)) is not None:
+                        upload.expires_at = now() + timedelta(hours=1)
                         continue
                     if upload.status in ("saving", "deleting", "completed"):
                         store._client.remove_object(store.bucket, upload.object_key)

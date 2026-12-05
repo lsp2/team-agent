@@ -60,6 +60,7 @@ class LibraryDocument(Base):
         ForeignKeyConstraint(["library_id"], ["knowledge_libraries.id"], ondelete="CASCADE"),
         UniqueConstraint("upload_id"),
         Index("ix_knowledge_documents_library_folder", "library_id", "folder_id"),
+        Index("ix_knowledge_documents_object_key", "object_key"),
     )
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True)

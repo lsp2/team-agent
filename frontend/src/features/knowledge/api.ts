@@ -78,12 +78,31 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (response.status === 204 || response.status === 202) ? undefined as T : await response.json() as T
 }
 
-export function getLibraries(filters: { visibility: string; q: string; permission?: string; offset?: number }) {
+export function getLibraries(filters: { visibility: string; q: string; permission?: string; offset?: number; writable?: boolean }, signal?: AbortSignal) {
   const params = new URLSearchParams({ limit: '100', offset: String(filters.offset ?? 0) })
+  if (filters.writable) params.set('writable', 'true')
   if (filters.visibility !== 'all') params.set('visibility', filters.visibility)
   if (filters.permission && filters.permission !== 'all') params.set('permission', filters.permission)
   if (filters.q.trim()) params.set('q', filters.q.trim())
-  return request<{ items: Library[]; total: number; offset: number; limit: number }>(`/libraries?${params}`)
+  return request<{ items: Library[]; total: number; offset: number; limit: number }>(`/libraries?${params}`, { signal })
+}
+
+export async function getWritableLibraries(signal: AbortSignal) {
+  const items: Library[] = []
+  let offset = 0
+  do {
+    const page = await getLibraries({ visibility: 'all', q: '', writable: true, offset }, signal)
+    items.push(...page.items)
+    offset += page.limit
+    if (offset >= page.total) return items
+  } while (!signal.aborted)
+  return items
+}
+
+export function importPersonalFile(libraryId: string, entryId: string, folderId: string | null) {
+  return request<Pick<LibraryDocument, 'id' | 'name' | 'size' | 'folder_id'>>(libraryPath(libraryId) + '/documents/from-personal-file', {
+    method: 'POST', body: JSON.stringify({ entry_id: entryId, folder_id: folderId }),
+  })
 }
 
 export function createLibrary(input: { name: string; description: string; visibility: Visibility }) {

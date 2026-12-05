@@ -254,10 +254,16 @@ function FolderTree({ folders, documents, selectedPath, onDeleteFolder }: {
         {children.folders.map((folder) => {
           const actions = selectedPath === folder.id && onDeleteFolder && (
             <FileTreeActions className='shrink-0' aria-label='目录操作'>
-              <Button type='button' variant='destructive' size='icon-sm' title='删除目录'
-                aria-label={'删除目录 ' + folder.name} onClick={() => onDeleteFolder(folder)}>
-                <Trash2 aria-hidden='true' />
-              </Button>
+              <Trash2 role='button' tabIndex={0} aria-label={'删除目录 ' + folder.name}
+                className='size-4 cursor-pointer text-muted-foreground hover:text-destructive focus-visible:text-destructive'
+                onClick={() => onDeleteFolder(folder)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' && event.key !== ' ') return
+                  event.preventDefault()
+                  onDeleteFolder(folder)
+                }}>
+                <title>删除目录</title>
+              </Trash2>
             </FileTreeActions>
           )
           return entries.has(folder.id) ? (

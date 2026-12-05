@@ -130,7 +130,8 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     }
 
     if (route === 'personal-files') return can('uploads.read')
-      ? <PersonalFilesPage selectedFolder={folderId ?? null} writable={can('uploads.write')} />
+      ? <PersonalFilesPage selectedFolder={folderId ?? null} writable={can('uploads.write')}
+        canAddToKnowledge={can('knowledge.read') && can('knowledge.write')} />
       : <Alert><AlertDescription>当前角色无法读取个人文件</AlertDescription></Alert>
     if (route === 'overview') return <OverviewPage services={integrations.data!} />
     if (route === 'approvals') return <ApprovalsPage scope={scope} canReview={can('approvals.review')} />

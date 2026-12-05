@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, ChevronRight, Download, Ellipsis, Folder, FolderInput, FolderPlus, Home, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, BookOpen, ChevronRight, Download, Ellipsis, Folder, FolderInput, FolderPlus, Home, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react'
 import { Fragment, lazy, Suspense, useEffect, useRef, useState, type DragEvent, type HTMLAttributes } from 'react'
 import { toast } from 'sonner'
 import { FilePreviewSkeleton } from '@/components/file-preview-feedback'
@@ -22,6 +22,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { formatTableDate } from '@/lib/table-date'
 import { navigate } from '@/lib/router'
 import { cn } from '@/lib/utils'
+import { AddToKnowledgeDialog } from './add-to-knowledge'
 import { folderPath, personalFiles, type Entry, type Sort } from './api'
 import { FileDialog, folderChain, ROOT, type Operation } from './dialogs'
 import { useFileTransfers } from './use-file-transfers'
@@ -36,9 +37,14 @@ function fileSize(size: number | null) {
   return size >= 1024 ? (size / 1024).toFixed(1) + ' KiB' : size + ' B'
 }
 
-type EntryMenuProps = { item: Entry; writable: boolean; onEdit: (operation: Operation) => void }
+type EntryMenuProps = {
+  item: Entry
+  writable: boolean
+  onEdit: (operation: Operation) => void
+  onAddToKnowledge?: (entry: Entry) => void
+}
 
-function EntryMenuItems({ item, writable, onEdit, MenuItem }: EntryMenuProps & {
+function EntryMenuItems({ item, writable, onEdit, onAddToKnowledge, MenuItem }: EntryMenuProps & {
   MenuItem: typeof DropdownMenuItem | typeof ContextMenuItem
 }) {
   return (
@@ -48,6 +54,11 @@ function EntryMenuItems({ item, writable, onEdit, MenuItem }: EntryMenuProps & {
           <Download className='size-4' />{item.kind === 'folder' ? '打包下载' : '下载'}
         </a>
       </MenuItem>
+      {item.kind === 'file' && onAddToKnowledge && (
+        <MenuItem className='gap-2' onSelect={() => onAddToKnowledge(item)}>
+          <BookOpen className='size-4' />添加到知识库
+        </MenuItem>
+      )}
       {writable && <>
         <MenuItem onSelect={() => onEdit({ kind: 'rename', item })}>重命名</MenuItem>
         <MenuItem onSelect={() => onEdit({ kind: 'move', ids: [item.id] })}>移动</MenuItem>
@@ -71,7 +82,11 @@ function EntryMenu(props: EntryMenuProps) {
   )
 }
 
-export function PersonalFilesPage({ selectedFolder, writable }: { selectedFolder: string | null; writable: boolean }) {
+export function PersonalFilesPage({ selectedFolder, writable, canAddToKnowledge }: {
+  selectedFolder: string | null
+  writable: boolean
+  canAddToKnowledge: boolean
+}) {
   const client = useQueryClient()
   const input = useRef<HTMLInputElement>(null)
   const dragged = useRef<string[]>([])
@@ -83,6 +98,8 @@ export function PersonalFilesPage({ selectedFolder, writable }: { selectedFolder
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<Sort>('name')
   const [reverse, setReverse] = useState(false)
+  const [knowledgeFile, setKnowledgeFile] = useState<Entry | null>(null)
+  const openKnowledgeDialog = canAddToKnowledge ? setKnowledgeFile : undefined
   const [operation, setOperation] = useState<Operation | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -367,32 +384,40 @@ export function PersonalFilesPage({ selectedFolder, writable }: { selectedFolder
                         ? folderChain(byId, item.parent_id).slice(path.length).map((folder) => folder.name).join(' / ')
                         : ''
                       return (
-                        <TableRow key={item.id} className={cn('cursor-default', checked && 'bg-muted',
-                          isFolder && dropTarget === item.id && 'bg-accent')}
-                          {...(isFolder ? dropProps(item.id) : {})}
-                          draggable={writable && !busy} onDragStart={(event) => dragStart(event, item)} onDragEnd={dragEnd}>
-                          <TableCell>
-                            <Checkbox aria-label={'选择 ' + item.name} checked={checked}
-                              disabled={!checked && selection.length >= MAX_SELECTION}
-                              onCheckedChange={() => toggleSelection(item.id)} />
-                          </TableCell>
-                          <TableCell className='w-full min-w-36'>
-                            <a href={isFolder ? '#' + folderPath(item.id).slice(1) : personalFiles.download(item.id)}
-                              title={item.name} className='inline-flex max-w-full items-center gap-2 hover:underline'
-                              draggable={false} onClick={isFolder ? undefined : (event) => {
-                                if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
-                                event.preventDefault()
-                                setPreviewed(item)
-                              }}>
-                              {isFolder ? <Folder className='size-4 shrink-0 text-blue-500' /> : <FileTypeIcon file={item} />}
-                              <span className='min-w-0 break-all'>{item.name}</span>
-                            </a>
-                            {location && <div className='break-words text-xs text-muted-foreground' title={location}>{location}</div>}
-                          </TableCell>
-                          <TableCell className='whitespace-nowrap tabular-nums'>{formatTableDate(item.updated_at)}</TableCell>
-                          <TableCell className='whitespace-nowrap text-muted-foreground'>{fileSize(item.size)}</TableCell>
-                          <TableCell onClick={(event) => event.stopPropagation()}><EntryMenu item={item} writable={writable} onEdit={setOperation} /></TableCell>
-                        </TableRow>
+                        <ContextMenu key={item.id}>
+                          <ContextMenuTrigger asChild>
+                            <TableRow className={cn('cursor-default', checked && 'bg-muted',
+                              isFolder && dropTarget === item.id && 'bg-accent')}
+                              {...(isFolder ? dropProps(item.id) : {})}
+                              draggable={writable && !busy} onDragStart={(event) => dragStart(event, item)} onDragEnd={dragEnd}>
+                              <TableCell>
+                                <Checkbox aria-label={'选择 ' + item.name} checked={checked}
+                                  disabled={!checked && selection.length >= MAX_SELECTION}
+                                  onCheckedChange={() => toggleSelection(item.id)} />
+                              </TableCell>
+                              <TableCell className='w-full min-w-36'>
+                                <a href={isFolder ? '#' + folderPath(item.id).slice(1) : personalFiles.download(item.id)}
+                                  title={item.name} className='inline-flex max-w-full items-center gap-2 hover:underline'
+                                  draggable={false} onClick={isFolder ? undefined : (event) => {
+                                    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+                                    event.preventDefault()
+                                    setPreviewed(item)
+                                  }}>
+                                  {isFolder ? <Folder className='size-4 shrink-0 text-blue-500' /> : <FileTypeIcon file={item} />}
+                                  <span className='min-w-0 break-all'>{item.name}</span>
+                                </a>
+                                {location && <div className='break-words text-xs text-muted-foreground' title={location}>{location}</div>}
+                              </TableCell>
+                              <TableCell className='whitespace-nowrap tabular-nums'>{formatTableDate(item.updated_at)}</TableCell>
+                              <TableCell className='whitespace-nowrap text-muted-foreground'>{fileSize(item.size)}</TableCell>
+                              <TableCell onClick={(event) => event.stopPropagation()}><EntryMenu item={item} writable={writable} onEdit={setOperation} onAddToKnowledge={openKnowledgeDialog} /></TableCell>
+                            </TableRow>
+                          </ContextMenuTrigger>
+                          <ContextMenuContent>
+                            <EntryMenuItems item={item} writable={writable} onEdit={setOperation}
+                              onAddToKnowledge={openKnowledgeDialog} MenuItem={ContextMenuItem} />
+                          </ContextMenuContent>
+                        </ContextMenu>
                       )
                     })}</TableBody>
                   </Table>}
@@ -424,6 +449,7 @@ export function PersonalFilesPage({ selectedFolder, writable }: { selectedFolder
         </div>
       </aside>}
       </div>
+      {knowledgeFile && <AddToKnowledgeDialog file={knowledgeFile} close={() => setKnowledgeFile(null)} />}
       {operation && <FileDialog operation={operation} folders={byId} parent={parent} busy={busy}
         close={() => setOperation(null)} save={(value) => void save(value)} />}
     </div>

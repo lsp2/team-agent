@@ -288,6 +288,10 @@ class Database:
         inspector = inspect(connection)
         if not inspector.has_table("knowledge_libraries"):
             return
+        if inspector.has_table("knowledge_library_documents"):
+            connection.exec_driver_sql(
+                "CREATE INDEX IF NOT EXISTS ix_knowledge_documents_object_key ON knowledge_library_documents (object_key)"
+            )
         columns = {column["name"] for column in inspector.get_columns("knowledge_libraries")}
         if "sync_destination" not in columns:
             connection.exec_driver_sql(

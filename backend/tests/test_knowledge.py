@@ -353,3 +353,49 @@ def test_bm25_search_scopes_folder_subtree_and_document(environment):
     assert (hit["library_name"], hit["document_name"], hit["document_size"]) == (
         "Operations", "archive.txt", len(data["upload/file"]),
     )
+
+
+def test_import_personal_file_keeps_object_after_personal_deletion(environment):
+    from app.knowledge.models import KnowledgeDelivery
+    from app.personal_files.entries import create_entry, delete_entries
+    from app.uploads.service import PERSONAL_UPLOAD_PREFIX, expire_batch, now
+
+    client, identity, database, store, data = environment
+    library = create_library(client, "可写库", "private")
+    folder = client.post(f"/libraries/{library}/folders", json={"name": "资料"}).json()["id"]
+    other_library = create_library(client, "另一个库", "private")
+    other_folder = client.post(f"/libraries/{other_library}/folders", json={"name": "其他目录"}).json()["id"]
+    upload_id = uuid4()
+    key = PERSONAL_UPLOAD_PREFIX + str(upload_id)
+    data[key] = b"personal source"
+    actor = Principal("alpha", OWNER, frozenset({"uploads.read", "uploads.write"}), "owner", OWNER, "test")
+    with database.session() as db, db.begin():
+        db.add(Upload(id=upload_id, request_id=uuid4(), tenant_id="alpha", user_id=OWNER, name="source.txt",
+                      size=len(data[key]), content_type="text/plain", status="completed", object_key=key,
+                      expires_at=now() + timedelta(hours=1)))
+        file_id = create_entry(db, actor, "", "renamed.txt", upload_id=upload_id).id
+
+    path = f"/libraries/{library}/documents/from-personal-file"
+    payload = {"entry_id": file_id, "folder_id": folder}
+    assert client.post(path, json=payload).status_code == 403
+    identity.permissions.add("uploads.read")
+    assert client.post(path, json={**payload, "folder_id": other_folder}).status_code == 404
+    response = client.post(path, json=payload)
+    assert response.status_code == 201, response.text
+    imported = response.json()
+    assert imported["name"] == "renamed.txt" and imported["folder_id"] == folder
+    assert client.post(path, json=payload).json()["id"] == imported["id"]
+
+    with database.session() as db, db.begin():
+        assert db.query(KnowledgeDelivery).filter_by(document_id=imported["id"]).count() == 1
+        delete_entries(db, actor, [file_id])
+        db.get(Upload, upload_id).expires_at = now() - timedelta(seconds=1)
+    store._client.remove_object = lambda bucket, object_key: data.pop(object_key, None)
+    assert expire_batch(database, store) == 0
+    assert client.get(f"/libraries/{library}/documents/{imported['id']}/download").content == b"personal source"
+    assert client.post(path, json=payload).status_code == 404
+
+    assert client.delete(f"/libraries/{library}/documents/{imported['id']}").status_code == 204
+    with database.session() as db, db.begin():
+        db.get(Upload, upload_id).expires_at = now() - timedelta(seconds=1)
+    assert expire_batch(database, store) == 1 and key not in data

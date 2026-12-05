@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from io import BytesIO
 from typing import Literal
 from urllib.parse import quote
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
@@ -17,6 +17,7 @@ from app.sharing import (
     lock_sharing, pending_requests, permits, protect_pending_request, require_permission, submit, withdraw_approval_id,
 )
 from app.integrations import authorize
+from app.personal_files.entries import lock_tree, read_file_references
 from app.uploads.service import Upload, owned_upload
 from .bm25 import IndexEntry, PENDING_INDEX_STATES, search_index
 from .models import KnowledgeDelivery, Library, LibraryDocument, LibraryFolder, LibraryGrant
@@ -113,12 +114,19 @@ class AttachInput(BaseModel):
     folder_id: str | None = None
 
 
+class ImportPersonalFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    entry_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    folder_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+
+
 class SyncInput(BaseModel):
     destination: str = Field(min_length=1, max_length=255)
 
 
-def get_library(db, library_id, principal, level="read"):
-    row = db.get(Library, library_id)
+def get_library(db, library_id, principal, level="read", *, lock=False):
+    row = db.get(Library, library_id, with_for_update={"key_share": True} if lock else None)
     if row is None:
         raise HTTPException(404, "知识库不存在")
     permission = access(db, row, principal, level)
@@ -128,6 +136,7 @@ def get_library(db, library_id, principal, level="read"):
 @router.get("/libraries")
 def list_libraries(request: Request, visibility: str | None = None, q: str | None = None,
                    permission: str | None = Query(default=None, pattern="^(read|write|manage)$"),
+                   writable: bool = False,
                    offset: int = Query(default=0, ge=0), limit: int = Query(default=50, ge=1, le=100),
                    principal: Principal = Depends(require("knowledge.read"))):
     db = db_for(request)
@@ -144,6 +153,8 @@ def list_libraries(request: Request, visibility: str | None = None, q: str | Non
             if visibility and row.visibility != visibility:
                 continue
             if permission and level != permission:
+                continue
+            if writable and (level == "read" or not principal.allows("knowledge.write")):
                 continue
             if q and q.strip().casefold() not in f"{row.name} {row.description}".casefold():
                 continue
@@ -299,7 +310,9 @@ def delete_folder(request: Request, library_id: str, folder_id: str, principal: 
     db = db_for(request)
     with db.session() as session, session.begin():
         row, _ = get_library(session, library_id, principal, "write")
-        folder = session.scalar(select(LibraryFolder).where(LibraryFolder.id == folder_id, LibraryFolder.library_id == row.id))
+        folder = session.scalar(select(LibraryFolder).where(
+            LibraryFolder.id == folder_id, LibraryFolder.library_id == row.id,
+        ).with_for_update())
         if folder is None:
             raise HTTPException(404, "目录不存在")
         if session.scalar(select(LibraryFolder.id).where(LibraryFolder.parent_id == folder.id)) or session.scalar(select(LibraryDocument.id).where(LibraryDocument.folder_id == folder.id)):
@@ -326,31 +339,57 @@ def list_documents(request: Request, library_id: str, folder_id: str | None = No
                            "index_status": state or "pending"} for d, state in rows]}
 
 
+def require_document_folder(session, library_id, folder_id):
+    if folder_id is not None and session.scalar(select(LibraryFolder.id).where(
+        LibraryFolder.id == folder_id, LibraryFolder.library_id == library_id,
+    ).with_for_update()) is None:
+        raise HTTPException(404, "目录不存在")
+
+
+def register_document(session, library, principal, upload_id, folder_id, file):
+    existing = session.scalar(select(LibraryDocument).where(LibraryDocument.upload_id == upload_id))
+    if existing is not None:
+        if existing.uploaded_by != principal.user_id:
+            raise HTTPException(404, "上传不存在")
+        if existing.library_id != library.id:
+            raise HTTPException(409, "该上传文件已关联到其他知识库")
+        doc = existing
+    else:
+        doc = LibraryDocument(id=uuid4().hex, library_id=library.id, upload_id=upload_id, folder_id=folder_id,
+                              name=file["name"], content_type=file["content_type"], size=file["size"],
+                              object_key=file["key"], uploaded_by=principal.user_id)
+        session.add(doc)
+        session.flush()
+        destination = library.sync_destination or "unconfigured"
+        session.add(KnowledgeDelivery(id=uuid4().hex, library_id=library.id, document_id=doc.id, destination=destination))
+    return {"id": doc.id, "name": doc.name, "size": doc.size, "folder_id": doc.folder_id}
+
+
 @router.post("/libraries/{library_id}/documents", status_code=201)
 def attach_document(request: Request, library_id: str, payload: AttachInput, principal: Principal = writer):
     db = db_for(request)
     with db.session() as session, session.begin():
-        row, _ = get_library(session, library_id, principal, "write")
-        if payload.folder_id and session.scalar(select(LibraryFolder.id).where(LibraryFolder.id == payload.folder_id, LibraryFolder.library_id == row.id)) is None:
-            raise HTTPException(404, "目录不存在")
+        library, _ = get_library(session, library_id, principal, "write")
+        require_document_folder(session, library.id, payload.folder_id)
         upload = owned_upload(session, payload.upload_id, principal, lock=True, shared_only=True)
         if upload.status != "completed":
             raise HTTPException(409, "上传尚未完成")
-        existing = session.scalar(select(LibraryDocument).where(LibraryDocument.upload_id == str(payload.upload_id)))
-        if existing:
-            if existing.uploaded_by != str(principal.user_id):
-                raise HTTPException(404, "上传不存在")
-            if existing.library_id != row.id:
-                raise HTTPException(409, "该上传文件已关联到其他知识库")
-            return {"id": existing.id, "name": existing.name, "size": existing.size, "folder_id": existing.folder_id}
-        doc = LibraryDocument(id=uuid4().hex, library_id=row.id, upload_id=str(upload.id), folder_id=payload.folder_id,
-                              name=upload.name, content_type=upload.content_type, size=upload.size,
-                              object_key=upload.object_key, uploaded_by=str(principal.user_id))
-        session.add(doc)
-        session.flush()
-        destination = row.sync_destination or "unconfigured"
-        session.add(KnowledgeDelivery(id=uuid4().hex, library_id=row.id, document_id=doc.id, destination=destination))
-        return {"id": doc.id, "name": doc.name, "size": doc.size, "folder_id": doc.folder_id}
+        return register_document(session, library, principal, str(upload.id), payload.folder_id, {
+            "name": upload.name, "content_type": upload.content_type, "size": upload.size, "key": upload.object_key,
+        })
+
+
+@router.post("/libraries/{library_id}/documents/from-personal-file", status_code=201)
+def import_personal_file(request: Request, library_id: str, payload: ImportPersonalFile, principal: Principal = writer):
+    if not principal.allows("uploads.read"):
+        raise HTTPException(403, "没有读取个人文件的权限")
+    with db_for(request).session() as session, session.begin():
+        lock_tree(session, principal)
+        library, _ = get_library(session, library_id, principal, "write", lock=True)
+        require_document_folder(session, library.id, payload.folder_id)
+        file = read_file_references(session, principal, [payload.entry_id])[0]
+        reference = uuid5(NAMESPACE_URL, f"knowledge:{library.id}:{payload.folder_id or ''}:{payload.entry_id}")
+        return register_document(session, library, principal, str(reference), payload.folder_id, file)
 
 
 def get_document(session, library_id, document_id, principal):
