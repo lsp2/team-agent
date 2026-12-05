@@ -10,12 +10,13 @@ import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbP
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Progress } from '@/components/ui/progress'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem, SidebarMenuSub } from '@/components/ui/sidebar'
+import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarMenuSub } from '@/components/ui/sidebar'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { formatTableDate } from '@/lib/table-date'
@@ -35,33 +36,36 @@ function fileSize(size: number | null) {
   return size >= 1024 ? (size / 1024).toFixed(1) + ' KiB' : size + ' B'
 }
 
-function EntryMenu({ item, writable, onEdit, sidebar = false }: {
-  item: Entry
-  writable: boolean
-  onEdit: (operation: Operation) => void
-  sidebar?: boolean
+type EntryMenuProps = { item: Entry; writable: boolean; onEdit: (operation: Operation) => void }
+
+function EntryMenuItems({ item, writable, onEdit, MenuItem }: EntryMenuProps & {
+  MenuItem: typeof DropdownMenuItem | typeof ContextMenuItem
 }) {
-  const label = item.name + ' 操作'
+  return (
+    <>
+      <MenuItem asChild className='gap-2'>
+        <a href={item.kind === 'folder' ? personalFiles.archive([item.id]) : personalFiles.download(item.id)} download>
+          <Download className='size-4' />{item.kind === 'folder' ? '打包下载' : '下载'}
+        </a>
+      </MenuItem>
+      {writable && <>
+        <MenuItem onSelect={() => onEdit({ kind: 'rename', item })}>重命名</MenuItem>
+        <MenuItem onSelect={() => onEdit({ kind: 'move', ids: [item.id] })}>移动</MenuItem>
+        <MenuItem onSelect={() => onEdit({ kind: 'delete', ids: [item.id] })} className='text-destructive'>删除</MenuItem>
+      </>}
+    </>
+  )
+}
+
+function EntryMenu(props: EntryMenuProps) {
+  const label = props.item.name + ' 操作'
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        {sidebar
-          ? <SidebarMenuAction type='button' aria-label={label} title={label}><Ellipsis /></SidebarMenuAction>
-          : <Button type='button' size='icon-sm' variant='ghost' aria-label={label} title={label}><Ellipsis /></Button>}
+        <Button type='button' size='icon-sm' variant='ghost' aria-label={label} title={label}><Ellipsis /></Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align='end' onClick={(event) => event.stopPropagation()}>
-        <DropdownMenuItem asChild>
-          <a href={item.kind === 'folder' ? personalFiles.archive([item.id]) : personalFiles.download(item.id)} download>
-            <Download />{item.kind === 'folder' ? '打包下载' : '下载'}
-          </a>
-        </DropdownMenuItem>
-        {writable && <>
-          <DropdownMenuItem onSelect={() => onEdit({ kind: 'rename', item })}>重命名</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => onEdit({ kind: 'move', ids: [item.id] })}>移动</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => onEdit({ kind: 'delete', ids: [item.id] })} className='text-destructive'>
-            删除
-          </DropdownMenuItem>
-        </>}
+        <EntryMenuItems {...props} MenuItem={DropdownMenuItem} />
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -235,33 +239,38 @@ export function PersonalFilesPage({ selectedFolder, writable }: { selectedFolder
       const current = item.id === parent
       const hasChildren = children.has(item.id)
       const row = (
-        <SidebarMenuButton type='button' isActive={current || dropTarget === item.id}
-          className={current ? 'pe-8' : undefined}
-          aria-current={current ? 'location' : undefined} title={item.name} onClick={() => openFolder(item.id)}>
-          {hasChildren && <ChevronRight className='transition-transform group-data-[state=open]/collapsible:rotate-90' />}
-          <Folder />
-          <span>{item.name}</span>
-        </SidebarMenuButton>
+        <ContextMenuTrigger asChild>
+          <SidebarMenuButton type='button' isActive={current || dropTarget === item.id}
+            aria-current={current ? 'location' : undefined} title={item.name} onClick={() => openFolder(item.id)}>
+            {hasChildren && <ChevronRight className='transition-transform group-data-[state=open]/collapsible:rotate-90' />}
+            <Folder />
+            <span>{item.name}</span>
+          </SidebarMenuButton>
+        </ContextMenuTrigger>
       )
       return (
         <SidebarMenuItem key={item.id} {...dropProps(item.id)}
           draggable={writable && !busy} onDragStart={(event) => dragStart(event, item)} onDragEnd={dragEnd}>
-          {hasChildren ? (
-            <Collapsible className='group/collapsible' open={expanded.has(item.id)} onOpenChange={(open) => {
-              setExpanded((previous) => {
-                const next = new Set(previous)
-                if (open) next.add(item.id)
-                else next.delete(item.id)
-                return next
-              })
-            }}>
-              <CollapsibleTrigger asChild>{row}</CollapsibleTrigger>
-              <CollapsibleContent>
-                <SidebarMenuSub>{expanded.has(item.id) ? renderTree(item.id) : null}</SidebarMenuSub>
-              </CollapsibleContent>
-            </Collapsible>
-          ) : row}
-          {current && <EntryMenu item={item} writable={writable} onEdit={setOperation} sidebar />}
+          <ContextMenu>
+            {hasChildren ? (
+              <Collapsible className='group/collapsible' open={expanded.has(item.id)} onOpenChange={(open) => {
+                setExpanded((previous) => {
+                  const next = new Set(previous)
+                  if (open) next.add(item.id)
+                  else next.delete(item.id)
+                  return next
+                })
+              }}>
+                <CollapsibleTrigger asChild>{row}</CollapsibleTrigger>
+                <CollapsibleContent>
+                  <SidebarMenuSub>{expanded.has(item.id) ? renderTree(item.id) : null}</SidebarMenuSub>
+                </CollapsibleContent>
+              </Collapsible>
+            ) : row}
+            <ContextMenuContent>
+              <EntryMenuItems item={item} writable={writable} onEdit={setOperation} MenuItem={ContextMenuItem} />
+            </ContextMenuContent>
+          </ContextMenu>
         </SidebarMenuItem>
       )
     })

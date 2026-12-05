@@ -13,10 +13,9 @@ import {
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Card } from '@/components/ui/card'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { Input } from '@/components/ui/input'
-import { FilePreviewSkeleton } from './file-preview-feedback'
+import { FilePreviewFrame, FilePreviewSkeleton } from './file-preview-feedback'
 
 const pdfAssets = import.meta.env.BASE_URL + 'file-viewer/pdf/'
 const pdfOptions = {
@@ -76,41 +75,49 @@ export function FilePreview({ source, showDownload = false }: { source: PreviewS
 
   if (!supported) {
     return (
-      <Empty className='border p-4'>
-        <EmptyHeader>
-          <EmptyMedia variant='icon'><FileQuestion /></EmptyMedia>
-          <EmptyTitle>暂无在线预览</EmptyTitle>
-          <EmptyDescription>
-            {language || mime ? '文件超过在线预览上限，可下载原文件查看。' : '可下载原文件查看此格式。'}
-          </EmptyDescription>
-        </EmptyHeader>
-        {downloadUrl && <EmptyContent><PreviewDownload url={downloadUrl} /></EmptyContent>}
-      </Empty>
+      <FilePreviewFrame>
+        <Empty>
+          <EmptyHeader>
+            <EmptyMedia variant='icon'><FileQuestion /></EmptyMedia>
+            <EmptyTitle>暂无在线预览</EmptyTitle>
+            <EmptyDescription>
+              {language || mime ? '文件超过在线预览上限，可下载原文件查看。' : '可下载原文件查看此格式。'}
+            </EmptyDescription>
+          </EmptyHeader>
+          {downloadUrl && <EmptyContent><PreviewDownload url={downloadUrl} /></EmptyContent>}
+        </Empty>
+      </FilePreviewFrame>
     )
   }
   if (preview.isError) {
-    return <PreviewError message={preview.error.message} retry={() => void preview.refetch()} downloadUrl={downloadUrl} />
+    return (
+      <FilePreviewFrame>
+        <PreviewError message={preview.error.message} retry={() => void preview.refetch()} downloadUrl={downloadUrl} />
+      </FilePreviewFrame>
+    )
   }
   if (preview.data === undefined) return <FilePreviewSkeleton />
 
   if (!(preview.data instanceof File)) {
     const { code, truncated, language } = preview.data
     return (
-      <CodeBlock code={code} language={language} showLineNumbers
-        aria-label={'预览 ' + source.name} className='flex h-full min-h-0 min-w-0 flex-col'>
-        <CodeBlockHeader className='shrink-0 gap-2 bg-muted'>
-          <CodeBlockTitle className='min-w-0'>
-            <FileCode2 className='size-4 shrink-0' />
-            <CodeBlockFilename className='truncate' title={source.name}>{source.name}</CodeBlockFilename>
-          </CodeBlockTitle>
-          <CodeBlockActions>
-            {truncated && <Badge variant='outline'>部分内容</Badge>}
-            <CodeBlockCopyButton type='button' aria-label='复制预览文本' title='复制预览文本'
-              onError={() => copyPreviewText(code)} />
-            {downloadUrl && <PreviewDownload url={downloadUrl} iconOnly />}
-          </CodeBlockActions>
-        </CodeBlockHeader>
-      </CodeBlock>
+      <FilePreviewFrame aria-label={'预览 ' + source.name}>
+        <CodeBlock code={code} language={language} showLineNumbers
+          className='flex h-full min-h-0 min-w-0 flex-col rounded-none border-0'>
+          <CodeBlockHeader className='shrink-0 gap-2 bg-muted'>
+            <CodeBlockTitle className='min-w-0'>
+              <FileCode2 className='size-4 shrink-0' />
+              <CodeBlockFilename className='truncate' title={source.name}>{source.name}</CodeBlockFilename>
+            </CodeBlockTitle>
+            <CodeBlockActions>
+              {truncated && <Badge variant='outline'>部分内容</Badge>}
+              <CodeBlockCopyButton type='button' aria-label='复制预览文本' title='复制预览文本'
+                onError={() => copyPreviewText(code)} />
+              {downloadUrl && <PreviewDownload url={downloadUrl} iconOnly />}
+            </CodeBlockActions>
+          </CodeBlockHeader>
+        </CodeBlock>
+      </FilePreviewFrame>
     )
   }
   return <DocumentPreview key={source.url} file={preview.data} downloadUrl={downloadUrl} />
@@ -126,7 +133,7 @@ function PreviewDownload({ url, iconOnly = false }: { url: string; iconOnly?: bo
 
 function PreviewError({ message, retry, downloadUrl }: { message: string; retry: () => void; downloadUrl?: string }) {
   return (
-    <Alert className='grid-cols-[1rem_1fr]'>
+    <Alert className='grid-cols-[1rem_1fr] rounded-none border-0'>
       <AlertCircle />
       <AlertTitle>无法预览文件</AlertTitle>
       <AlertDescription>
@@ -148,8 +155,7 @@ function DocumentPreview({ file, downloadUrl }: { file: File; downloadUrl?: stri
     <PreviewToolbar context={context} downloadUrl={downloadUrl} />
   ), [downloadUrl])
   return (
-    <Card aria-label={'预览 ' + file.name}
-      className='h-full min-h-0 min-w-0 overflow-hidden py-0 shadow-none [&_.ofv-toolbar]:block [&_.ofv-toolbar]:min-h-0 [&_.ofv-toolbar]:bg-background [&_.ofv-toolbar]:p-1'>
+    <FilePreviewFrame aria-label={'预览 ' + file.name}>
       {failure ? (
         <PreviewError message='此文件暂时无法在线打开，可下载原文件查看。' downloadUrl={downloadUrl} retry={() => {
           setAttempt((value) => value + 1)
@@ -157,10 +163,11 @@ function DocumentPreview({ file, downloadUrl }: { file: File; downloadUrl?: stri
         }} />
       ) : (
         <FileViewer key={attempt} file={file} fileName={file.name} mimeType={file.type} width='100%' height='100%'
+          className='h-full min-h-0 [&_.ofv-root]:border-0 [&_.ofv-toolbar]:block [&_.ofv-toolbar]:min-h-0 [&_.ofv-toolbar]:bg-background [&_.ofv-toolbar]:p-1'
           fit='contain' theme='light' locale='zh-CN' plugins={plugins} toolbar={toolbar}
           renderToolbar={renderToolbar} onError={onError} onUnsupported={onError} />
       )}
-    </Card>
+    </FilePreviewFrame>
   )
 }
 
