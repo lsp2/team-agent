@@ -107,10 +107,10 @@ export type ContextTriggerProps = ComponentProps<typeof Button>;
 export const ContextTrigger = ({ children, ...props }: ContextTriggerProps) => {
   const { usedTokens, maxTokens } = useContextValue();
   const usedPercent = maxTokens > 0 ? usedTokens / maxTokens : 0;
-  const renderedPercent = new Intl.NumberFormat("en-US", {
+  const renderedPercent = maxTokens > 0 ? new Intl.NumberFormat("en-US", {
     maximumFractionDigits: 1,
     style: "percent",
-  }).format(usedPercent);
+  }).format(usedPercent) : "—";
 
   return (
     <HoverCardTrigger asChild>
@@ -147,16 +147,16 @@ export const ContextContentHeader = ({
 }: ContextContentHeaderProps) => {
   const { usedTokens, maxTokens } = useContextValue();
   const usedPercent = maxTokens > 0 ? usedTokens / maxTokens : 0;
-  const displayPct = new Intl.NumberFormat("en-US", {
+  const displayPct = maxTokens > 0 ? new Intl.NumberFormat("en-US", {
     maximumFractionDigits: 1,
     style: "percent",
-  }).format(usedPercent);
+  }).format(usedPercent) : "—";
   const used = new Intl.NumberFormat("en-US", {
     notation: "compact",
   }).format(usedTokens);
-  const total = new Intl.NumberFormat("en-US", {
+  const total = maxTokens > 0 ? new Intl.NumberFormat("en-US", {
     notation: "compact",
-  }).format(maxTokens);
+  }).format(maxTokens) : "—";
 
   return (
     <div className={cn("w-full space-y-2 p-3", className)} {...props}>
@@ -169,7 +169,7 @@ export const ContextContentHeader = ({
             </p>
           </div>
           <div className="space-y-2">
-            <Progress aria-label="上下文使用量" className="bg-muted" value={Math.min(usedPercent * PERCENT_MAX, PERCENT_MAX)} />
+            <Progress aria-label="上下文使用量" className="bg-muted" value={maxTokens > 0 ? Math.min(usedPercent * PERCENT_MAX, PERCENT_MAX) : null} />
           </div>
         </>
       )}
@@ -256,13 +256,13 @@ export const ContextInputUsage = ({
   ...props
 }: ContextInputUsageProps) => {
   const { usage, modelId } = useContextValue();
-  const inputTokens = usage?.inputTokens ?? 0;
+  const inputTokens = usage?.inputTokens;
 
   if (children) {
     return children;
   }
 
-  if (!inputTokens) {
+  if (inputTokens === undefined) {
     return null;
   }
 
@@ -283,7 +283,7 @@ export const ContextInputUsage = ({
       {...props}
     >
       <span className="text-muted-foreground">输入 Token</span>
-      <TokensWithCost costText={inputCostText} tokens={inputTokens} />
+      <TokensWithCost costText={inputCost === undefined ? undefined : inputCostText} tokens={inputTokens} />
     </div>
   );
 };
@@ -296,13 +296,13 @@ export const ContextOutputUsage = ({
   ...props
 }: ContextOutputUsageProps) => {
   const { usage, modelId } = useContextValue();
-  const outputTokens = usage?.outputTokens ?? 0;
+  const outputTokens = usage?.outputTokens;
 
   if (children) {
     return children;
   }
 
-  if (!outputTokens) {
+  if (outputTokens === undefined) {
     return null;
   }
 
@@ -323,7 +323,7 @@ export const ContextOutputUsage = ({
       {...props}
     >
       <span className="text-muted-foreground">输出 Token</span>
-      <TokensWithCost costText={outputCostText} tokens={outputTokens} />
+      <TokensWithCost costText={outputCost === undefined ? undefined : outputCostText} tokens={outputTokens} />
     </div>
   );
 };
@@ -363,7 +363,7 @@ export const ContextReasoningUsage = ({
       {...props}
     >
       <span className="text-muted-foreground">推理 Token</span>
-      <TokensWithCost costText={reasoningCostText} tokens={reasoningTokens} />
+      <TokensWithCost costText={reasoningCost === undefined ? undefined : reasoningCostText} tokens={reasoningTokens} />
     </div>
   );
 };
@@ -403,7 +403,7 @@ export const ContextCacheUsage = ({
       {...props}
     >
       <span className="text-muted-foreground">缓存命中 Token</span>
-      <TokensWithCost costText={cacheCostText} tokens={cacheTokens} />
+      <TokensWithCost costText={cacheCost === undefined ? undefined : cacheCostText} tokens={cacheTokens} />
     </div>
   );
 };

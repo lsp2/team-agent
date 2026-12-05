@@ -462,7 +462,7 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
           <div className='flex min-w-0 items-center gap-1'>
             <ChatAgentPicker agents={agents} value={agentId} unavailableName={session?.agent_name}
               loading={agentList.isPending} disabled={creating} onSelect={(id) => changeSession(null, id)} />
-            <ChatContext usage={contextTurn?.context_usage} model={contextModel} modelName={contextTurn?.model} />
+            <ChatContext usage={contextTurn?.context_usage} model={contextModel} />
           </div>
           <Button ref={previewToggle} size='icon' variant='ghost' className='size-9' aria-label={dock.open ? '收起右侧面板' : '打开右侧面板'} title='右侧面板'
             aria-expanded={dock.open} aria-controls={dock.open ? 'chat-call-preview' : undefined}
