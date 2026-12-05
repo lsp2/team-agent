@@ -163,7 +163,7 @@ function DocumentPreview({ file, downloadUrl }: { file: File; downloadUrl?: stri
         }} />
       ) : (
         <FileViewer key={attempt} file={file} fileName={file.name} mimeType={file.type} width='100%' height='100%'
-          className='h-full min-h-0 [&_.ofv-root]:border-0 [&_.ofv-toolbar]:block [&_.ofv-toolbar]:min-h-0 [&_.ofv-toolbar]:bg-background [&_.ofv-toolbar]:p-1'
+          className='h-full min-h-0 [&.ofv-root]:border-0 [&_.ofv-toolbar]:block [&_.ofv-toolbar]:min-h-0 [&_.ofv-toolbar]:bg-background [&_.ofv-toolbar]:p-1'
           fit='contain' theme='light' locale='zh-CN' plugins={plugins} toolbar={toolbar}
           renderToolbar={renderToolbar} onError={onError} onUnsupported={onError} />
       )}
