@@ -121,8 +121,12 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
 
   return <section className='flex min-w-0 flex-col gap-4'>
     <div className='flex flex-wrap items-center justify-between gap-3'>
-      <Tabs value={tab} onValueChange={(value) => changeTab(value as Tab)} className='min-w-0 overflow-x-auto'>
-        <TabsList aria-label='进化中心视图'>{Object.entries(sections).map(([id, label]) => <TabsTrigger key={id} value={id}>{label}</TabsTrigger>)}</TabsList>
+      <Tabs value={tab} onValueChange={(value) => changeTab(value as Tab)} className='min-w-0'>
+        <ScrollArea orientation='horizontal' className='-m-1.5 min-w-0' viewportClassName='p-1.5'>
+          <TabsList aria-label='进化中心视图'>
+            {Object.entries(sections).map(([id, label]) => <TabsTrigger key={id} value={id}>{label}</TabsTrigger>)}
+          </TabsList>
+        </ScrollArea>
       </Tabs>
       {canWrite && tab === 'review' && <Button onClick={() => setOperation({ type: 'correct' })}><Plus />记录人工纠正</Button>}
       {canWrite && tab === 'learning' && (canUpload || canReadFiles || canReadKnowledge) &&
