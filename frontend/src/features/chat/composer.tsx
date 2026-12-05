@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '@/components/ui/input-group'
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -42,10 +42,10 @@ type Props = {
 type Choice = ChatDraftChoice
 
 const executionLevels = {
-  quick: { label: '快速', description: '简单问答、一次检索或短操作' },
-  medium: { label: '中等', description: '资料整理、常规网页操作或多步查询' },
-  complex: { label: '复杂', description: '多网页、多文件或需反复核对的任务' },
-  unlimited: { label: '不限', description: '由模型决定执行轮数和收尾时机' },
+  quick: { label: '快速', description: '简单问答、单步操作' },
+  medium: { label: '中等', description: '资料整理、多步操作' },
+  complex: { label: '复杂', description: '跨网页、跨文件任务' },
+  unlimited: { label: '不限', description: '由模型决定步数' },
 } as const
 
 const choicesLabel = { skill: '已绑定技能', library: '知识库', file: '会话附件' }
@@ -288,22 +288,16 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, sessi
                         {(Object.keys(executionLevels) as RunDifficulty[]).map((level) => {
                           const { label, description } = executionLevels[level]
                           const budget = options?.execution_levels?.[level]
+                          const range = budget && budget.initial_rounds !== null && budget.max_rounds !== null
+                            ? ` ${budget.initial_rounds}~${budget.max_rounds} Step` : ''
                           return <DropdownMenuRadioItem key={level} value={level}>
                             <span className='grid gap-0.5'>
-                              <span>{label}</span>
+                              <span>{label}{range}</span>
                               <span className='text-xs text-muted-foreground'>{description}</span>
-                              {budget && budget.initial_rounds !== null && budget.max_rounds !== null &&
-                                <span className='text-xs text-muted-foreground'>
-                                起始 {budget.initial_rounds} 轮 · 最多 {budget.max_rounds} 轮
-                              </span>}
                             </span>
                           </DropdownMenuRadioItem>
                         })}
                       </DropdownMenuRadioGroup>
-                      <DropdownMenuSeparator />
-                      <p className='px-2 py-1.5 text-xs text-muted-foreground'>
-                        每轮可调用多个工具。有新进展时可延长。不限档仍受服务超时保护。
-                      </p>
                     </DropdownMenuContent>
                   </DropdownMenu>
                   {busy || waiting ? (
