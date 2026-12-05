@@ -1,10 +1,8 @@
 import {
   BookOpen, File as GenericFileIcon, FileArchive, FileAudio, FileCode, FileImage, FileSpreadsheet,
-  FileText, FileType, FileVideo, FolderOpen, Globe, Plus, X, type LucideIcon,
+  FileText, FileType, FileVideo, FolderOpen, Plus, X, type LucideIcon,
 } from 'lucide-react'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { toast } from 'sonner'
-import { browserEmptyMessage, type BrowserPage, BrowserEmptyReason, type BrowserTab } from '@/features/browser-extension/api'
+import { lazy, Suspense, useEffect, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { FilePreviewSkeleton } from '@/components/file-preview-feedback'
 import { Item, ItemContent, ItemMedia, ItemTitle } from '@/components/ui/item'
@@ -13,14 +11,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
 import type { ChatFile, ChatLibrary } from './api'
 import { KnowledgeTree } from './knowledge-tree'
-import { BrowserLivePreview } from './browser-live-preview'
 import { libraryPath } from '@/features/knowledge/api'
 
 type PreviewFile = ChatFile & { url: string; libraryId?: string }
 type PreviewTab =
   | { id: 'new'; kind: 'new'; title: string }
-  | { id: 'browser'; kind: 'browser'; title: string }
-  | { id: string; kind: 'browser-page'; title: string; page: BrowserPage }
   | { id: 'directory'; kind: 'directory'; title: string }
   | { id: 'knowledge'; kind: 'knowledge'; title: string }
   | { id: string; kind: 'file'; title: string; file: PreviewFile }
@@ -29,12 +24,10 @@ export type DockState = { open: boolean; active?: string; tabs: PreviewTab[] }
 
 export const emptyDock: DockState = { open: false, tabs: [] }
 export const guideTab: PreviewTab = { id: 'new', kind: 'new', title: '新标签页' }
-const browserTab: PreviewTab = { id: 'browser', kind: 'browser', title: '浏览器调用' }
 export const directoryTab: PreviewTab = { id: 'directory', kind: 'directory', title: '文件目录' }
 const knowledgeTab: PreviewTab = { id: 'knowledge', kind: 'knowledge', title: '知识库' }
 const guideEntries = [
   { tab: knowledgeTab, label: '知识库', icon: BookOpen },
-  { tab: browserTab, label: '浏览器调用', icon: Globe },
   { tab: directoryTab, label: '会话附件', icon: FolderOpen },
 ]
 
@@ -60,10 +53,6 @@ export function closeTab(dock: DockState, id: string): DockState {
     active: dock.active === id ? (tabs[index] ?? tabs[index - 1])?.id : dock.active,
     tabs,
   }
-}
-
-export function browserPageTab(page: BrowserPage): PreviewTab {
-  return { id: 'browser-page:' + page.id, kind: 'browser-page', title: page.title || page.origin, page }
 }
 
 export function fileTab(file: PreviewFile): PreviewTab {
@@ -96,11 +85,6 @@ type Props = {
   scope: string
   libraries: ChatLibrary[]
   librariesLoading: boolean
-  browserConnected: boolean
-  browserLivePreview: boolean
-  browserTabs: BrowserTab[]
-  browserEmptyReason?: BrowserEmptyReason
-  onBrowserPage: (id: number) => Promise<void>
   canReadFiles: boolean
   canLoadOlder: boolean
   loadingOlder: boolean
@@ -109,22 +93,9 @@ type Props = {
   onReturnFocus: () => void
 }
 
-export function PreviewDock({ dock, files, scope, libraries, librariesLoading, browserConnected, browserLivePreview, browserTabs, browserEmptyReason, onBrowserPage, canReadFiles, canLoadOlder, loadingOlder, onLoadOlder, onChange, onReturnFocus }: Props) {
+export function PreviewDock({ dock, files, scope, libraries, librariesLoading, canReadFiles, canLoadOlder, loadingOlder, onLoadOlder, onChange, onReturnFocus }: Props) {
   const strip = useRef<HTMLDivElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
-  const [reading, setReading] = useState<number | null>(null)
-
-  async function readPage(id: number) {
-    if (reading !== null) return
-    setReading(id)
-    try {
-      await onBrowserPage(id)
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : '无法读取网页')
-    } finally {
-      setReading(null)
-    }
-  }
   useEffect(() => {
     const tab = strip.current?.querySelector('[role="tab"][data-state="active"]')
     tab?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -158,7 +129,6 @@ export function PreviewDock({ dock, files, scope, libraries, librariesLoading, b
                       close(tab.id, true)
                     }}>
                     {tab.kind === 'file' && <FileTypeIcon file={tab.file} className='size-3.5' />}
-                    {(tab.kind === 'browser' || tab.kind === 'browser-page') && <Globe className='size-3.5' />}
                     {tab.kind === 'directory' && <FolderOpen className='size-3.5' />}
                     {tab.kind === 'knowledge' && <BookOpen className='size-3.5' />}
                     <span className='min-w-0 truncate'>{tab.title}</span>
@@ -193,27 +163,6 @@ export function PreviewDock({ dock, files, scope, libraries, librariesLoading, b
                         ...document, id: 'knowledge:' + document.id, libraryId: library.id,
                         url: '/api/v1' + libraryPath(library.id) + '/documents/' + encodeURIComponent(document.id) + '/download',
                       })))} />
-                  )}
-                  {tab.kind === 'browser' && (
-                    <div className='grid gap-2'>
-                      {!browserConnected ? <p className='text-sm text-muted-foreground'>请先用浏览器扩展连接当前工作台。</p>
-                        : browserTabs.length === 0 ? <p className='text-sm text-muted-foreground'>{browserEmptyMessage(browserEmptyReason)}</p>
-                        : browserTabs.map((page) => (
-                          <Item asChild key={page.id} size='sm' variant='outline' className='w-full text-start hover:bg-accent'>
-                            <button type='button' disabled={reading !== null} onClick={() => void readPage(page.id)}>
-                              <ItemMedia><Globe className='size-4' /></ItemMedia>
-                              <ItemContent className='min-w-0'>
-                                <ItemTitle className='block w-full truncate'>{page.title || page.origin}</ItemTitle>
-                                <span className='truncate text-xs text-muted-foreground'>{page.origin}</span>
-                              </ItemContent>
-                            </button>
-                          </Item>
-                        ))}
-                    </div>
-                  )}
-                  {tab.kind === 'browser-page' && dock.active === tab.id && (
-                    <BrowserLivePreview key={tab.page.id} page={tab.page} connected={browserConnected}
-                      enabled={browserLivePreview} reading={reading !== null} onRefresh={() => void readPage(tab.page.id)} />
                   )}
                   {tab.kind === 'new' && (
                     <div className='space-y-2'>

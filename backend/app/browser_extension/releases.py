@@ -119,7 +119,7 @@ def put_release_archive(store, source, target_key, version):
 
 
 def latest(db, tenant_id):
-    return db.scalar(select(BrowserRelease).where(BrowserRelease.tenant_id == tenant_id)
+    return db.scalar(select(BrowserRelease).where(BrowserRelease.tenant_id == tenant_id, BrowserRelease.patch >= BUILTIN_PATCH)
                      .order_by(BrowserRelease.patch.desc()).limit(1))
 
 

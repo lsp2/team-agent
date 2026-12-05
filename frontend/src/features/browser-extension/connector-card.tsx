@@ -4,7 +4,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
 import { formatTableDate } from '@/lib/table-date'
-import { browserEmptyMessage, downloadUrl, type BrowserConnection, type BrowserRelease } from './api'
+import { downloadUrl, type BrowserConnection, type BrowserRelease } from './api'
 import { BrowserReleaseDrawer } from './release-drawer'
 
 export function BrowserConnectorCard({ release, connection, checking, failed, onPublished }: {
@@ -15,13 +15,13 @@ export function BrowserConnectorCard({ release, connection, checking, failed, on
   onPublished: (release: BrowserRelease) => void
 }) {
   const [uploading, setUploading] = useState(false)
-  const status = checking ? '正在连接' : connection ? '已连接' : '未连接'
+  const status = checking ? '正在连接' : connection?.taskWindows ? '已连接' : connection ? '待更新' : '未连接'
   return (
     <Card className='gap-4'>
       <CardHeader>
         <div className='flex items-center justify-between gap-2'>
           <Blocks className='size-5 text-primary' aria-hidden='true' />
-          <Badge variant={connection ? 'default' : 'secondary'}>{status}</Badge>
+          <Badge variant={connection?.taskWindows ? 'default' : 'secondary'}>{status}</Badge>
         </div>
         <CardTitle className='text-sm'>浏览器扩展</CardTitle>
       </CardHeader>
@@ -34,8 +34,7 @@ export function BrowserConnectorCard({ release, connection, checking, failed, on
         {release?.description && <p className='whitespace-pre-wrap break-words'>{release.description}</p>}
         {release?.published_at && <p className='text-xs text-muted-foreground'>{formatTableDate(release.published_at)}</p>}
         {!connection && <p className='text-xs text-muted-foreground'>解压后在 Chrome 扩展管理中加载并允许网站访问，再通过扩展工具栏连接工作台。</p>}
-        {connection && !connection.tabs.length && <p className='text-xs text-muted-foreground'>{browserEmptyMessage(connection.emptyReason)}</p>}
-        {connection && release && connection.version !== release.version && (
+        {connection && (!connection.taskWindows || (release && connection.version !== release.version)) && (
           <p className='text-xs text-muted-foreground'>请下载最新版并在 Chrome 扩展管理中重新加载。</p>
         )}
       </CardContent>

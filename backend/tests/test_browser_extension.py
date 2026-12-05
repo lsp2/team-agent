@@ -13,11 +13,12 @@ def test_builtin_extension_is_a_chrome_109_package():
     with ZipFile(BytesIO(bundled_archive())) as package:
         manifest = json.loads(package.read("manifest.json"))
         assert manifest["manifest_version"] == 3
-        assert manifest["version"] == "1.0.5"
+        assert manifest["version"] == "1.0.6"
         assert manifest["host_permissions"] == ["http://*/*", "https://*/*"]
         assert "optional_host_permissions" not in manifest
         assert b"permissions.request" not in package.read("popup.js")
         assert manifest["minimum_chrome_version"] == "109"
+        assert "alarms" in manifest["permissions"]
         assert manifest["background"]["service_worker"] in package.namelist()
 
 
@@ -55,7 +56,7 @@ def test_new_versions_are_assigned_by_tenant_and_require_permission(tmp_path):
             archive.writestr("manifest.json", json.dumps({"manifest_version": 3, "version": version}))
         return file.getvalue()
 
-    data = {"fixture/1": package("1.0.6"), "fixture/2": package("1.0.0")}
+    data = {"fixture/1": package("1.0.7"), "fixture/2": package("1.0.0")}
 
     class Body(BytesIO):
         def stream(self, size):
@@ -86,6 +87,9 @@ def test_new_versions_are_assigned_by_tenant_and_require_permission(tmp_path):
     upload_ids = [uuid4(), uuid4()]
     with app.state.db.session() as db:
         db.add(Tenant(id="tenant-a", name="A"))
+        db.flush()
+        db.add(BrowserRelease(tenant_id="tenant-a", patch=5, upload_id=uuid4(), object_key="old-release",
+                              size=1, description="", published_at=datetime.now(timezone.utc)))
         for upload_id, key in zip(upload_ids, data):
             db.add(Upload(id=upload_id, tenant_id="tenant-a", user_id="owner", request_id=uuid4(),
                           name="browser.zip", size=len(data[key]), status="completed", content_type="application/zip",
@@ -94,22 +98,23 @@ def test_new_versions_are_assigned_by_tenant_and_require_permission(tmp_path):
     path = "/api/v1/connectors/browser-extension"
     try:
         with TestClient(app) as api:
-            assert api.get(path).json()["next_version"] == "1.0.6"
+            assert api.get(path).json()["version"] == "1.0.6"
+            assert api.get(path).json()["next_version"] == "1.0.7"
             assert api.get(path, headers={"x-test-user": "reader"}).json()["can_publish"] is False
-            first = {"upload_id": str(upload_ids[0]), "version": "1.0.6", "description": "第一版更新"}
+            first = {"upload_id": str(upload_ids[0]), "version": "1.0.7", "description": "第一版更新"}
             assert api.post(path + "/releases", json=first, headers={"x-test-user": "reader"}).status_code == 403
             response = api.post(path + "/releases", json=first)
             assert response.status_code == 201, response.text
-            assert response.json()["next_version"] == "1.0.7"
-            assert api.post(path + "/releases", json=first).json()["version"] == "1.0.6"
-            second = {"upload_id": str(upload_ids[1]), "version": "1.0.6"}
+            assert response.json()["next_version"] == "1.0.8"
+            assert api.post(path + "/releases", json=first).json()["version"] == "1.0.7"
+            second = {"upload_id": str(upload_ids[1]), "version": "1.0.7"}
             assert api.post(path + "/releases", json=second).status_code == 409
-            assert api.post(path + "/releases", json={**second, "version": "1.0.7"}).json()["version"] == "1.0.7"
+            assert api.post(path + "/releases", json={**second, "version": "1.0.8"}).json()["version"] == "1.0.8"
             with ZipFile(BytesIO(api.get(path + "/download").content)) as archive:
-                assert json.loads(archive.read("manifest.json"))["version"] == "1.0.7"
+                assert json.loads(archive.read("manifest.json"))["version"] == "1.0.8"
             with ZipFile(BytesIO(data["fixture/2"])) as uploaded:
                 assert json.loads(uploaded.read("manifest.json"))["version"] == "1.0.0"
-            assert api.get(path, headers={"x-test-user": "outsider"}).json()["version"] == "1.0.5"
+            assert api.get(path, headers={"x-test-user": "outsider"}).json()["version"] == "1.0.6"
     finally:
         engine.dispose()
 
@@ -129,6 +134,8 @@ def test_browser_jobs_can_only_be_claimed_once_by_the_owning_client(tmp_path):
         table.create(engine)
     endpoint = "/api/v1/connectors/browser-extension/jobs"
     client = str(uuid4())
+    turn_id = uuid4().hex
+    scope = {"turn_ids": [turn_id]}
     try:
         with TestClient(app) as api:
             payload = api.post("/api/v1/agents", json={
@@ -137,15 +144,24 @@ def test_browser_jobs_can_only_be_claimed_once_by_the_owning_client(tmp_path):
             with app.state.db.session() as db:
                 db.add(ChatSession(id="conversation", tenant_id="tenant-a", owner_id="owner",
                                    agent_id=payload["id"], agent_name="Web"))
-                db.add(ChatTurn(id="turn", conversation_id="conversation", request_id=str(uuid4()),
+                db.add(ChatTurn(id=turn_id, conversation_id="conversation", request_id=str(uuid4()),
                                 text="test", model="default", max_steps=8, skills=[], attachments=[]))
                 db.add(BrowserJob(id="job", tenant_id="tenant-a", user_id="owner", session_id="conversation",
-                                  turn_id="turn", client_id=client, status="queued", expires_at=now() + timedelta(seconds=25),
+                                  turn_id=turn_id, client_id=client, status="queued", expires_at=now() + timedelta(seconds=25),
                                   command={"action": "list"}))
                 db.commit()
             assert api.post(endpoint + "/claim", json={"client_id": str(uuid4())}).status_code == 204
             assert api.post(endpoint + "/claim", json={"client_id": client}, headers={"x-test-user": "reader"}).status_code == 204
-            assert api.post(endpoint + "/claim", json={"client_id": client}).json()["id"] == "job"
+            job = api.post(endpoint + "/claim", json={"client_id": client}).json()
+            assert job["id"] == "job"
+            assert job["turn_id"] == turn_id
+            activity = endpoint + "/active-turns"
+            assert api.post(activity, json=scope).json() == [turn_id]
+            assert api.post(activity, json=scope, headers={"x-test-user": "reader"}).json() == []
+            with app.state.db.session() as db:
+                db.get(ChatTurn, turn_id).stop_requested = True
+                db.commit()
+            assert api.post(activity, json=scope).json() == []
             assert api.post(endpoint + "/claim", json={"client_id": client}).status_code == 204
             result = {"client_id": client, "result": {"tabs": []}}
             assert api.post(endpoint + "/job/finish", json=result, headers={"x-test-user": "reader"}).status_code == 404
@@ -250,6 +266,7 @@ def test_browser_tool_round_trip_through_running_chat(tmp_path, monkeypatch):
                     }).status_code == 204
                 events = [json.loads(line) for line in turn.result(5).iter_lines()]
                 assert events[-1]["type"] == "done"
+                assert api.post(path + "/active-turns", json={"turn_ids": [job["turn_id"]]}).json() == []
                 assert any(event.get("text") == "已读取授权网页列表" for event in events)
                 step = next(event["step"] for event in events if event["type"] == "trace"
                             and event["step"].get("input") == {"action": "list"} and event["step"]["status"] == "completed")
