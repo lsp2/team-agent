@@ -20,8 +20,6 @@ import { LEGACY_DELIVERY_ID, TOOLSETS } from './toolsets'
 import { agentApi, AgentRequestError, isTemplate, type AgentDetail, type AgentInput, type Visibility } from './api'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
-export const visibilityLabels: Record<Visibility, string> = { private: '个人', team: '团队', private_template: '个人', template: '团队' }
-
 const emptyModel = { provider_id: null, provider: '', name: '', url: null, multimodal: false, long_term_memory: false }
 const emptyCapabilities = { tools: [], skills: [], mcp: [], knowledge_bases: [] }
 const legacyBrowserToolset = 'browser.control'

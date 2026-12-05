@@ -1,5 +1,6 @@
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { StatusBadge } from '@/components/status-badge'
+import { ScopeBadge } from '@/components/scope-badge'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bot, Plus } from 'lucide-react'
 import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
@@ -16,7 +17,8 @@ import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { publicationLabels, publicationTones, type AgentSummary, type Visibility } from '@/features/agents/api'
+import { publicationLabels, publicationTones, type AgentSummary } from '@/features/agents/api'
+import { agentListGroup, agentListGroups, visibilityGroup, type AgentListGroup } from '@/features/agents/list-filters'
 import { platformRequest } from './api'
 
 type Model = {
@@ -43,9 +45,6 @@ type Operation =
   | { action: 'remove' | 'sync' | 'test'; provider: Provider }
 
 const path = '/platform/providers'
-const referenceLabels: Record<Visibility, string> = {
-  private: '个人', team: '团队', private_template: '个人模板', template: '团队模板',
-}
 const changeLabels = { created: '创建', edited: '编辑', synced: '同步' }
 
 function providerInput(provider: Provider): ProviderInput {
@@ -209,27 +208,34 @@ export function ModelProviders({ scope, canWrite }: { scope: string; canWrite: b
             <div className='grid gap-4 border-t pt-4 sm:grid-cols-2'>
               <section className='min-w-0'>
                 <h3 className='text-sm font-semibold'>引用智能体</h3>
-                {selected.agents.length ? <ItemGroup className='mt-2 gap-2' aria-label='引用智能体'>
-                  {selected.agents.map((agent) => (
-                    <Item key={agent.id} role='listitem' size='sm' variant='outline' className='flex-nowrap'>
-                      <ItemMedia variant='icon' aria-hidden='true'><Bot /></ItemMedia>
-                      <ItemContent className='min-w-0'>
-                        <ItemTitle className='block w-full break-words'>{agent.name}</ItemTitle>
-                        {agent.description && <ItemDescription className='break-words' title={agent.description}>{agent.description}</ItemDescription>}
-                        <div className='flex flex-wrap items-center gap-2'>
-                          <Badge variant='outline'>{referenceLabels[agent.visibility]}</Badge>
-                          {agent.status && <StatusBadge tone={publicationTones[agent.status]}>{publicationLabels[agent.status]}</StatusBadge>}
-                          <span className='text-xs text-muted-foreground'>{agent.runtime === 'agent' ? '智能体运行时' : '用户运行时'}</span>
-                          <ResourceCreator username={agent.creator_username} />
-                        </div>
-                        {agent.tags.length > 0 && <div className='flex flex-wrap items-center gap-1'>
-                          {agent.tags.slice(0, 3).map((tag) => <Badge key={tag} variant='secondary' className='max-w-full truncate'>{tag}</Badge>)}
-                          {agent.tags.length > 3 && <span className='text-xs text-muted-foreground' title={agent.tags.slice(3).join('、')}>+{agent.tags.length - 3}</span>}
-                        </div>}
-                      </ItemContent>
-                    </Item>
-                  ))}
-                </ItemGroup> : <p className='mt-2 text-sm text-muted-foreground'>暂无引用</p>}
+                {selected.agents.length ? <div className='mt-2 grid gap-3'>
+                  {(Object.keys(agentListGroups) as AgentListGroup[]).map((group) => {
+                    const agents = selected.agents.filter((agent) => agentListGroup(agent.visibility) === group)
+                    if (!agents.length) return null
+                    return <section key={group} className='grid gap-2'>
+                      {group !== 'agents' && <h4 className='text-xs font-medium text-muted-foreground'>{agentListGroups[group]}</h4>}
+                      <ItemGroup className='gap-2' aria-label={agentListGroups[group]}>
+                        {agents.map((agent) => <Item key={agent.id} role='listitem' size='sm' variant='outline' className='flex-nowrap'>
+                          <ItemMedia variant='icon' aria-hidden='true'><Bot /></ItemMedia>
+                          <ItemContent className='min-w-0'>
+                            <ItemTitle className='block w-full break-words'>{agent.name}</ItemTitle>
+                            {agent.description && <ItemDescription className='break-words' title={agent.description}>{agent.description}</ItemDescription>}
+                            <div className='flex flex-wrap items-center gap-2'>
+                              {group === 'agents' && <ScopeBadge scope={visibilityGroup(agent.visibility)} />}
+                              {agent.status && <StatusBadge tone={publicationTones[agent.status]}>{publicationLabels[agent.status]}</StatusBadge>}
+                              <span className='text-xs text-muted-foreground'>{agent.runtime === 'agent' ? '智能体运行时' : '用户运行时'}</span>
+                              <ResourceCreator username={agent.creator_username} />
+                            </div>
+                            {agent.tags.length > 0 && <div className='flex flex-wrap items-center gap-1'>
+                              {agent.tags.slice(0, 3).map((tag) => <Badge key={tag} variant='secondary' className='max-w-full truncate'>{tag}</Badge>)}
+                              {agent.tags.length > 3 && <span className='text-xs text-muted-foreground' title={agent.tags.slice(3).join('、')}>+{agent.tags.length - 3}</span>}
+                            </div>}
+                          </ItemContent>
+                        </Item>)}
+                      </ItemGroup>
+                    </section>
+                  })}
+                </div> : <p className='mt-2 text-sm text-muted-foreground'>暂无引用</p>}
               </section>
               <section className='min-w-0'>
                 <h3 className='text-sm font-semibold'>最近变更</h3>

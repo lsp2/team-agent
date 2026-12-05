@@ -98,13 +98,13 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
                           <TurnStatusAlert turn={turn} />
                           {turn.status !== 'running' && <MessageFooter className='px-0'>
                             {turn.answer.trim() && <CopyMessageAction text={turn.answer} label='复制回复' />}
-                            <ChatMessageAction label='重新执行' disabled={retryDisabled} onClick={() => onRetry(turn)}>
-                              <RefreshCcw aria-hidden='true' />
-                            </ChatMessageAction>
                             {onFeedback && turn.status === 'completed' && turn.answer.trim() && (
                               <ReplyFeedback key={turn.id} feedback={turn.feedback}
                                 submit={(rating, reason) => onFeedback(turn.id, rating, reason)} />
                             )}
+                            <ChatMessageAction label='重新执行' disabled={retryDisabled} onClick={() => onRetry(turn)}>
+                              <RefreshCcw aria-hidden='true' />
+                            </ChatMessageAction>
                           </MessageFooter>}
                         </MessageContent>
                       </Message>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
+import { ScopeBadge } from '@/components/scope-badge'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -17,7 +18,7 @@ type Resource = {
   source?: string
   visibility: string
 }
-const visibilityNames: Record<string, string> = { private: '个人', shared: '共享', tenant: '租户', team: '团队' }
+const visibilityNames: Record<string, string> = { shared: '共享', tenant: '租户' }
 
 export function ResourcePicker({ kind, selected, disabled, onToggle }: {
   kind: 'skills' | 'knowledge_bases'; selected: string[]; disabled: boolean
@@ -78,7 +79,8 @@ export function ResourcePicker({ kind, selected, disabled, onToggle }: {
               disabled={disabled} onCheckedChange={(checked) => onToggle(item.id, checked)}>
               <div className='flex flex-wrap gap-1.5'>
                 {item.source && <Badge variant='outline'>{item.source === 'builtin' ? '内置' : '租户创建'}</Badge>}
-                <Badge variant='secondary'>{visibilityNames[item.visibility] ?? item.visibility}</Badge>
+                {item.visibility === 'private' || item.visibility === 'team' ? <ScopeBadge scope={item.visibility} /> :
+                  <Badge variant='secondary'>{visibilityNames[item.visibility] ?? item.visibility}</Badge>}
               </div>
               <code className='mt-2 block break-all text-xs text-muted-foreground'>{item.id}</code>
             </CapabilityCard>

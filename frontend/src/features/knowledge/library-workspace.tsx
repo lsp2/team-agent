@@ -1,4 +1,5 @@
 import { ArrowLeft } from 'lucide-react'
+import { ScopeBadge } from '@/components/scope-badge'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -21,7 +22,7 @@ export function LibraryWorkspace({ library, scope, canUpload, onBack, onUpdated,
     <header className='flex flex-wrap items-center gap-3 border-b pb-4'>
       <Button variant='ghost' size='sm' onClick={onBack}><ArrowLeft className='mr-2 size-4' />返回知识库</Button>
       <div className='min-w-0 flex-1'>
-        <div className='flex flex-wrap items-center gap-2'><h2 className='truncate text-lg font-semibold'>{library.name}</h2><Badge variant='secondary'>{labels[library.visibility]}</Badge><Badge variant='outline'>{library.access}</Badge></div>
+        <div className='flex flex-wrap items-center gap-2'><h2 className='truncate text-lg font-semibold'>{library.name}</h2>{library.visibility === 'private' ? <ScopeBadge scope='private' /> : <Badge variant='secondary'>{labels[library.visibility]}</Badge>}<Badge variant='outline'>{library.access}</Badge></div>
         {library.description && <p className='mt-1 truncate text-sm text-muted-foreground'>{library.description}</p>}
       </div>
     </header>

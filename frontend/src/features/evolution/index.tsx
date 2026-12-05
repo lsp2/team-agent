@@ -7,7 +7,7 @@ import { TableEmptyState } from '@/components/table-empty-state'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { TableRowActions } from '@/components/table-row-actions'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
+import { ScopeBadge } from '@/components/scope-badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -223,7 +223,7 @@ function ExperienceTable({ rows, review, canWrite, canShare, busy, mutate, open,
       ]
       return <TableRow key={row.id}>
         <TableCell className='min-w-36 max-w-md'><span className='block break-words font-medium'>{row.content.title}</span></TableCell>
-        <TableCell className='whitespace-nowrap'><Badge variant='outline'>{row.scope === 'team' ? '团队' : '个人'}</Badge></TableCell>
+        <TableCell className='whitespace-nowrap'><ScopeBadge scope={row.scope} /></TableCell>
         <TableCell>{row.agent_name || '智能体不可用'}</TableCell><TableCell>{row.source.name}</TableCell>
         <TableCell>{review ? <StatusBadge tone={row.status === 'rejected' ? 'danger' : 'warning'}>
           {row.status === 'rejected' ? '未通过' : row.decision ? '已退回' : '待审核'}</StatusBadge>
@@ -261,7 +261,7 @@ function UsageTable({ rows, open }: { rows: Usage[]; open: (row: Usage) => void 
   if (!rows.length) return <TableEmptyState />
   return <DataTable label='经验调用' columns={['经验', '可见性', '智能体', '类型', '调用时间', '操作']}>
     {rows.map((row) => <TableRow key={row.id}>
-      <TableCell>{row.title} · v{row.version}</TableCell><TableCell><Badge variant='outline'>{row.scope === 'team' ? '团队' : '个人'}</Badge></TableCell>
+      <TableCell>{row.title} · v{row.version}</TableCell><TableCell><ScopeBadge scope={row.scope} /></TableCell>
       <TableCell>{row.agent_name}</TableCell><TableCell>{row.kind === 'chat' ? '对话' : '自动化'}</TableCell>
       <TableCell className='whitespace-nowrap tabular-nums'><time dateTime={row.created_at}>{formatTableDate(row.created_at)}</time></TableCell>
       <TableCell className='text-right'><Button variant='outline' size='sm' aria-label={'查看输入 ' + row.title} onClick={() => open(row)}>查看输入</Button></TableCell>

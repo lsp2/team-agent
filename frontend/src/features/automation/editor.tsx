@@ -4,6 +4,7 @@ import { useId, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { RequiredMark } from '@/components/required-mark'
 import { ResourceCreator } from '@/components/username-avatar'
+import { ScopeBadge } from '@/components/scope-badge'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -201,9 +202,7 @@ export function TaskEditor({ task, agents, initialAgentId, timezone, close, onSa
                               {skill.description && <ItemDescription className='break-words' title={skill.description}>{skill.description}</ItemDescription>}
                               <div className='flex flex-wrap items-center gap-2'>
                                 <Badge variant='outline'>{skill.source === 'builtin' ? '内置' : '租户创建'}</Badge>
-                                <Badge variant={skill.visibility === 'team' ? 'secondary' : 'outline'}>
-                                  {skill.visibility === 'team' ? '已共享' : '个人'}
-                                </Badge>
+                                <ScopeBadge scope={skill.visibility} />
                                 {skill.source !== 'builtin' && <ResourceCreator username={skill.creator_username} />}
                               </div>
                             </ItemContent>

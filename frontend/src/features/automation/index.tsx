@@ -7,6 +7,7 @@ import {
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
+import { ScopeBadge } from '@/components/scope-badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
@@ -211,7 +212,7 @@ export function AutomationPage({ canWrite }: { canWrite: boolean }) {
                   <ItemContent className='min-w-0 text-left'>
                     <ItemTitle className='block w-full truncate' title={item.name}>{item.name}</ItemTitle>
                     <ItemDescription className='text-xs'>
-                      {!item.available ? '已不可用' : item.visibility === 'team' ? '团队' : '个人'}
+                      {item.available && item.visibility ? <ScopeBadge scope={item.visibility} /> : '已不可用'}
                     </ItemDescription>
                   </ItemContent>
                 </button>

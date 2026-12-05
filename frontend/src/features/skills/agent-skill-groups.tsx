@@ -7,19 +7,18 @@ import { EmptyView } from '@/components/empty-view'
 import { StatusBadge } from '@/components/status-badge'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
+import { ScopeBadge } from '@/components/scope-badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { isTemplate } from '@/features/agents/api'
-import { visibilityGroup, visibilityOptions } from '@/features/agents/list-filters'
+import { agentListGroup, agentListGroups, visibilityGroup, visibilityOptions, type AgentListGroup } from '@/features/agents/list-filters'
 import { skillsApi, type SkillAgent } from './api'
 
 export function AgentSkillGroups({ scope, canWrite }: { scope: string; canWrite: boolean }) {
-  const [group, setGroup] = useState('agents')
+  const [group, setGroup] = useState<AgentListGroup>('agents')
   const [visibility, setVisibility] = useState('all')
   const [enabled, setEnabled] = useState('all')
   const [selected, setSelected] = useState<SkillAgent>()
@@ -29,21 +28,20 @@ export function AgentSkillGroups({ scope, canWrite }: { scope: string; canWrite:
     queryKey: ['skill-agents', scope, enabled],
     queryFn: () => skillsApi.agents(enabled),
   })
-  const templates = group === 'templates'
-  const groupName = templates ? '模板' : '智能体'
-  const rows = (groups.data?.items ?? []).filter(row => isTemplate(row.visibility) === templates
-    && (visibility === 'all' || visibilityGroup(row.visibility) === visibility))
+  const templates = group !== 'agents'
+  const groupName = agentListGroups[group]
+  const rows = (groups.data?.items ?? []).filter(row => agentListGroup(row.visibility) === group
+    && (templates || visibility === 'all' || visibilityGroup(row.visibility) === visibility))
   const target = groups.data?.items.find(row => row.id === selected?.id) ?? selected
 
   return <section className='grid gap-3'>
-    <Tabs value={group} onValueChange={setGroup}>
+    <Tabs value={group} onValueChange={(value) => setGroup(value as AgentListGroup)}>
       <TabsList aria-label='技能绑定对象'>
-        <TabsTrigger value='agents'>智能体</TabsTrigger>
-        <TabsTrigger value='templates'>模板</TabsTrigger>
+        {Object.entries(agentListGroups).map(([id, label]) => <TabsTrigger key={id} value={id}>{label}</TabsTrigger>)}
       </TabsList>
     </Tabs>
     <div className='flex flex-wrap items-center gap-2'>
-      <TableFilter label='绑定对象可见性' allLabel='全部' options={visibilityOptions} value={visibility} onChange={setVisibility} />
+      {!templates && <TableFilter label='绑定对象可见性' allLabel='全部' options={visibilityOptions} value={visibility} onChange={setVisibility} />}
       <TableFilter label='绑定启用情况' allLabel='全部启用情况' options={{ enabled: '已启用', disabled: '未启用' }} value={enabled} onChange={setEnabled} />
       <TableRefresh busy={groups.isFetching} refresh={() => void groups.refetch()} />
     </div>
@@ -51,7 +49,7 @@ export function AgentSkillGroups({ scope, canWrite }: { scope: string; canWrite:
     {groups.isError && <Alert variant='destructive'><AlertDescription>{groups.error.message}</AlertDescription></Alert>}
     {groups.isSuccess && (rows.length ? <Table aria-label={groupName + '技能分组'}>
       <TableHeader><TableRow>
-        <TableHead>名称</TableHead><TableHead>可见性</TableHead><TableHead>绑定技能</TableHead>
+        <TableHead>名称</TableHead>{!templates && <TableHead>可见性</TableHead>}<TableHead>绑定技能</TableHead>
         <TableHead>已启用</TableHead><TableHead className='text-right'>操作</TableHead>
       </TableRow></TableHeader>
       <TableBody>{rows.map(row => <TableRow key={row.id}>
@@ -59,7 +57,7 @@ export function AgentSkillGroups({ scope, canWrite }: { scope: string; canWrite:
           {row.name}
           {row.pending_action && <StatusBadge tone='warning'>{row.pending_action === 'publish' ? '待审核' : '待审核删除'}</StatusBadge>}
         </div></TableCell>
-        <TableCell><Badge variant='outline'>{visibilityOptions[visibilityGroup(row.visibility)]}</Badge></TableCell>
+        {!templates && <TableCell><ScopeBadge scope={visibilityGroup(row.visibility)} /></TableCell>}
         <TableCell>{row.bindings}</TableCell><TableCell>{row.enabled_bindings}</TableCell>
         <TableCell><div className='flex justify-end gap-1'>
           <Button size='sm' variant='outline' disabled={Boolean(row.pending_action)} aria-label={'管理技能 ' + row.name}
@@ -139,7 +137,7 @@ function SkillBindingDialog({ target, scope, canWrite, close, restoreFocus }: {
                 {skill.name}
                 {skill.description && <p className='max-w-xs truncate text-xs text-muted-foreground' title={skill.description}>{skill.description}</p>}
               </TableCell>
-              <TableCell><Badge variant='outline'>{visibilityOptions[skill.visibility]}</Badge></TableCell>
+              <TableCell><ScopeBadge scope={skill.visibility} /></TableCell>
               <TableCell><StatusBadge tone={enabled ? 'success' : 'neutral'}>{status}</StatusBadge></TableCell>
               <TableCell><Switch checked={enabled}
                 disabled={!writable || mutation.isPending || (!enabled && team && skill.visibility === 'private')}

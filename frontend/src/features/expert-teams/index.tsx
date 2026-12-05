@@ -10,6 +10,7 @@ import { Bot, Check, Plus } from 'lucide-react'
 import { useId, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { ScopeBadge } from '@/components/scope-badge'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
@@ -138,7 +139,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
                 </TableCell>
                 <TableCell><ResourceCreator username={team.creator_username} /></TableCell>
                 <TableCell>{team.category || <span className='text-muted-foreground'>未分类</span>}</TableCell>
-                <TableCell><Badge variant='outline'>{visibilityLabels[team.visibility]}</Badge></TableCell>
+                <TableCell><ScopeBadge scope={team.visibility === 'tenant' ? 'team' : 'private'} /></TableCell>
                 <TableCell>{team.pending_action === 'delete'
                   ? <StatusBadge tone='warning'>待审核删除</StatusBadge>
                   : <StatusBadge tone={publicationTones[team.status]}>{publicationLabels[team.status]}</StatusBadge>}</TableCell>
@@ -257,7 +258,7 @@ function TeamForm({ team, experts, loadingExperts, expertsError, retryExperts, r
                         <ItemTitle className='max-w-full flex-wrap break-words'>
                           {expert?.name ?? '当前不可见的专家'}
                           {ineligible && <Badge variant='outline'>需移除</Badge>}
-                          {expert && <Badge variant='secondary'>{expert.visibility === 'private' ? '个人' : '团队'}</Badge>}
+                          {expert && <ScopeBadge scope={expert.visibility === 'team' ? 'team' : 'private'} />}
                         </ItemTitle>
                         {expert?.description && <ItemDescription className='break-words text-xs'>{expert.description}</ItemDescription>}
                         {expert && <div className='flex flex-wrap items-center gap-1 text-xs text-muted-foreground'>

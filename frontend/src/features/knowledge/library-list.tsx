@@ -5,6 +5,7 @@ import { ResourceCreator } from '@/components/username-avatar'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Search, Plus, ChevronRight, RotateCw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
+import { ScopeBadge } from '@/components/scope-badge'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -108,7 +109,7 @@ export function LibraryList({ scope, onOpen, canWrite, canShare }: { scope: stri
               {item.pending_action && <StatusBadge tone='warning'>{item.pending_action === 'delete' ? '待审核删除' : '待审核取消共享'}</StatusBadge>}
             </div></TableCell><TableCell className='max-w-[28rem] truncate'>{item.description || '—'}</TableCell>
             <TableCell><ResourceCreator username={item.creator_username} /></TableCell>
-            <TableCell><Badge variant='secondary'>{labels[item.visibility]}</Badge></TableCell><TableCell>{libraryPermissionLabels[item.access]}</TableCell>
+            <TableCell>{item.visibility === 'private' ? <ScopeBadge scope='private' /> : <Badge variant='secondary'>{labels[item.visibility]}</Badge>}</TableCell><TableCell>{libraryPermissionLabels[item.access]}</TableCell>
             <TableCell><div className='flex justify-end gap-1'>
               <Button size='sm' variant='outline' disabled={Boolean(item.pending_action)} onClick={() => onOpen(item)}>打开<ChevronRight className='ml-1 size-4' /></Button>
               {item.pending_action && <Button size='icon-sm' variant='destructive' disabled={!item.withdraw_approval_id}
