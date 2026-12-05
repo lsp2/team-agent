@@ -9,8 +9,8 @@ from app.identity.creator_names import usernames_by_id
 from app.knowledge.models import Library
 from app.local_connectors import configured_connectors, connector_catalog
 from app.sharing import (
-    cancel_publication, lock_sharing, pending_for, pending_requests, permits, protect_pending_request,
-    require_permission, submit, withdraw_approval_id,
+    DeleteMode, cancel_publication, check_delete_mode, lock_sharing, pending_for, pending_requests, permits,
+    protect_pending_request, require_permission, submit, team_delete_mode, withdraw_approval_id,
 )
 from app.skills_domain.models import SkillRecord
 from app.skills_domain.bindings import lock_selectable_skill_ids, sync_agent_skill_bindings
@@ -64,14 +64,17 @@ def _can_edit(row: AgentRecord, principal: Principal) -> bool:
     return row.owner_id == principal.user_id
 
 
-def _can_delete(row: AgentRecord, principal: Principal) -> bool:
+def _delete_mode(row: AgentRecord, principal: Principal) -> DeleteMode | None:
     if not principal.allows("agents.write"):
-        return False
+        return None
     if row.visibility == "template":
-        return permits(principal, "agents.delete_template")
+        return team_delete_mode(principal, "agents.delete_template", published=_published_template(row))
     if row.visibility == "team":
-        return permits(principal, "agents.delete_team") and (row.owner_id == principal.user_id or row.status == "published" or permits(principal, "approvals.review"))
-    return row.owner_id == principal.user_id
+        published = row.status == "published"
+        if published or row.owner_id == principal.user_id or permits(principal, "approvals.review"):
+            return team_delete_mode(principal, "agents.delete_team", published=published)
+        return None
+    return "direct" if row.owner_id == principal.user_id else None
 
 
 def _published_template(row):
@@ -87,6 +90,7 @@ def _summary(row: AgentRecord, principal: Principal, creator_username: str | Non
     if creator_username is None and row.owner_id == principal.user_id:
         creator_username = principal.username or None
     pending = pending_action is not None or row.status == "pending"
+    delete_mode = None if pending else _delete_mode(row, principal)
     owns_personal_template = (row.visibility == "private_template" and row.owner_id == principal.user_id
                                and principal.allows("agents.write"))
     owns_personal_agent = (row.visibility == "private" and row.status == "published"
@@ -97,7 +101,8 @@ def _summary(row: AgentRecord, principal: Principal, creator_username: str | Non
         "can_request_team_template": owns_personal_template and permits(principal, "agents.request_team_template"),
         "can_create_team_template": owns_personal_template and permits(principal, "agents.create_team_template"),
         "can_edit": _can_edit(row, principal) and not pending,
-        "can_delete": _can_delete(row, principal) and not pending,
+        "can_delete": delete_mode is not None,
+        "delete_mode": delete_mode,
         "can_share": owns_personal_agent and permits(principal, "agents.share"),
         "can_create_team": owns_personal_agent and permits(principal, "agents.create_team"),
         "pending_action": pending_action.action if pending_action else None,
@@ -309,8 +314,9 @@ def edit_agent(agent_id: str, request: Request, payload: EditFields, principal: 
         return _detail(row, principal, creators.get(row.owner_id), approval)
 
 
-@router.delete("/{agent_id}", status_code=204)
-def delete_agent(agent_id: str, request: Request, principal: Writer, version: Annotated[Version, Query()]):
+@router.delete("/{agent_id}", status_code=204, responses={202: {"description": "已提交删除申请"}})
+def delete_agent(agent_id: str, request: Request, principal: Writer, version: Annotated[Version, Query()],
+                 expected_mode: DeleteMode | None = None):
     from app.expert_teams.references import reject_member_change
 
     with _db(request).session() as session:
@@ -320,12 +326,18 @@ def delete_agent(agent_id: str, request: Request, principal: Writer, version: An
         if approval is not None and approval.action == "publish":
             if not withdraw_approval_id(approval, principal):
                 raise HTTPException(403, "当前账号无权撤消此申请")
-        elif not _can_delete(row, principal):
-            raise HTTPException(403, "当前角色无权删除此智能体")
+            mode = "direct"
+        else:
+            mode = _delete_mode(row, principal)
+            if mode is None:
+                raise HTTPException(403, "当前角色无权删除此智能体")
+            if approval is not None:
+                raise HTTPException(409, "待审核期间仅可撤消申请")
         if row.version != version:
             raise _conflict()
+        check_delete_mode(mode, expected_mode)
         reject_member_change(session, row, principal)
-        if _published_template(row) or (row.visibility == "team" and row.status == "published"):
+        if mode == "approval":
             submit(session, principal, "agent", row.id, row.name, "delete")
             status = 202
         else:

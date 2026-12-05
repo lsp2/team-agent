@@ -39,6 +39,7 @@ type TeamInput = {
 type Team = Omit<TeamInput, 'status'> & {
   id: string; creator_username?: string | null; version: number; status: keyof typeof publicationLabels
   can_edit: boolean; can_delete: boolean; can_share: boolean; can_create_team: boolean
+  delete_mode: 'direct' | 'approval' | null
   pending_action: 'publish' | 'delete' | null
   withdraw_approval_id: string | null
 }
@@ -80,9 +81,11 @@ export function ExpertTeamsPage({ scope, canWrite }: {
     void client.invalidateQueries({ queryKey: ['approvals', scope] })
   }
   async function remove(team: Team) {
-    await platformRequest(path + '/' + team.id + '?version=' + team.version, 'DELETE')
+    if (!team.delete_mode) throw new Error('此记录的删除权限已变更，请刷新列表')
+    const params = new URLSearchParams({ version: String(team.version), expected_mode: team.delete_mode })
+    await platformRequest(path + '/' + team.id + '?' + params, 'DELETE')
     changed()
-    toast.success(team.visibility === 'tenant' && team.status === 'published' ? '已提交审核申请' : '已删除专家团')
+    toast.success(team.delete_mode === 'approval' ? '已提交审核申请' : '已删除专家团')
   }
   const mutation = useMutation({
     mutationFn: ({ team, input }: { team?: Team; input: TeamInput }) => {
@@ -183,7 +186,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
       {confirming?.withdraw_approval_id && <WithdrawApprovalConfirmation id={confirming.withdraw_approval_id}
         name={confirming.name} scope={scope} publication={confirming.pending_action === 'publish'} close={() => setConfirming(undefined)} />}
       {confirming && !confirming.withdraw_approval_id && <DeleteConfirmation title='删除专家团' name={confirming.name}
-        consequence={confirming.visibility === 'tenant' && confirming.status === 'published'
+        consequence={confirming.delete_mode === 'approval'
           ? '管理员通过审核后删除此团队版。' : '成员智能体将保留。'}
         close={() => setConfirming(undefined)} remove={() => remove(confirming)} />}
     </section>

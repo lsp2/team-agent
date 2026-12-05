@@ -12,8 +12,8 @@ from app.agents_domain.schemas import Name, Payload, Reference, Version
 from app.db import Base
 from app.identity.creator_names import usernames_by_id
 from app.sharing import (
-    cancel_publication, lock_sharing, pending_for, pending_requests, permits, protect_pending_request,
-    require_permission, submit, withdraw_approval_id,
+    DeleteMode, cancel_publication, check_delete_mode, lock_sharing, pending_for, pending_requests, permits,
+    protect_pending_request, require_permission, submit, team_delete_mode, withdraw_approval_id,
 )
 
 router = APIRouter(prefix="/expert-teams", tags=["expert-teams"])
@@ -61,6 +61,7 @@ class TeamView(TeamInput):
     status: Literal["draft", "published", "pending", "rejected"]
     can_edit: bool
     can_delete: bool
+    delete_mode: DeleteMode | None = None
     can_share: bool
     can_create_team: bool
     pending_action: str | None = None
@@ -92,18 +93,30 @@ def _team(session, team_id, principal):
     return row
 
 
-def _allowed(row, principal, action):
+def _can_edit(row, principal):
     if not principal.allows("agents.write"):
         return False
     if row.definition["visibility"] == "private":
         return row.owner_id == principal.user_id
-    return permits(principal, f"teams.{action}_team") and (
+    return permits(principal, "teams.edit_team") and (
         row.owner_id == principal.user_id or _status(row) == "published" or permits(principal, "approvals.review")
     )
 
 
+def _delete_mode(row, principal) -> DeleteMode | None:
+    if not principal.allows("agents.write"):
+        return None
+    if row.definition["visibility"] == "private":
+        return "direct" if row.owner_id == principal.user_id else None
+    published = _status(row) == "published"
+    if published or row.owner_id == principal.user_id or permits(principal, "approvals.review"):
+        return team_delete_mode(principal, "teams.delete_team", published=published)
+    return None
+
+
 def _view(row, principal, action=None, creator_username=None):
     pending = action is not None or _status(row) == "pending"
+    delete_mode = None if pending else _delete_mode(row, principal)
     definition = dict(row.definition)
     if definition["visibility"] == "platform_template":
         definition["visibility"] = "tenant"
@@ -115,8 +128,8 @@ def _view(row, principal, action=None, creator_username=None):
     return TeamView(
         id=row.id, version=row.version, pending_action=action.action if action else None,
         withdraw_approval_id=withdraw_approval_id(action, principal), creator_username=creator_username,
-        can_edit=_allowed(row, principal, "edit") and not pending,
-        can_delete=_allowed(row, principal, "delete") and not pending,
+        can_edit=_can_edit(row, principal) and not pending,
+        can_delete=delete_mode is not None, delete_mode=delete_mode,
         can_share=owns_published_team and permits(principal, "teams.share"),
         can_create_team=owns_published_team and permits(principal, "teams.create_team"),
         **definition,
@@ -199,7 +212,7 @@ def edit_team(team_id: str, request: Request, payload: TeamUpdate, principal: Wr
     with _db(request).session() as session:
         lock_sharing(session, principal.tenant_id)
         row = _team(session, team_id, principal)
-        if not _allowed(row, principal, "edit"):
+        if not _can_edit(row, principal):
             raise HTTPException(403, "当前角色无权修改此专家团")
         _check_version(row, payload.version)
         protect_pending_request(session, principal, "team", row.id)
@@ -236,8 +249,9 @@ def share_team(team_id: str, request: Request, payload: TeamShare, principal: Wr
         return _insert(session, principal, payload.model_copy(update={"visibility": "tenant"}), direct=payload.direct)
 
 
-@router.delete("/{team_id}", status_code=204)
-def remove_team(team_id: str, request: Request, principal: Writer, version: Annotated[Version, Query()]):
+@router.delete("/{team_id}", status_code=204, responses={202: {"description": "已提交删除申请"}})
+def remove_team(team_id: str, request: Request, principal: Writer, version: Annotated[Version, Query()],
+                expected_mode: DeleteMode | None = None):
     with _db(request).session() as session:
         lock_sharing(session, principal.tenant_id)
         row = _team(session, team_id, principal)
@@ -245,10 +259,16 @@ def remove_team(team_id: str, request: Request, principal: Writer, version: Anno
         if approval is not None and approval.action == "publish":
             if not withdraw_approval_id(approval, principal):
                 raise HTTPException(403, "当前账号无权撤消此申请")
-        elif not _allowed(row, principal, "delete"):
-            raise HTTPException(403, "当前角色无权删除此专家团")
+            mode = "direct"
+        else:
+            mode = _delete_mode(row, principal)
+            if mode is None:
+                raise HTTPException(403, "当前角色无权删除此专家团")
+            if approval is not None:
+                raise HTTPException(409, "待审核期间仅可撤消申请")
         _check_version(row, version)
-        if row.definition["visibility"] != "private" and _status(row) == "published":
+        check_delete_mode(mode, expected_mode)
+        if mode == "approval":
             submit(session, principal, "team", row.id, row.definition["name"], "delete")
             status = 202
         else:

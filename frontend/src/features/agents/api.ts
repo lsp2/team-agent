@@ -21,6 +21,7 @@ export type AgentSummary = Omit<AgentFields, 'status'> & {
   can_request_team_template: boolean
   can_create_team_template: boolean
   can_delete: boolean
+  delete_mode: 'direct' | 'approval' | null
   can_share: boolean
   can_create_team: boolean
   pending_action: 'publish' | 'delete' | null
@@ -102,6 +103,6 @@ export const agentApi = {
     request<AgentDetail>('/' + encodeURIComponent(id) + '/publish-template', 'POST', { ...input, version, direct }),
   share: (id: string, version: number, input: AgentInput, direct = false) =>
     request<AgentDetail>('/' + encodeURIComponent(id) + '/share', 'POST', { ...input, version, direct }),
-  remove: (id: string, version: number) =>
-    request<undefined>('/' + encodeURIComponent(id) + '?version=' + version, 'DELETE'),
+  remove: (id: string, version: number, mode: NonNullable<AgentSummary['delete_mode']>) =>
+    request<undefined>('/' + encodeURIComponent(id) + '?' + new URLSearchParams({ version: String(version), expected_mode: mode }), 'DELETE'),
 }

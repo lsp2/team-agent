@@ -115,6 +115,7 @@ class Summary(AgentFields):
     can_create_team_template: bool
     status: Literal["draft", "published", "pending", "rejected"] | None
     can_delete: bool
+    delete_mode: Literal["direct", "approval"] | None = None
     can_share: bool
     can_create_team: bool
     pending_action: str | None = None

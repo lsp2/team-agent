@@ -230,3 +230,30 @@ def test_upgrade_withdraws_obsolete_unshare_requests_and_retires_only_their_perm
             request = db.get(Approval, kind)
             assert request.status == "withdrawn" and request.version == 2
         assert db.get(Approval, "knowledge").status == "pending"
+
+
+def test_direct_delete_permissions_are_assignable_and_live(workspace):
+    admin, owner = workspace("admin"), workspace("owner")
+    direct = {"agents.delete_team_direct", "agents.delete_template_direct", "teams.delete_team_direct",
+              "knowledge.delete_team_direct"}
+    catalog = {item["id"]: item for item in admin.get(ROLES + "/permissions").json()["items"]}
+    assert all(catalog[permission]["can_grant"] for permission in direct)
+    current = roles(admin)
+    assert direct.isdisjoint(current["developer"]["permissions"])
+    assert direct.isdisjoint(current["owner"]["permissions"])
+    agent = admin.post("/api/v1/agents", json={"name": "Team agent", "visibility": "team",
+                                              "status": "published", "direct": True}).json()
+    path = "/api/v1/agents/" + agent["id"]
+    assert owner.get(path).json()["delete_mode"] is None
+
+    base = {"agents.read", "agents.write", "agents.delete_team"}
+    updated = patch(admin, current["owner"], sorted(base | {"agents.delete_team_direct"}))
+    assert updated.status_code == 200, updated.text
+    assert owner.get(path).json()["delete_mode"] == "direct"
+    assert patch(admin, updated.json(), sorted(base)).status_code == 200
+    assert owner.get(path).json()["delete_mode"] == "approval"
+    params = {"version": agent["version"], "expected_mode": "direct"}
+    assert owner.delete(path, params=params).status_code == 409
+    assert owner.delete(path, params={**params, "expected_mode": "approval"}).status_code == 202
+    assert admin.get(path).json()["delete_mode"] is None
+    assert admin.delete(path, params=params).status_code == 409

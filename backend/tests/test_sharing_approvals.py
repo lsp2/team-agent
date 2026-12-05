@@ -340,3 +340,70 @@ def test_direct_team_creation_authorizes_agents_and_expert_teams_independently(c
     assert team.json()["status"] == "published" and team.json()["pending_action"] is None
     assert api.get("/expert-teams/" + team.json()["id"], headers=headers("viewer")).status_code == 200
     assert api.get("/approvals", headers=headers("admin")).json()["items"] == []
+
+
+def test_direct_deletion_is_independently_grantable_and_keeps_reference_protection(client):
+    from dataclasses import replace
+
+    api, _ = client
+    agent = create_agent(api)
+    assert decide(api, latest(api, agent["id"])).status_code == 200
+    team = api.post("/expert-teams", json={"name": "Experts", "visibility": "tenant", "members": [agent["id"]]}).json()
+    assert decide(api, latest(api, team["id"])).status_code == 200
+    paths = ("/agents/" + agent["id"], "/expert-teams/" + team["id"])
+    versions = [api.get(path).json()["version"] for path in paths]
+    assert all(api.get(path).json()["delete_mode"] == "approval" for path in paths)
+    assert all(api.get(path, headers=headers("admin")).json()["delete_mode"] == "direct" for path in paths)
+    assert api.delete(paths[0], params={"version": versions[0]}, headers=headers("admin")).status_code == 409
+
+    base_actor = api.app.dependency_overrides[get_principal]
+
+    def with_direct_team_delete(request: Request):
+        actor = base_actor(request)
+        if actor.user_id != "owner":
+            return actor
+        return replace(actor, permissions=actor.permissions | {"teams.delete_team_direct"})
+
+    api.app.dependency_overrides[get_principal] = with_direct_team_delete
+    assert api.get(paths[0], headers=headers("owner")).json()["delete_mode"] is None
+    assert api.get(paths[1], headers=headers("owner")).json()["delete_mode"] == "direct"
+    assert api.delete(paths[1], params={"version": versions[1], "expected_mode": "approval"},
+                      headers=headers("owner")).status_code == 409
+    assert api.delete(paths[1], params={"version": versions[1], "expected_mode": "direct"},
+                      headers=headers("owner")).status_code == 204
+    assert api.delete(paths[0], params={"version": versions[0]}, headers=headers("admin")).status_code == 204
+    assert api.get("/approvals?status=pending", headers=headers("admin")).json()["items"] == []
+
+
+def test_direct_template_and_shared_library_deletion_keeps_resource_scope(client):
+    from dataclasses import replace
+
+    api, _ = client
+    personal = create_agent(api, "private_template")
+    template = api.post("/agents/" + personal["id"] + "/publish-template",
+                        json={"version": personal["version"]}).json()
+    assert decide(api, latest(api, template["id"])).status_code == 200
+    template_path = "/agents/" + template["id"]
+    item = api.get(template_path, headers=headers("admin")).json()
+    assert item["delete_mode"] == "direct"
+    params = {"version": item["version"], "expected_mode": "direct"}
+    assert api.delete(template_path, params=params, headers=headers("external")).status_code == 404
+    assert api.delete(template_path, params=params, headers=headers("admin")).status_code == 204
+    assert api.get("/agents/" + personal["id"]).status_code == 200
+
+    library = api.post("/libraries", json={"name": "Shared library", "visibility": "tenant"}).json()
+    path = "/libraries/" + library["id"]
+    assert library["delete_mode"] == "approval"
+    assert api.delete(path, headers=headers("admin")).status_code == 403
+
+    base_actor = api.app.dependency_overrides[get_principal]
+
+    def manager(request: Request):
+        actor = base_actor(request)
+        return replace(actor, permissions=actor.permissions | {"knowledge.delete_team_direct"}) if actor.user_id == "developer" else actor
+
+    api.app.dependency_overrides[get_principal] = manager
+    assert api.get("/libraries").json()["items"][0]["delete_mode"] == "direct"
+    assert api.delete(path, params={"expected_mode": "direct"}).status_code == 204
+    assert api.get("/libraries").json()["items"] == []
+    assert api.get("/approvals?status=pending", headers=headers("admin")).json()["items"] == []

@@ -9,6 +9,7 @@ export type Library = {
   access: GrantPermission
   can_edit: boolean
   can_delete: boolean
+  delete_mode: 'direct' | 'approval' | null
   can_unshare: boolean
   pending_action: 'delete' | 'unshare' | null
   withdraw_approval_id: string | null

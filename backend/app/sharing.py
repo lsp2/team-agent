@@ -52,6 +52,22 @@ def require_permission(actor, permission):
         raise HTTPException(403, "当前角色没有执行此共享操作的权限")
 
 
+DeleteMode = Literal["direct", "approval"]
+
+
+def team_delete_mode(actor, permission: str, *, published: bool = True) -> DeleteMode | None:
+    if permits(actor, permission + "_direct"):
+        return "direct"
+    if permits(actor, permission):
+        return "approval" if published else "direct"
+    return None
+
+
+def check_delete_mode(mode: DeleteMode, expected_mode: DeleteMode | None) -> None:
+    if expected_mode is not None and mode != expected_mode:
+        raise HTTPException(409, "删除方式已变更，请刷新后重新确认")
+
+
 def pending_requests(db, tenant_id, kind, target_ids):
     return {row.target_id: row for row in db.scalars(select(Approval).where(
         Approval.tenant_id == tenant_id, Approval.kind == kind, Approval.target_id.in_(target_ids),

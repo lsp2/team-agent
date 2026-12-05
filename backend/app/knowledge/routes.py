@@ -14,7 +14,8 @@ from app.identity import Principal, require
 from app.identity.creator_names import usernames_by_id
 from app.identity.models import User
 from app.sharing import (
-    lock_sharing, pending_requests, permits, protect_pending_request, require_permission, submit, withdraw_approval_id,
+    DeleteMode, check_delete_mode, lock_sharing, pending_requests, permits, protect_pending_request,
+    require_permission, submit, team_delete_mode, withdraw_approval_id,
 )
 from app.integrations import authorize
 from app.personal_files.entries import lock_tree, read_file_references
@@ -73,11 +74,16 @@ def access(db, library, principal, level="read"):
     return grant.permission
 
 
+def _delete_mode(row, principal) -> DeleteMode | None:
+    return "direct" if row.visibility == "private" else team_delete_mode(principal, "knowledge.delete_team")
+
+
 def library_row(row, access_level, creator_username=None, principal=None, pending_action=None):
     manage = access_level == "manage" and principal is not None and principal.allows("knowledge.write")
     shared = row.visibility != "private"
+    delete_mode = _delete_mode(row, principal) if manage and not pending_action else None
     return {"can_edit": manage and (not shared or permits(principal, "knowledge.edit_team")) and not pending_action,
-            "can_delete": manage and (not shared or permits(principal, "knowledge.delete_team")) and not pending_action,
+            "can_delete": delete_mode is not None, "delete_mode": delete_mode,
             "can_unshare": manage and shared and permits(principal, "knowledge.unshare_team") and not pending_action,
             "pending_action": pending_action.action if pending_action else None,
             "withdraw_approval_id": withdraw_approval_id(pending_action, principal) if principal else None, "creator_username": creator_username, "id": row.id, "name": row.name, "description": row.description, "visibility": row.visibility,
@@ -240,13 +246,18 @@ def update_library(request: Request, library_id: str, payload: LibraryUpdate, pr
         return library_row(row, "manage", creators.get(row.created_by), principal)
 
 
-@router.delete("/libraries/{library_id}", status_code=204)
-def delete_library(request: Request, library_id: str, principal: Principal = writer):
+@router.delete("/libraries/{library_id}", status_code=204, responses={202: {"description": "已提交删除申请"}})
+def delete_library(request: Request, library_id: str, principal: Principal = writer,
+                   expected_mode: DeleteMode | None = None):
     with db_for(request).session() as session, session.begin():
         lock_sharing(session, principal.tenant_id)
         row, _ = get_library(session, library_id, principal, "manage")
-        if row.visibility != "private":
-            require_permission(principal, "knowledge.delete_team")
+        mode = _delete_mode(row, principal)
+        if mode is None:
+            raise HTTPException(403, "当前角色无权删除此知识库")
+        protect_pending_request(session, principal, "knowledge", row.id)
+        check_delete_mode(mode, expected_mode)
+        if mode == "approval":
             submit(session, principal, "knowledge", row.id, row.name, "delete")
             return Response(status_code=202)
         session.delete(row)

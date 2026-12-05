@@ -119,8 +119,7 @@ def test_agent_cannot_be_unpublished_or_deleted_while_referenced(client):
     assert api.put(path, json={"version": member["version"], "status": "draft"}).status_code == 409
     assert api.delete(path, params={"version": member["version"]}).status_code == 409
     assert api.delete(f"{TEAMS}/{team['id']}", params={"version": team["version"]}).status_code == 204
-    assert api.delete(path, params={"version": member["version"]}).status_code == 202
-    approve(api, member["id"])
+    assert api.delete(path, params={"version": member["version"]}).status_code == 204
     assert api.get(path).status_code == 404
 
 

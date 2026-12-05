@@ -74,12 +74,13 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
   }
 
   async function remove(row: AgentSummary) {
-    await agentApi.remove(row.id, row.version)
+    if (!row.delete_mode) throw new Error('此记录的删除权限已变更，请刷新列表')
+    await agentApi.remove(row.id, row.version, row.delete_mode)
     void queryClient.invalidateQueries({ queryKey: listKey })
     void queryClient.invalidateQueries({ queryKey: ['skill-agents', scope] })
     void queryClient.invalidateQueries({ queryKey: ['skill-agent-bindings', scope] })
     void queryClient.invalidateQueries({ queryKey: ['approvals', scope] })
-    toast.success(usesDeletionApproval(row)
+    toast.success(row.delete_mode === 'approval'
       ? '已提交审核申请' : isTemplate(row.visibility) ? '已删除模板' : '已删除智能体')
   }
 
@@ -130,7 +131,7 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
       {confirming && !confirming.withdraw_approval_id && <DeleteConfirmation
         title={isTemplate(confirming.visibility) ? '删除模板' : '删除智能体'}
         name={confirming.name}
-        consequence={usesDeletionApproval(confirming) ? '管理员通过审核后删除此团队版。' : '删除后无法恢复。'}
+        consequence={confirming.delete_mode === 'approval' ? '管理员通过审核后删除此团队版。' : '删除后无法恢复。'}
         close={() => setConfirming(undefined)} remove={() => remove(confirming)} />}
       {mode && (
         <AgentConfigSheet mode={mode} scope={scope} canWrite={canWrite}
@@ -140,10 +141,6 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
   )
 }
 
-
-function usesDeletionApproval(row: AgentSummary) {
-  return row.visibility === 'template' && row.status === null || row.visibility === 'team' && row.status === 'published'
-}
 
 function AgentRow({ row, canWrite, canShare, canCreateTeam, onOpen, onRemove }: {
   row: AgentSummary

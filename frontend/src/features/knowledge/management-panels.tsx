@@ -225,7 +225,6 @@ export function SettingsPanel({ library, onSaved, onDeleted }: { library: Librar
   const [description, setDescription] = useState(library.description)
   const [connection, setConnection] = useState('')
   const [confirming, setConfirming] = useState<'delete' | 'unshare'>()
-  const shared = library.visibility !== 'private'
   useEffect(() => { setName(library.name); setDescription(library.description) }, [library.id, library.name, library.description])
   async function save(event: FormEvent) {
     event.preventDefault()
@@ -243,9 +242,15 @@ export function SettingsPanel({ library, onSaved, onDeleted }: { library: Librar
   }
   async function confirmAction(action: 'delete' | 'unshare') {
     const path = libraryPath(library.id)
-    await request(action === 'unshare' ? path + '/unshare' : path, { method: action === 'unshare' ? 'POST' : 'DELETE' })
-    if (shared) {
-      onSaved({ ...library, pending_action: action, can_edit: false, can_delete: false, can_unshare: false })
+    if (action === 'unshare') {
+      await request(path + '/unshare', { method: 'POST' })
+    } else {
+      if (!library.delete_mode) throw new Error('此知识库的删除权限已变更，请刷新列表')
+      const params = new URLSearchParams({ expected_mode: library.delete_mode })
+      await request(path + '?' + params, { method: 'DELETE' })
+    }
+    if (action === 'unshare' || library.delete_mode === 'approval') {
+      onSaved({ ...library, pending_action: action, can_edit: false, can_delete: false, can_unshare: false, delete_mode: null })
       toast.success('已提交审核申请')
     } else {
       toast.success('知识库已删除')
@@ -272,7 +277,7 @@ export function SettingsPanel({ library, onSaved, onDeleted }: { library: Librar
     </div>
     {confirming && <DeleteConfirmation title={confirming === 'unshare' ? '取消知识库共享' : '删除知识库'} name={library.name}
       action={confirming === 'unshare' ? '取消共享' : '删除'}
-      consequence={shared ? '管理员通过审核后生效。' : '目录与知识库索引也会删除。'}
+      consequence={confirming === 'unshare' || library.delete_mode === 'approval' ? '管理员通过审核后生效。' : '目录与知识库索引也会删除。'}
       close={() => setConfirming(undefined)} remove={() => confirmAction(confirming)} />}
   </section>
 }

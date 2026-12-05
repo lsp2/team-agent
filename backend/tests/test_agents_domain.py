@@ -94,7 +94,8 @@ def test_visibility_template_copy_and_secret(client):
     assert copied["capabilities"]["tools"] == ["calculator"]
     assert copied["status"] == "published" and copied["visibility"] == "private"
     assert not copied["model"]["api_key_configured"]
-    assert api.delete(f"{PREFIX}/{source['id']}", params={"version": 1}).status_code == 202
+    assert api.delete(f"{PREFIX}/{source['id']}", params={"version": 1}).status_code == 204
+    assert api.get(f"{PREFIX}/{source['id']}").status_code == 404
     assert api.get(f"{PREFIX}/{copied['id']}", headers=teammate).status_code == 200
 
 
