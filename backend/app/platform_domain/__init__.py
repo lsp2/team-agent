@@ -10,11 +10,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.agents_domain.models import AgentRecord, now
-from app.agents_domain.routes import _db, _detail, _visible
-from app.agents_domain.schemas import Detail, HttpUrl, ModelConfig, Name, Payload, Profile, Version
+from app.agents_domain.routes import _db, _detail, _published_template, _visible
+from app.agents_domain.schemas import Detail, HttpUrl, ModelConfig, Name, Payload, Profile, Runtime, Version, Visibility
 from app.agents_domain.secrets import seal, unseal
 from app.db import Base
 from app.identity import Principal, require
+from app.identity.creator_names import usernames_by_id
 from app.identity.models import Tenant
 from app.providers import ModelProvider
 from app.sharing import pending_requests
@@ -95,12 +96,23 @@ class Change(Payload):
     actor: str
 
 
+class ProviderAgentReference(Payload):
+    id: str
+    name: str
+    description: str
+    visibility: Visibility
+    status: Literal["draft", "published", "pending", "rejected"] | None
+    runtime: Runtime
+    tags: list[str]
+    creator_username: str | None
+
+
 class ProviderView(ProviderFields):
     id: str
     version: int
     api_key_configured: bool
     changes: list[Change]
-    agents: list[dict[str, str]]
+    agents: list[ProviderAgentReference]
 
 
 class ConfigFields(Payload):
@@ -188,9 +200,17 @@ def _provider_view(row, principal, session):
                 AgentRecord.model["provider"].as_string() == row.data["provider"],
             ),
         ),
-    ).order_by(AgentRecord.name)).all()
+    ).order_by(AgentRecord.name, AgentRecord.id)).all()
+    creators = usernames_by_id(session, principal.tenant_id, (agent.owner_id for agent in agents))
     return ProviderView(**row.data, id=row.id, version=row.version, api_key_configured=bool(row.secret),
-                        agents=[{"id": item.id, "name": item.name} for item in agents])
+                        agents=[ProviderAgentReference(
+                            id=item.id, name=item.name, description=item.description, visibility=item.visibility,
+                            status=None if item.visibility == "private_template" or _published_template(item) else item.status,
+                            runtime=item.runtime, tags=item.tags,
+                            creator_username=creators.get(item.owner_id) or (
+                                principal.username or None if item.owner_id == principal.user_id else None
+                            ),
+                        ) for item in agents])
 
 
 def _save(session, row, principal, version, data, secret):

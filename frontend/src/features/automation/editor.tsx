@@ -1,11 +1,15 @@
 import { useQuery } from '@tanstack/react-query'
+import { BookOpen, Check } from 'lucide-react'
 import { useId, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { RequiredMark } from '@/components/required-mark'
+import { ResourceCreator } from '@/components/username-avatar'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
@@ -180,13 +184,38 @@ export function TaskEditor({ task, agents, initialAgentId, timezone, close, onSa
                 {options.isSuccess && !skills.length && <FieldDescription>该智能体暂无已绑定技能。</FieldDescription>}
                 {options.isSuccess && visibleSkills.length !== skillIds.length &&
                   <FieldDescription>已解绑的技能会在保存时移除。</FieldDescription>}
-                {skills.map((skill) => <Field key={skill.id} orientation='horizontal' className='gap-2'>
-                  <Checkbox id={formId + '-' + skill.id} checked={visibleSkills.includes(skill.id)}
-                    disabled={visibleSkills.length >= 8 && !visibleSkills.includes(skill.id)}
-                    onCheckedChange={(checked) => setSkillIds((ids) => checked
-                      ? [...ids, skill.id] : ids.filter((id) => id !== skill.id))} />
-                  <FieldLabel htmlFor={formId + '-' + skill.id} className='min-w-0 break-words'>{skill.name}</FieldLabel>
-                </Field>)}
+                {skills.length > 0 && <ItemGroup className='gap-2' aria-label='已绑定技能'>
+                  {skills.map((skill) => {
+                    const checked = visibleSkills.includes(skill.id)
+                    return (
+                      <div key={skill.id} role='listitem'>
+                        <Item asChild size='sm' variant={checked ? 'muted' : 'outline'}
+                          className='w-full flex-nowrap text-left hover:bg-accent/50 data-[selected=true]:border-primary disabled:opacity-50'>
+                          <button type='button' aria-pressed={checked} data-selected={checked}
+                            disabled={saving || (visibleSkills.length >= 8 && !checked)}
+                            onClick={() => setSkillIds((ids) => checked
+                              ? ids.filter((id) => id !== skill.id) : [...ids, skill.id])}>
+                            <ItemMedia variant='icon' aria-hidden='true'><BookOpen /></ItemMedia>
+                            <ItemContent className='min-w-0'>
+                              <ItemTitle className='block w-full break-words'>{skill.name}</ItemTitle>
+                              {skill.description && <ItemDescription className='break-words' title={skill.description}>{skill.description}</ItemDescription>}
+                              <div className='flex flex-wrap items-center gap-2'>
+                                <Badge variant='outline'>{skill.source === 'builtin' ? '内置' : '租户创建'}</Badge>
+                                <Badge variant={skill.visibility === 'team' ? 'secondary' : 'outline'}>
+                                  {skill.visibility === 'team' ? '已共享' : '个人'}
+                                </Badge>
+                                {skill.source !== 'builtin' && <ResourceCreator username={skill.creator_username} />}
+                              </div>
+                            </ItemContent>
+                            <ItemActions className='w-4 shrink-0' aria-hidden='true'>
+                              {checked && <Check className='size-4 text-primary' />}
+                            </ItemActions>
+                          </button>
+                        </Item>
+                      </div>
+                    )
+                  })}
+                </ItemGroup>}
               </FieldSet>
             </FieldGroup>
           </form>

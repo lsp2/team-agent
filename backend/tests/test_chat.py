@@ -117,7 +117,7 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
                               content_type="text/plain", object_key="upload/fixture",
                               expires_at=now() + timedelta(hours=1)))
             db.add_all([
-                SkillRecord(id="active", tenant_id="tenant-a", owner_id="owner", name="文件分析", content="Analyze files"),
+                SkillRecord(id="active", tenant_id="tenant-a", owner_id="owner", name="文件分析", description="梳理附件", content="Analyze files"),
                 SkillRecord(id="unbound", tenant_id="tenant-a", owner_id="owner", name="其他", content="Unbound"),
                 SkillRecord(id="disabled", tenant_id="tenant-a", owner_id="owner", name="禁用", content="Disabled"),
             ])
@@ -128,7 +128,10 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
             ])
             db.commit()
         options = api.get(f"/api/v1/conversations/agents/{agent['id']}").json()
-        assert [skill["id"] for skill in options["skills"]] == ["active"]
+        assert options["skills"] == [{
+            "id": "active", "name": "文件分析", "description": "梳理附件", "source": "tenant",
+            "visibility": "private", "creator_username": None,
+        }]
         assert [model["name"] for model in options["models"]] == ["default", "alternate"]
         assert options["models"][1]["context_window"] == 8192
         assert options["execution_levels"] == {

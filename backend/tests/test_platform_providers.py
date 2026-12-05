@@ -109,7 +109,7 @@ def test_agent_binding_resolves_the_current_platform_default(tmp_path):
             assert api.get("/api/v1/agents/model-providers", headers={"x-test-user": "outsider"}).json() == {"items": []}
             assert api.get("/api/v1/agents/model-providers").json()["items"][0]["default_model"] == "Model A"
 
-            payload = {"name": "Assigned", "model": {"provider_id": provider["id"], "name": "stale"}}
+            payload = {"name": "Assigned", "description": "Referenced agent", "tags": ["Reports"], "model": {"provider_id": provider["id"], "name": "stale"}}
             assert api.post("/api/v1/agents", json=payload, headers={"x-test-user": "outsider"}).status_code == 422
             created = api.post("/api/v1/agents", json=payload)
             assert created.status_code == 201, created.text
@@ -127,7 +127,10 @@ def test_agent_binding_resolves_the_current_platform_default(tmp_path):
             provider_payload["models"][0]["enabled_by_default"] = False
             updated = api.put(endpoint, json={**provider_payload, "version": provider["version"]})
             assert updated.status_code == 200, updated.text
-            assert updated.json()["agents"] == [{"name": "Assigned", "id": agent_id}]
+            assert updated.json()["agents"] == [{
+                "id": agent_id, "name": "Assigned", "description": "Referenced agent", "visibility": "private",
+                "status": "draft", "runtime": "agent", "tags": ["Reports"], "creator_username": None,
+            }]
             with app.state.db.session() as session:
                 assert resolve_agent_model(request, session, session.get(AgentRecord, agent_id))[1] == "model-b"
             assert api.get("/api/v1/agents/" + agent_id).json()["version"] == created.json()["version"]

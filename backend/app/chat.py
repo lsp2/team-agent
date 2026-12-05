@@ -29,6 +29,7 @@ from .chat_files import SAVE_FILE_TOOLSET, publish_session_file, save_session_fi
 from .chat_runtime import MAX_ANSWER, MAX_HISTORY, RUN_BUDGETS, RunDifficulty, initial_rounds, run_agent, system_prompt
 from .chat_tool_markup import BLOCKED_TOOL_NOTE, strip_tool_markup
 from .db import Base
+from .identity.creator_names import usernames_by_id
 from .identity.http import principal_for_digest, token_digest, token_from_request
 from .knowledge.bm25 import search_index
 from .knowledge.models import Library
@@ -304,6 +305,7 @@ def agent_options(agent_id: str, request: Request, principal: Reader):
         provider = configured_provider(db, agent)
         default = default_agent_model(provider) if provider else None
         skills = db.scalars(bound_skills(db, agent, principal).order_by(SkillRecord.name, SkillRecord.id)).all()
+        creators = usernames_by_id(db, agent.tenant_id, (skill.owner_id for skill in skills))
         return {
             "default_model": default["name"] if default else None,
             "execution_levels": {
@@ -314,7 +316,11 @@ def agent_options(agent_id: str, request: Request, principal: Reader):
                 {"name": item["name"], "display_name": item["display_name"], "context_window": item.get("context_window")}
                 for item in provider.data.get("models", []) if item["kind"] == "llm"
             ] if provider else [],
-            "skills": [{"id": item.id, "name": item.name} for item in skills],
+            "skills": [{
+                "id": skill.id, "name": skill.name, "description": skill.description,
+                "source": skill.source, "visibility": skill.visibility,
+                "creator_username": creators.get(skill.owner_id),
+            } for skill in skills],
             "libraries": available_chat_libraries(db, principal, agent),
         }
 

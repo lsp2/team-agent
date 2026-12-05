@@ -1,19 +1,22 @@
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { StatusBadge } from '@/components/status-badge'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus } from 'lucide-react'
+import { Bot, Plus } from 'lucide-react'
 import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { toast } from 'sonner'
+import { ResourceCreator } from '@/components/username-avatar'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { publicationLabels, publicationTones, type AgentSummary, type Visibility } from '@/features/agents/api'
 import { platformRequest } from './api'
 
 type Model = {
@@ -30,7 +33,7 @@ type Provider = Omit<ProviderInput, 'api_key'> & {
   version: number
   api_key_configured: boolean
   changes: { action: 'created' | 'edited' | 'synced'; actor: string; at: string }[]
-  agents: { id: string; name: string }[]
+  agents: Pick<AgentSummary, 'id' | 'name' | 'description' | 'visibility' | 'status' | 'runtime' | 'tags' | 'creator_username'>[]
 }
 type Editor = { kind: 'provider'; provider?: Provider } |
   { kind: 'model'; provider: Provider; index?: number }
@@ -40,6 +43,9 @@ type Operation =
   | { action: 'remove' | 'sync' | 'test'; provider: Provider }
 
 const path = '/platform/providers'
+const referenceLabels: Record<Visibility, string> = {
+  private: '个人', team: '团队', private_template: '个人模板', template: '团队模板',
+}
 const changeLabels = { created: '创建', edited: '编辑', synced: '同步' }
 
 function providerInput(provider: Provider): ProviderInput {
@@ -203,7 +209,27 @@ export function ModelProviders({ scope, canWrite }: { scope: string; canWrite: b
             <div className='grid gap-4 border-t pt-4 sm:grid-cols-2'>
               <section className='min-w-0'>
                 <h3 className='text-sm font-semibold'>引用智能体</h3>
-                <p className='mt-2 break-words text-sm text-muted-foreground'>{selected.agents.map((agent) => agent.name).join('、') || '暂无引用'}</p>
+                {selected.agents.length ? <ItemGroup className='mt-2 gap-2' aria-label='引用智能体'>
+                  {selected.agents.map((agent) => (
+                    <Item key={agent.id} role='listitem' size='sm' variant='outline' className='flex-nowrap'>
+                      <ItemMedia variant='icon' aria-hidden='true'><Bot /></ItemMedia>
+                      <ItemContent className='min-w-0'>
+                        <ItemTitle className='block w-full break-words'>{agent.name}</ItemTitle>
+                        {agent.description && <ItemDescription className='break-words' title={agent.description}>{agent.description}</ItemDescription>}
+                        <div className='flex flex-wrap items-center gap-2'>
+                          <Badge variant='outline'>{referenceLabels[agent.visibility]}</Badge>
+                          {agent.status && <StatusBadge tone={publicationTones[agent.status]}>{publicationLabels[agent.status]}</StatusBadge>}
+                          <span className='text-xs text-muted-foreground'>{agent.runtime === 'agent' ? '智能体运行时' : '用户运行时'}</span>
+                          <ResourceCreator username={agent.creator_username} />
+                        </div>
+                        {agent.tags.length > 0 && <div className='flex flex-wrap items-center gap-1'>
+                          {agent.tags.slice(0, 3).map((tag) => <Badge key={tag} variant='secondary' className='max-w-full truncate'>{tag}</Badge>)}
+                          {agent.tags.length > 3 && <span className='text-xs text-muted-foreground' title={agent.tags.slice(3).join('、')}>+{agent.tags.length - 3}</span>}
+                        </div>}
+                      </ItemContent>
+                    </Item>
+                  ))}
+                </ItemGroup> : <p className='mt-2 text-sm text-muted-foreground'>暂无引用</p>}
               </section>
               <section className='min-w-0'>
                 <h3 className='text-sm font-semibold'>最近变更</h3>

@@ -1,5 +1,11 @@
 export type ChatAgent = { id: string; name: string; description: string; visibility: 'private' | 'team' }
 export type Skill = { id: string; name: string }
+type BoundSkill = Skill & {
+  description: string
+  source: 'builtin' | 'tenant'
+  visibility: 'private' | 'team'
+  creator_username: string | null
+}
 export type ChatModel = { name: string; display_name: string; context_window?: number | null }
 export type ChatLibrary = { id: string; name: string }
 export type SessionFile = ChatFile & { turn_id: string }
@@ -7,7 +13,7 @@ type ExecutionLevel = { initial_rounds: number | null; max_rounds: number | null
 export type Options = {
   default_model: string | null
   models: ChatModel[]
-  skills: Skill[]
+  skills: BoundSkill[]
   libraries: ChatLibrary[]
   execution_levels?: Record<RunDifficulty, ExecutionLevel>
 }
