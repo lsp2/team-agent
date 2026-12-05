@@ -319,7 +319,7 @@ export function PersonalFilesPage({ selectedFolder, writable }: { selectedFolder
           <div className='flex flex-wrap items-center gap-2'>
             <div className='relative w-full max-w-60'>
               <Search aria-hidden='true' className='pointer-events-none absolute start-3 top-2.5 size-4 text-muted-foreground' />
-              <Input aria-label='搜索当前目录' placeholder='搜索当前目录' value={search} className='ps-9'
+              <Input aria-label='搜索目录及子目录' placeholder='搜索目录及子目录' value={search} className='ps-9'
                 onChange={(event) => { setSearch(event.target.value); setSelection([]) }} />
             </div>
             <Select value={sort} onValueChange={(value) => setSort(value as Sort)}>
@@ -363,6 +363,9 @@ export function PersonalFilesPage({ selectedFolder, writable }: { selectedFolder
                     <TableBody>{items.map((item) => {
                       const checked = selection.includes(item.id)
                       const isFolder = item.kind === 'folder'
+                      const location = query && item.parent_id !== parent
+                        ? folderChain(byId, item.parent_id).slice(path.length).map((folder) => folder.name).join(' / ')
+                        : ''
                       return (
                         <TableRow key={item.id} className={cn('cursor-default', checked && 'bg-muted',
                           isFolder && dropTarget === item.id && 'bg-accent')}
@@ -384,6 +387,7 @@ export function PersonalFilesPage({ selectedFolder, writable }: { selectedFolder
                               {isFolder ? <Folder className='size-4 shrink-0 text-blue-500' /> : <FileTypeIcon file={item} />}
                               <span className='min-w-0 break-all'>{item.name}</span>
                             </a>
+                            {location && <div className='break-words text-xs text-muted-foreground' title={location}>{location}</div>}
                           </TableCell>
                           <TableCell className='whitespace-nowrap tabular-nums'>{formatTableDate(item.updated_at)}</TableCell>
                           <TableCell className='whitespace-nowrap text-muted-foreground'>{fileSize(item.size)}</TableCell>

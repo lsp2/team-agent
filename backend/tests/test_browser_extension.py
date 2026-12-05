@@ -125,12 +125,13 @@ def test_browser_jobs_can_only_be_claimed_once_by_the_owning_client(tmp_path):
 
     from fastapi.testclient import TestClient
     from app.browser_extension.jobs import BrowserJob, now, router
+    from app.automation.tasks import AutomationRun, AutomationTask
     from app.chat import ChatSession, ChatTurn
     from test_platform_providers import make_client
 
     app, _, engine = make_client(tmp_path)
     app.include_router(router, prefix="/api/v1")
-    for table in (ChatSession.__table__, ChatTurn.__table__, BrowserJob.__table__):
+    for table in (AutomationTask.__table__, AutomationRun.__table__, ChatSession.__table__, ChatTurn.__table__, BrowserJob.__table__):
         table.create(engine)
     endpoint = "/api/v1/connectors/browser-extension/jobs"
     client = str(uuid4())
@@ -199,12 +200,13 @@ def test_browser_tool_round_trip_through_running_chat(tmp_path, monkeypatch):
     import httpx
     from fastapi.testclient import TestClient
     from app.browser_extension import jobs
+    from app.automation.tasks import AutomationRun, AutomationTask
     from app.chat import ChatSession, ChatTurn, router as chat_router
     from app.identity import Principal
     from test_platform_providers import make_client
 
     app, _, engine = make_client(tmp_path)
-    for table in (ChatSession.__table__, ChatTurn.__table__, jobs.BrowserJob.__table__):
+    for table in (AutomationTask.__table__, AutomationRun.__table__, ChatSession.__table__, ChatTurn.__table__, jobs.BrowserJob.__table__):
         table.create(engine)
     app.include_router(chat_router, prefix="/api/v1")
     app.include_router(jobs.router, prefix="/api/v1")
@@ -278,4 +280,112 @@ def test_browser_tool_round_trip_through_running_chat(tmp_path, monkeypatch):
                           and event["step"]["status"] == "pending"]
                 assert len(queued) == 2 and {entry["batch"] for entry in queued} == {step["batch"]}
     finally:
+        engine.dispose()
+
+
+def test_scheduled_browser_runs_use_only_the_owning_workspace(tmp_path, monkeypatch):
+    import asyncio
+    from concurrent.futures import ThreadPoolExecutor
+    from time import monotonic, sleep
+    from uuid import uuid4
+
+    import httpx
+    from fastapi.testclient import TestClient
+    from app.automation import runner
+    from app.automation.tasks import AutomationRun, AutomationTask
+    from app.browser_extension import jobs
+    from app.chat import ChatSession, ChatTurn
+    from app.identity.models import Role, Tenant, User
+    from test_platform_providers import make_client
+
+    app, _, engine = make_client(tmp_path)
+    app.include_router(jobs.router, prefix="/api/v1")
+    for table in (AutomationTask.__table__, AutomationRun.__table__, ChatSession.__table__,
+                  ChatTurn.__table__, jobs.BrowserJob.__table__):
+        table.create(engine)
+    with app.state.db.session() as db, db.begin():
+        db.add(Tenant(id="tenant-a", name="A"))
+        db.add(Role(tenant_id="tenant-a", slug="owner", permissions=["agents.read", "agents.write"]))
+        db.add(User(id="owner", tenant_id="tenant-a", username="owner", password_hash="unused",
+                    display_name="Owner", role="owner"))
+
+    def model(request):
+        body = json.loads(request.content)
+        spec = next(tool["function"] for tool in body["tools"] if tool["function"]["name"] == "browser_action")
+        assert spec["parameters"]["properties"]["action"]["enum"] == ["open", "list", "read"]
+        messages = body["messages"]
+        if messages[-1]["role"] != "tool":
+            action = {"action": "open", "url": "https://example.test/"}
+        else:
+            result = json.loads(messages[-1]["content"])
+            if "page" in result:
+                assert result["page"]["text"] == "网页正文"
+                action = None
+            else:
+                action = {"action": "read", "tab_id": result["tabs"][0]["id"]}
+        delta = {"content": "读到网页正文"} if action is None else {"tool_calls": [
+            {"index": 0, "id": "browser-" + action["action"], "type": "function",
+             "function": {"name": "browser_action", "arguments": json.dumps(action)}},
+        ]}
+        return httpx.Response(200, text="data: " + json.dumps({"choices": [{"delta": delta}]}) + "\n\ndata: [DONE]\n\n",
+                              headers={"content-type": "text/event-stream"})
+
+    app.state.platform_http = httpx.AsyncClient(transport=httpx.MockTransport(model))
+    path = "/api/v1/connectors/browser-extension/jobs"
+    owner, other_client = str(uuid4()), str(uuid4())
+    from app.identity import Principal
+    actor = Principal("tenant-a", "owner", frozenset({"agents.read", "agents.write"}), "owner", "Owner", "fixture")
+    monkeypatch.setattr(jobs, "principal_for_digest", lambda db, digest: actor)
+    try:
+        with TestClient(app, headers={"Authorization": "Bearer " + "x" * 43}) as api:
+            provider = api.post("/api/v1/platform/providers", json={
+                "provider": "compatible", "display_name": "Models", "url": "https://models.example/v1",
+                "models": [{"name": "model", "display_name": "Model", "kind": "llm", "enabled_by_default": True}],
+            }).json()
+            agent = api.post("/api/v1/agents", json={
+                "name": "Automated Reader", "status": "published", "model": {"provider_id": provider["id"]},
+                "capabilities": {"mcp": ["local.browser"]},
+            }).json()
+            with app.state.db.session() as db, db.begin():
+                db.add(AutomationTask(
+                    id=uuid4().hex, tenant_id="tenant-a", owner_id="owner", agent_id=agent["id"], agent_name="Reader",
+                    name="Read", description="Read the specified webpage", skill_ids=[], timezone="Asia/Shanghai",
+                    schedule={"kind": "interval", "every": 1, "unit": "hour"}, requested_at=jobs.now(),
+                ))
+            job = runner.claim_run(app.state.db)
+            scope = {"turn_ids": [job.run_id]}
+            tab = {"id": 7, "title": "Example", "origin": "https://example.test"}
+            results = [
+                {"tabs": [tab]},
+                {"page": {**tab, "viewport": {"width": 100, "height": 100}, "text": "网页正文", "targets": []}},
+            ]
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                execution = pool.submit(asyncio.run, runner.execute_run(app.state, job))
+                for action, result in zip(("open", "read"), results):
+                    deadline = monotonic() + 5
+                    while monotonic() < deadline:
+                        assert api.post(path + "/claim", json={"client_id": owner}, headers={"x-test-user": "reader"}).status_code == 204
+                        if action == "read":
+                            assert api.post(path + "/claim", json={"client_id": other_client}).status_code == 204
+                        response = api.post(path + "/claim?wait_seconds=1", json={"client_id": owner})
+                        if response.status_code == 200:
+                            break
+                        assert response.status_code == 204, response.text
+                        sleep(0.05)
+                    else:
+                        pytest.fail("scheduled browser command was not queued")
+                    delivered = response.json()
+                    assert delivered["command"]["action"] == action
+                    assert delivered["turn_id"] == job.run_id
+                    assert api.post(path + "/active-turns", json=scope).json() == [job.run_id]
+                    assert api.post(path + "/active-turns", json=scope, headers={"x-test-user": "reader"}).json() == []
+                    assert api.post(path + f"/{delivered['id']}/finish", json={"client_id": other_client, "result": result}).status_code == 404
+                    assert api.post(path + f"/{delivered['id']}/finish", json={"client_id": owner, "result": result}).status_code == 204
+                execution.result(5)
+            with app.state.db.session() as db:
+                run = db.get(AutomationRun, job.run_id)
+                assert run.status == "completed" and run.output == "读到网页正文"
+            assert api.post(path + "/active-turns", json=scope).json() == []
+    finally:
+        asyncio.run(app.state.platform_http.aclose())
         engine.dispose()

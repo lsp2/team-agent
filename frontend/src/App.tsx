@@ -1,4 +1,5 @@
 import { PersonalFilesPage } from '@/features/personal-files'
+import { useChatBrowser } from '@/features/browser-extension/use-chat-browser'
 import { AutomationPage } from '@/features/automation'
 import { ApprovalsPage } from '@/features/approvals'
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
@@ -73,6 +74,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
   const modules = useModules()
   const integrations = useIntegrationStatus()
   const connectors = useConnectors()
+  const { clientId: browserClientId } = useChatBrowser(scope, hasPermission(session, 'agents.read'))
 
   useEffect(() => {
     window.scrollTo(0, 0)
@@ -146,7 +148,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     }
     if (route === 'chat') return can('agents.read')
       ? <Suspense fallback={<Skeleton className='h-40 w-full' />}>
-        <ChatPage key={scope} scope={scope} canUpload={can('uploads.write')} canReadFiles={can('uploads.read')} />
+        <ChatPage key={scope} scope={scope} browserClientId={browserClientId} canUpload={can('uploads.write')} canReadFiles={can('uploads.read')} />
       </Suspense>
       : <Alert><AlertDescription>当前角色无法使用智能体对话</AlertDescription></Alert>
     if (route === 'workflow') return <WorkflowPage />

@@ -82,6 +82,7 @@ class AutomationRun(Base):
     scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    browser_client_id: Mapped[str | None] = mapped_column(String(36))
     output: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(String(500))
 

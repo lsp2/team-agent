@@ -12,15 +12,14 @@ import { ChatContext } from '@/features/chat/chat-context'
 import { useChatDrafts } from '@/features/chat/chat-drafts'
 import { useChatAttachments } from '@/features/chat/use-chat-attachments'
 import { createRequestId } from '@/features/uploads/upload-api'
-import { useChatBrowser } from '@/features/browser-extension/use-chat-browser'
 import { ConversationList } from '@/features/chat/conversation-list'
 import { ChatTranscript } from '@/features/chat/transcript'
 import { emptyDock, fileTab, guideTab, openTab, PreviewDock, type DockState } from '@/features/chat/preview-dock'
 import { ChatWorkspace } from '@/features/chat/workspace'
 
-type Props = { scope: string; canUpload: boolean; canReadFiles: boolean }
+type Props = { scope: string; browserClientId?: string; canUpload: boolean; canReadFiles: boolean }
 
-export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
+export function ChatPage({ scope, browserClientId, canUpload, canReadFiles }: Props) {
   const client = useQueryClient()
   const [search, setSearch] = useState('')
   const [term, setTerm] = useState('')
@@ -107,7 +106,6 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
   const runningTurn = currentRun?.status === 'running' ? currentRun : undefined
   const generating = Boolean(runningTurn || listedSession?.running)
   const waiting = !busy && generating
-  const browser = useChatBrowser(scope, runningIds.size > 0 || waiting)
   const [stoppingSession, setStoppingSession] = useState<string>()
   const before = cursor === undefined ? history.data?.before : cursor
 
@@ -280,7 +278,7 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
     let subscribed = false
     let streamedTurn: Turn | undefined
     try {
-      await chatApi.stream(id, { ...input, browser_client_id: browser.clientId }, abort.signal, (event) => {
+      await chatApi.stream(id, { ...input, browser_client_id: browserClientId }, abort.signal, (event) => {
         if (event.type === 'start') {
           subscribed = true
           streamedTurn = event.turn

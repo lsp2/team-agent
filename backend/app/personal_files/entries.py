@@ -156,9 +156,13 @@ def move_entries(db, actor, ids, destination):
     return len(moved)
 
 
+def subtree_ids(actor, seed):
+    tree = seed.where(*visible(actor)).cte(recursive=True)
+    return tree.union(select(Entry.id).join(tree, Entry.parent_id == tree.c.id).where(*visible(actor)))
+
+
 def descendants(db, actor, roots):
-    tree = select(Entry.id).where(Entry.id.in_([row.id for row in roots]), *visible(actor)).cte(recursive=True)
-    tree = tree.union(select(Entry.id).join(tree, Entry.parent_id == tree.c.id).where(*visible(actor)))
+    tree = subtree_ids(actor, select(Entry.id).where(Entry.id.in_([row.id for row in roots])))
     return list(db.scalars(select(Entry).join(tree, tree.c.id == Entry.id)))
 
 
@@ -201,10 +205,15 @@ def list_entries(db, actor, parent, *, query="", sort="name", reverse=False, off
     if parent:
         get_entry(db, actor, parent, directory=True)
     stmt = select(Entry, Upload).outerjoin(Upload, Entry.upload_id == Upload.id).where(
-        *visible(actor), Entry.parent_id == parent,
+        *visible(actor),
     )
     if query:
         stmt = stmt.where(Entry.name.icontains(query, autoescape=True))
+        if parent:
+            tree = subtree_ids(actor, select(Entry.id).where(Entry.parent_id == parent))
+            stmt = stmt.where(Entry.id.in_(select(tree.c.id)))
+    else:
+        stmt = stmt.where(Entry.parent_id == parent)
     column = Entry.updated_at if sort == "time" else Entry.name_key
     rows = db.execute(stmt.order_by(case((Entry.upload_id.is_(None), 0), else_=1),
                                     column.desc() if reverse else column.asc(), Entry.id)

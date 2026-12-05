@@ -13,6 +13,8 @@ from fastapi import HTTPException
 from sqlalchemy import and_, delete, func, or_, select
 
 from app.agents_domain.models import now
+from app.browser_extension.jobs import SCHEDULED_BROWSER_TOOL, execute_scheduled_browser
+from app.local_connectors import browser_connector_enabled
 from app.chat_files import CONTENT_TYPES, SAVE_FILE_TOOLSET, file_content, publish_generated_file
 from app.office_writes import OFFICE_WRITE_INPUTS, build_office_file
 from app.office_tools import OFFICE_TOOLSET
@@ -129,7 +131,7 @@ def prepare_run(state, job):
         use_knowledge = ("knowledge.search" in tools and principal.allows("knowledge.read")
                          and bool(agent.capabilities.get("knowledge_bases")))
         files_allowed = principal.allows("uploads.read") and principal.allows("uploads.write")
-        return service, model, instructions, use_knowledge, files_allowed and not FILE_TOOLSETS.isdisjoint(tools), files_allowed and OFFICE_TOOLSET in tools
+        return service, model, instructions, use_knowledge, files_allowed and not FILE_TOOLSETS.isdisjoint(tools), files_allowed and OFFICE_TOOLSET in tools, browser_connector_enabled(agent.capabilities)
 
 
 def job_knowledge(database, job, question, library_id):
@@ -190,6 +192,9 @@ def save_run_artifact(state, job, args, *, tool=None, data=None):
 async def execute_run(state, job):
     from app.chat_runtime import run_agent
 
+    async def browser(command):
+        return await execute_scheduled_browser(state.db, job, command)
+
     async def knowledge(query=None, library_id=None):
         try:
             return await anyio.to_thread.run_sync(job_knowledge, state.db, job, query, library_id)
@@ -231,13 +236,14 @@ async def execute_run(state, job):
     try:
         loop = asyncio.get_running_loop()
         async with asyncio.timeout(RUN_SECONDS) as deadline:
-            service, model, instructions, use_knowledge, use_files, use_office = await anyio.to_thread.run_sync(prepare_run, state, job)
+            service, model, instructions, use_knowledge, use_files, use_office, use_browser = await anyio.to_thread.run_sync(prepare_run, state, job)
             messages = [{"role": "system", "content": instructions},
                         {"role": "user", "content": f"{job.name}\n\n{job.description}"}]
             async with aclosing(run_agent(
                 service, model, messages, [], False, difficulty="medium",
                 remaining=lambda: deadline.when() - loop.time(), knowledge=knowledge if use_knowledge else None,
                 save_file=save_file if use_files else None, write_office=write_office if use_office else None,
+                browser=browser if use_browser else None, browser_tool=SCHEDULED_BROWSER_TOOL,
             )) as updates:
                 async for kind, value in updates:
                     if kind == "failure":

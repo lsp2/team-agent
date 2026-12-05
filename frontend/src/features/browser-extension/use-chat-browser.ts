@@ -26,19 +26,21 @@ export function useChatBrowser(scope: string, active: boolean) {
     const controller = new AbortController()
     let timer = 0
     async function poll() {
-      let delay = 850
+      let retry = false
       try {
         const job = await browserApi.claim(clientId, controller.signal)
         if (job && !controller.signal.aborted) {
           const result = await extensionRequest<BrowserResult>('execute', { ...job.command, turn_id: job.turn_id })
             .catch((error: Error): BrowserResult => ({ error: error.message }))
           await browserApi.finish(job.id, clientId, result)
-          delay = 150
         }
       } catch {
-        delay = 1500
+        retry = true
       } finally {
-        if (!controller.signal.aborted) timer = window.setTimeout(() => void poll(), delay)
+        if (!controller.signal.aborted) {
+          if (retry) timer = window.setTimeout(() => void poll(), 2500)
+          else void poll()
+        }
       }
     }
     void poll()

@@ -93,6 +93,10 @@ def test_http_archive_contains_nested_files_and_empty_folders(tmp_path):
             assert api.patch(path + "/entries/" + file["id"], json={"name": "报告.txt"}).status_code == 200
             current = api.get(path + "/entries", params={"parent_id": sub["id"], "q": "报告", "sort": "time", "reverse": True})
             assert [item["name"] for item in current.json()["items"]] == ["报告.txt"]
+            recursive = api.get(path + "/entries", params={"parent_id": root["id"], "q": "报告"})
+            assert [(item["id"], item["parent_id"]) for item in recursive.json()["items"]] == [(file["id"], sub["id"])]
+            assert [item["name"] for item in api.get(path + "/entries", params={"q": "报告"}).json()["items"]] == ["报告.txt"]
+            assert [item["name"] for item in api.get(path + "/entries", params={"parent_id": root["id"]}).json()["items"]] == ["子目录"]
 
             archive = api.get(path + "/archive", params=[("ids", root["id"]), ("ids", file["id"])])
             assert archive.status_code == 200, archive.text

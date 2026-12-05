@@ -324,7 +324,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                     difficulty: RunDifficulty = "medium", remaining=None, track_context=False,
                     session_files=None, skill_names=None, ask_user=None, show_provider_reasoning=False,
                     office_tools=(), read_office=None, write_office=None, save_file=None, knowledge=None, browser=None,
-                    mcp_tools=None, invoke_mcp=None, automation=None, personal_files=None):
+                    mcp_tools=None, invoke_mcp=None, automation=None, personal_files=None, browser_tool=BROWSER_TOOL):
     tools = []
     mcp_tools = mcp_tools or {}
     budget, ceiling, increment = RUN_BUDGETS[difficulty]
@@ -352,7 +352,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
         if automation is not None:
             tools.extend(AUTOMATION_TOOLS)
         if browser is not None:
-            tools.append(BROWSER_TOOL)
+            tools.append(browser_tool)
         if invoke_mcp is not None:
             tools.extend(tool.definition for tool in mcp_tools.values())
     names = [tool["function"]["name"] for tool in tools]

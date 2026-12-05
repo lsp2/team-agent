@@ -41,7 +41,7 @@ export const browserApi = {
   release: (signal?: AbortSignal) => request('', signal) as Promise<BrowserRelease>,
   publish: (upload_id: string, version: string, description: string) =>
     request('/releases', undefined, { upload_id, version, description }) as Promise<BrowserRelease>,
-  claim: (client_id: string, signal?: AbortSignal) => request('/jobs/claim', signal, { client_id }) as Promise<BrowserJob | null>,
+  claim: (client_id: string, signal?: AbortSignal) => request('/jobs/claim?wait_seconds=18', signal, { client_id }) as Promise<BrowserJob | null>,
   finish: (job: string, client_id: string, result: BrowserResult, signal?: AbortSignal) =>
     request('/jobs/' + encodeURIComponent(job) + '/finish', signal, { client_id, result }),
 }
