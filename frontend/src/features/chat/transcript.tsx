@@ -80,7 +80,7 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
                                 onPreview={(file) => onPreview(turn.id, file)} />
                             </BubbleContent>
                           </Bubble>
-                          {turn.text.trim() && <MessageFooter>
+                          {turn.text.trim() && <MessageFooter className='px-0'>
                             <CopyMessageAction text={turn.text} label='复制消息' />
                           </MessageFooter>}
                         </MessageContent>
@@ -95,7 +95,7 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
                             onPreview={(file) => onPreview(turn.id, file)} />
                           {turn.status === 'running' && !turn.answer && !turn.trace?.some((step) => step.status === 'running') && <span role='status' className='text-muted-foreground'>正在生成…</span>}
                           <TurnStatusAlert turn={turn} />
-                          {turn.status !== 'running' && <MessageFooter>
+                          {turn.status !== 'running' && <MessageFooter className='px-0'>
                             {turn.answer.trim() && <CopyMessageAction text={turn.answer} label='复制回复' />}
                             <ChatMessageAction label='重新执行' disabled={retryDisabled} onClick={() => onRetry(turn)}>
                               <RefreshCcw aria-hidden='true' />

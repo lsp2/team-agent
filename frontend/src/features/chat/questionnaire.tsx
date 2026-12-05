@@ -46,10 +46,10 @@ export function ChatQuestionnaire({ question, active, onAnswer }: {
   if (answer || !active) {
     const selected = answer?.choices.map((index) => question.options[index]).join('、')
     return (
-      <Card className='mx-auto w-full max-w-md'>
+      <Card className='w-full min-w-0'>
         <CardHeader>
-          <CardTitle>{question.prompt}</CardTitle>
-          <CardDescription>
+          <CardTitle className='leading-relaxed'>{question.prompt}</CardTitle>
+          <CardDescription className='leading-relaxed'>
             {!answer && '未作答'}
             {selected && <span className='block'>已选择 {selected}</span>}
             {answer?.text && <span className='block whitespace-pre-wrap break-words'>{answer.text}</span>}
@@ -65,11 +65,11 @@ export function ChatQuestionnaire({ question, active, onAnswer }: {
   }]
 
   return (
-    <Questionnaire className='mx-auto max-w-md' items={items} shortcuts='letters' onSubmit={(event) => void submit(event)}>
+    <Questionnaire items={items} shortcuts='letters' onSubmit={(event) => void submit(event)}>
       <Card className='pb-0'>
         <QuestionnaireItem name={question.id} multiple={question.multiple} required>
           <CardHeader>
-            <QuestionnaireTitle render={<CardTitle />}>{question.prompt}</QuestionnaireTitle>
+            <QuestionnaireTitle render={<CardTitle className='leading-relaxed' />}>{question.prompt}</QuestionnaireTitle>
             <QuestionnaireDescription render={<CardDescription />}>{hint}</QuestionnaireDescription>
           </CardHeader>
           <CardContent>

@@ -13,7 +13,7 @@ export function ChatMessageAction({ label, disabled, onClick, children }: {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button type='button' variant='ghost' size='icon-sm' aria-label={label} disabled={disabled} onClick={onClick}>
+        <Button type='button' variant='ghost' size='icon-sm' className='rounded-full' aria-label={label} disabled={disabled} onClick={onClick}>
           {children}
         </Button>
       </TooltipTrigger>
