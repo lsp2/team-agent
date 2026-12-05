@@ -282,7 +282,7 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, sessi
                         aria-label={'执行强度，当前为' + executionLevels[difficulty].label}
                         disabled={disabled || busy || waiting}>{executionLevels[difficulty].label}<ChevronDown /></InputGroupButton>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align='end' className='w-72'>
+                    <DropdownMenuContent align='end'>
                       <DropdownMenuLabel>执行强度</DropdownMenuLabel>
                       <DropdownMenuRadioGroup value={difficulty} onValueChange={(value) => onDraftChange({ difficulty: value as RunDifficulty })}>
                         {(Object.keys(executionLevels) as RunDifficulty[]).map((level) => {
