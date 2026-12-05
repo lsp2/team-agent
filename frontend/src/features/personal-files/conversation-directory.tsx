@@ -16,15 +16,18 @@ export function ConversationDirectory({ sessionId, canRead, preview }: {
   const [folders, setFolders] = useState<Entry[]>([])
   const current = folders[folders.length - 1]
   const root = useInfiniteQuery({
-    queryKey: ['personal-files', 'conversation', sessionId], enabled: Boolean(sessionId && canRead),
-    queryFn: ({ signal, pageParam }) => personalFiles.conversation(sessionId!, pageParam, signal),
+    queryKey: ['personal-files', 'conversation', sessionId], enabled: Boolean(sessionId && canRead && !current),
+    // Keep a pending read available when the user quickly closes and reopens the tab.
+    queryFn: ({ pageParam }) => personalFiles.conversation(sessionId!, pageParam),
     initialPageParam: 0, getNextPageParam: (page) => page.next_offset ?? undefined,
-    refetchInterval: current ? false : 4000,
+    staleTime: 3000,
   })
   const children = useInfiniteQuery({
-    queryKey: ['personal-files', 'conversation-children', current?.id], enabled: Boolean(current && canRead),
-    queryFn: ({ signal, pageParam }) => personalFiles.list(current.id, '', 'name', false, pageParam, signal),
-    initialPageParam: 0, getNextPageParam: (page) => page.next_offset ?? undefined, refetchInterval: 4000,
+    queryKey: ['personal-files', 'conversation', sessionId, 'children', current?.id],
+    enabled: Boolean(sessionId && current && canRead),
+    queryFn: ({ pageParam }) => personalFiles.list(current.id, '', 'name', false, pageParam),
+    initialPageParam: 0, getNextPageParam: (page) => page.next_offset ?? undefined,
+    staleTime: 3000,
   })
 
   if (!canRead) return <p className='text-sm text-muted-foreground'>当前角色无查看附件的权限。</p>
@@ -45,7 +48,7 @@ export function ConversationDirectory({ sessionId, canRead, preview }: {
         </>}
       </div>
       {listing.isPending && <Skeleton className='h-12' />}
-      {listing.isError && <Button variant='outline' size='sm' onClick={() => void listing.refetch()}>重新加载目录</Button>}
+      {listing.isError && <Button variant='outline' size='sm' onClick={() => void listing.refetch({ cancelRefetch: false })}>重新加载目录</Button>}
       {listing.isSuccess && !items.length && <p className='text-sm text-muted-foreground'>暂无文件。</p>}
       {items.length > 0 && <FileTree className='rounded-none border-0 bg-transparent font-sans [&>div]:p-0' aria-label='会话附件'
         onSelect={(id) => {
@@ -57,8 +60,8 @@ export function ConversationDirectory({ sessionId, canRead, preview }: {
         {items.map((entry) => <FileTreeFile key={entry.id} path={entry.id} name={entry.name} title={entry.name}
           icon={entry.kind === 'folder' ? <Folder className='size-4 text-blue-500' /> : <FileTypeIcon file={entry} />} />)}
       </FileTree>}
-      {listing.hasNextPage && <Button size='sm' variant='ghost' disabled={listing.isFetchingNextPage}
-        onClick={() => void listing.fetchNextPage()}>加载更多</Button>}
+      {listing.hasNextPage && <Button size='sm' variant='ghost' disabled={listing.isFetching}
+        onClick={() => void listing.fetchNextPage({ cancelRefetch: false })}>加载更多</Button>}
     </div>
   )
 }

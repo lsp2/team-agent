@@ -36,6 +36,7 @@ type Props = {
   waiting: boolean
   canUpload: boolean
   canStop: boolean
+  onOpenOptions: () => void
   onStop: () => void
   onSend: (message: SendInput, accepted: () => void) => Promise<void>
 }
@@ -52,7 +53,7 @@ const executionLevels = {
 const choicesLabel = { skill: '已绑定技能', library: '知识库', file: '个人文件' }
 const choiceKey = (item: Choice) => item.kind + ':' + item.id
 
-export function ChatComposer({ options, draft, onDraftChange, attachments, canReadFiles, disabled, busy, waiting, canUpload, canStop, onStop, onSend }: Props) {
+export function ChatComposer({ options, draft, onDraftChange, attachments, canReadFiles, disabled, busy, waiting, canUpload, canStop, onOpenOptions, onStop, onSend }: Props) {
   const { text, selected, model, difficulty } = draft
   const [caret, setCaret] = useState(0)
   const [closed, setClosed] = useState(false)
@@ -68,6 +69,10 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, canRe
   const isReference = Boolean(mention && (!slash || mention.from > slash.from))
   const term = isReference ? mention : slash
   const open = Boolean(term && !closed && !disabled && !busy && !waiting)
+  useEffect(() => {
+    if (open) onOpenOptions()
+  }, [onOpenOptions, open])
+
   const fileTerm = isReference ? (term?.query ?? '').trim().slice(0, 255) : ''
   const [searchTerm, setSearchTerm] = useState('')
   useEffect(() => {
@@ -281,16 +286,16 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, canRe
                     aria-label='上传文件' title={canUpload ? '上传文件（每个文件最多 512 MiB）' : '当前角色无上传权限'}
                     disabled={disabled || busy || waiting || !canUpload}
                     onClick={() => picker.current?.click()}><Plus /></InputGroupButton>
-                  <DropdownMenu>
+                  <DropdownMenu onOpenChange={(next) => { if (next) onOpenOptions() }}>
                     <DropdownMenuTrigger asChild>
                       <InputGroupButton size='sm' variant='outline' className='ms-auto max-w-40 min-w-0 rounded-2xl'
-                        disabled={disabled || busy || waiting || !options?.models.length}
+                        disabled={disabled || busy || waiting || !options}
                         aria-label={modelLabel ? '选择模型，当前为 ' + modelLabel : '选择模型'}>
                         <span className='truncate'>{modelLabel ?? '选择模型'}</span><ChevronDown />
                       </InputGroupButton>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align='end'>
-                      <DropdownMenuLabel>模型</DropdownMenuLabel>
+                      <DropdownMenuLabel>{options?.models.length ? '模型' : '暂无可用模型'}</DropdownMenuLabel>
                       <DropdownMenuRadioGroup value={activeModel ?? ''}
                         onValueChange={(value) => onDraftChange({ model: value === options?.default_model ? null : value })}>
                         {options?.models.map((item) => <DropdownMenuRadioItem value={item.name} key={item.name}>{item.display_name}</DropdownMenuRadioItem>)}

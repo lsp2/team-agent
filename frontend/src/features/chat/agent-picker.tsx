@@ -10,12 +10,13 @@ const groups = [
   { visibility: 'team', label: '团队' },
 ] as const
 
-export function ChatAgentPicker({ agents, value, unavailableName, loading, disabled, onSelect }: {
+export function ChatAgentPicker({ agents, value, unavailableName, loading, disabled, onOpen, onSelect }: {
   agents: ChatAgent[]
   value: string
   unavailableName?: string
   loading: boolean
   disabled: boolean
+  onOpen: () => void
   onSelect: (id: string) => void
 }) {
   const [open, setOpen] = useState(false)
@@ -27,7 +28,8 @@ export function ChatAgentPicker({ agents, value, unavailableName, loading, disab
 
   function changeOpen(next: boolean) {
     setOpen(next)
-    if (!next) setQuery('')
+    if (next) onOpen()
+    else setQuery('')
   }
 
   return (

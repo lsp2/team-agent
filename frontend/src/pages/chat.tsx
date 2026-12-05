@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
+import { queryOptions, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { PanelRight, Plus, Search } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
@@ -18,6 +18,18 @@ import { emptyDock, fileTab, guideTab, openTab, PreviewDock, type DockState } fr
 import { ChatWorkspace } from '@/features/chat/workspace'
 
 type Props = { scope: string; browserClientId?: string; canUpload: boolean; canReadFiles: boolean; canFeedback: boolean }
+
+const agentListQuery = (scope: string) => queryOptions({
+  queryKey: ['chat', scope, 'agents'],
+  queryFn: ({ signal }) => chatApi.agents(signal),
+  staleTime: 3000,
+})
+
+const agentOptionsQuery = (scope: string, agentId: string) => queryOptions({
+  queryKey: ['chat', scope, 'options', agentId],
+  queryFn: ({ signal }) => chatApi.options(agentId, signal),
+  staleTime: 3000,
+})
 
 export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canFeedback }: Props) {
   const client = useQueryClient()
@@ -52,9 +64,7 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canF
   const olderRequest = useRef<AbortController | null>(null)
   const previewToggle = useRef<HTMLButtonElement>(null)
   const conversationSearch = useRef<HTMLInputElement>(null)
-  const agentList = useQuery({
-    queryKey: ['chat', scope, 'agents'], queryFn: ({ signal }) => chatApi.agents(signal), refetchInterval: 15_000,
-  })
+  const agentList = useQuery(agentListQuery(scope))
   const agents = agentList.data?.items ?? []
   const busy = creating || Boolean(sessionId && runningIds.has(sessionId))
   const listKey = ['chat', scope, 'sessions', term]
@@ -80,12 +90,18 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canF
   const draftKey = sessionId ?? 'new:' + agentId
   const drafts = useChatDrafts(scope, draftKey)
   const attachments = useChatAttachments(scope + ':' + draftKey)
+  const availableAgentId = agent?.id ?? ''
   const agentOptions = useQuery({
-    queryKey: ['chat', scope, 'options', agentId],
-    queryFn: ({ signal }) => chatApi.options(agentId, signal),
-    enabled: Boolean(agentId && agent),
-    refetchInterval: 15_000,
+    ...agentOptionsQuery(scope, agentId),
+    enabled: Boolean(availableAgentId),
   })
+  const loadAgentOptions = useCallback(() => {
+    if (availableAgentId) void client.prefetchQuery(agentOptionsQuery(scope, availableAgentId))
+  }, [availableAgentId, client, scope])
+  const viewingKnowledge = dock.open && dock.active === 'knowledge'
+  useEffect(() => {
+    if (viewingKnowledge) loadAgentOptions()
+  }, [loadAgentOptions, viewingKnowledge])
   const localTurn = sessionId ? liveTurns.get(sessionId) : undefined
   const persistedRun = history.data?.turns.find((turn) => turn.status === 'running')
   const progress = useQuery({
@@ -310,6 +326,9 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canF
           streamedTurn = event.turn
           updateLive(id, () => event.turn)
           accepted?.()
+          if (event.turn.files.length) {
+            void client.invalidateQueries({ queryKey: ['personal-files', 'conversation', id] }, { cancelRefetch: false })
+          }
           if (newSessionRequest.current === abort) {
             drafts.initializeSession(id, false)
             selectSession(current)
@@ -468,7 +487,8 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canF
         <div className='flex min-h-14 shrink-0 items-center justify-between gap-3 border-b px-4 py-2'>
           <div className='flex min-w-0 items-center gap-1'>
             <ChatAgentPicker agents={agents} value={agentId} unavailableName={session?.agent_name}
-              loading={agentList.isPending} disabled={creating} onSelect={(id) => changeSession(null, id)} />
+              loading={agentList.isPending} disabled={creating}
+              onOpen={() => void client.prefetchQuery(agentListQuery(scope))} onSelect={(id) => changeSession(null, id)} />
             <ChatContext usage={contextTurn?.context_usage} model={contextModel} />
           </div>
           <Button ref={previewToggle} size='icon' variant='ghost' className='size-9' aria-label={dock.open ? '收起右侧面板' : '打开右侧面板'} title='右侧面板'
@@ -488,7 +508,8 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canF
           canLoadOlder={Boolean(before)} onLoadOlder={() => void loadOlder()} retryDisabled={busy || waiting || generating || !sessionId}
           onRetry={retryTurn} onFeedback={canFeedback ? submitFeedback : undefined} onPreview={showFile} onAnswer={answer} />
         <ChatComposer key={draftKey} options={agentOptions.data} draft={drafts.draft} onDraftChange={drafts.update}
-          attachments={attachments} canReadFiles={canReadFiles} disabled={!agent || history.isError || agentOptions.isError} busy={busy} waiting={waiting}
+          attachments={attachments} canReadFiles={canReadFiles} onOpenOptions={loadAgentOptions}
+          disabled={!agent || history.isError || agentOptions.isLoadingError} busy={busy} waiting={waiting}
           canUpload={canUpload} canStop={generating && stoppingSession !== sessionId}
           onStop={() => void stop()} onSend={send} />
       </section>
