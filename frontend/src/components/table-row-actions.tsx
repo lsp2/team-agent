@@ -4,15 +4,16 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 
 type MenuAction = { label: string; run: () => void }
 
-export function TableRowActions({ name, configure, actions, remove, locked = false }: {
+export function TableRowActions({ name, configure, configureLabel = '配置', actions, remove, locked = false }: {
   name: string
   configure: () => void
+  configureLabel?: string
   actions: MenuAction[]
   remove?: () => void
   locked?: boolean
 }) {
   return <div className='flex justify-end gap-1'>
-    <Button type='button' variant='outline' size='icon-sm' title='配置' aria-label={'配置 ' + name} onClick={configure} disabled={locked}>
+    <Button type='button' variant='outline' size='icon-sm' title={configureLabel} aria-label={configureLabel + ' ' + name} onClick={configure} disabled={locked}>
       <Settings2 aria-hidden='true' />
     </Button>
     {(locked || actions.length > 0) && <DropdownMenu>

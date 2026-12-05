@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { Plus } from 'lucide-react'
-import { EmptyView } from '@/components/empty-view'
+import { Panel } from '@/components/panel'
+import { TableEmptyState } from '@/components/table-empty-state'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -17,10 +18,9 @@ export function SettingsPanel({ config, providers, directions, canEdit, busy, mu
   const [strategy, setStrategy] = useState(config.strategy)
   const [addingDirection, setAddingDirection] = useState(false)
   const models = providers.find((item) => item.id === vendor)?.models ?? []
-  return <div className='space-y-8'>
-    <section className='space-y-3'>
-      <h2 className='font-medium'>学习模型与经验使用</h2>
-      <form className='grid max-w-3xl gap-4 sm:grid-cols-3' onSubmit={(event) => {
+  return <div className='grid gap-4'>
+    <Panel title='学习模型与经验使用'>
+      <form className='grid gap-4 lg:grid-cols-3' onSubmit={(event) => {
         event.preventDefault()
         void mutate('/settings', { provider_id: vendor === 'default' ? null : vendor, model: vendor === 'default' ? null : model, strategy },
           '已保存设置', 'PUT')
@@ -36,21 +36,19 @@ export function SettingsPanel({ config, providers, directions, canEdit, busy, mu
           ]} />
         {canEdit && <Button className='justify-self-start' disabled={busy || (vendor !== 'default' && !model)}>保存设置</Button>}
       </form>
-    </section>
-    <section className='space-y-3'>
-      <div className='flex items-center justify-between gap-2'>
-        <h2 className='font-medium'>学习方向</h2>
-        {canEdit && <Button onClick={() => setAddingDirection(true)}><Plus />新增学习方向</Button>}
-      </div>
-      {directions.length ? <Table>
+    </Panel>
+    <Panel title='学习方向' action={canEdit && <Button size='sm' onClick={() => setAddingDirection(true)}>
+      <Plus aria-hidden='true' />新增学习方向
+    </Button>}>
+      {directions.length ? <Table aria-label='学习方向'>
         <TableHeader><TableRow><TableHead>名称</TableHead><TableHead>所属业务</TableHead><TableHead>改进方式</TableHead><TableHead>说明</TableHead></TableRow></TableHeader>
         <TableBody>{directions.map((row) => <TableRow key={row.id}>
           <TableCell>{row.name}</TableCell><TableCell>{row.business || '通用'}</TableCell>
           <TableCell>{methods[row.method]}</TableCell><TableCell className='whitespace-normal'>{row.description}</TableCell>
         </TableRow>)}</TableBody>
-      </Table> : <EmptyView text='暂无结果' />}
-      {addingDirection && <DirectionDialog busy={busy} mutate={mutate} close={() => setAddingDirection(false)} />}
-    </section>
+      </Table> : <TableEmptyState />}
+    </Panel>
+    {addingDirection && <DirectionDialog busy={busy} mutate={mutate} close={() => setAddingDirection(false)} />}
   </div>
 }
 

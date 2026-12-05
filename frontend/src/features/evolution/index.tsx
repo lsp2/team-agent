@@ -1,12 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ClipboardCheck, Ellipsis, Plus, RefreshCw } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { useDeferredValue, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
-import { EmptyView } from '@/components/empty-view'
 import { StatusBadge } from '@/components/status-badge'
+import { TableEmptyState } from '@/components/table-empty-state'
+import { TableFilter, TableRefresh } from '@/components/table-filter'
+import { TableRowActions } from '@/components/table-row-actions'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -31,8 +34,8 @@ const jobStatuses = {
   completed: { tone: 'success', name: '已完成' }, failed: { tone: 'danger', name: '失败' },
 } as const
 const statusFilters = {
-  review: [['all', '全部状态'], ['pending', '待审核'], ['returned', '已退回'], ['rejected', '未通过']],
-  library: [['all', '全部状态'], ['enabled', '已启用'], ['disabled', '已停用']],
+  review: { pending: '待审核', returned: '已退回', rejected: '未通过' },
+  library: { enabled: '已启用', disabled: '已停用' },
 } as const
 
 export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUpload, canReadFiles, canReadKnowledge }: Props) {
@@ -116,11 +119,10 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
     setExperienceFilter(row.id)
   }
 
-  return <section className='space-y-4'>
-    <h1 className='text-2xl font-semibold'>进化中心</h1>
-    <div className='flex flex-wrap items-center justify-between gap-2'>
-      <Tabs value={tab} onValueChange={(value) => changeTab(value as Tab)} aria-label='进化中心'>
-        <TabsList>{Object.entries(sections).map(([id, label]) => <TabsTrigger key={id} value={id}>{label}</TabsTrigger>)}</TabsList>
+  return <section className='flex min-w-0 flex-col gap-4'>
+    <div className='flex flex-wrap items-center justify-between gap-3'>
+      <Tabs value={tab} onValueChange={(value) => changeTab(value as Tab)} className='min-w-0 overflow-x-auto'>
+        <TabsList aria-label='进化中心视图'>{Object.entries(sections).map(([id, label]) => <TabsTrigger key={id} value={id}>{label}</TabsTrigger>)}</TabsList>
       </Tabs>
       {canWrite && tab === 'review' && <Button onClick={() => setOperation({ type: 'correct' })}><Plus />记录人工纠正</Button>}
       {canWrite && tab === 'learning' && (canUpload || canReadFiles || canReadKnowledge) &&
@@ -128,20 +130,24 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
     </div>
     <div className='flex flex-wrap items-center gap-2'>
       {expTab && <>
-        <Input className='w-56' value={search} type='search' aria-label='搜索经验名称' placeholder='搜索经验名称'
+        <Input className='h-8 w-44' value={search} type='search' aria-label='搜索经验名称' placeholder='搜索经验名称'
           onChange={(event) => { setSearch(event.target.value); setOffset(0) }} />
-        <Filter label='可见性' value={filter} options={[['all', '全部范围'], ['private', '个人'], ['team', '团队']]}
+        <TableFilter label='按可见性筛选' allLabel='全部可见性' value={filter} options={{ private: '个人', team: '团队' }}
           onChange={(value) => { setFilter(value); setOffset(0) }} />
-        <Filter label='状态' value={status} options={statusFilters[tab]}
+        <TableFilter label='按状态筛选' allLabel='全部状态' value={status} options={statusFilters[tab]}
           onChange={(value) => { setStatus(value); setOffset(0) }} />
       </>}
       {tab === 'records' && <Filter label='记录类型' value={records} options={[['usage', '经验调用'], ['jobs', '学习任务']]}
         onChange={(value) => { setRecords(value); setOffset(0); setExperienceFilter('') }} />}
-      {experienceFilter && <Button variant='outline' onClick={() => { setExperienceFilter(''); setOffset(0) }}>清除经验筛选</Button>}
-      <Button variant='outline' size='icon' aria-label='刷新' title='刷新' disabled={active.isFetching}
-        onClick={() => void client.invalidateQueries({ queryKey: root })}><RefreshCw /></Button>
+      {experienceFilter && <Button size='sm' variant='outline' onClick={() => { setExperienceFilter(''); setOffset(0) }}>清除经验筛选</Button>}
+      <TableRefresh busy={active.isFetching} refresh={() => void client.invalidateQueries({ queryKey: root })} />
     </div>
-    {queryError ? <EmptyView text={queryError.message} />
+    {queryError ? <Alert variant='destructive'>
+        <AlertDescription className='flex flex-wrap items-center gap-3'>
+          {queryError.message}
+          <Button variant='outline' size='sm' onClick={() => void client.invalidateQueries({ queryKey: root })}>重新加载</Button>
+        </AlertDescription>
+      </Alert>
       : active.isPending ? <Skeleton className='h-32 w-full' />
       : expTab ? <ExperienceTable rows={experience.data?.items ?? []} review={tab === 'review'} canWrite={canWrite}
         canShare={canShare} mutate={mutate} busy={mutation.isPending} open={setOperation} openUsage={openUsage} />
@@ -153,8 +159,8 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
       : <JobsTable rows={jobs.data?.items ?? []} agentNames={agentNames} canWrite={canWrite} busy={mutation.isPending} mutate={mutate} />}
     {tab !== 'settings' && (offset > 0 || next !== undefined && next !== null) &&
       <div className='flex justify-end gap-2'>
-        <Button variant='outline' onClick={() => setOffset(Math.max(0, offset - 30))} disabled={offset === 0}>上一页</Button>
-        <Button variant='outline' onClick={() => setOffset(next ?? offset)} disabled={next == null}>下一页</Button>
+        <Button variant='outline' size='sm' onClick={() => setOffset(Math.max(0, offset - 30))} disabled={offset === 0}>上一页</Button>
+        <Button variant='outline' size='sm' onClick={() => setOffset(next ?? offset)} disabled={next == null}>下一页</Button>
       </div>}
     {operation && <ExperienceDialog operation={operation} agents={agentList}
       teamAgents={agentList.filter((agent) => agent.visibility === 'team')} directions={directions.data?.items ?? []}
@@ -182,14 +188,14 @@ function Filter({ label, value, options, onChange }: {
   label: string; value: string; options: readonly (readonly [string, string])[]; onChange: (value: string) => void
 }) {
   return <Select value={value} onValueChange={onChange}>
-    <SelectTrigger aria-label={label}><SelectValue /></SelectTrigger>
+    <SelectTrigger size='sm' aria-label={label}><SelectValue /></SelectTrigger>
     <SelectContent>{options.map(([id, name]) => <SelectItem key={id} value={id}>{name}</SelectItem>)}</SelectContent>
   </Select>
 }
 
-function DataTable({ columns, children }: { columns: string[]; children: ReactNode }) {
-  return <Table>
-    <TableHeader><TableRow>{columns.map((name) => <TableHead key={name}>{name}</TableHead>)}</TableRow></TableHeader>
+function DataTable({ label, columns, children }: { label: string; columns: string[]; children: ReactNode }) {
+  return <Table aria-label={label}>
+    <TableHeader><TableRow>{columns.map((name) => <TableHead key={name} className={name === '操作' ? 'text-right' : undefined}>{name}</TableHead>)}</TableRow></TableHeader>
     <TableBody>{children}</TableBody>
   </Table>
 }
@@ -198,14 +204,22 @@ function ExperienceTable({ rows, review, canWrite, canShare, busy, mutate, open,
   rows: Experience[]; review: boolean; canWrite: boolean; canShare: boolean; busy: boolean
   mutate: Mutate; open: (operation: Operation) => void; openUsage: (row: Experience) => void
 }) {
-  if (!rows.length) return <EmptyView text='暂无结果' />
-  return <DataTable columns={['经验名称', '范围', '智能体', '来源', '状态', '更新时间', '操作']}>
+  if (!rows.length) return <TableEmptyState />
+  return <DataTable label={review ? '待审核经验' : '经验库'} columns={['经验名称', '可见性', '智能体', '来源', '状态', '更新时间', '操作']}>
     {rows.map((row) => {
       const reviewable = review && !row.decision && row.status !== 'rejected' && canWrite && row.editable
+      const detail = () => open({ type: 'detail', row: review ? { ...row, version: 0 } : row })
+      const actions = [
+        ...(reviewable ? [{ label: '查看详情', run: detail }] : []),
+        ...(canWrite && (review ? Boolean(row.decision) && (row.editable || canShare) : row.editable && !row.pending_revision)
+          ? [{ label: review ? '编辑并重新提交' : '提交新版本', run: () => open({ type: 'revise', row }) }] : []),
+        ...(!review && canWrite && canShare && row.scope === 'private'
+          ? [{ label: '发布团队版', run: () => open({ type: 'release', row }) }] : []),
+        ...(!review ? [{ label: '查看调用记录', run: () => openUsage(row) }] : []),
+      ]
       return <TableRow key={row.id}>
-        <TableCell><button className='text-left font-medium hover:underline'
-          onClick={() => open({ type: 'detail', row: review ? { ...row, version: 0 } : row })}>{row.content.title}</button></TableCell>
-        <TableCell><StatusBadge tone={row.scope === 'team' ? 'info' : 'neutral'}>{row.scope === 'team' ? '团队' : '个人'}</StatusBadge></TableCell>
+        <TableCell className='min-w-36 max-w-md'><span className='block break-words font-medium'>{row.content.title}</span></TableCell>
+        <TableCell className='whitespace-nowrap'><Badge variant='outline'>{row.scope === 'team' ? '团队' : '个人'}</Badge></TableCell>
         <TableCell>{row.agent_name || '智能体不可用'}</TableCell><TableCell>{row.source.name}</TableCell>
         <TableCell>{review ? <StatusBadge tone={row.status === 'rejected' ? 'danger' : 'warning'}>
           {row.status === 'rejected' ? '未通过' : row.decision ? '已退回' : '待审核'}</StatusBadge>
@@ -213,24 +227,9 @@ function ExperienceTable({ rows, review, canWrite, canShare, busy, mutate, open,
             aria-label={'启用 ' + row.content.title} onCheckedChange={(enabled) => void mutate('/experiences/' + row.id,
               { enabled }, enabled ? '已启用经验' : '已停用经验', 'PATCH')} />
             <span className='text-xs text-muted-foreground'>v{row.version}</span></div>}</TableCell>
-        <TableCell className='whitespace-nowrap'>{formatTableDate(row.updated_at)}</TableCell>
-        <TableCell>
-          <div className='flex items-center gap-1.5'>
-            {reviewable && <Button variant='outline' size='icon' aria-label='审核经验'
-              onClick={() => open({ type: 'review', row })}><ClipboardCheck /></Button>}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild><Button variant='outline' size='icon' aria-label='更多操作'><Ellipsis /></Button></DropdownMenuTrigger>
-              <DropdownMenuContent align='end'>
-                <DropdownMenuItem onSelect={() => open({ type: 'detail', row: review ? { ...row, version: 0 } : row })}>查看详情</DropdownMenuItem>
-                {canWrite && (review ? Boolean(row.decision) && (row.editable || canShare) : row.editable && !row.pending_revision) &&
-                  <DropdownMenuItem onSelect={() => open({ type: 'revise', row })}>{review ? '编辑并重新提交' : '提交新版本'}</DropdownMenuItem>}
-                {!review && canWrite && canShare && row.scope === 'private' &&
-                  <DropdownMenuItem onSelect={() => open({ type: 'release', row })}>发布团队版</DropdownMenuItem>}
-                {!review && <DropdownMenuItem onSelect={() => openUsage(row)}>查看调用记录</DropdownMenuItem>}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </TableCell>
+        <TableCell className='whitespace-nowrap tabular-nums'><time dateTime={row.updated_at}>{formatTableDate(row.updated_at)}</time></TableCell>
+        <TableCell><TableRowActions name={row.content.title} configureLabel={reviewable ? '审核经验' : '查看详情'}
+          configure={reviewable ? () => open({ type: 'review', row }) : detail} actions={actions} /></TableCell>
       </TableRow>
     })}
   </DataTable>
@@ -239,28 +238,29 @@ function ExperienceTable({ rows, review, canWrite, canShare, busy, mutate, open,
 function JobsTable({ rows, agentNames, canWrite, busy, mutate }: {
   rows: Job[]; agentNames: Map<string, string>; canWrite: boolean; busy: boolean; mutate: Mutate
 }) {
-  if (!rows.length) return <EmptyView text='暂无结果' />
-  return <DataTable columns={['学习资料', '智能体', '状态', '候选数', '创建时间', '操作']}>
+  if (!rows.length) return <TableEmptyState />
+  return <DataTable label='学习任务' columns={['学习资料', '智能体', '状态', '候选数', '创建时间', '操作']}>
     {rows.map((row) => <TableRow key={row.id}>
       <TableCell className='max-w-64 truncate' title={row.source}>{row.source}</TableCell>
       <TableCell>{agentNames.get(row.agent_id) || '智能体不可用'}</TableCell>
       <TableCell><StatusBadge tone={jobStatuses[row.status].tone}>{jobStatuses[row.status].name}</StatusBadge>
         {row.error && <div className='mt-1 max-w-64 whitespace-normal text-xs text-muted-foreground'>{row.error}</div>}</TableCell>
-      <TableCell>{row.candidate_count}</TableCell><TableCell>{formatTableDate(row.created_at)}</TableCell>
-      <TableCell>{canWrite && row.status === 'failed' && <Button size='sm' variant='outline' disabled={busy}
+      <TableCell className='tabular-nums'>{row.candidate_count}</TableCell>
+      <TableCell className='whitespace-nowrap tabular-nums'><time dateTime={row.created_at}>{formatTableDate(row.created_at)}</time></TableCell>
+      <TableCell className='text-right'>{canWrite && row.status === 'failed' && <Button size='sm' variant='outline' disabled={busy}
         onClick={() => void mutate('/learning/' + row.id + '/retry', {}, '已重新加入学习队列')}>重试</Button>}</TableCell>
     </TableRow>)}
   </DataTable>
 }
 
 function UsageTable({ rows, open }: { rows: Usage[]; open: (row: Usage) => void }) {
-  if (!rows.length) return <EmptyView text='暂无结果' />
-  return <DataTable columns={['经验', '范围', '智能体', '类型', '调用时间', '操作']}>
+  if (!rows.length) return <TableEmptyState />
+  return <DataTable label='经验调用' columns={['经验', '可见性', '智能体', '类型', '调用时间', '操作']}>
     {rows.map((row) => <TableRow key={row.id}>
-      <TableCell>{row.title} · v{row.version}</TableCell><TableCell>{row.scope === 'team' ? '团队' : '个人'}</TableCell>
+      <TableCell>{row.title} · v{row.version}</TableCell><TableCell><Badge variant='outline'>{row.scope === 'team' ? '团队' : '个人'}</Badge></TableCell>
       <TableCell>{row.agent_name}</TableCell><TableCell>{row.kind === 'chat' ? '对话' : '自动化'}</TableCell>
-      <TableCell>{formatTableDate(row.created_at)}</TableCell>
-      <TableCell><Button variant='outline' size='sm' onClick={() => open(row)}>查看输入</Button></TableCell>
+      <TableCell className='whitespace-nowrap tabular-nums'><time dateTime={row.created_at}>{formatTableDate(row.created_at)}</time></TableCell>
+      <TableCell className='text-right'><Button variant='outline' size='sm' aria-label={'查看输入 ' + row.title} onClick={() => open(row)}>查看输入</Button></TableCell>
     </TableRow>)}
   </DataTable>
 }
