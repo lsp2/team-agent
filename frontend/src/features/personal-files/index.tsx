@@ -1,8 +1,7 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, Download, Ellipsis, Folder, FolderInput, FolderPlus, Home, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronRight, Download, Ellipsis, Folder, FolderInput, FolderPlus, Home, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react'
 import { Fragment, lazy, Suspense, useEffect, useRef, useState, type DragEvent, type HTMLAttributes } from 'react'
 import { toast } from 'sonner'
-import { FileTree, FileTreeActions, FileTreeFile, FileTreeFolder } from '@/components/ai-elements/file-tree'
 import { FilePreviewSkeleton } from '@/components/file-preview-feedback'
 import { FileTypeIcon } from '@/components/file-type-icon'
 import { personalUploadAccept } from '@/lib/file-formats'
@@ -10,11 +9,13 @@ import { TableEmptyState } from '@/components/table-empty-state'
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Progress } from '@/components/ui/progress'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem, SidebarMenuSub } from '@/components/ui/sidebar'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { formatTableDate } from '@/lib/table-date'
@@ -34,13 +35,19 @@ function fileSize(size: number | null) {
   return size >= 1024 ? (size / 1024).toFixed(1) + ' KiB' : size + ' B'
 }
 
-function EntryMenu({ item, writable, onEdit }: { item: Entry; writable: boolean; onEdit: (operation: Operation) => void }) {
+function EntryMenu({ item, writable, onEdit, sidebar = false }: {
+  item: Entry
+  writable: boolean
+  onEdit: (operation: Operation) => void
+  sidebar?: boolean
+}) {
+  const label = item.name + ' 操作'
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type='button' size='icon-sm' variant='ghost' aria-label={item.name + ' 操作'} title={item.name + ' 操作'}>
-          <Ellipsis />
-        </Button>
+        {sidebar
+          ? <SidebarMenuAction type='button' aria-label={label} title={label}><Ellipsis /></SidebarMenuAction>
+          : <Button type='button' size='icon-sm' variant='ghost' aria-label={label} title={label}><Ellipsis /></Button>}
       </DropdownMenuTrigger>
       <DropdownMenuContent align='end' onClick={(event) => event.stopPropagation()}>
         <DropdownMenuItem asChild>
@@ -225,16 +232,38 @@ export function PersonalFilesPage({ selectedFolder, writable }: { selectedFolder
 
   function renderTree(parentId: string) {
     return (children.get(parentId) ?? []).map((item) => {
-      const actions = item.id === parent ? <FileTreeActions><EntryMenu item={item} writable={writable} onEdit={setOperation} /></FileTreeActions> : undefined
-      const props = {
-        ...dropProps(item.id), path: item.id, name: item.name, actions, title: item.name,
-        draggable: writable && !busy, onDragStart: (event: DragEvent) => dragStart(event, item), onDragEnd: dragEnd,
-        className: cn(children.has(item.id) ? '[&>div:first-child]:min-h-10' : 'min-h-10',
-          (dropTarget === item.id || selection.includes(item.id)) && 'rounded-md bg-accent'),
-      }
-      return children.has(item.id)
-        ? <FileTreeFolder {...props} key={item.id}>{expanded.has(item.id) ? renderTree(item.id) : null}</FileTreeFolder>
-        : <FileTreeFile {...props} key={item.id} icon={<Folder className='size-4 text-blue-500' />} />
+      const current = item.id === parent
+      const hasChildren = children.has(item.id)
+      const row = (
+        <SidebarMenuButton type='button' isActive={current || dropTarget === item.id}
+          className={current ? 'pe-8' : undefined}
+          aria-current={current ? 'location' : undefined} title={item.name} onClick={() => openFolder(item.id)}>
+          {hasChildren && <ChevronRight className='transition-transform group-data-[state=open]/collapsible:rotate-90' />}
+          <Folder />
+          <span>{item.name}</span>
+        </SidebarMenuButton>
+      )
+      return (
+        <SidebarMenuItem key={item.id} {...dropProps(item.id)}
+          draggable={writable && !busy} onDragStart={(event) => dragStart(event, item)} onDragEnd={dragEnd}>
+          {hasChildren ? (
+            <Collapsible className='group/collapsible' open={expanded.has(item.id)} onOpenChange={(open) => {
+              setExpanded((previous) => {
+                const next = new Set(previous)
+                if (open) next.add(item.id)
+                else next.delete(item.id)
+                return next
+              })
+            }}>
+              <CollapsibleTrigger asChild>{row}</CollapsibleTrigger>
+              <CollapsibleContent>
+                <SidebarMenuSub>{expanded.has(item.id) ? renderTree(item.id) : null}</SidebarMenuSub>
+              </CollapsibleContent>
+            </Collapsible>
+          ) : row}
+          {current && <EntryMenu item={item} writable={writable} onEdit={setOperation} sidebar />}
+        </SidebarMenuItem>
+      )
     })
   }
 
@@ -245,12 +274,16 @@ export function PersonalFilesPage({ selectedFolder, writable }: { selectedFolder
         <h2 className='shrink-0 border-b px-4 py-3 text-sm font-semibold'>文件夹</h2>
         {folders.isPending ? <Skeleton className='m-3 h-12' /> :
           <ScrollArea className='min-h-0 flex-1' viewportClassName='p-1.5 [&>div]:!block'>
-            <FileTree className='border-0 font-sans' selectedPath={parent ?? ROOT} expanded={expanded}
-              onExpandedChange={setExpanded} onSelect={(id) => openFolder(id === ROOT ? null : id)}>
-              <FileTreeFile path={ROOT} name='根目录' title='根目录' icon={<Home className='size-4' />}
-                {...dropProps(null)} className={cn('min-h-10', dropTarget === ROOT && 'bg-accent')} />
+            <SidebarMenu aria-label='文件夹目录树'>
+              <SidebarMenuItem {...dropProps(null)}>
+                <SidebarMenuButton type='button' isActive={!parent || dropTarget === ROOT}
+                  aria-current={!parent ? 'location' : undefined} onClick={() => openFolder(null)}>
+                  <Home />
+                  <span>根目录</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
               {renderTree(ROOT)}
-            </FileTree>
+            </SidebarMenu>
           </ScrollArea>}
       </aside>
       <div className={cn('grid min-h-0 min-w-0 grid-cols-1', preview && 'lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]')}>
