@@ -54,6 +54,12 @@ class Capabilities(Payload):
     knowledge_bases: list[Reference] = Field(default_factory=list, max_length=100)
 
 
+    @field_validator("tools")
+    @classmethod
+    def remove_retired_memory_toolset(cls, value):
+        return [tool for tool in value if tool != "memory.manage"]
+
+
 class Profiles(Payload):
     agents: Profile = ""
 

@@ -9,6 +9,5 @@ export const TOOLSETS:Toolset[]=[
 {id:'terminal.access',name:'终端',description:'配置终端能力标识。',capabilities:['terminal.run']},
 {id:'agents.delegate',name:'子智能体',description:'配置调用与协同子智能体能力。',capabilities:['agents.list','agents.invoke']},
 {id:'skills.manage',name:'技能管理',description:'浏览并配置可用技能。',capabilities:['skills.list','skills.read','skills.bind']},
-{id:'memory.manage',name:'记忆管理',description:'查看与维护智能体记忆。',capabilities:['memory.read','memory.write','memory.search']},
 ]
 export const LEGACY_DELIVERY_ID='deliverables.export'
