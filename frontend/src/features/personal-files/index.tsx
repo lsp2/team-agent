@@ -121,9 +121,8 @@ export function PersonalFilesPage({ selectedFolder, writable }: { selectedFolder
     setExpanded((current) => new Set([...current, ...folderChain(all, selectedFolder).map((item) => item.id)]))
   }, [selectedFolder, folders.data])
 
-  function choose(id: string, multiple: boolean) {
+  function toggleSelection(id: string) {
     setSelection((current) => {
-      if (!multiple) return [id]
       if (current.includes(id)) return current.filter((item) => item !== id)
       return current.length < MAX_SELECTION ? [...current, id] : current
     })
@@ -230,12 +229,6 @@ export function PersonalFilesPage({ selectedFolder, writable }: { selectedFolder
       const props = {
         ...dropProps(item.id), path: item.id, name: item.name, actions, title: item.name,
         draggable: writable && !busy, onDragStart: (event: DragEvent) => dragStart(event, item), onDragEnd: dragEnd,
-        onClickCapture: (event: React.MouseEvent) => {
-          if (!(event.ctrlKey || event.metaKey) || !(event.target instanceof Element) ||
-              event.target.closest('[role=treeitem]') !== event.currentTarget) return
-          event.stopPropagation()
-          choose(item.id, true)
-        },
         className: cn(children.has(item.id) ? '[&>div:first-child]:min-h-10' : 'min-h-10',
           (dropTarget === item.id || selection.includes(item.id)) && 'rounded-md bg-accent'),
       }
@@ -332,29 +325,19 @@ export function PersonalFilesPage({ selectedFolder, writable }: { selectedFolder
                         <TableRow key={item.id} className={cn('cursor-default', checked && 'bg-muted',
                           isFolder && dropTarget === item.id && 'bg-accent')}
                           {...(isFolder ? dropProps(item.id) : {})}
-                          draggable={writable && !busy} onDragStart={(event) => dragStart(event, item)} onDragEnd={dragEnd}
-                          onClick={(event) => choose(item.id, event.ctrlKey || event.metaKey)}
-                          onDoubleClick={(event) => { if (isFolder && !event.ctrlKey && !event.metaKey) openFolder(item.id) }}>
-                          <TableCell onClick={(event) => event.stopPropagation()}>
+                          draggable={writable && !busy} onDragStart={(event) => dragStart(event, item)} onDragEnd={dragEnd}>
+                          <TableCell>
                             <Checkbox aria-label={'选择 ' + item.name} checked={checked}
                               disabled={!checked && selection.length >= MAX_SELECTION}
-                              onCheckedChange={() => choose(item.id, true)} />
+                              onCheckedChange={() => toggleSelection(item.id)} />
                           </TableCell>
                           <TableCell className='w-full min-w-36'>
                             <a href={isFolder ? '#' + folderPath(item.id).slice(1) : personalFiles.download(item.id)}
                               title={item.name} className='inline-flex max-w-full items-center gap-2 hover:underline'
-                              draggable={false} onClick={(event) => {
-                                event.stopPropagation()
-                                if (event.ctrlKey || event.metaKey) {
-                                  event.preventDefault()
-                                  choose(item.id, true)
-                                } else if (!isFolder) {
-                                  event.preventDefault()
-                                  setPreviewed(item)
-                                } else if (event.detail !== 0) {
-                                  event.preventDefault()
-                                  choose(item.id, false)
-                                }
+                              draggable={false} onClick={isFolder ? undefined : (event) => {
+                                if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+                                event.preventDefault()
+                                setPreviewed(item)
                               }}>
                               {isFolder ? <Folder className='size-4 shrink-0 text-blue-500' /> : <FileTypeIcon file={item} />}
                               <span className='min-w-0 break-all'>{item.name}</span>
