@@ -1,9 +1,10 @@
-import { FileText, Loader2, MessageCircleDashed, RefreshCcw } from 'lucide-react'
+import { CircleAlert, CircleStop, FileText, Loader2, MessageCircleDashed, RefreshCcw } from 'lucide-react'
 import { Fragment } from 'react'
 import { Streamdown } from 'streamdown'
 import { code } from '@streamdown/code'
 import { Attachment, AttachmentContent, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from '@/components/ui/attachment'
 import { Badge } from '@/components/ui/badge'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Bubble, BubbleContent } from '@/components/ui/bubble'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
@@ -93,8 +94,7 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
                           <MessageFiles files={turn.files.filter((file) => file.origin === 'generated')}
                             onPreview={(file) => onPreview(turn.id, file)} />
                           {turn.status === 'running' && !turn.answer && !turn.trace?.some((step) => step.status === 'running') && <span role='status' className='text-muted-foreground'>正在生成…</span>}
-                          {turn.status === 'interrupted' && <Badge variant='outline' className='self-start'>已停止</Badge>}
-                          {turn.status === 'failed' && <Badge variant='outline' className='self-start'>回复未完成</Badge>}
+                          <TurnStatusAlert turn={turn} />
                           {turn.status !== 'running' && <MessageFooter>
                             {turn.answer.trim() && <CopyMessageAction text={turn.answer} label='复制回复' />}
                             <ChatMessageAction label='重新执行' disabled={retryDisabled} onClick={() => onRetry(turn)}>
@@ -114,6 +114,23 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
       )}
     </div>
   )
+}
+
+function TurnStatusAlert({ turn }: { turn: Turn }) {
+  if (turn.status === 'interrupted' && turn.stopped_by_user) {
+    return <Alert role='status'>
+      <CircleStop aria-hidden='true' />
+      <AlertTitle>已停止生成</AlertTitle>
+      <AlertDescription>可通过下方操作重新执行。</AlertDescription>
+    </Alert>
+  }
+  if (turn.status !== 'failed' && turn.status !== 'interrupted' && !turn.failure_message) return null
+
+  return <Alert variant='destructive'>
+    <CircleAlert aria-hidden='true' />
+    <AlertTitle>{turn.status === 'interrupted' ? '本轮执行中断' : '回复未完成'}</AlertTitle>
+    <AlertDescription>{turn.failure_message ?? '可通过下方操作重新执行。'}</AlertDescription>
+  </Alert>
 }
 
 function AssistantReply({ turn, onAnswer }: { turn: Turn; onAnswer: Props['onAnswer'] }) {

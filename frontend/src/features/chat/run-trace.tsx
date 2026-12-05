@@ -1,4 +1,4 @@
-import { Brain, CircleAlert, FileSearch, ListTodo, LoaderCircle } from 'lucide-react'
+import { Brain, CircleX, FileSearch, ListTodo, LoaderCircle } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Button } from '@/components/ui/button'
@@ -47,17 +47,19 @@ const browserActions: Record<string, string> = {
 function ToolStep({ step, onOpenBrowser }: { step: RunStep; onOpenBrowser: (id: number) => void }) {
   const running = step.status === 'running'
   const failed = step.status === 'failed'
-  const pending = step.status === 'pending'
+  const failure = failed ? step.detail : undefined
   const action = step.input?.action
-  const tabId = step.input?.tab_id
   const operation = typeof action === 'string' ? browserActions[action] : undefined
+  const title = operation ? step.title + ' · ' + operation : step.title
+  const pending = step.status === 'pending'
+  const tabId = step.input?.tab_id
   const statusText = step.status === 'interrupted' ? '已中断' : failed ? '未完成' : pending ? '等待执行' : running ? '执行中' : '已完成'
   const line = (
     <TraceLine status={running ? 'running' : failed ? 'error' : pending ? 'pending' : undefined}>
       <TraceIcon>
-        {running ? <LoaderCircle className='animate-spin motion-reduce:animate-none' /> : failed ? <CircleAlert /> : <FileSearch />}
+        {running ? <LoaderCircle className='animate-spin motion-reduce:animate-none' /> : failed ? <CircleX /> : <FileSearch />}
       </TraceIcon>
-      <TraceTitle title={step.name}>{step.title}{operation ? ' · ' + operation : ''}</TraceTitle>
+      <TraceTitle title={failure || step.name}>{failure ? '失败 · ' + failure : title}</TraceTitle>
       <TraceDescription>{statusText}{step.duration_ms !== undefined && ' · ' + (step.duration_ms / 1000).toFixed(1) + ' 秒'}</TraceDescription>
     </TraceLine>
   )
@@ -66,11 +68,12 @@ function ToolStep({ step, onOpenBrowser }: { step: RunStep; onOpenBrowser: (id: 
     <TraceCollapsible>
       <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
       <TraceCollapsibleContent className='space-y-2'>
-        {step.name && <p>工具 <code>{step.name}</code></p>}
+        {failure && <p className='whitespace-pre-wrap break-words text-destructive'>{failure}</p>}
+        {step.name && <p>{title} <code>{step.name}</code></p>}
         {step.input && (
           <Suspense fallback={null}><CodeBlock code={JSON.stringify(step.input, null, 2)} language='json' /></Suspense>
         )}
-        {step.detail && <p className='whitespace-pre-wrap break-words'>{failed ? '失败原因 ' : '结果 '}{step.detail}</p>}
+        {!failed && step.detail && <p className='whitespace-pre-wrap break-words'>结果 {step.detail}</p>}
         {step.name === 'browser_action' && typeof tabId === 'number' && (
           <Button type='button' size='sm' variant='outline' onClick={() => onOpenBrowser(tabId)}>查看网页</Button>
         )}

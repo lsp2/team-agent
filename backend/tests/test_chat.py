@@ -50,6 +50,7 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
     app.include_router(router, prefix="/api/v1")
     calls = []
     upstream_status = 200
+    raw_format = False
     upload_id, other_upload_id = uuid4(), uuid4()
     text_data = "附件正文".encode()
 
@@ -79,6 +80,10 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
         calls.append(json.loads(request.content))
         if upstream_status != 200:
             return httpx.Response(upstream_status, json={"error": "upstream failure"})
+        if raw_format:
+            data = {"choices": [{"delta": {"content": "<｜DSML｜calls>synthetic invalid markup"}, "finish_reason": "stop"}]}
+            return httpx.Response(200, headers={"Content-Type": "text/event-stream"},
+                                  text="data: " + json.dumps(data) + "\n\ndata: [DONE]\n\n")
         return httpx.Response(
             200, headers={"Content-Type": "text/event-stream"},
             text='data: {"choices":[{"delta":{"content":"回答"},"finish_reason":null}]}\n\n'
@@ -127,9 +132,10 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
         assert [model["name"] for model in options["models"]] == ["default", "alternate"]
         assert options["models"][1]["context_window"] == 8192
         assert options["execution_levels"] == {
-            "quick": {"initial_rounds": 3, "max_rounds": 9},
-            "medium": {"initial_rounds": 7, "max_rounds": 17},
-            "complex": {"initial_rounds": 13, "max_rounds": 27},
+            "quick": {"initial_rounds": 10, "max_rounds": 20},
+            "medium": {"initial_rounds": 20, "max_rounds": 50},
+            "complex": {"initial_rounds": 30, "max_rounds": 200},
+            "unlimited": {"initial_rounds": None, "max_rounds": None},
         }
         created = api.post("/api/v1/conversations", json={"agent_id": agent["id"]})
         assert created.status_code == 201, created.text
@@ -157,9 +163,9 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
         with app.state.db.session() as db:
             db.get(ChatTurn, turn["id"]).answer += "<｜｜DSML｜｜ calls>synthetic historical payload"
             db.commit()
-        historical = api.get(endpoint).json()["turns"][0]["answer"]
-        assert historical.startswith("回答")
-        assert "synthetic historical payload" not in historical
+        historical = api.get(endpoint).json()["turns"][0]
+        assert historical["answer"] == "回答"
+        assert "没有执行" in historical["failure_message"]
         assert [(step["title"], step["status"]) for step in turn["trace"]] == [("准备附件", "completed")]
         listing = "/api/v1/conversations"
         assert api.get(listing).json()["items"][0]["running"] is False
@@ -215,7 +221,9 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
         assert [line["type"] for line in events] == ["start", "error"]
         assert "API 基础地址和模型标识" in events[-1]["message"]
         assert "upstream failure" not in events[-1]["message"]
-        assert api.get(endpoint).json()["turns"][-1]["status"] == "failed"
+        failed_turn = api.get(endpoint).json()["turns"][-1]
+        assert failed_turn["status"] == "failed"
+        assert failed_turn["failure_message"] == events[-1]["message"]
         assert calls[-1]["model"] == "default"
         assert {tool["function"]["name"] for tool in calls[-1]["tools"]} == {
             "list_conversation_attachments", "list_enabled_skills", "ask_user", "save_session_file",
@@ -223,6 +231,20 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
         assert calls[-1]["messages"][-2]["content"] == "新结果"
         assert "synthetic historical payload" not in json.dumps(calls[-1]["messages"])
         assert "Analyze files" not in calls[-1]["messages"][0]["content"]
+
+        upstream_status = 200
+        raw_format = True
+        malformed = api.post(endpoint + "/turns", json={
+            "request_id": str(uuid4()), "text": "执行验证", "difficulty": "unlimited",
+        })
+        events = list(map(json.loads, malformed.iter_lines()))
+        assert events[-1]["type"] == "error"
+        assert "没有执行" in events[-1]["message"]
+        assert "synthetic invalid markup" not in malformed.text
+        run = api.get(endpoint).json()["turns"][-1]
+        assert run["status"] == "failed" and run["failure_message"] == events[-1]["message"]
+        with app.state.db.session() as db:
+            assert db.get(ChatTurn, run["id"]).max_steps == 0
     engine.dispose()
 
 

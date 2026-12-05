@@ -142,11 +142,11 @@ def test_quick_budget_extends_when_tools_keep_producing_new_results(monkeypatch)
     async def model(_, __, messages, options):
         requests.append((list(messages), options))
         step = len(requests)
-        if step <= 5:
+        if step <= 12:
             yield {"tool_calls": [{"index": 0, "id": f"query-{step}", "type": "function",
                 "function": {"name": "search_knowledge", "arguments": json.dumps({"query": f"topic-{step}"})}}]}, "tool_calls"
         else:
-            yield {"content": "五次检索已汇总。"}, "stop"
+            yield {"content": "十二次检索已汇总。"}, "stop"
 
     async def knowledge(query, library_id=None):
         return {"items": [query]}
@@ -158,9 +158,9 @@ def test_quick_budget_extends_when_tools_keep_producing_new_results(monkeypatch)
 
     monkeypatch.setattr(chat_runtime, "model_deltas", model)
     updates = asyncio.run(collect())
-    assert len(requests) == 6
+    assert len(requests) == 13
     assert any(kind == "trace" and value["title"] == "自动延长执行" for kind, value in updates)
-    assert ("delta", "五次检索已汇总。") in updates
+    assert ("delta", "十二次检索已汇总。") in updates
 
 
 def test_budget_stops_repeated_calls_and_still_returns_an_answer(monkeypatch):
@@ -182,10 +182,10 @@ def test_budget_stops_repeated_calls_and_still_returns_an_answer(monkeypatch):
 
     monkeypatch.setattr(chat_runtime, "model_deltas", model)
     updates = asyncio.run(collect())
-    assert len(requests) == 4
+    assert len(requests) == 11
     assert requests[-1][1]["tool_choice"] == "none"
     assert "整理最终答复" in requests[-1][0][0]["content"]
-    assert any(kind == "delta" and "未能完成" in value for kind, value in updates)
+    assert any(kind == "failure" and "未能完成" in value for kind, value in updates)
 
 
 def test_tool_timeout_reserves_a_final_reply(monkeypatch):
@@ -275,5 +275,35 @@ def test_repeated_tool_markup_ends_with_safe_reply(monkeypatch):
 
     events = asyncio.run(collect())
     assert calls == 2
-    assert any(kind == "delta" and "未能完成" in text for kind, text in events)
+    assert any(kind == "failure" and "没有执行" in text for kind, text in events)
     assert "raw payload" not in str(events)
+
+
+def test_unlimited_allows_the_model_to_continue_past_200_tool_rounds(monkeypatch):
+    import asyncio
+
+    from app import chat_runtime
+
+    rounds = 0
+
+    async def model(_, __, ___, options):
+        nonlocal rounds
+        rounds += 1
+        assert options.get("tool_choice") != "none"
+        if rounds <= 205:
+            yield {"tool_calls": [{"index": 0, "id": f"repeat-{rounds}", "type": "function",
+                "function": {"name": "list_enabled_skills", "arguments": "{}"}}]}, "tool_calls"
+        else:
+            yield {"content": "处理完毕。"}, "stop"
+
+    monkeypatch.setattr(chat_runtime, "model_deltas", model)
+
+    async def collect():
+        return [event async for event in chat_runtime.run_agent(None, "model",
+            [{"role": "user", "content": "继续处理"}], [], False,
+            difficulty="unlimited", skill_names=["同一结果"])]
+
+    events = asyncio.run(collect())
+    assert rounds == 206
+    assert ("delta", "处理完毕。") in events
+    assert not any(kind == "failure" for kind, _ in events)

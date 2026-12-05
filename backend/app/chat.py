@@ -76,6 +76,7 @@ class ChatTurn(Base):
     request_id: Mapped[str] = mapped_column(String(36))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     status: Mapped[str] = mapped_column(String(16), default="running")
+    failure_message: Mapped[str | None] = mapped_column(Text)
     text: Mapped[str] = mapped_column(Text)
     answer: Mapped[str] = mapped_column(Text, default="")
     model: Mapped[str] = mapped_column(String(128))
@@ -176,7 +177,11 @@ class NewTurn(BaseModel):
 
     @property
     def initial_steps(self) -> int:
-        return self.max_steps if self.max_steps is not None else initial_rounds(self.difficulty) + 1
+        if self.max_steps is not None:
+            return self.max_steps
+        rounds = initial_rounds(self.difficulty)
+        # Zero in the persisted legacy integer means there is no round limit.
+        return 0 if rounds is None else rounds + 1
 
     @field_validator("text")
     @classmethod
@@ -256,8 +261,9 @@ def session_view(row, running=False):
 def turn_view(row):
     data = {key: getattr(row, key) for key in ("id", "text", "answer", "status", "model", "skills", "created_at")}
     answer = strip_tool_markup(row.answer)
-    if answer != row.answer:
-        data["answer"] = (answer + "\n\n" if answer else "") + BLOCKED_TOOL_NOTE
+    data["answer"] = answer
+    data["failure_message"] = row.failure_message or (BLOCKED_TOOL_NOTE if answer != row.answer else None)
+    data["stopped_by_user"] = row.stop_requested
     lease = row.lease_until or row.created_at + timedelta(seconds=LEASE_SECONDS)
     if row.status == "running" and lease.replace(tzinfo=now().tzinfo) < now():
         data["status"] = "interrupted"
@@ -629,7 +635,8 @@ def retry_input(db, session_id, turn_id, request):
     inputs = root.run_input
     if inputs is None:
         inputs = {
-            "max_steps": root.max_steps,
+            "max_steps": root.max_steps or None,
+            "difficulty": "medium" if root.max_steps else "unlimited",
             "file_references": [
                 {"turn_id": root.id, "file_id": file["id"]} for file in root.attachments
                 if file.get("origin") != "generated"
@@ -745,7 +752,7 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None):
                 office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office)
 
 
-def complete_turn(db, turn_id, status, answer, source, trace=None, context_usage=None):
+def complete_turn(db, turn_id, status, answer, source, trace=None, context_usage=None, failure_message=None):
     with db.session() as session:
         conversation = None
         if status == "completed":
@@ -753,18 +760,20 @@ def complete_turn(db, turn_id, status, answer, source, trace=None, context_usage
             conversation = session.scalar(select(ChatSession).join(
                 ChatTurn, ChatTurn.conversation_id == ChatSession.id,
             ).where(ChatTurn.id == turn_id).with_for_update(of=ChatSession))
-        final_status = session.scalar(update(ChatTurn).where(
+        result = session.execute(update(ChatTurn).where(
             ChatTurn.id == turn_id,
             or_(ChatTurn.status == "running", and_(ChatTurn.status == "interrupted", ChatTurn.stop_requested)),
         ).values(
             status=case((ChatTurn.stop_requested, "interrupted"), else_=status),
             answer=answer, model_text=source, run_trace=trace or [], context_usage=context_usage,
-        ).returning(ChatTurn.status))
+            failure_message=case((ChatTurn.stop_requested, None), else_=failure_message),
+        ).returning(ChatTurn.status, ChatTurn.stop_requested)).one_or_none()
+        final_status, stopped_by_user = result if result is not None else ("interrupted", False)
         if final_status == "completed" and conversation is not None:
             conversation.unread_turn_id = turn_id
             conversation.updated_at = now()
         session.commit()
-        return final_status or "interrupted"
+        return final_status, stopped_by_user
 
 
 def event(type_, **data):
@@ -1073,7 +1082,7 @@ async def generate_turn(database, store, payload, reservation, feed):
                     detail = result.get("error") or f"已读取 Office 附件 · {result['location']}"
                     truncated = result.get("next_offset") is not None
                     if truncated:
-                        if payload.initial_steps > 1:
+                        if payload.initial_steps != 1:
                             detail += f"。已截断，可用 {tool} 按范围继续读取"
                         else:
                             detail += "。已截断"
@@ -1106,7 +1115,7 @@ async def generate_turn(database, store, payload, reservation, feed):
                 })
             source = attachment_text(payload.text, history_attachments)
             send_text = attachment_text(
-                payload.text, attachments, preview=4000 if tools_enabled and payload.initial_steps > 1 else None,
+                payload.text, attachments, preview=4000 if tools_enabled and payload.initial_steps != 1 else None,
                 full_text_ids=office_files,
             )
             if view["libraries"]:
@@ -1142,7 +1151,7 @@ async def generate_turn(database, store, payload, reservation, feed):
                 content = send_text
             messages.append({"role": "user", "content": content})
             mcp_tools = {}
-            if mcp_connectors and payload.initial_steps > 1:
+            if mcp_connectors and payload.initial_steps != 1:
                 for connector in mcp_connectors:
                     feed.publish("trace", step={
                         "id": connector.key, "kind": "tool", "title": "发现 MCP 工具", "name": connector.name,
@@ -1173,6 +1182,8 @@ async def generate_turn(database, store, payload, reservation, feed):
                         feed.publish("trace", step=update)
                     elif kind == "context":
                         feed.publish("context", context={**update, "max_tokens": model_window})
+                    elif kind == "failure":
+                        raise HTTPException(502, update)
                     else:
                         size += len(update)
                         if size > MAX_ANSWER:
@@ -1182,7 +1193,8 @@ async def generate_turn(database, store, payload, reservation, feed):
                 raise HTTPException(502, "模型未返回文本回复")
             status = "completed"
     except HTTPException as exc:
-        status, error = "failed", exc.detail
+        detail = strip_tool_markup(exc.detail) if isinstance(exc.detail, str) else ""
+        status, error = "failed", detail or "回复生成失败，请重试"
     except TimeoutError:
         status, error = "failed", "本轮回复超时，请重试"
     except asyncio.CancelledError:
@@ -1196,15 +1208,15 @@ async def generate_turn(database, store, payload, reservation, feed):
         steps = [{**step, "status": "interrupted"} if step["status"] in ("pending", "running") else step
                  for step in feed.trace.values()]
         try:
-            final_status = await anyio.to_thread.run_sync(
-                complete_turn, database, turn_id, status, "".join(feed.pieces), source, steps, feed.context_usage,
+            final_status, stopped_by_user = await anyio.to_thread.run_sync(
+                complete_turn, database, turn_id, status, "".join(feed.pieces), source, steps, feed.context_usage, error,
             )
         except Exception:
             logger.exception("Failed to finish chat turn %s", turn_id)
             feed.publish("error", message="暂时无法保存回复，请重新打开会话")
         else:
             if final_status == "interrupted":
-                feed.publish("stopped")
+                feed.publish("stopped", stopped_by_user=stopped_by_user)
             elif error:
                 feed.publish("error", message=error)
             else:

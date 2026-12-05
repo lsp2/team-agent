@@ -3,7 +3,7 @@ export type Skill = { id: string; name: string }
 export type ChatModel = { name: string; display_name: string; context_window?: number | null }
 export type ChatLibrary = { id: string; name: string }
 export type SessionFile = ChatFile & { turn_id: string }
-type ExecutionLevel = { initial_rounds: number; max_rounds: number }
+type ExecutionLevel = { initial_rounds: number | null; max_rounds: number | null }
 export type Options = {
   default_model: string | null
   models: ChatModel[]
@@ -63,6 +63,8 @@ export type Turn = {
   text: string
   answer: string
   status: 'running' | 'completed' | 'interrupted' | 'failed'
+  failure_message?: string | null
+  stopped_by_user?: boolean
   model: string
   created_at: string
   files: ChatFile[]
@@ -73,7 +75,7 @@ export type Turn = {
   questions: ChatQuestion[]
 }
 export type History = ChatSession & { turns: Turn[]; before: string | null }
-export type RunDifficulty = 'quick' | 'medium' | 'complex'
+export type RunDifficulty = 'quick' | 'medium' | 'complex' | 'unlimited'
 export type SendInput = {
   request_id: string
   text: string
@@ -93,7 +95,8 @@ type TurnEvent =
   | { type: 'context'; context: ChatContextUsage }
   | { type: 'question'; question: ChatQuestion }
   | { type: 'file'; file: ChatFile }
-  | { type: 'done' | 'stopped' }
+  | { type: 'done' }
+  | { type: 'stopped'; stopped_by_user?: boolean }
   | { type: 'error'; message: string }
 
 const base = '/api/v1/conversations'

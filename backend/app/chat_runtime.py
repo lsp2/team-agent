@@ -297,15 +297,20 @@ def reasoning_step(id_, status, started, summary, shown_thought, truncated):
     }
 
 
-RunDifficulty = Literal["quick", "medium", "complex"]
+RunDifficulty = Literal["quick", "medium", "complex", "unlimited"]
 # Each profile sets the initial tool rounds, hard ceiling and extension size.
-RUN_BUDGETS = {"quick": (3, 9, 3), "medium": (7, 17, 5), "complex": (13, 27, 7)}
+RUN_BUDGETS = {
+    "quick": (10, 20, 5),
+    "medium": (20, 50, 10),
+    "complex": (30, 200, 20),
+    "unlimited": (None, None, 0),
+}
 FINAL_RESPONSE_RESERVE = 30
 TIME_TO_FINALIZE = "剩余时间用于整理答复"
 TOOL_FORMAT_RECOVERY = "模型返回了无效的工具调用格式"
 
 
-def initial_rounds(difficulty: RunDifficulty) -> int:
+def initial_rounds(difficulty: RunDifficulty) -> int | None:
     return RUN_BUDGETS[difficulty][0]
 
 
@@ -323,7 +328,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
     budget, ceiling, increment = RUN_BUDGETS[difficulty]
     if max_steps is not None:
         budget = ceiling = max_steps - 1
-    if budget:
+    if budget != 0:
         if ask_user is not None:
             tools.append(ASK_USER)
         if tools_enabled and any(file.text for file in attachments):
@@ -377,8 +382,8 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             available_time = budget_timeout(remaining, FINAL_RESPONSE_RESERVE)
             if available_time == 0:
                 final_reason = TIME_TO_FINALIZE
-            elif step > budget:
-                if budget < ceiling and last_progress_step and last_progress_step >= step - 2:
+            elif budget is not None and step > budget:
+                if ceiling is not None and budget < ceiling and last_progress_step and last_progress_step >= step - 2:
                     budget = min(ceiling, budget + increment)
                     yield "trace", {
                         "id": f"budget-{step}", "kind": "tool", "status": "completed",
@@ -489,15 +494,16 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                     "title": "模型工具调用格式无效", "detail": BLOCKED_TOOL_NOTE,
                 }
                 continue
-            yield "delta", "\n\n本轮未能完成答复。" + BLOCKED_TOOL_NOTE
+            yield "failure", BLOCKED_TOOL_NOTE
             return
         if final_reason:
             if timed_out or not answer.strip():
-                summary = "、".join(list(completed_tools)[-5:])
-                evidence = f"已完成的工具操作：{summary}。" if summary else "当前没有可确认的工具结果。"
-                yield "delta", ("\n\n" if answer.strip() or completed_tools else "") + (
-                    f"本轮未能完成全部答复。{final_reason}。{evidence}"
-                )
+                if final_reason == TOOL_FORMAT_RECOVERY:
+                    yield "failure", BLOCKED_TOOL_NOTE
+                else:
+                    summary = "、".join(list(completed_tools)[-5:])
+                    evidence = f"已完成的工具操作：{summary}。" if summary else "当前没有可确认的工具结果。"
+                    yield "failure", f"本轮未能完成全部答复。{final_reason}。{evidence}"
             return
         if timed_out and can_call:
             final_reason = TIME_TO_FINALIZE

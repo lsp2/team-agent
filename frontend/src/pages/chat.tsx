@@ -323,11 +323,12 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
             return { ...turn, questions: [...questions.values()] }
           })
         } else if (event.type === 'error') {
-          updateLive(id, (turn) => turn ? { ...turn, status: 'failed' } : turn)
-          toast.error(event.message)
+          updateLive(id, (turn) => turn ? { ...turn, status: 'failed', failure_message: event.message } : turn)
         } else {
           const status = event.type === 'stopped' ? 'interrupted' : 'completed'
-          updateLive(id, (turn) => turn ? { ...turn, status } : turn)
+          updateLive(id, (turn) => turn ? {
+            ...turn, status, stopped_by_user: event.type === 'stopped' && event.stopped_by_user,
+          } : turn)
         }
       })
     } catch (error) {

@@ -45,6 +45,7 @@ const executionLevels = {
   quick: { label: '快速', description: '简单问答、一次检索或短操作' },
   medium: { label: '中等', description: '资料整理、常规网页操作或多步查询' },
   complex: { label: '复杂', description: '多网页、多文件或需反复核对的任务' },
+  unlimited: { label: '不限', description: '由模型决定执行轮数和收尾时机' },
 } as const
 
 const choicesLabel = { skill: '已绑定技能', library: '知识库', file: '会话附件' }
@@ -291,7 +292,8 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, sessi
                             <span className='grid gap-0.5'>
                               <span>{label}</span>
                               <span className='text-xs text-muted-foreground'>{description}</span>
-                              {budget && <span className='text-xs text-muted-foreground'>
+                              {budget && budget.initial_rounds !== null && budget.max_rounds !== null &&
+                                <span className='text-xs text-muted-foreground'>
                                 起始 {budget.initial_rounds} 轮 · 最多 {budget.max_rounds} 轮
                               </span>}
                             </span>
@@ -300,7 +302,7 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, sessi
                       </DropdownMenuRadioGroup>
                       <DropdownMenuSeparator />
                       <p className='px-2 py-1.5 text-xs text-muted-foreground'>
-                        每轮可调用多个工具。有新进展时可延长，最终答复另行生成。
+                        每轮可调用多个工具。有新进展时可延长。不限档仍受服务超时保护。
                       </p>
                     </DropdownMenuContent>
                   </DropdownMenu>
