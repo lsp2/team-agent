@@ -9,6 +9,8 @@ export type Entry = {
   updated_at: string
 }
 
+export type FileMention = { id: string; name: string; location: string }
+
 export type Listing = { items: Entry[]; next_offset: number | null }
 export type Directory = Listing & { folder: Entry | null }
 export type Sort = 'name' | 'time'
@@ -28,6 +30,8 @@ function json(method: 'POST' | 'PATCH', body: object): RequestInit {
 }
 
 export const personalFiles = {
+  mentions: (q: string, signal: AbortSignal) =>
+    request<{ items: FileMention[] }>('/mentions?' + new URLSearchParams({ q }), { signal }),
   tree: (signal: AbortSignal) => request<{ items: Entry[] }>('/tree', { signal }),
   list: (parent: string | null, q: string, sort: Sort, reverse: boolean, offset: number, signal: AbortSignal) => {
     const search = new URLSearchParams({ q, sort, reverse: String(reverse), offset: String(offset) })

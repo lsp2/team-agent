@@ -222,6 +222,40 @@ def list_entries(db, actor, parent, *, query="", sort="name", reverse=False, off
             "next_offset": offset + limit if len(rows) > limit else None}
 
 
+def mention_files(db, actor, query):
+    statement = select(Entry).join(Upload, Upload.id == Entry.upload_id).where(
+        *visible(actor), Upload.tenant_id == actor.tenant_id, Upload.user_id == actor.user_id, Upload.status == "completed",
+    )
+    term = name_key(query)
+    if term:
+        statement = statement.where(Entry.name_key.contains(term, autoescape=True)).order_by(
+            case((Entry.name_key.startswith(term, autoescape=True), 0), else_=1),
+        )
+    rows = db.scalars(statement.order_by(Entry.updated_at.desc(), Entry.id).limit(10)).all()
+    return [{
+        "id": row.id, "name": row.name,
+        "location": " / ".join(["根目录", *(item.name for item in reversed(list(ancestry(db, actor, row))))]),
+    } for row in rows]
+
+
+def read_file_references(db, actor, ids):
+    if not ids:
+        return []
+    if not actor.allows("uploads.read"):
+        raise HTTPException(403, "当前账号无权引用个人文件")
+    ids = list(dict.fromkeys(ids))
+    rows = db.execute(select(Entry, Upload).join(Upload, Upload.id == Entry.upload_id).where(
+        *visible(actor), Entry.id.in_(ids), Upload.tenant_id == actor.tenant_id,
+        Upload.user_id == actor.user_id, Upload.status == "completed",
+    ))
+    files = {row.id: {"id": str(upload.id), "personal_entry_id": row.id, "name": row.name,
+                       "size": upload.size, "key": upload.object_key, "content_type": upload.content_type}
+             for row, upload in rows}
+    if len(files) != len(ids):
+        raise HTTPException(404, "引用的个人文件已删除或不可用")
+    return [files[id_] for id_ in ids]
+
+
 def source_folder(db, actor, origin, title, when=None, *, restore=False, zone_name="Asia/Shanghai"):
     row = origin_entry(db, actor, origin)
     if row is not None and (row.deleted_at is None or not restore):

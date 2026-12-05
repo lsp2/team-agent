@@ -31,7 +31,7 @@ def conversation_folder(db, actor, conversation, additions=()):
         for files, created_at in db.execute(history.order_by(ChatTurn.created_at, ChatTurn.id)).yield_per(100):
             if files:
                 earliest = earliest or created_at
-                additions.update(UUID(file["id"]) for file in files if file.get("id"))
+                additions.update(UUID(file["id"]) for file in files if file.get("id") and not file.get("personal_entry_id"))
     if not additions:
         return folder
     lock_tree(db, actor)

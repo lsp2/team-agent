@@ -172,3 +172,39 @@ def test_personal_upload_accepts_platform_formats_only():
     InitiateUpload(request_id=uuid4(), name="connector.zip", size=123)
     with pytest.raises(ValidationError, match="平台暂不支持"):
         InitiateUpload(request_id=uuid4(), name="unsupported.exe", size=123, personal=True)
+
+
+
+def test_mentions_are_file_only_tenant_scoped_and_limited(tmp_path):
+    from datetime import timedelta
+    from uuid import uuid4
+
+    from app.personal_files.entries import mention_files, read_file_references
+    from app.uploads.service import now
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'mentions.db'}")
+    Upload.__table__.create(engine)
+    Entry.__table__.create(engine)
+    owner = SimpleNamespace(tenant_id="tenant", user_id="owner", allows=lambda permission: True)
+    guest = SimpleNamespace(tenant_id="tenant", user_id="guest", allows=lambda permission: True)
+    with Session(engine) as db, db.begin():
+        folder = create_entry(db, owner, "", "匹配目录")
+        sub = create_entry(db, owner, folder.id, "二级")
+        outsider = create_entry(db, guest, "", "其他账号")
+        for index in range(12):
+            upload_id = uuid4()
+            db.add(Upload(id=upload_id, tenant_id=owner.tenant_id, user_id=owner.user_id, request_id=uuid4(),
+                          name=f"匹配{index}.txt", size=1, content_type="text/plain", status="completed",
+                          object_key=f"sample/{index}", expires_at=now() + timedelta(hours=1)))
+            create_entry(db, owner, sub.id, f"匹配{index}.txt", upload_id=upload_id)
+        results = mention_files(db, owner, "匹配")
+        assert len(results) == 10
+        assert all(item["name"].endswith(".txt") for item in results)
+        assert all(item["location"] == "根目录 / 匹配目录 / 二级" for item in results)
+        assert mention_files(db, guest, "匹配") == []
+        with pytest.raises(HTTPException) as denied:
+            read_file_references(db, guest, [results[0]["id"]])
+        assert denied.value.status_code == 404
+        with pytest.raises(HTTPException):
+            read_file_references(db, guest, [outsider.id])
+    engine.dispose()

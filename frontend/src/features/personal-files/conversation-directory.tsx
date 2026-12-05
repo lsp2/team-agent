@@ -47,7 +47,7 @@ export function ConversationDirectory({ sessionId, canRead, preview }: {
       {listing.isPending && <Skeleton className='h-12' />}
       {listing.isError && <Button variant='outline' size='sm' onClick={() => void listing.refetch()}>重新加载目录</Button>}
       {listing.isSuccess && !items.length && <p className='text-sm text-muted-foreground'>暂无文件。</p>}
-      {items.length > 0 && <FileTree className='font-sans' aria-label='会话附件'
+      {items.length > 0 && <FileTree className='rounded-none border-0 bg-transparent font-sans [&>div]:p-0' aria-label='会话附件'
         onSelect={(id) => {
           const entry = items.find((item) => item.id === id)
           if (!entry) return

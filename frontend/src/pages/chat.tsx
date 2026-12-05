@@ -379,10 +379,6 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles }: Pr
     void client.invalidateQueries({ queryKey: ['chat', scope, 'turn', sessionId, turnId] })
   }
 
-  const sessionFiles = sessionId && canReadFiles ? [...new Map(turns.flatMap((turn) => turn.files.map((file) => [
-    file.id, { ...file, turn_id: turn.id },
-  ] as const))).values()].reverse() : []
-
   function updateDock(update: (current: DockState) => DockState) {
     setPreviewDocks((current) => ({ ...current, [dockKey]: update(current[dockKey] ?? emptyDock) }))
   }
@@ -453,9 +449,7 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles }: Pr
           canLoadOlder={Boolean(before)} onLoadOlder={() => void loadOlder()} retryDisabled={busy || waiting || generating || !sessionId}
           onRetry={retryTurn} onPreview={showFile} onAnswer={answer} />
         <ChatComposer key={draftKey} options={agentOptions.data} draft={drafts.draft} onDraftChange={drafts.update}
-          attachments={attachments} sessionFiles={sessionFiles}
-          canLoadOlderFiles={canReadFiles && Boolean(before)} loadingOlderFiles={loadingOlder}
-          onLoadOlderFiles={() => void loadOlder()} disabled={!agent || history.isError || agentOptions.isError} busy={busy} waiting={waiting}
+          attachments={attachments} canReadFiles={canReadFiles} disabled={!agent || history.isError || agentOptions.isError} busy={busy} waiting={waiting}
           canUpload={canUpload} canStop={generating && stoppingSession !== sessionId}
           onStop={() => void stop()} onSend={send} />
       </section>

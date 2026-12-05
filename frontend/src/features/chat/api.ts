@@ -8,7 +8,6 @@ type BoundSkill = Skill & {
 }
 export type ChatModel = { name: string; display_name: string; context_window?: number | null }
 export type ChatLibrary = { id: string; name: string }
-export type SessionFile = ChatFile & { turn_id: string }
 type ExecutionLevel = { initial_rounds: number | null; max_rounds: number | null }
 export type Options = {
   default_model: string | null
@@ -92,6 +91,7 @@ export type SendInput = {
   upload_ids: string[]
   library_ids: string[]
   file_references: { turn_id: string; file_id: string }[]
+  personal_file_ids: string[]
 }
 export type RetryInput = { request_id: string; retry_turn_id: string; browser_client_id?: string }
 type TurnEvent =

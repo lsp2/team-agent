@@ -1,6 +1,8 @@
+import { useQuery } from '@tanstack/react-query'
+import { personalFiles } from '@/features/personal-files/api'
 import { personalUploadAccept } from '@/lib/file-formats'
 import { ArrowUp, BookOpen, ChevronDown, FileText, Plus, RotateCw, Sparkles, Square, X } from 'lucide-react'
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '@/components/ui/input-group'
@@ -12,7 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Command, CommandGroup, CommandItem, CommandList } from '@/components/ui/command'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { createRequestId } from '@/features/uploads/upload-api'
-import { type Options, type RunDifficulty, type SendInput, type SessionFile } from './api'
+import { type Options, type RunDifficulty, type SendInput } from './api'
 import { matchNames, referenceTerm, slashTerm } from './skill-match'
 import { emptyChatDraft, type ChatDraft, type ChatDraftChoice } from './chat-drafts'
 import type { useChatAttachments } from './use-chat-attachments'
@@ -27,10 +29,7 @@ type Props = {
   draft: ChatDraft
   onDraftChange: (patch: Partial<ChatDraft>) => void
   attachments: ReturnType<typeof useChatAttachments>
-  sessionFiles: SessionFile[]
-  canLoadOlderFiles: boolean
-  loadingOlderFiles: boolean
-  onLoadOlderFiles: () => void
+  canReadFiles: boolean
   disabled: boolean
   busy: boolean
   waiting: boolean
@@ -49,11 +48,11 @@ const executionLevels = {
   unlimited: { label: '不限', description: '由模型决定步数' },
 } as const
 
-const choicesLabel = { skill: '已绑定技能', library: '知识库', file: '会话附件' }
+const choicesLabel = { skill: '已绑定技能', library: '知识库', file: '个人文件' }
 const choiceIcons = { skill: Sparkles, library: BookOpen, file: FileText }
 const choiceKey = (item: Choice) => item.kind + ':' + item.id
 
-export function ChatComposer({ options, draft, onDraftChange, attachments, sessionFiles, canLoadOlderFiles, loadingOlderFiles, onLoadOlderFiles, disabled, busy, waiting, canUpload, canStop, onStop, onSend }: Props) {
+export function ChatComposer({ options, draft, onDraftChange, attachments, canReadFiles, disabled, busy, waiting, canUpload, canStop, onStop, onSend }: Props) {
   const { text, selected, model, difficulty } = draft
   const [caret, setCaret] = useState(0)
   const [closed, setClosed] = useState(false)
@@ -69,14 +68,34 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, sessi
   const isReference = Boolean(mention && (!slash || mention.from > slash.from))
   const term = isReference ? mention : slash
   const open = Boolean(term && !closed && !disabled && !busy && !waiting)
-  const groups: { kind: Choice['kind']; items: Choice[] }[] = isReference ? [
-    { kind: 'library', items: (options?.libraries ?? []).map((item) => ({ ...item, kind: 'library' })) },
-    { kind: 'file', items: sessionFiles.map((item) => ({ ...item, kind: 'file' })) },
-  ] : [{ kind: 'skill', items: (options?.skills ?? []).map((item) => ({ ...item, kind: 'skill' })) }]
-  const matched = groups.map((group) => ({
-    ...group, items: matchNames(group.items.filter((item) => !selected.some((picked) =>
-      choiceKey(picked) === choiceKey(item))), term?.query ?? ''),
-  }))
+  const fileTerm = isReference ? (term?.query ?? '').trim().slice(0, 255) : ''
+  const [searchTerm, setSearchTerm] = useState('')
+  useEffect(() => {
+    if (fileTerm === searchTerm) return
+    const timer = window.setTimeout(() => setSearchTerm(fileTerm), 160)
+    return () => window.clearTimeout(timer)
+  }, [fileTerm, searchTerm])
+  const searchingFiles = open && isReference && canReadFiles
+  const search = useQuery({
+    queryKey: ['personal-files', 'mentions', searchTerm],
+    queryFn: ({ signal }) => personalFiles.mentions(searchTerm, signal),
+    enabled: searchingFiles && fileTerm === searchTerm,
+    staleTime: 0,
+  })
+  const hasChoice = (kind: Choice['kind'], id: string) =>
+    selected.some((choice) => choice.kind === kind && choice.id === id)
+  const fileMatches = searchingFiles && fileTerm === searchTerm
+    ? (search.data?.items ?? []).filter((item) => !hasChoice('file', item.id)) : []
+  const libraryMatches = matchNames((options?.libraries ?? []).filter((item) => !hasChoice('library', item.id)), term?.query ?? '')
+    .slice(0, Math.max(5, 10 - fileMatches.length))
+  const matched: { kind: Choice['kind']; items: Choice[] }[] = isReference ? [
+    { kind: 'library', items: libraryMatches.map((item) => ({ ...item, kind: 'library' })) },
+    { kind: 'file', items: fileMatches.slice(0, 10 - libraryMatches.length).map((item) => ({ ...item, kind: 'file' })) },
+  ] : [{
+    kind: 'skill',
+    items: matchNames((options?.skills ?? []).filter((item) => !hasChoice('skill', item.id)), term?.query ?? '')
+      .map((item) => ({ ...item, kind: 'skill' })),
+  }]
   const choices = matched.flatMap((group) => group.items)
   const active = choices.find((item) => choiceKey(item) === activeId) ?? choices[0]
   const effectiveModel = model && options?.models.some((item) => item.name === model) ? model : null
@@ -170,7 +189,8 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, sessi
       request_id: createRequestId(), text: text.trim(), model: effectiveModel, difficulty,
       skill_ids: selected.filter((item) => item.kind === 'skill').map((item) => item.id),
       library_ids: selected.filter((item) => item.kind === 'library').map((item) => item.id),
-      file_references: referencedFiles.map((file) => ({ turn_id: file.turn_id, file_id: file.id })),
+      file_references: referencedFiles.flatMap((file) => file.turn_id ? [{ turn_id: file.turn_id, file_id: file.id }] : []),
+      personal_file_ids: referencedFiles.filter((file) => !file.turn_id).map((file) => file.id),
       upload_ids: attachments.files.flatMap((file) => file.record.uploadId ? [file.record.uploadId] : []),
     }, () => {
       onDraftChange({ ...emptyChatDraft, model, difficulty })
@@ -320,7 +340,7 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, sessi
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}
           onInteractOutside={(event) => { if (event.target === textarea.current) event.preventDefault() }}
-          aria-label={isReference ? '引用知识库或会话附件' : '选择已绑定技能'}>
+          aria-label={isReference ? '引用知识库或个人文件' : '选择已绑定技能'}>
           {choices.length ? (
             <Command shouldFilter={false} value={active ? choiceKey(active) : ''} onValueChange={setActiveId}>
               <CommandList ref={menu} id={listId} className='max-h-56'>
@@ -331,7 +351,13 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, sessi
                       return (
                         <CommandItem key={choiceKey(item)} value={choiceKey(item)}
                           onMouseDown={(event) => event.preventDefault()} onSelect={() => choose(item)}>
-                          <Icon /> <span className='truncate'>{item.name}</span>
+                          <Icon />
+                          <span className='grid min-w-0'>
+                            <span className='truncate'>{item.name}</span>
+                            {item.kind === 'file' && item.location && (
+                              <span className='truncate text-xs text-muted-foreground' title={item.location}>{item.location}</span>
+                            )}
+                          </span>
                         </CommandItem>
                       )
                     })}
@@ -341,17 +367,13 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, sessi
             </Command>
           ) : (
             <p id={listId} role='status' className='px-3 py-2 text-sm text-muted-foreground'>
-              {isReference ? '没有可引用的知识库或会话附件' :
+              {isReference ? (
+                searchingFiles && (fileTerm !== searchTerm || search.isPending) ? '正在搜索个人文件…'
+                  : searchingFiles && search.isError ? '个人文件暂时无法搜索'
+                    : '没有匹配的知识库或个人文件'
+              ) :
                 options?.skills.length ? '没有匹配的技能' : '此智能体暂无可用技能'}
             </p>
-          )}
-          {isReference && canLoadOlderFiles && (
-            <div className='border-t p-1'>
-              <Button type='button' variant='ghost' size='sm' className='w-full justify-start'
-                disabled={loadingOlderFiles} onMouseDown={(event) => event.preventDefault()} onClick={onLoadOlderFiles}>
-                {loadingOlderFiles ? '正在加载…' : '加载更早的会话附件'}
-              </Button>
-            </div>
           )}
         </PopoverContent>
       </Popover>

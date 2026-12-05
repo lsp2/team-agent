@@ -16,6 +16,7 @@ from app.identity.models import LoginSession, Role, Tenant, User
 from app.knowledge.models import Library, LibraryDocument, LibraryGrant
 from app.knowledge.routes import router as knowledge_router
 from app.knowledge.bm25 import IndexEntry, Passage, Posting, replace_document_index
+from app.personal_files.routes import router as files_router
 from app.uploads.service import Upload, now
 from test_platform_providers import make_client
 
@@ -26,6 +27,7 @@ def test_chat_uses_session_file_and_authorized_library_references(tmp_path):
         model.__table__.create(engine)
     app.include_router(router, prefix="/api/v1")
     app.include_router(knowledge_router, prefix="/api/v1")
+    app.include_router(files_router, prefix="/api/v1")
     del app.dependency_overrides[get_principal]
 
     file_id = uuid4()
@@ -143,6 +145,23 @@ def test_chat_uses_session_file_and_authorized_library_references(tmp_path):
         assert turns[-1]["libraries"] == [{"id": "bound", "name": "规章"}]
         assert turns[-1]["files"][0]["id"] == str(file_id)
 
+        mentions = api.get("/api/v1/personal-files/mentions", params={"q": "会议"}).json()["items"]
+        assert len(mentions) == 1 and mentions[0]["location"].startswith("根目录 / Assistant-")
+        personal_id = mentions[0]["id"]
+        personal_reply = api.post(f"/api/v1/conversations/{two}/turns", json={
+            "request_id": str(uuid4()), "personal_file_ids": [personal_id],
+        })
+        assert '"done"' in personal_reply.text, personal_reply.text
+        assert "会话文件正文" in upstream[-1]["messages"][-1]["content"]
+        personal_turn = json.loads(personal_reply.text.splitlines()[0])["turn"]["id"]
+        personal_url = f"/api/v1/conversations/{two}/turns/{personal_turn}/files/{file_id}"
+        assert api.get(personal_url).content == raw
+        assert api.get(f"/api/v1/personal-files/conversations/{two}").json()["folder"] is None
+        retry = api.post(f"/api/v1/conversations/{two}/turns/{personal_turn}/retry", json={
+            "request_id": str(uuid4()),
+        })
+        assert json.loads(retry.text.splitlines()[-1])["type"] == "done"
+
         automatic = api.post(endpoint + "/turns", json={
             "request_id": str(uuid4()), "text": "请检索规章规定",
         })
@@ -191,6 +210,12 @@ def test_chat_uses_session_file_and_authorized_library_references(tmp_path):
         assert api.get("/api/v1/conversations/agents/" + agent_id).json()["libraries"] == []
         assert api.post(endpoint + "/turns", json={"request_id": str(uuid4()), "text": "已撤权",
                                                     "library_ids": ["bound"]}).status_code == 403
+
+        assert api.post("/api/v1/personal-files/delete", json={"ids": [personal_id]}).status_code == 200
+        assert api.get(personal_url).status_code == 404
+        assert api.post(f"/api/v1/conversations/{two}/turns", json={
+            "request_id": str(uuid4()), "personal_file_ids": [personal_id],
+        }).status_code == 404
 
 
 def test_chat_knowledge_still_enforces_personal_and_shared_access(tmp_path):

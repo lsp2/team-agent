@@ -12,7 +12,7 @@ from app.uploads.formats import supports_personal_upload
 from app.uploads.service import Upload, owned_upload
 from .downloads import archive_manifest, download_headers, download_upload, zip_chunks
 from .entries import (
-    create_entry, delete_entries, entry_view, folder_tree, get_entry, list_entries, lock_tree, move_entries, rename_entry, attach_upload,
+    create_entry, delete_entries, entry_view, folder_tree, get_entry, list_entries, lock_tree, mention_files, move_entries, rename_entry, attach_upload,
 )
 from .sources import conversation_folder
 
@@ -69,6 +69,12 @@ def listing(request: Request, principal: Reader, parent_id: NodeId | None = None
             reverse: bool = False, offset: Annotated[int, Query(ge=0)] = 0):
     with _db(request).session() as db:
         return list_entries(db, principal, parent_id or "", query=q.strip(), sort=sort, reverse=reverse, offset=offset)
+
+
+@router.get("/mentions")
+def mentions(request: Request, principal: Reader, q: Annotated[str, Query(max_length=255)] = ""):
+    with _db(request).session() as db:
+        return {"items": mention_files(db, principal, q.strip())}
 
 
 @router.get("/conversations/{session_id}")

@@ -37,7 +37,7 @@ from .knowledge.routes import active_agent_grant, agent_grant, get_library
 from .local_connectors import browser_connector_enabled, call_mcp_tool, configured_connectors, discover_mcp_tools
 from .office_tools import MAX_OFFICE_TEXT, OFFICE_FORMATS, OFFICE_TOOLSET, execute_office_tool
 from .office_writes import OFFICE_WRITE_INPUTS, build_office_file
-from .personal_files.entries import origin_entry, lock_tree
+from .personal_files.entries import origin_entry, lock_tree, read_file_references
 from .personal_files.sources import chat_origin, conversation_folder
 from .personal_files.tools import FILE_TOOLSETS, execute_personal_tool
 from .platform_domain import PlatformRecord, _model_service, _provider_origin, context_defaults, default_agent_model
@@ -178,6 +178,7 @@ class NewTurn(BaseModel):
     skill_ids: list[Annotated[str, Field(min_length=1, max_length=32)]] = Field(default_factory=list, max_length=8)
     upload_ids: list[UUID] = Field(default_factory=list, max_length=8)
     file_references: list[FileReference] = Field(default_factory=list, max_length=8)
+    personal_file_ids: list[Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]] = Field(default_factory=list, max_length=8)
     library_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(default_factory=list, max_length=4)
 
     @property
@@ -197,11 +198,11 @@ class NewTurn(BaseModel):
 
     @model_validator(mode="after")
     def has_content(self):
-        if len(set(self.upload_ids) | {ref.file_id for ref in self.file_references}) > 8:
+        if len(set(self.upload_ids) | {ref.file_id for ref in self.file_references}) + len(set(self.personal_file_ids)) > 8:
             raise ValueError("每条消息最多使用 8 个文件")
         if self.library_ids and not self.text:
             raise ValueError("引用知识库时请输入需要检索的问题")
-        if not (self.text or self.upload_ids or self.file_references):
+        if not (self.text or self.upload_ids or self.file_references or self.personal_file_ids):
             raise ValueError("请输入消息或添加文件")
         return self
 
@@ -481,19 +482,31 @@ def read_session_references(db, principal, session_id, references):
         ChatTurn.conversation_id == session_id,
         ChatTurn.id.in_({reference.turn_id for reference in references}),
     ))}
+    uploads, entries = [], []
     for ref in references:
-        if not any(file["id"] == str(ref.file_id) for file in turns.get(ref.turn_id, [])):
+        file = next((file for file in turns.get(ref.turn_id, []) if file["id"] == str(ref.file_id)), None)
+        if file is None:
             raise HTTPException(404, "无法引用此会话以外的附件")
-    return read_uploads(db, principal, [ref.file_id for ref in references], permission="uploads.read", session_id=session_id)
+        if personal_id := file.get("personal_entry_id"):
+            entries.append(personal_id)
+        else:
+            uploads.append(ref.file_id)
+    return [
+        *read_uploads(db, principal, uploads, permission="uploads.read", session_id=session_id),
+        *read_file_references(db, principal, entries),
+    ]
 
 
-def check_live_file_reference(database, digest, session_id, file_id):
+def check_live_file_reference(database, digest, session_id, file_id, personal_id=None):
     with database.session() as db:
         principal = principal_for_digest(db, digest)
         if not principal.allows("agents.read"):
             raise HTTPException(403, "当前账号无权读取会话资料")
         owned_session(db, principal, session_id)
-        read_uploads(db, principal, [UUID(file_id)], permission="uploads.read", session_id=session_id)
+        if personal_id:
+            read_file_references(db, principal, [personal_id])
+        else:
+            read_uploads(db, principal, [UUID(file_id)], permission="uploads.read", session_id=session_id)
 
 
 def live_knowledge(database, digest, session_id, *, question=None, library_id=None, requires_tool=False):
@@ -597,7 +610,7 @@ def recent_attachment_metadata(db, conversation_id, current):
     for files in (current, *previous):
         for file in files:
             item = {key: file[key] for key in ("name", "size", "content_type")}
-            if file["key"].startswith(CHAT_FILE_PREFIX):
+            if file["key"].startswith(f"{CHAT_FILE_PREFIX}{conversation_id}/") and not file.get("personal_entry_id"):
                 item["source_file_id"] = file["id"]
             entries.setdefault(file["id"], item)
             if len(entries) >= 16:
@@ -613,18 +626,18 @@ def office_attachment_catalog(db, principal, conversation_id, current):
     for files in (current, *older):
         for file in files:
             if PurePath(file["name"]).suffix.lower() in OFFICE_FORMATS:
-                ids.setdefault(file["id"], None)
-    ids = list(ids)[:24]
-    if not ids:
+                ids.setdefault(file["id"], file)
+    candidates = list(ids)[:24]
+    if not candidates:
         return {}
-    visible = {str(upload.id): upload.name for upload in db.scalars(select(Upload).where(
-        Upload.id.in_([UUID(id_) for id_ in ids]), Upload.tenant_id == principal.tenant_id,
+    visible = set(db.scalars(select(Upload.id).where(
+        Upload.id.in_([UUID(id_) for id_ in candidates]), Upload.tenant_id == principal.tenant_id,
         Upload.user_id == principal.user_id, Upload.status == "completed",
-    ))}
-    return {id_: visible[id_] for id_ in ids if id_ in visible}
+    )))
+    return {id_: ids[id_] for id_ in candidates if UUID(id_) in visible}
 
 
-def live_office_attachment(database, digest, session_id, file_id):
+def live_office_attachment(database, digest, session_id, file_id, personal_id=None):
     with database.session() as db:
         actor = principal_for_digest(db, digest)
         if not actor.allows("agents.read") or not actor.allows("uploads.read"):
@@ -633,6 +646,11 @@ def live_office_attachment(database, digest, session_id, file_id):
         agent = get_agent(db, actor, session.agent_id)
         if OFFICE_TOOLSET not in agent.capabilities.get("tools", ()):
             raise HTTPException(403, "当前智能体的 Office 工具集已停用")
+        if personal_id:
+            file = read_file_references(db, actor, [personal_id])[0]
+            if file["id"] != file_id:
+                raise HTTPException(404, "Office 附件已不可用")
+            return file
         entry = origin_entry(db, actor, chat_origin(session_id, file_id))
         if entry is not None and entry.deleted_at is not None:
             raise HTTPException(404, "该会话附件已删除")
@@ -710,6 +728,7 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None):
         files = list({file["id"]: file for file in (
             *read_uploads(db, principal, payload.upload_ids, session_id=session_id, lock=True),
             *read_session_references(db, principal, session_id, payload.file_references),
+            *read_file_references(db, principal, payload.personal_file_ids),
         )}.values())
         libraries = [
             {"id": library.id, "name": library.name}
@@ -729,7 +748,7 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None):
         connector_ids = set(agent.capabilities.get("mcp", ()))
         mcp_connectors = tuple(connector for connector in configured_connectors(request, principal.tenant_id) if connector.key in connector_ids)
         automation_zone = request.app.state.config.automation_timezone if AUTOMATION_TOOLSET in toolsets else None
-        needs_identity = can_personal_file or automation_zone or office_files or can_write_office or libraries or payload.file_references or can_save_file or knowledge_enabled or browser_enabled or mcp_connectors
+        needs_identity = can_personal_file or automation_zone or office_files or can_write_office or libraries or payload.file_references or payload.personal_file_ids or can_save_file or knowledge_enabled or browser_enabled or mcp_connectors
         reference_digest = token_digest(token_from_request(request)) if needs_identity else None
         skill_names = None
         if "skills.manage" in toolsets:
@@ -761,7 +780,7 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None):
         turn = ChatTurn(id=uuid4().hex, conversation_id=session_id, request_id=str(payload.request_id),
                         text=payload.text, model=model, max_steps=payload.initial_steps,
                         retry_of=root.id if root else None,
-                        run_input=payload.model_dump(mode="json", include={"difficulty", "max_steps", "upload_ids", "file_references"}),
+                        run_input=payload.model_dump(mode="json", include={"difficulty", "max_steps", "upload_ids", "file_references", "personal_file_ids"}),
                         skills=[{"id": skill.id, "name": skill.name} for skill in skill_rows], attachments=files, libraries=libraries)
         if payload.upload_ids:
             conversation_folder(db, principal, session, payload.upload_ids)
@@ -1036,11 +1055,11 @@ async def generate_turn(database, store, payload, reservation, feed):
                     return {"error": "请使用当前会话中列出的 Office 附件 ID"}
                 try:
                     file = await anyio.to_thread.run_sync(
-                        live_office_attachment, database, reference_digest, session_id, file_id,
+                        live_office_attachment, database, reference_digest, session_id, file_id, office_files[file_id].get("personal_entry_id"),
                     )
                     result = await execute_office_tool(store, file, tool, args, limit=limit, preview=preview)
                     await anyio.to_thread.run_sync(
-                        live_office_attachment, database, reference_digest, session_id, file_id,
+                        live_office_attachment, database, reference_digest, session_id, file_id, office_files[file_id].get("personal_entry_id"),
                     )
                     return result
                 except HTTPException as exc:
@@ -1065,7 +1084,7 @@ async def generate_turn(database, store, payload, reservation, feed):
                         if file_id not in office_files:
                             return {"error": "请使用当前会话中列出的 Office 附件 ID"}
                         source = await anyio.to_thread.run_sync(
-                            live_office_attachment, database, reference_digest, session_id, file_id,
+                            live_office_attachment, database, reference_digest, session_id, file_id, office_files[file_id].get("personal_entry_id"),
                         )
                     content_type = OFFICE_WRITE_INPUTS[tool][1]
                     async with _file_write_slots:
@@ -1076,7 +1095,7 @@ async def generate_turn(database, store, payload, reservation, feed):
                         )
                 except HTTPException as exc:
                     return {"error": exc.detail}
-                office_files[file["id"]] = file["name"]
+                office_files[file["id"]] = file
                 feed.publish("file", file=file)
                 return file
 
@@ -1092,12 +1111,12 @@ async def generate_turn(database, store, payload, reservation, feed):
                     logger.warning("Chat knowledge search failed (%s)", type(exc).__name__)
                     return {"error": "知识库检索暂时不可用，稍后可以重试"}
 
-            formats = {PurePath(name).suffix.lower() for name in office_files.values()}
+            formats = {PurePath(file["name"]).suffix.lower() for file in office_files.values()}
             office_tools = tuple(definition[0] for suffix, definition in OFFICE_FORMATS.items()
                                  if can_write_office or suffix in formats)
             if office_files:
                 office_metadata = json.dumps([
-                    {"attachment_id": id_, "name": name} for id_, name in office_files.items()
+                    {"attachment_id": id_, "name": file["name"]} for id_, file in office_files.items()
                 ], ensure_ascii=False)
                 messages[0] = {**messages[0], "content": (
                     messages[0]["content"]
@@ -1129,17 +1148,18 @@ async def generate_turn(database, store, payload, reservation, feed):
                     history_attachments.append(replace(attachment, text="", detail="Office 附件"))
                 else:
                     try:
-                        referenced = file["id"] in referenced_file_ids
+                        personal_id = file.get("personal_entry_id")
+                        referenced = personal_id is not None or file["id"] in referenced_file_ids
                         if referenced:
                             await anyio.to_thread.run_sync(
-                                check_live_file_reference, database, reference_digest, session_id, file["id"],
+                                check_live_file_reference, database, reference_digest, session_id, file["id"], personal_id,
                             )
                         attachment = await anyio.to_thread.run_sync(
                             prepare_attachment, store, file, vision, text_budget, image_budget, abandon_on_cancel=True,
                         )
                         if referenced:
                             await anyio.to_thread.run_sync(
-                                check_live_file_reference, database, reference_digest, session_id, file["id"],
+                                check_live_file_reference, database, reference_digest, session_id, file["id"], personal_id,
                             )
                     except HTTPException as exc:
                         attachment = AttachmentContent(file["id"], file["name"], exc.detail)
@@ -1373,7 +1393,14 @@ def attachment(session_id: str, turn_id: str, file_id: UUID, request: Request, p
         file = next((item for item in turn.attachments if item["id"] == str(file_id)), None) if (
             turn and turn.conversation_id == session_id
         ) else None
-        entry = origin_entry(db, principal, chat_origin(session_id, file_id)) if file else None
+        if file and (personal_id := file.get("personal_entry_id")):
+            current = read_file_references(db, principal, [personal_id])[0]
+            if current["id"] != str(file_id):
+                raise HTTPException(404, "消息附件不存在")
+            file = current
+            entry = None
+        else:
+            entry = origin_entry(db, principal, chat_origin(session_id, file_id)) if file else None
         if file is None or (entry is not None and entry.deleted_at is not None):
             raise HTTPException(404, "消息附件不存在")
         name = entry.name if entry is not None else file["name"]
