@@ -208,42 +208,48 @@ export function ModelProviders({ scope, canWrite }: { scope: string; canWrite: b
             <div className='grid gap-4 border-t pt-4 sm:grid-cols-2'>
               <section className='min-w-0'>
                 <h3 className='text-sm font-semibold'>引用智能体</h3>
-                {selected.agents.length ? <ItemGroup className='mt-2 gap-2' aria-label='引用智能体'>
-                  {selected.agents.map((agent) => {
-                    const template = isTemplate(agent.visibility)
-                    const Icon = template ? LayoutTemplate : Bot
-                    return <Item key={agent.id} role='listitem' size='sm' variant='outline'>
-                      <ItemHeader className='min-w-0'>
-                        <ItemMedia variant='icon' aria-hidden='true'><Icon /></ItemMedia>
-                        <ItemContent className='min-w-0'>
-                          <ItemTitle className='block w-full break-words'>{agent.name}</ItemTitle>
-                          {agent.description && <ItemDescription className='break-words' title={agent.description}>{agent.description}</ItemDescription>}
-                        </ItemContent>
-                      </ItemHeader>
-                      <ItemFooter className='min-w-0 flex-col items-start'>
-                        <div className='flex flex-wrap items-center gap-2'>
-                          <ScopeBadge scope={visibilityGroup(agent.visibility)} />
-                          {template && <Badge variant='outline'>模板</Badge>}
-                          {agent.status && <StatusBadge tone={publicationTones[agent.status]}>{publicationLabels[agent.status]}</StatusBadge>}
-                          <span className='text-xs text-muted-foreground'>{agent.runtime === 'agent' ? '智能体运行时' : '用户运行时'}</span>
-                          <ResourceCreator username={agent.creator_username} />
-                        </div>
-                        {agent.tags.length > 0 && <div className='flex flex-wrap items-center gap-1'>
-                          {agent.tags.slice(0, 3).map((tag) => <Badge key={tag} variant='outline' className='max-w-full truncate'>{tag}</Badge>)}
-                          {agent.tags.length > 3 && <span className='text-xs text-muted-foreground' title={agent.tags.slice(3).join('、')}>+{agent.tags.length - 3}</span>}
-                        </div>}
-                      </ItemFooter>
-                    </Item>
-                  })}
-                </ItemGroup> : <p className='mt-2 text-sm text-muted-foreground'>暂无引用</p>}
+                {selected.agents.length ? (
+                  <ScrollArea className='-mx-1.5 mt-0.5' viewportClassName='!h-auto max-h-80 p-1.5 [&>div]:!block'>
+                    <ItemGroup className='gap-2' aria-label='引用智能体'>
+                      {selected.agents.map((agent) => {
+                        const template = isTemplate(agent.visibility)
+                        const Icon = template ? LayoutTemplate : Bot
+                        return <Item key={agent.id} role='listitem' size='sm' variant='outline' className='gap-2 px-3 py-2'>
+                          <ItemHeader className='min-w-0'>
+                            <ItemMedia variant='icon' aria-hidden='true'><Icon /></ItemMedia>
+                            <ItemContent className='min-w-0 gap-0.5'>
+                              <ItemTitle className='block w-full break-words'>{agent.name}</ItemTitle>
+                              {agent.description && <ItemDescription className='break-words leading-snug' title={agent.description}>{agent.description}</ItemDescription>}
+                            </ItemContent>
+                          </ItemHeader>
+                          <ItemFooter className='min-w-0 flex-col items-start gap-1'>
+                            <div className='flex flex-wrap items-center gap-x-2 gap-y-1'>
+                              <ScopeBadge scope={visibilityGroup(agent.visibility)} />
+                              {template && <Badge variant='outline'>模板</Badge>}
+                              {agent.status && <StatusBadge tone={publicationTones[agent.status]}>{publicationLabels[agent.status]}</StatusBadge>}
+                              <span className='text-xs text-muted-foreground'>{agent.runtime === 'agent' ? '智能体运行时' : '用户运行时'}</span>
+                              <ResourceCreator username={agent.creator_username} />
+                            </div>
+                            {agent.tags.length > 0 && <div className='flex flex-wrap items-center gap-1'>
+                              {agent.tags.slice(0, 3).map((tag) => <Badge key={tag} variant='outline' className='max-w-full truncate'>{tag}</Badge>)}
+                              {agent.tags.length > 3 && <span className='text-xs text-muted-foreground' title={agent.tags.slice(3).join('、')}>+{agent.tags.length - 3}</span>}
+                            </div>}
+                          </ItemFooter>
+                        </Item>
+                      })}
+                    </ItemGroup>
+                  </ScrollArea>
+                ) : <p className='mt-2 text-sm text-muted-foreground'>暂无引用</p>}
               </section>
               <section className='min-w-0'>
                 <h3 className='text-sm font-semibold'>最近变更</h3>
-                <ul className='mt-2 space-y-1 text-sm text-muted-foreground'>
-                  {selected.changes.map((change, index) => (
-                    <li key={change.at + '-' + index}>{changeLabels[change.action]} · {change.actor} · {new Date(change.at).toLocaleString()}</li>
-                  ))}
-                </ul>
+                <ScrollArea className='-mx-1.5 mt-0.5' viewportClassName='!h-auto max-h-80 p-1.5 [&>div]:!block'>
+                  <ul className='space-y-1 text-sm leading-snug text-muted-foreground'>
+                    {selected.changes.map((change, index) => (
+                      <li key={change.at + '-' + index} className='break-words'>{changeLabels[change.action]} · {change.actor} · {new Date(change.at).toLocaleString()}</li>
+                    ))}
+                  </ul>
+                </ScrollArea>
               </section>
             </div>
           </div>
