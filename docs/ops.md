@@ -36,6 +36,90 @@ pnpm --dir frontend install --frozen-lockfile
 
 从 `.env.example` 准备部署配置，并设置内网入口 `WEB_BIND`、`WEB_PORT`。构建环境先提供 `docker/minio/minio` 所需的 Linux 二进制，再执行 `docker compose up -d --build --wait`。默认 Web 端口为 8180，前端容器通过 Compose 网络访问 API。对话服务使用独立的 `chat-worker`，与 `api` 共用后端镜像和数据库、对象存储配置。Worker 无需映射宿主机端口。检查同源的 `/api/v1/health`、`/api/v1/storage/status` 和 `/api/v1/openapi.json`。
 
+## Docker 部署验收
+
+在 Ubuntu 测试主机的工程根目录、同一个终端中执行。测试项目有独立的数据卷和端口。Compose 镜像标签由宿主机共享，有正式部署的主机请用已验证的交付镜像，或在独立主机上构建。
+
+### 1. 准备测试配置
+
+```sh
+docker compose version
+test -f .env.docker-test || install -m 600 .env.example .env.docker-test
+dc() { docker compose --env-file .env.docker-test -p agent-dev-test "$@"; }
+```
+
+编辑 `.env.docker-test`，修改已有的同名项，补上三个存储端口。
+
+| 配置项 | 测试值 |
+| --- | --- |
+| `TENANT_ID` | `docker-test` |
+| `INITIAL_ADMIN_PASSWORD` | 自设测试管理员密码，至少 8 个字符 |
+| `AGENT_SECRET_KEY`、`POSTGRES_PASSWORD`、`S3_SECRET_KEY` | 分别生成一个独立测试密钥，可用 `openssl rand -hex 32` |
+| `WEB_PORT` | `18180` |
+| `POSTGRES_HOST_PORT` | `55433` |
+| `MINIO_HOST_PORT` | `19000` |
+| `MINIO_CONSOLE_PORT` | `19001` |
+
+默认使用测试主机的内网 IP 访问。只在本机验收时，可另加 `WEB_BIND=127.0.0.1`。
+
+### 2. 构建并启动
+
+工程目录有与宿主机架构匹配的 `docker/minio/minio` 二进制时，可直接构建并启动全部服务。
+
+```sh
+dc config --quiet
+dc up -d --build --wait --wait-timeout 120
+```
+
+若只克隆了 Git 源码，通常没有 MinIO 二进制。当前开发主机已有 `agent-dev-minio:local` 镜像。在同架构的测试机可直接使用以下方法。
+
+```sh
+# 在已有镜像的主机上导出，再把 tar 传到测试机。
+docker image save -o agent-dev-minio.tar agent-dev-minio:local
+```
+
+```sh
+# 在测试机上执行。镜像已经存在时跳过第一行。
+docker image load -i agent-dev-minio.tar
+dc config --quiet
+dc build api web
+dc up -d --no-build --wait --wait-timeout 120
+```
+
+完全隔离外网的测试机可先载入[离线部署](#离线部署)中的全部镜像，再运行 `dc up -d --no-build --pull never --wait --wait-timeout 120`。
+
+### 3. 验收
+
+```sh
+dc ps
+curl -fsS http://127.0.0.1:18180/api/v1/health
+curl -fsS http://127.0.0.1:18180/api/v1/storage/status
+dc exec -T chat-worker /app/.venv/bin/python -c 'import json,urllib.request; s=json.load(urllib.request.urlopen("http://127.0.0.1:8000/api/v1/storage/status",timeout=5)); assert s["database"] and s["object_store"], s; print(s)'
+```
+
+五个服务均应运行，Web、API、PostgreSQL 和 MinIO 应通过健康检查，API 与 Worker 的存储检查均应显示数据库和对象存储可用。随后打开 `http://<测试主机内网IP>:18180/`。
+
+| 操作 | 通过标准 |
+| --- | --- |
+| 登录 | 使用租户 `docker-test`、用户 `admin` 和初始密码进入概览。 |
+| 普通对话 | 在平台配置中添加供应商并设定默认模型。创建智能体，发送消息，能收到并保存完整回复。 |
+| 排队与重启 | `dc stop chat-worker` 后开新会话发送消息，应显示「正在排队」。`dc restart api` 后刷新，等待状态仍在。5 分钟内执行 `dc start chat-worker`，该轮应完成。 |
+| 取消排队 | 再次停止 Worker，发送消息并点击「停止」，随后启动 Worker，该轮保持已停止。 |
+| 文件上传和下载 | 在个人文件上传、预览、下载一份小文本。再上传一份 512 MiB 的允许类型文件，下载后用 `sha256sum` 与原件比对。 |
+| 知识库后台索引 | 上传包含唯一关键词的小文本，等待索引成功，再检索该关键词并确认命中。 |
+| 数据持久化 | 运行 `dc down` 后，用 `dc up -d --no-build --wait --wait-timeout 120` 重新启动。再次登录后，已完成的会话和上传文件仍可访问。 |
+
+模型供应商要能从 API 和 Worker 容器访问。容器内的 `127.0.0.1` 指向容器自身。没有可用测试模型时，将普通对话和排队完成两项记为待验收。
+
+### 4. 排查与收尾
+
+```sh
+dc logs --tail 80 web api chat-worker postgres minio
+dc down
+```
+
+`dc down` 停止并移除测试容器和网络，保留测试数据卷。另开终端时，先重新定义 `dc`。
+
 ## 对话队列与排查
 
 每个对话 Worker 的并发轮数由 `CHAT_WORKER_SLOTS` 控制，默认 4，可配置 1–32。等待用户回答问卷的轮次也占一个名额。每个用户最多等待 8 轮，达到上限后新提交返回 HTTP 429。等待超过 5 分钟的轮次显示中断。此并发配置的单位是执行轮次，实际容量还取决于模型供应商和共享存储。

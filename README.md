@@ -17,7 +17,7 @@ pnpm --dir frontend install --frozen-lockfile
 
 ## Compose 部署
 
-Compose 分别运行前端、API、对话 Worker、PostgreSQL 和 MinIO。API 与 Worker 共用后端镜像。默认 Web 端口为 8180。在线构建、离线镜像以及初始管理员配置见 [运维与部署](docs/ops.md)。
+Compose 分别运行前端、API、对话 Worker、PostgreSQL 和 MinIO。API 与 Worker 共用后端镜像。默认 Web 端口为 8180。手动验收请按 [Docker 部署验收](docs/ops.md#docker-部署验收) 操作。在线构建、离线镜像以及初始管理员配置见 [运维与部署](docs/ops.md)。
 
 ## 文档入口
 
