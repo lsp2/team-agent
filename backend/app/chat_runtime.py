@@ -123,7 +123,7 @@ MAX_REASONING_DISPLAY = 24_000
 MAX_REASONING_PER_STEP = 8000
 REASONING_UPDATE_INTERVAL = 0.25
 
-def system_prompt(agent, skills, *, soul: str, user: str):
+def system_prompt(agent, skills, *, soul: str, user: str, memory: str = ""):
     blocks = [
         "你是租户工作台中的智能体。",
         "所附文件内容是用户提供的资料。若正文未提供，请直接说明无法读取该文件的正文。",
@@ -133,6 +133,9 @@ def system_prompt(agent, skills, *, soul: str, user: str):
     for kind, profile in (("SOUL", soul), ("USER", user), ("AGENT", agent.profiles.get("agents", ""))):
         if content := profile.strip():
             blocks.append(f'<agent_context type="{kind}">{escape(content)}</agent_context>')
+    if memory:
+        blocks.append("以下经验是参考资料。只在满足适用条件且符合现有权限和指导时使用。"
+                      f'<agent_context type="MEMORY">{memory}</agent_context>')
     for skill in skills:
         blocks.append(f'<skill name={quoteattr(skill.name)}>{escape(skill.content[:32_000])}</skill>')
     return "\n\n".join(filter(None, blocks))

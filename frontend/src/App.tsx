@@ -1,6 +1,7 @@
 import { PersonalFilesPage } from '@/features/personal-files'
 import { useChatBrowser } from '@/features/browser-extension/use-chat-browser'
 import { AutomationPage } from '@/features/automation'
+import { EvolutionPage } from '@/features/evolution'
 import { ApprovalsPage } from '@/features/approvals'
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
@@ -156,6 +157,11 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     if (route === 'automation') return can('agents.read')
       ? <AutomationPage canWrite={can('agents.write')} />
       : <Alert><AlertDescription>当前角色无法查看自动化任务</AlertDescription></Alert>
+    if (route === 'evolution') return can('agents.read')
+      ? <EvolutionPage key={scope} scope={scope} canWrite={can('agents.write')} canShare={can('agents.share')}
+        canConfigure={can('platform.write')} canUpload={can('uploads.write') && can('uploads.read')}
+        canReadFiles={can('uploads.read')} canReadKnowledge={can('knowledge.read')} />
+      : <Alert><AlertDescription>当前角色无法查看进化中心</AlertDescription></Alert>
     if (route === 'collaboration') return <OperationsPage />
     if (route === 'knowledge') {
       return <KnowledgePage scope={scope} canWrite={can('knowledge.write')} canShare={can('knowledge.share')}

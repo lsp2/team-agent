@@ -62,7 +62,7 @@ class Database:
                     connection.exec_driver_sql("SELECT pg_advisory_xact_lock(7305173)")
                 Base.metadata.create_all(connection)
                 if inspect(connection).has_table("modules"):
-                    connection.execute(update(Module).where(Module.id == "skills").values(stage="已接入"))
+                    connection.execute(update(Module).where(Module.id.in_(("skills", "evolution"))).values(stage="已接入"))
                 if engine.dialect.name == "postgresql" and inspect(connection).has_table("identity_users"):
                     self._migrate_identity_users(connection)
                 if engine.dialect.name == "postgresql":

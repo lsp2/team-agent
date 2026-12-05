@@ -119,13 +119,15 @@ def authorize_job(db, job):
 
 def prepare_run(state, job):
     from app.chat_runtime import system_prompt
+    from app.evolution.service import recall
     from app.platform_domain import context_defaults, resolve_agent_model_for_state
 
-    with state.db.session() as db:
+    with state.db.session() as db, db.begin():
         principal, agent, skills = authorize_job(db, job)
         service, model = resolve_agent_model_for_state(state, db, agent)
         context = context_defaults(db, principal)
-        instructions = system_prompt(agent, skills, soul=context.soul, user=context.user)
+        memory = recall(db, principal, agent, f"{job.name}\n{job.description}", "automation", job.run_id, job.task_id)
+        instructions = system_prompt(agent, skills, soul=context.soul, user=context.user, memory=memory)
         instructions += "\n这是后台定时任务。请根据任务描述完成工作，并在最终答复中给出结果。"
         tools = set(agent.capabilities.get("tools", ()))
         use_knowledge = ("knowledge.search" in tools and principal.allows("knowledge.read")

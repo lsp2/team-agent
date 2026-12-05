@@ -12,6 +12,8 @@ from sqlalchemy import event
 
 from app.agents_domain.models import AgentRecord
 from app.chat import ChatSession, ChatTurn, complete_turn, router
+from app.evolution.models import Direction, Experience, Revision, Term, Usage
+from app.evolution.service import publish_revision
 from app.identity.http import get_principal
 from app.uploads.service import Upload, expire_batch, now
 from app.skills_domain.models import SkillBinding, SkillRecord
@@ -47,6 +49,8 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
     app, _, engine = make_client(tmp_path)
     ChatSession.__table__.create(engine)
     ChatTurn.__table__.create(engine)
+    for table in (Direction, Experience, Revision, Term, Usage):
+        table.__table__.create(engine)
     app.include_router(router, prefix="/api/v1")
     calls = []
     upstream_status = 200
@@ -108,6 +112,13 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
             "capabilities": {"tools": ["skills.manage", "platform.files"]},
         }).json()
         with app.state.db.session() as db:
+            experience = Experience(id=uuid4().hex, tenant_id="tenant-a", owner_id="owner",
+                                    scope="private", agent_id=agent["id"])
+            db.add(experience)
+            publish_revision(db, experience, {
+                "title": "消息检查", "trigger": "第一条消息", "guidance": "核对 <报告> 版本。",
+                "exceptions": "", "verification": "", "evidence": "",
+            }, {}, "owner")
             legacy_agent = db.get(AgentRecord, agent["id"])
             legacy_agent.profiles = {**legacy_agent.profiles, "soul": "legacy soul",
                                      "user": "legacy user", "memory": "legacy memory"}
@@ -206,6 +217,11 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
         assert "other user" not in instructions
         assert instructions.count("agent profile") == 1
         assert instructions.index("agent profile") < instructions.index("Analyze files")
+        assert instructions.index("agent profile") < instructions.index('<agent_context type="MEMORY">')
+        assert "核对 &lt;报告&gt; 版本。" in instructions
+        with app.state.db.session() as db:
+            memory_usage = db.query(Usage).filter_by(run_id=turn["id"]).one()
+            assert memory_usage.version == 1 and memory_usage.input_summary == body["text"]
 
         assert api.post(endpoint + "/turns", json=body).status_code == 409
         assert len(calls) == 1

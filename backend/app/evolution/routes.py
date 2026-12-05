@@ -1,0 +1,363 @@
+from typing import Literal
+from uuid import uuid4
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from sqlalchemy import and_, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import aliased
+
+from app.agents_domain.models import AgentRecord, now
+from app.agents_domain.routes import Reader, Writer, _db
+from app.automation.tasks import AutomationTask
+from app.chat import ChatSession, get_agent
+from app.platform_domain import PlatformRecord
+
+from .models import Direction, Experience, LearningJob, Revision, Usage
+from .schemas import Content, Correction, Decision, DirectionInput, Learn, Release, SettingsInput, Toggle
+from .service import SETTINGS_KEY, publish_revision, settings, source_file
+
+router = APIRouter(prefix="/evolution", tags=["evolution"])
+PAGE_SIZE = 30
+
+
+def allowed_experiences(principal):
+    owns = and_(Experience.scope == "private", Experience.owner_id == principal.user_id)
+    team = and_(Experience.scope == "team", or_(
+        Experience.status == "published", Experience.owner_id == principal.user_id,
+        principal.allows("approvals.review"),
+    ))
+    return Experience.tenant_id == principal.tenant_id, or_(owns, team)
+
+
+def experience(db, principal, id_, *, lock=False):
+    query = select(Experience).where(Experience.id == id_, *allowed_experiences(principal))
+    row = db.scalar(query.with_for_update() if lock else query)
+    if not row:
+        raise HTTPException(404, "经验不存在")
+    return row
+
+
+def require_manager(principal, item, *, submitter=False):
+    if item.scope == "private" or principal.allows("approvals.review"):
+        return
+    if submitter and item.owner_id == principal.user_id and principal.allows("agents.share"):
+        return
+    raise HTTPException(403, "没有团队经验审核权限")
+
+
+def target(db, principal, payload, *, team=False):
+    agent = get_agent(db, principal, payload.agent_id)
+    if team and agent.visibility != "team":
+        raise HTTPException(422, "团队经验须绑定已发布的团队智能体")
+    direction = db.get(Direction, payload.direction_id) if payload.direction_id else None
+    if payload.direction_id and (not direction or direction.tenant_id != principal.tenant_id):
+        raise HTTPException(404, "学习方向不存在")
+    return agent, direction
+
+
+def candidate(db, principal, agent, direction, content, source, *, scope="private"):
+    row = Experience(id=uuid4().hex, tenant_id=principal.tenant_id, owner_id=principal.user_id,
+                     scope=scope, agent_id=agent.id, direction_id=direction.id if direction else None,
+                     business=direction.business if direction else "",
+                     draft=content, draft_source=source)
+    db.add(row)
+    db.flush()
+    return row
+
+
+def experience_view(item, revision, principal, *, review=False, agent_name=None):
+    editable = item.scope == "private" or principal.allows("approvals.review")
+    see_draft = editable or item.owner_id == principal.user_id
+    is_candidate = (review or not revision) and see_draft
+    return {"id": item.id, "agent_id": item.agent_id, "agent_name": agent_name, "direction_id": item.direction_id,
+            "business": item.business, "scope": item.scope, "status": item.status,
+            "enabled": item.enabled, "version": item.version, "latest_version": item.latest_version,
+            "pending_revision": see_draft and bool(item.draft), "editable": editable,
+            "content": item.draft if is_candidate else revision.content if revision else None,
+            "source": item.draft_source if is_candidate else revision.source if revision else None,
+            "decision": item.decision if see_draft else None, "updated_at": item.updated_at}
+
+
+@router.get("/experiences")
+def list_experiences(request: Request, principal: Reader,
+                     view: Literal["review", "library"] = "library",
+                     scope: Literal["all", "private", "team"] = "all",
+                     status: Literal["all", "enabled", "disabled", "pending", "rejected", "returned"] = "all",
+                     q: str = Query(default="", max_length=128), offset: int = Query(default=0, ge=0)):
+    with _db(request).session() as db:
+        rule = allowed_experiences(principal)
+        query = select(Experience, Revision, AgentRecord.name).outerjoin(Revision, and_(
+            Experience.id == Revision.experience_id, Experience.version == Revision.version,
+        )).outerjoin(AgentRecord, and_(AgentRecord.id == Experience.agent_id,
+                                      AgentRecord.tenant_id == principal.tenant_id)).where(*rule)
+        if view == "review":
+            query = query.where(Experience.draft.is_not(None), or_(
+                Experience.scope == "private", Experience.owner_id == principal.user_id,
+                principal.allows("approvals.review"),
+            ))
+            if status == "pending":
+                query = query.where(Experience.status.in_(("pending", "published")), Experience.decision.is_(None))
+            if status in ("returned", "rejected"):
+                query = query.where(Experience.status == status if status == "rejected" else Experience.decision.is_not(None),
+                                    Experience.status != "rejected" if status == "returned" else True)
+            title = Experience.draft["title"].as_string()
+        else:
+            query = query.where(Experience.status == "published")
+            if status in ("enabled", "disabled"):
+                query = query.where(Experience.enabled.is_(status == "enabled"))
+            title = Revision.content["title"].as_string()
+        if scope != "all":
+            query = query.where(Experience.scope == scope)
+        if q.strip():
+            query = query.where(title.icontains(q.strip(), autoescape=True))
+        rows = db.execute(query.order_by(Experience.updated_at.desc(), Experience.id).offset(offset).limit(PAGE_SIZE + 1)).all()
+        return {"items": [experience_view(item, revision, principal, review=view == "review", agent_name=name)
+                          for item, revision, name in rows[:PAGE_SIZE]],
+                "next_offset": offset + PAGE_SIZE if len(rows) > PAGE_SIZE else None}
+
+
+@router.post("/corrections", status_code=201)
+def corrections(payload: Correction, request: Request, principal: Writer):
+    with _db(request).session() as db, db.begin():
+        agent, direction = target(db, principal, payload)
+        item = candidate(db, principal, agent, direction, payload.content.model_dump(),
+                         {"kind": "correction", "name": "人工纠正"})
+        return {"id": item.id}
+
+
+@router.post("/experiences/{id_}/review")
+def review(id_: str, payload: Decision, request: Request, principal: Writer):
+    with _db(request).session() as db, db.begin():
+        item = experience(db, principal, id_, lock=True)
+        require_manager(principal, item)
+        if not item.draft or item.decision or item.status == "rejected":
+            raise HTTPException(409, "经验已处理，请刷新列表")
+        if payload.action == "approve":
+            agent = get_agent(db, principal, item.agent_id)
+            if item.scope == "team" and agent.visibility != "team":
+                raise HTTPException(409, "团队智能体已不可用")
+            source_file(db, principal, item.draft_source or {})
+            content = payload.content.model_dump() if payload.content else item.draft
+            publish_revision(db, item, content, item.draft_source or {}, principal.user_id)
+        else:
+            if not payload.note:
+                raise HTTPException(422, "请填写审核意见")
+            item.decision = payload.note
+            if item.version == 0:
+                item.status = "rejected" if payload.action == "reject" else "returned"
+            elif payload.action == "reject":
+                item.draft, item.draft_source = None, None
+            item.updated_at = now()
+        return {"id": item.id}
+
+
+@router.put("/experiences/{id_}/candidate")
+def revise(id_: str, payload: Content, request: Request, principal: Writer):
+    with _db(request).session() as db, db.begin():
+        item = experience(db, principal, id_, lock=True)
+        require_manager(principal, item, submitter=True)
+        if item.scope == "team" and item.version and not principal.allows("approvals.review"):
+            raise HTTPException(403, "没有团队经验编辑权限")
+        if item.draft and not item.decision:
+            raise HTTPException(409, "已有正在审核的版本")
+        revision = db.get(Revision, (item.id, item.version)) if item.version else None
+        item.draft_source = item.draft_source or (revision.source if revision else {})
+        item.draft, item.decision, item.updated_at = payload.model_dump(), None, now()
+        if not item.version:
+            item.status = "pending"
+        return {"id": item.id}
+
+
+@router.post("/experiences/{id_}/team", status_code=201)
+def release_team(id_: str, payload: Release, request: Request, principal: Writer):
+    if not principal.allows("agents.share"):
+        raise HTTPException(403, "没有申请发布团队经验的权限")
+    with _db(request).session() as db, db.begin():
+        source = experience(db, principal, id_)
+        if source.scope != "private" or source.status != "published":
+            raise HTTPException(409, "请从已发布的个人经验创建团队版")
+        agent, direction = target(db, principal, payload, team=True)
+        # Only the submitter's explicitly approved-for-sharing text crosses the boundary.
+        result = candidate(db, principal, agent, direction, payload.content.model_dump(),
+                           {"kind": "release", "name": "团队发布申请", "note": payload.source_note}, scope="team")
+        return {"id": result.id}
+
+
+@router.patch("/experiences/{id_}")
+def toggle(id_: str, payload: Toggle, request: Request, principal: Writer):
+    with _db(request).session() as db, db.begin():
+        item = experience(db, principal, id_, lock=True)
+        require_manager(principal, item)
+        if item.status != "published":
+            raise HTTPException(409, "经验尚未发布")
+        item.enabled, item.updated_at = payload.enabled, now()
+        return {"id": item.id}
+
+
+@router.get("/experiences/{id_}/versions")
+def versions(id_: str, request: Request, principal: Reader):
+    with _db(request).session() as db:
+        item = experience(db, principal, id_)
+        rows = db.scalars(select(Revision).where(Revision.experience_id == item.id)
+                          .order_by(Revision.version.desc()).limit(100))
+        return {"items": [{"version": row.version, "content": row.content, "source": row.source,
+                           "created_at": row.created_at, "active": row.version == item.version} for row in rows]}
+
+
+@router.post("/experiences/{id_}/versions/{version}/restore")
+def restore(id_: str, version: int, request: Request, principal: Writer):
+    with _db(request).session() as db, db.begin():
+        item = experience(db, principal, id_, lock=True)
+        require_manager(principal, item)
+        revision = db.get(Revision, (item.id, version))
+        if not revision:
+            raise HTTPException(404, "经验版本不存在")
+        source_file(db, principal, revision.source)
+        item.version, item.updated_at = version, now()
+        return {"id": item.id}
+
+
+@router.get("/usage")
+def usage(request: Request, principal: Reader, offset: int = Query(default=0, ge=0),
+          experience_id: str | None = Query(default=None, max_length=32)):
+    with _db(request).session() as db:
+        chat = aliased(ChatSession)
+        automation = aliased(AutomationTask)
+        query = select(Usage, Experience.scope, Revision.content, AgentRecord.name).join(
+            Experience, Experience.id == Usage.experience_id,
+        ).join(Revision, and_(Revision.experience_id == Usage.experience_id, Revision.version == Usage.version)
+        ).join(AgentRecord, AgentRecord.id == Usage.agent_id).outerjoin(
+            chat, and_(Usage.kind == "chat", Usage.context_id == chat.id, chat.owner_id == principal.user_id),
+        ).outerjoin(automation, and_(Usage.kind == "automation", Usage.context_id == automation.id,
+                                    automation.owner_id == principal.user_id)).where(Usage.tenant_id == principal.tenant_id, Usage.actor_id == principal.user_id,
+                or_(chat.id.is_not(None), automation.id.is_not(None)))
+        if experience_id:
+            query = query.where(Usage.experience_id == experience_id)
+        rows = db.execute(query.order_by(Usage.created_at.desc(), Usage.id).offset(offset).limit(PAGE_SIZE + 1)).all()
+        return {"items": [{"id": row.id, "experience_id": row.experience_id, "title": content["title"],
+                           "scope": scope, "agent_name": name, "version": row.version,
+                           "kind": row.kind, "context_id": row.context_id, "run_id": row.run_id,
+                           "input_summary": row.input_summary, "injected": row.injected,
+                           "budget_units": row.budget_units, "created_at": row.created_at}
+                          for row, scope, content, name in rows[:PAGE_SIZE]],
+                "next_offset": offset + PAGE_SIZE if len(rows) > PAGE_SIZE else None}
+
+
+def job_view(row):
+    return {"id": row.id, "source": row.source["name"], "status": row.status, "error": row.error,
+            "agent_id": row.agent_id, "candidate_count": row.candidate_count, "created_at": row.created_at}
+
+
+@router.get("/learning")
+def list_learning(request: Request, principal: Reader, offset: int = Query(default=0, ge=0)):
+    with _db(request).session() as db:
+        rows = db.scalars(select(LearningJob).where(LearningJob.tenant_id == principal.tenant_id,
+                          LearningJob.owner_id == principal.user_id).order_by(LearningJob.created_at.desc(),
+                          LearningJob.id).offset(offset).limit(PAGE_SIZE + 1)).all()
+        return {"items": [job_view(row) for row in rows[:PAGE_SIZE]],
+                "next_offset": offset + PAGE_SIZE if len(rows) > PAGE_SIZE else None}
+
+
+@router.post("/learning", status_code=202)
+def learn(payload: Learn, request: Request, principal: Writer):
+    with _db(request).session() as db, db.begin():
+        agent, direction = target(db, principal, payload)
+        source = {"kind": payload.kind, "id": str(payload.source_id) if payload.kind == "upload" else payload.source_id.hex}
+        if payload.library_id:
+            source["library_id"] = payload.library_id
+        file = source_file(db, principal, source)
+        source["name"] = file["name"]
+        key = f"{payload.kind}:{payload.source_id.hex}:{agent.id}:{direction.id if direction else ''}"
+        criteria = (LearningJob.tenant_id == principal.tenant_id, LearningJob.owner_id == principal.user_id,
+                    LearningJob.request_key == key)
+        existing = db.scalar(select(LearningJob).where(*criteria))
+        if existing:
+            return job_view(existing)
+        row = LearningJob(id=uuid4().hex, agent_id=agent.id, tenant_id=principal.tenant_id,
+                          owner_id=principal.user_id, direction_id=direction.id if direction else None,
+                          request_key=key, source=source)
+        try:
+            with db.begin_nested():
+                db.add(row)
+                db.flush()
+        except IntegrityError:
+            row = db.scalar(select(LearningJob).where(*criteria))
+            if row is None:
+                raise
+        return job_view(row)
+
+
+@router.post("/learning/{id_}/retry", status_code=202)
+def retry(id_: str, request: Request, principal: Writer):
+    with _db(request).session() as db, db.begin():
+        row = db.scalar(select(LearningJob).where(LearningJob.id == id_, LearningJob.tenant_id == principal.tenant_id,
+                        LearningJob.owner_id == principal.user_id).with_for_update())
+        if not row:
+            raise HTTPException(404, "学习任务不存在")
+        if row.status != "failed":
+            raise HTTPException(409, "只有失败的任务可重试")
+        get_agent(db, principal, row.agent_id)
+        source_file(db, principal, row.source)
+        row.status, row.error, row.attempts = "queued", None, 0
+        return job_view(row)
+
+
+@router.get("/settings")
+def get_settings(request: Request, principal: Reader):
+    with _db(request).session() as db:
+        return settings(db, principal.tenant_id)
+
+
+@router.get("/models")
+def models(request: Request, principal: Reader):
+    with _db(request).session() as db:
+        rows = db.scalars(select(PlatformRecord).where(PlatformRecord.tenant_id == principal.tenant_id,
+                          PlatformRecord.kind == "provider").order_by(PlatformRecord.id))
+        return {"items": [{"id": row.id, "name": row.data["display_name"], "models": [
+            {"name": model["name"], "display_name": model["display_name"]}
+            for model in row.data.get("models", []) if model["kind"] == "llm"]} for row in rows]}
+
+
+def require_settings_permission(principal):
+    if not principal.allows("platform.write"):
+        raise HTTPException(403, "没有进化中心设置权限")
+
+
+@router.put("/settings")
+def put_settings(payload: SettingsInput, request: Request, principal: Writer):
+    require_settings_permission(principal)
+    with _db(request).session() as db, db.begin():
+        if payload.provider_id:
+            provider = db.get(PlatformRecord, (principal.tenant_id, "provider", payload.provider_id))
+            if not provider or not any(model["name"] == payload.model and model["kind"] == "llm"
+                                       for model in provider.data.get("models", [])):
+                raise HTTPException(422, "所选供应商或模型不可用")
+        key = (principal.tenant_id, *SETTINGS_KEY)
+        row = db.get(PlatformRecord, key, with_for_update=True)
+        if row is None:
+            row = PlatformRecord(tenant_id=key[0], kind=key[1], id=key[2], secret=None)
+            db.add(row)
+        row.data = payload.model_dump()
+        return row.data
+
+
+@router.get("/directions")
+def list_directions(request: Request, principal: Reader):
+    with _db(request).session() as db:
+        rows = db.scalars(select(Direction).where(Direction.tenant_id == principal.tenant_id)
+                          .order_by(Direction.name, Direction.id))
+        return {"items": [{"id": row.id, "business": row.business, "name": row.name,
+                           "description": row.description, "method": row.method} for row in rows]}
+
+
+@router.post("/directions", status_code=201)
+def create_direction(payload: DirectionInput, request: Request, principal: Writer):
+    require_settings_permission(principal)
+    try:
+        with _db(request).session() as db, db.begin():
+            row = Direction(id=uuid4().hex, tenant_id=principal.tenant_id, **payload.model_dump())
+            db.add(row)
+            db.flush()
+            return {"id": row.id}
+    except IntegrityError:
+        raise HTTPException(409, "该业务已存在同名方向") from None

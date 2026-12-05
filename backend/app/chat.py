@@ -722,7 +722,6 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None):
             raise HTTPException(422, "有技能已停用或解绑，请更新技能选择")
         skill_rows = [skills[id_] for id_ in ids]
         context = context_defaults(db, principal)
-        instructions = system_prompt(agent, skill_rows, soul=context.soul, user=context.user)
         if payload.upload_ids:
             lock_tree(db, principal)
         files = list({file["id"]: file for file in (
@@ -782,6 +781,10 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None):
                         retry_of=root.id if root else None,
                         run_input=payload.model_dump(mode="json", include={"difficulty", "max_steps", "upload_ids", "file_references", "personal_file_ids"}),
                         skills=[{"id": skill.id, "name": skill.name} for skill in skill_rows], attachments=files, libraries=libraries)
+        from .evolution.service import recall
+
+        memory = recall(db, principal, agent, payload.text, "chat", turn.id, session_id)
+        instructions = system_prompt(agent, skill_rows, soul=context.soul, user=context.user, memory=memory)
         if payload.upload_ids:
             conversation_folder(db, principal, session, payload.upload_ids)
         db.add(turn)
