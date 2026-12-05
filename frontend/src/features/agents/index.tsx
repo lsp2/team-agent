@@ -86,24 +86,22 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
 
   return (
     <section className='flex min-w-0 flex-col gap-4'>
-      <div className='flex flex-wrap items-center justify-between gap-3'>
-        <Tabs value={group} onValueChange={value => { setGroup(value); setStatus('all') }}>
-          <TabsList aria-label='智能体类型'>
-            <TabsTrigger value='agents'>智能体</TabsTrigger>
-            <TabsTrigger value='templates'>模板</TabsTrigger>
-          </TabsList>
-        </Tabs>
-        {canWrite && (
-          <Button onClick={() => setMode({ kind: 'new', visibility: templates ? 'private_template' : 'private' })}>
-            <Plus aria-hidden='true' />新建{groupName}
-          </Button>
-        )}
-      </div>
+      <Tabs value={group} onValueChange={value => { setGroup(value); setStatus('all') }}>
+        <TabsList aria-label='智能体类型'>
+          <TabsTrigger value='agents'>智能体</TabsTrigger>
+          <TabsTrigger value='templates'>模板</TabsTrigger>
+        </TabsList>
+      </Tabs>
       <div className='flex flex-wrap items-center gap-2'>
-          <Input value={search} onChange={(event) => setSearch(event.target.value)} aria-label='搜索智能体和模板' placeholder='搜索名称或标签' className='h-8 w-44' />
+        <Input value={search} onChange={(event) => setSearch(event.target.value)} aria-label='搜索智能体和模板' placeholder='搜索名称或标签' className='h-8 w-44' />
         <TableFilter label='按可见性筛选' allLabel='全部可见性' options={visibilityOptions} value={visibility} onChange={setVisibility} />
         <TableFilter label='按发布状态筛选' allLabel='全部状态' options={publicationFilterOptions} value={status} onChange={setStatus} />
         <TableRefresh busy={list.isFetching} refresh={() => void list.refetch()} />
+        {canWrite && (
+          <Button size='sm' className='ms-auto' onClick={() => setMode({ kind: 'new', visibility: templates ? 'private_template' : 'private' })}>
+            <Plus aria-hidden='true' />新建{groupName}
+          </Button>
+        )}
       </div>
       {list.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载{groupName}…</p>}
       {list.isError && (

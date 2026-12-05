@@ -109,15 +109,17 @@ export function ExpertTeamsPage({ scope, canWrite }: {
   const experts = (agents.data?.items ?? []).filter((agent) => agent.status === 'published' && !isTemplate(agent.visibility) && !agent.pending_action)
   return (
     <section className='flex min-w-0 flex-col gap-4'>
-      {canWrite && <div className='flex justify-end'>
-        <Button onClick={() => setSelected('create')}><Plus aria-hidden='true' />新建专家团</Button>
-      </div>}
       <div className='flex flex-wrap items-center gap-2'>
         <TableFilter label='专家团可见性' allLabel='全部可见性' options={visibilityLabels} value={visibility} onChange={setVisibility} />
         <TableFilter label='专家团状态' allLabel='全部状态' options={publicationFilterOptions} value={status} onChange={setStatus} />
         <TableFilter label='专家团分类' allLabel='全部分类' options={{ ...categories, 'category:': '未分类' }} value={category} onChange={setCategory} />
         <TableFilter label='专家团调度方式' allLabel='全部调度方式' options={{ auto: '自动调度', manual: '手动调度' }} value={dispatch} onChange={setDispatch} />
         <TableRefresh busy={teams.isFetching} refresh={() => void teams.refetch()} />
+        {canWrite && (
+          <Button size='sm' className='ms-auto' onClick={() => setSelected('create')}>
+            <Plus aria-hidden='true' />新建专家团
+          </Button>
+        )}
       </div>
       {teams.isPending && <p role='status'>正在加载专家团…</p>}
       {teams.isError && <Alert variant='destructive'><AlertDescription>
