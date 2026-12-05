@@ -289,10 +289,13 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, sessi
                           const { label, description } = executionLevels[level]
                           const budget = options?.execution_levels?.[level]
                           const range = budget && budget.initial_rounds !== null && budget.max_rounds !== null
-                            ? ` ${budget.initial_rounds}~${budget.max_rounds} Step` : ''
+                            ? `${budget.initial_rounds}~${budget.max_rounds} Step` : ''
                           return <DropdownMenuRadioItem key={level} value={level}>
                             <span className='grid gap-0.5'>
-                              <span>{label}{range}</span>
+                              <span className='flex items-baseline gap-1.5'>
+                                <span>{label}</span>
+                                {range && <span className='text-xs text-muted-foreground'>{range}</span>}
+                              </span>
                               <span className='text-xs text-muted-foreground'>{description}</span>
                             </span>
                           </DropdownMenuRadioItem>
