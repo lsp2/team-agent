@@ -43,14 +43,14 @@ export function ConnectorsPage({ plugin }: { plugin: ConnectorStatus }) {
       </div>
       {groups.map((group) => (
         <TabsContent key={group.label} value={group.label}>
-          <div className='grid gap-3 pt-2 sm:grid-cols-2 lg:grid-cols-3'>
+          <div className='grid items-start gap-3 pt-2 sm:grid-cols-2 lg:grid-cols-3'>
             {group.label === '本地化插件' && plugin.providers.includes('browser-extension') && (
               <BrowserConnectorCard release={release.data} connection={localStatus.data} checking={localStatus.isPending}
                 failed={release.isError} onPublished={(next) => client.setQueryData(releaseKey, next)} />
             )}
             {group.items.map((item) => (
-              <Card key={item.id}>
-                <CardHeader>
+              <Card key={item.id} className='min-w-0 gap-3 py-3'>
+                <CardHeader className='px-3'>
                   <CardTitle className='flex items-center gap-2'>
                     <item.icon className='size-4 shrink-0 text-primary' aria-hidden='true' />
                     {item.name}
