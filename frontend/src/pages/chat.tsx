@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { PanelRight, Plus, Search } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -45,6 +45,8 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles }: Pr
   const [previewDocks, setPreviewDocks] = useState<Record<string, DockState>>({})
   const dockKey = sessionId ?? 'new-conversation'
   const dock = previewDocks[dockKey] ?? emptyDock
+  const autoOpenedFiles = useRef(new Map<string, Set<string>>())
+  const fileAccess = useRef(canReadFiles)
   const runs = useRef(new Map<string, AbortController>())
   const newSessionRequest = useRef<AbortController | null>(null)
   const olderRequest = useRef<AbortController | null>(null)
@@ -160,6 +162,7 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles }: Pr
   }, [history.error, agentList.error, agentOptions.error, sessions.error])
 
   useEffect(() => {
+    fileAccess.current = canReadFiles
     if (canReadFiles) return
     client.removeQueries({ queryKey: ['protected-file-preview'] })
     setPreviewDocks((current) => Object.fromEntries(Object.entries(current).map(([key, state]) => {
@@ -168,6 +171,28 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles }: Pr
       return [key, { ...state, tabs, active, open: state.open && Boolean(active) }]
     })))
   }, [canReadFiles, client])
+
+  const openGeneratedFiles = useCallback((id: string, turnId: string, files: ChatFile[]) => {
+    if (!fileAccess.current) return
+    const seen = autoOpenedFiles.current.get(id) ?? new Set<string>()
+    const tabs = files.filter((file) => file.origin === 'generated' && !seen.has(file.id)).map((file) => {
+      seen.add(file.id)
+      return fileTab({ ...file, url: chatApi.fileUrl(id, turnId, file.id) })
+    })
+    if (!tabs.length) return
+    autoOpenedFiles.current.set(id, seen)
+    setPreviewDocks((current) => ({
+      ...current,
+      [id]: tabs.reduce((state, tab) => openTab(state, tab), current[id] ?? emptyDock),
+    }))
+    void client.invalidateQueries({ queryKey: ['personal-files', 'conversation', id] })
+  }, [client])
+
+  useEffect(() => {
+    if (canReadFiles && sessionId && progress.data) {
+      openGeneratedFiles(sessionId, progress.data.id, progress.data.files)
+    }
+  }, [canReadFiles, sessionId, progress.data, openGeneratedFiles])
 
   function selectSession(next: ChatSession | null) {
     setSelected(next)
@@ -201,6 +226,7 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles }: Pr
   async function deleteConversation(row: ChatSession) {
     await chatApi.delete(row.id)
     runs.current.get(row.id)?.abort()
+    autoOpenedFiles.current.delete(row.id)
     drafts.clear(row.id)
     attachments.discard(scope + ':' + row.id)
     if (sessionId === row.id) changeSession(null, row.agent_id)
@@ -302,6 +328,7 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles }: Pr
             return { ...turn, trace: [...steps.values()] }
           })
         } else if (event.type === 'file') {
+          if (streamedTurn && !abort.signal.aborted) openGeneratedFiles(id, streamedTurn.id, [event.file])
           updateLive(id, (turn) => turn && !turn.files.some((file) => file.id === event.file.id) ?
             { ...turn, files: [...turn.files, event.file] } : turn)
         } else if (event.type === 'question') {
