@@ -14,7 +14,7 @@ export function ChatMessageAction({ label, disabled, pressed, onClick, children 
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button type='button' variant={pressed ? 'secondary' : 'ghost'} size='icon-xs' className='rounded-full'
+        <Button type='button' variant={pressed ? 'secondary' : 'ghost'} size='xs' className='rounded-full'
           aria-label={label} aria-pressed={pressed} disabled={disabled} onClick={onClick}>
           {children}
         </Button>
