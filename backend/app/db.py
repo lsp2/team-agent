@@ -328,9 +328,13 @@ class Database:
                 existing = session.scalar(select(func.count()).select_from(Module))
                 if existing:
                     for item in catalog:
-                        if item["id"] not in ("chat", "platform", "approvals", "users", "automation"):
+                        if item["id"] not in ("chat", "platform", "approvals", "users", "automation", "personal-files"):
                             continue
                         entries = json.dumps(item["entries"], ensure_ascii=False)
+                        if session.get(Module, item["id"]) is None:
+                            session.add(Module(id=item["id"], title=item["title"], group=item["group"],
+                                               entries=entries, stage=item["stage"]))
+                            continue
                         session.execute(update(Module).where(
                             Module.id == item["id"],
                             or_(Module.title != item["title"], Module.stage != item["stage"], Module.entries != entries),

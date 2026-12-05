@@ -30,6 +30,7 @@ export type Run = {
   scheduled_at: string
   started_at: string
   finished_at: string | null
+  file_folder_id: string | null
   output: string | null
   error: string | null
 }

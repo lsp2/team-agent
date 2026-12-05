@@ -7,6 +7,7 @@ import {
   Cable,
   ClipboardCheck,
   Columns3,
+  Folder,
   KeyRound,
   LayoutGrid,
   ListChecks,
@@ -28,7 +29,10 @@ import type { NavGroup } from '@/components/layout/types'
 export const navGroups: NavGroup[] = [
   {
     title: '工作台',
-    items: [{ title: '工作台概览', url: '/overview', icon: LayoutGrid }],
+    items: [
+      { title: '工作台概览', url: '/overview', icon: LayoutGrid },
+      { title: '个人文件', url: '/personal-files', icon: Folder },
+    ],
   },
   {
     title: '智能体',

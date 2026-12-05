@@ -3,16 +3,25 @@ import asyncio
 from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
+from functools import partial
+from pathlib import PurePath
 import logging
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import anyio
 from fastapi import HTTPException
 from sqlalchemy import and_, delete, func, or_, select
 
 from app.agents_domain.models import now
+from app.chat_files import CONTENT_TYPES, SAVE_FILE_TOOLSET, file_content, publish_generated_file
+from app.office_writes import OFFICE_WRITE_INPUTS, build_office_file
+from app.office_tools import OFFICE_TOOLSET
+from app.personal_files.entries import attach_upload, lock_tree, source_folder
+from app.personal_files.sources import automation_origin
+from app.personal_files.tools import FILE_TOOLSETS
 from app.identity.http import principal_for_account
-from .schedule import allowed_day, next_run
+from app.uploads.service import AUTOMATION_FILE_PREFIX, Upload
+from .schedule import allowed_day, next_run, utc
 from .tasks import AutomationRun, AutomationTask, READ, WRITE, schedule_adapter, selected_skills
 
 logger = logging.getLogger(__name__)
@@ -116,8 +125,11 @@ def prepare_run(state, job):
         context = context_defaults(db, principal)
         instructions = system_prompt(agent, skills, soul=context.soul, user=context.user)
         instructions += "\n这是后台定时任务。请根据任务描述完成工作，并在最终答复中给出结果。"
-        knowledge = "knowledge.search" in agent.capabilities.get("tools", ()) and principal.allows("knowledge.read")
-        return service, model, instructions, knowledge and bool(agent.capabilities.get("knowledge_bases"))
+        tools = set(agent.capabilities.get("tools", ()))
+        use_knowledge = ("knowledge.search" in tools and principal.allows("knowledge.read")
+                         and bool(agent.capabilities.get("knowledge_bases")))
+        files_allowed = principal.allows("uploads.read") and principal.allows("uploads.write")
+        return service, model, instructions, use_knowledge, files_allowed and not FILE_TOOLSETS.isdisjoint(tools), files_allowed and OFFICE_TOOLSET in tools
 
 
 def job_knowledge(database, job, question, library_id):
@@ -141,12 +153,74 @@ def authorize_completion(database, job):
         authorize_job(db, job)
 
 
+def authorize_run_file(db, job, toolset):
+    principal, agent, _ = authorize_job(db, job)
+    if not all(principal.allows(permission) for permission in ("uploads.read", "uploads.write")):
+        raise HTTPException(403, "任务创建账号无权保存文件")
+    allowed = FILE_TOOLSETS if toolset == SAVE_FILE_TOOLSET else {toolset}
+    if allowed.isdisjoint(agent.capabilities.get("tools", ())):
+        raise HTTPException(403, "该智能体的文件工具已停用")
+    task = db.scalar(select(AutomationTask).where(AutomationTask.id == job.task_id).with_for_update())
+    if task is None or task.active_run_id != job.run_id or task.lease_until is None or utc(task.lease_until) <= now():
+        raise HTTPException(409, "任务运行已结束")
+    return principal, task
+
+
+def save_run_artifact(state, job, args, *, tool=None, data=None):
+    toolset = OFFICE_TOOLSET if tool else SAVE_FILE_TOOLSET
+    prefix = f"{AUTOMATION_FILE_PREFIX}{job.task_id}/{job.run_id}/"
+
+    def authorize(db):
+        return authorize_run_file(db, job, toolset)
+
+    def publish(db, principal, task, upload, entry):
+        lock_tree(db, principal)
+        origin = automation_origin(job.run_id)
+        run = db.get(AutomationRun, job.run_id)
+        folder = source_folder(db, principal, origin, job.name, run.started_at, restore=True, zone_name=task.timezone)
+        saved = attach_upload(db, principal, folder.id, upload, f"{origin}/{upload.id}")
+        upload.name = entry["name"] = saved.name
+
+    content_type = OFFICE_WRITE_INPUTS[tool][1] if tool else CONTENT_TYPES[PurePath(args.name).suffix.lower()]
+    if data is None:
+        data = file_content(state.db, state.store, authorize, prefix, args, content_type)
+    return publish_generated_file(state.db, state.store, authorize, prefix, job.run_id, args.name, content_type, data, publish)
+
+
 async def execute_run(state, job):
     from app.chat_runtime import run_agent
 
     async def knowledge(query=None, library_id=None):
         try:
             return await anyio.to_thread.run_sync(job_knowledge, state.db, job, query, library_id)
+        except HTTPException as exc:
+            return {"error": str(exc.detail)}
+
+    async def save_file(args):
+        try:
+            return await anyio.to_thread.run_sync(save_run_artifact, state, job, args, abandon_on_cancel=True)
+        except HTTPException as exc:
+            return {"error": str(exc.detail)}
+
+    async def write_office(tool, args):
+        def source_file():
+            with state.db.session() as db:
+                principal, _ = authorize_run_file(db, job, OFFICE_TOOLSET)
+                prefix = f"{AUTOMATION_FILE_PREFIX}{job.task_id}/{job.run_id}/"
+                row = db.scalar(select(Upload).where(
+                    Upload.id == UUID(str(args.source_file_id)), Upload.status == "completed",
+                    Upload.tenant_id == principal.tenant_id, Upload.user_id == principal.user_id,
+                    Upload.object_key.startswith(prefix, autoescape=True),
+                ))
+                if row is None:
+                    raise HTTPException(404, "只能编辑当前任务运行生成的 Office 文件")
+                return {"key": row.object_key, "name": row.name, "size": row.size}
+
+        try:
+            source = await anyio.to_thread.run_sync(source_file) if args.source_file_id else None
+            data = await build_office_file(state.store, source, args)
+            return await anyio.to_thread.run_sync(partial(save_run_artifact, state, job, args, tool=tool, data=data),
+                                                  abandon_on_cancel=True)
         except HTTPException as exc:
             return {"error": str(exc.detail)}
 
@@ -157,12 +231,13 @@ async def execute_run(state, job):
     try:
         loop = asyncio.get_running_loop()
         async with asyncio.timeout(RUN_SECONDS) as deadline:
-            service, model, instructions, use_knowledge = await anyio.to_thread.run_sync(prepare_run, state, job)
+            service, model, instructions, use_knowledge, use_files, use_office = await anyio.to_thread.run_sync(prepare_run, state, job)
             messages = [{"role": "system", "content": instructions},
                         {"role": "user", "content": f"{job.name}\n\n{job.description}"}]
             async with aclosing(run_agent(
                 service, model, messages, [], False, difficulty="medium",
                 remaining=lambda: deadline.when() - loop.time(), knowledge=knowledge if use_knowledge else None,
+                save_file=save_file if use_files else None, write_office=write_office if use_office else None,
             )) as updates:
                 async for kind, value in updates:
                     if kind == "failure":

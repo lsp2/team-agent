@@ -10,7 +10,7 @@ import anyio
 from fastapi import HTTPException
 from minio.datatypes import Part
 from minio.error import MinioException, S3Error
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, Uuid, delete, select
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, Uuid, and_, delete, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Mapped, mapped_column
 from urllib3.exceptions import HTTPError
@@ -22,6 +22,8 @@ MAX_SIZE = 512 * 1024**2
 MAX_PARTS = (MAX_SIZE + PART_SIZE - 1) // PART_SIZE
 UPLOAD_TTL = timedelta(hours=24)
 CHAT_FILE_PREFIX = "chat-generated/"
+PERSONAL_UPLOAD_PREFIX = "personal-uploads/"
+AUTOMATION_FILE_PREFIX = "automation-generated/"
 logger = logging.getLogger(__name__)
 
 
@@ -128,13 +130,16 @@ class MultipartStore:
                     raise
 
 
-def owned_upload(session, upload_id, principal, *, lock=False):
+def owned_upload(session, upload_id, principal, *, lock=False, shared_only=False):
     query = select(Upload).where(
         Upload.id == upload_id,
         Upload.tenant_id == str(principal.tenant_id),
         Upload.user_id == str(principal.user_id),
         ~Upload.object_key.startswith(CHAT_FILE_PREFIX),
+        ~Upload.object_key.startswith(AUTOMATION_FILE_PREFIX),
     )
+    if shared_only:
+        query = query.where(~Upload.object_key.startswith(PERSONAL_UPLOAD_PREFIX))
     upload = session.scalar(query.with_for_update() if lock else query)
     if upload is None:
         raise HTTPException(404, "上传不存在")
@@ -153,13 +158,14 @@ def start_upload(database, store, principal, payload):
     user_id = str(principal.user_id)
     tenant_segment = hashlib.sha256(tenant_id.encode()).hexdigest()
     upload_id = uuid4()
+    prefix = PERSONAL_UPLOAD_PREFIX if payload.personal else "uploads/"
     with database.session() as session, session.begin():
         # Persist the intent first so the sweeper knows the key even if a worker
         # exits while initiating the multipart upload.
         session.execute(insert(Upload).values(
             id=upload_id, request_id=payload.request_id, tenant_id=tenant_id, user_id=user_id,
             name=payload.name, size=payload.size, content_type=payload.content_type, status="active",
-            object_key=f"uploads/{tenant_segment}/{upload_id}", expires_at=now() + UPLOAD_TTL,
+            object_key=f"{prefix}{tenant_segment}/{upload_id}", expires_at=now() + UPLOAD_TTL,
         ).on_conflict_do_nothing(index_elements=["tenant_id", "user_id", "request_id"]))
         upload_id = session.scalar(select(Upload.id).where(
             Upload.tenant_id == tenant_id, Upload.user_id == user_id, Upload.request_id == payload.request_id,
@@ -167,7 +173,8 @@ def start_upload(database, store, principal, payload):
 
     with database.session() as session, session.begin(), object_storage_errors():
         upload = owned_upload(session, upload_id, principal, lock=True)
-        if (upload.name, upload.size, upload.content_type) != (payload.name, payload.size, payload.content_type):
+        if ((upload.name, upload.size, upload.content_type) != (payload.name, payload.size, payload.content_type)
+                or not upload.object_key.startswith(prefix)):
             raise HTTPException(409, "上传请求标识已用于其他文件")
         if upload.status == "active" and upload.expires_at > now() and upload.multipart_id is None:
             upload.multipart_id = MultipartStore(store).start(upload)
@@ -273,16 +280,24 @@ def abort_upload(database, store, principal, upload_id):
 def expire_batch(database, store):
     if not database.available or not store.available:
         return 0
+    from app.personal_files.entries import Entry
+
     with database.session() as session, session.begin():
+        kept = select(Entry.id).where(Entry.upload_id == Upload.id, Entry.deleted_at.is_(None)).exists()
+        unfiled = and_(Upload.status == "completed", Upload.object_key.startswith(PERSONAL_UPLOAD_PREFIX), ~kept)
         uploads = list(session.scalars(select(Upload).where(
-            Upload.status.in_(("active", "saving", "deleting")), Upload.expires_at <= now(),
+            or_(Upload.status.in_(("active", "saving", "deleting")), unfiled), Upload.expires_at <= now(),
         ).order_by(Upload.expires_at).limit(25).with_for_update(skip_locked=True)))
         cleaned = 0
         objects = MultipartStore(store)
         for upload in uploads:
             try:
                 with session.begin_nested(), object_storage_errors():
-                    if upload.status in ("saving", "deleting"):
+                    if upload.status == "completed" and session.scalar(select(Entry.id).where(
+                        Entry.upload_id == upload.id, Entry.deleted_at.is_(None),
+                    ).limit(1)) is not None:
+                        continue
+                    if upload.status in ("saving", "deleting", "completed"):
                         store._client.remove_object(store.bucket, upload.object_key)
                         upload.status = "expired"
                     else:

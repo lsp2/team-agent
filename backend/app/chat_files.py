@@ -73,14 +73,14 @@ def invalid_json_constant(value):
     raise ValueError(f"Invalid JSON token: {value}")
 
 
-def file_content(database, store, authorize, session_id, args, content_type):
+def file_content(database, store, authorize, source_prefix, args, content_type):
     if args.content is None:
         with database.session() as db:
             principal, _ = authorize(db)
             source = db.scalar(select(Upload).where(
                 Upload.id == args.source_file_id, Upload.status == "completed",
                 Upload.tenant_id == principal.tenant_id, Upload.user_id == principal.user_id,
-                Upload.object_key.startswith(f"{CHAT_FILE_PREFIX}{session_id}/"),
+                Upload.object_key.startswith(source_prefix, autoescape=True),
             ))
             if source is None or source.size > MAX_FILE_BYTES:
                 raise HTTPException(404, "当前会话没有这个可复制的文件")
@@ -106,18 +106,34 @@ def file_content(database, store, authorize, session_id, args, content_type):
 
 
 def save_session_file(database, store, authorize, session_id, turn_id, args):
-    if not store.available or store._client is None:
-        raise HTTPException(503, "文件存储暂时不可用")
     content_type = CONTENT_TYPES[PurePath(args.name).suffix.lower()]
-    data = file_content(database, store, authorize, session_id, args, content_type)
+    data = file_content(database, store, authorize, f"{CHAT_FILE_PREFIX}{session_id}/", args, content_type)
     return publish_session_file(database, store, authorize, session_id, turn_id, args.name, content_type, data)
 
 
 def publish_session_file(database, store, authorize, session_id, turn_id, name, content_type, data):
+    from .chat import ChatSession
+    from .personal_files.entries import origin_entry
+    from .personal_files.sources import chat_origin, conversation_folder
+
+    def publish(db, principal, turn, upload, entry):
+        conversation = db.get(ChatSession, session_id)
+        if conversation is None:
+            raise HTTPException(409, "会话已删除")
+        conversation_folder(db, principal, conversation, [upload.id])
+        item = origin_entry(db, principal, chat_origin(session_id, upload.id))
+        if item is not None:
+            upload.name = entry["name"] = item.name
+        turn.attachments = [*turn.attachments, entry]
+
+    return publish_generated_file(database, store, authorize, f"{CHAT_FILE_PREFIX}{session_id}/{turn_id}/",
+                                  turn_id, name, content_type, data, publish)
+
+
+def publish_generated_file(database, store, authorize, prefix, run_id, name, content_type, data, publish):
     if not store.available or store._client is None:
         raise HTTPException(503, "文件存储暂时不可用")
-    file_id = uuid5(NAMESPACE_URL, f"agent-workspace:{turn_id}:{name}:{sha256(data).hexdigest()}")
-    prefix = f"{CHAT_FILE_PREFIX}{session_id}/{turn_id}/"
+    file_id = uuid5(NAMESPACE_URL, f"agent-workspace:{run_id}:{name}:{sha256(data).hexdigest()}")
     object_key = prefix + str(file_id)
     entry = {"id": str(file_id), "name": name, "size": len(data), "content_type": content_type,
              "key": object_key, "origin": "generated"}
@@ -128,7 +144,7 @@ def publish_session_file(database, store, authorize, session_id, turn_id, name, 
         existing = db.get(Upload, file_id)
         if existing is not None:
             if existing.status == "completed":
-                return saved_file_view(entry)
+                return saved_file_view({**entry, "name": existing.name})
             if existing.status != "saving":
                 raise HTTPException(409, "保存请求已过期")
         else:
@@ -146,11 +162,12 @@ def publish_session_file(database, store, authorize, session_id, turn_id, name, 
         stored = store._client.put_object(store.bucket, object_key, BytesIO(data), len(data), content_type=content_type)
 
     with database.session() as db, db.begin():
-        _, turn = authorize(db)
+        principal, context = authorize(db)
         row = db.scalar(select(Upload).where(Upload.id == file_id).with_for_update())
         if row is None or row.status not in ("saving", "completed"):
             raise HTTPException(409, "保存请求已过期")
         if row.status == "saving":
             row.status, row.etag = "completed", stored.etag
-            turn.attachments = [*turn.attachments, entry]
+            db.flush()
+            publish(db, principal, context, row, entry)
     return saved_file_view(entry)

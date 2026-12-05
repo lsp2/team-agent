@@ -175,7 +175,7 @@ def publish_release(request: Request, payload: PublishRelease, principal: Princi
     store = object_store(request)
     db = database(request)
     with db.session() as session:
-        upload = owned_upload(session, payload.upload_id, principal)
+        upload = owned_upload(session, payload.upload_id, principal, shared_only=True)
         if upload.status != "completed" or not upload.name.lower().endswith(".zip"):
             raise HTTPException(422, "请选择已上传完成的 ZIP 扩展包")
         key, size = upload.object_key, upload.size
@@ -203,7 +203,7 @@ def publish_release(request: Request, payload: PublishRelease, principal: Princi
 
         with db.session() as session, session.begin():
             session.scalar(select(Tenant.id).where(Tenant.id == principal.tenant_id).with_for_update())
-            upload = owned_upload(session, payload.upload_id, principal, lock=True)
+            upload = owned_upload(session, payload.upload_id, principal, lock=True, shared_only=True)
             if upload.status != "completed" or upload.object_key != key:
                 raise HTTPException(409, "上传记录已变更，请重新选择")
             current = latest(session, principal.tenant_id)

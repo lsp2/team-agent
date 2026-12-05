@@ -13,6 +13,8 @@ from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import sessionmaker
 
 from app.identity import Principal, get_principal
+from app.personal_files.entries import Entry
+from app.personal_files.routes import router as files_router
 from app.uploads import router
 from app.uploads.service import MAX_SIZE, PART_SIZE, Upload, UploadPart, expire_batch
 
@@ -38,6 +40,7 @@ def upload_environment():
     try:
         Upload.__table__.create(engine)
         UploadPart.__table__.create(engine)
+        Entry.__table__.create(engine)
         minio.make_bucket(bucket)
         created = True
         database = SimpleNamespace(available=True, session=contextmanager(lambda: iter_session(sessions)))
@@ -52,6 +55,7 @@ def upload_environment():
 
         app.dependency_overrides[get_principal] = get_test_principal
         app.include_router(router)
+        app.include_router(files_router)
         with TestClient(app) as client:
             yield client, principal, database, store
     finally:
@@ -80,11 +84,11 @@ def send_part(client, upload_id, number, data):
     )
 
 
-def begin_upload(client, size, request_id=None):
+def begin_upload(client, size, request_id=None, *, personal=False):
     return client.post("/uploads", json={
         "request_id": request_id or str(uuid4()),
-        "name": "multipart.bin",
-        "size": size,
+        "name": "multipart.txt" if personal else "multipart.bin",
+        "size": size, "personal": personal,
     })
 
 
@@ -164,7 +168,7 @@ def test_upload_512_mib_resume_and_object_digest(upload_environment):
     client, _, _, store = upload_environment
     assert begin_upload(client, MAX_SIZE + 1).status_code == 422
 
-    start = begin_upload(client, MAX_SIZE)
+    start = begin_upload(client, MAX_SIZE, personal=True)
     assert start.status_code == 201, start.text
     upload = start.json()
     upload_id = upload["id"]
@@ -193,6 +197,8 @@ def test_upload_512_mib_resume_and_object_digest(upload_environment):
             assert reply.status_code == 200, reply.text
         complete = resumed.post(f"/uploads/{upload_id}/complete")
         assert complete.status_code == 200, complete.text
+        attached = resumed.post("/personal-files/uploads", json={"upload_id": upload_id})
+        assert attached.status_code == 201 and attached.json()["size"] == MAX_SIZE
 
     response = store._client.get_object(store.bucket, complete.json()["object_key"])
     try:
@@ -236,3 +242,23 @@ def test_upload_concurrent_calls_and_rejected_bytes(upload_environment):
         results = list(workers.map(lambda _: client.post(f"{path}/complete"), range(4)))
     assert all(response.status_code == 200 for response in results), [response.text for response in results]
     assert len({response.json()["etag"] for response in results}) == 1
+
+
+
+def test_personal_tree_concurrent_moves_cannot_form_cycle(upload_environment):
+    from concurrent.futures import ThreadPoolExecutor
+
+    client, _, _, _ = upload_environment
+    endpoint = "/personal-files"
+    one = client.post(endpoint + "/folders", json={"name": "One"}).json()["id"]
+    two = client.post(endpoint + "/folders", json={"name": "Two"}).json()["id"]
+    choices = [(one, two), (two, one)]
+
+    def move(pair):
+        return client.post(endpoint + "/move", json={"ids": [pair[0]], "parent_id": pair[1]})
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        responses = list(workers.map(move, choices))
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    folders = client.get(endpoint + "/tree").json()["items"]
+    assert sum(folder["parent_id"] is None for folder in folders) == 1

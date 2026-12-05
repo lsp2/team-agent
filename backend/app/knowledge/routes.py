@@ -333,7 +333,7 @@ def attach_document(request: Request, library_id: str, payload: AttachInput, pri
         row, _ = get_library(session, library_id, principal, "write")
         if payload.folder_id and session.scalar(select(LibraryFolder.id).where(LibraryFolder.id == payload.folder_id, LibraryFolder.library_id == row.id)) is None:
             raise HTTPException(404, "目录不存在")
-        upload = owned_upload(session, payload.upload_id, principal, lock=True)
+        upload = owned_upload(session, payload.upload_id, principal, lock=True, shared_only=True)
         if upload.status != "completed":
             raise HTTPException(409, "上传尚未完成")
         existing = session.scalar(select(LibraryDocument).where(LibraryDocument.upload_id == str(payload.upload_id)))

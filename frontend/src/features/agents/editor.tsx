@@ -25,8 +25,9 @@ export const visibilityLabels: Record<Visibility, string> = { private: '个人',
 const emptyModel = { provider_id: null, provider: '', name: '', url: null, multimodal: false, long_term_memory: false }
 const emptyCapabilities = { tools: [], skills: [], mcp: [], knowledge_bases: [] }
 const legacyBrowserToolset = 'browser.control'
+const legacyDocumentToolset = 'documents.process'
 const browserConnectorId = 'local.browser'
-const knownToolsetIds = new Set([...TOOLSETS.map((toolset) => toolset.id), LEGACY_DELIVERY_ID, legacyBrowserToolset])
+const knownToolsetIds = new Set([...TOOLSETS.map((toolset) => toolset.id), LEGACY_DELIVERY_ID, legacyBrowserToolset, legacyDocumentToolset])
 const emptyProfiles = { agents: '' }
 
 function initialInput(detail?: AgentDetail, visibility?: Visibility, copying?: boolean): AgentInput {
@@ -75,7 +76,9 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
   const provider = providerOptions.find((item) => item.id === input.model.provider_id)
 
   const [toolsTab, setToolsTab] = useState('tools')
-  const [selectedTools, setSelectedTools] = useState(() => [...new Set(input.capabilities.tools)].filter((id) => id !== legacyBrowserToolset))
+  const [selectedTools, setSelectedTools] = useState(() => [...new Set(input.capabilities.tools
+    .filter((id) => id !== legacyBrowserToolset)
+    .map((id) => id === legacyDocumentToolset ? 'platform.files' : id))])
   const [selectedConnectors, setSelectedConnectors] = useState(() => [...new Set([
     ...input.capabilities.mcp,
     ...(input.capabilities.tools.includes(legacyBrowserToolset) ? [browserConnectorId] : []),

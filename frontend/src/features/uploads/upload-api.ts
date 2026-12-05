@@ -35,6 +35,7 @@ export type Upload = CompletedUpload | (UploadMetadata & {
 })
 
 export interface ResumeRecord {
+  personal?: boolean
   requestId: string
   uploadId?: string
   name: string
@@ -94,6 +95,7 @@ export function initiateUpload(record: ResumeRecord, signal?: AbortSignal) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       request_id: record.requestId,
+      ...(record.personal ? { personal: true } : {}),
       name: record.name,
       size: record.size,
       content_type: record.contentType,

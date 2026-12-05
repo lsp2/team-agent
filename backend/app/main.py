@@ -26,6 +26,7 @@ from .integrations import router as integrations
 from .knowledge import agent_router as agent_knowledge, router as knowledge
 from .knowledge.bm25 import maintain_index
 from .providers import KnowledgeProvider, ModelProvider
+from .personal_files.routes import router as personal_files
 from .platform_domain import router as platform
 from .skills_domain import router as skills
 from .settings import Settings
@@ -127,7 +128,7 @@ def create_app(config=None, transport=None):
     async def invalid(request, exc):
         return JSONResponse({"detail": "请求参数无效", "request_id": request.state.request_id}, status_code=422)
 
-    for router in (core, integrations, identity, user_directory, role_directory, document_routes, uploads, agents, expert_teams, skills, knowledge, platform, chat, approvals, browser_releases, browser_jobs, automation):
+    for router in (core, integrations, identity, user_directory, role_directory, document_routes, uploads, agents, expert_teams, skills, knowledge, platform, chat, approvals, browser_releases, browser_jobs, automation, personal_files):
         app.include_router(router, prefix="/api/v1")
     app.include_router(agent_knowledge, prefix="/api/v1")
     return app

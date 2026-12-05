@@ -1,9 +1,7 @@
-import {
-  BookOpen, File as GenericFileIcon, FileArchive, FileAudio, FileCode, FileImage, FileSpreadsheet,
-  FileText, FileType, FileVideo, FolderOpen, Plus, X, type LucideIcon,
-} from 'lucide-react'
+import { BookOpen, FolderOpen, Plus, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef } from 'react'
 import { Button } from '@/components/ui/button'
+import { FileTypeIcon } from '@/components/file-type-icon'
 import { FilePreviewSkeleton } from '@/components/file-preview-feedback'
 import { Item, ItemContent, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -11,6 +9,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
 import type { ChatFile, ChatLibrary } from './api'
 import { KnowledgeTree } from './knowledge-tree'
+import { personalFiles } from '@/features/personal-files/api'
+import { ConversationDirectory } from '@/features/personal-files/conversation-directory'
 import { libraryPath } from '@/features/knowledge/api'
 
 type PreviewFile = ChatFile & { url: string; libraryId?: string }
@@ -59,41 +59,20 @@ export function fileTab(file: PreviewFile): PreviewTab {
   return { id: 'file:' + file.id, kind: 'file', title: file.name, file }
 }
 
-const iconsByExtension = new Map<string, LucideIcon>(Object.entries({
-  pdf: FileType,
-  csv: FileSpreadsheet, tsv: FileSpreadsheet, xls: FileSpreadsheet, xlsx: FileSpreadsheet, ods: FileSpreadsheet,
-  doc: FileText, docx: FileText, odt: FileText, txt: FileText, md: FileText, rtf: FileText, log: FileText,
-  png: FileImage, jpg: FileImage, jpeg: FileImage, gif: FileImage, webp: FileImage, svg: FileImage, bmp: FileImage,
-  json: FileCode, xml: FileCode, html: FileCode, js: FileCode, ts: FileCode, css: FileCode, py: FileCode, jsx: FileCode, tsx: FileCode, sql: FileCode, yaml: FileCode, yml: FileCode,
-  zip: FileArchive, tar: FileArchive, gz: FileArchive, rar: FileArchive, '7z': FileArchive,
-}))
-
-function FileTypeIcon({ file, className }: { file: ChatFile; className?: string }) {
-  const extension = file.name.match(/\.([^.]+)$/)?.[1].toLowerCase() ?? ''
-  const type = file.content_type.split('/')[0]
-  const Icon = iconsByExtension.get(extension) ?? (
-    type === 'image' ? FileImage : type === 'audio' ? FileAudio : type === 'video' ? FileVideo : type === 'text' ? FileText : GenericFileIcon
-  )
-  return <Icon aria-hidden='true' className={className} />
-}
-
 const FilePreview = lazy(() => import('@/components/file-preview').then((module) => ({ default: module.FilePreview })))
 
 type Props = {
   dock: DockState
-  files: PreviewFile[]
+  sessionId?: string
   scope: string
   libraries: ChatLibrary[]
   librariesLoading: boolean
   canReadFiles: boolean
-  canLoadOlder: boolean
-  loadingOlder: boolean
-  onLoadOlder: () => void
   onChange: (update: (current: DockState) => DockState) => void
   onReturnFocus: () => void
 }
 
-export function PreviewDock({ dock, files, scope, libraries, librariesLoading, canReadFiles, canLoadOlder, loadingOlder, onLoadOlder, onChange, onReturnFocus }: Props) {
+export function PreviewDock({ dock, sessionId, scope, libraries, librariesLoading, canReadFiles, onChange, onReturnFocus }: Props) {
   const strip = useRef<HTMLDivElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   useEffect(() => {
@@ -176,25 +155,11 @@ export function PreviewDock({ dock, files, scope, libraries, librariesLoading, c
                       ))}
                     </div>
                   )}
-                  {tab.kind === 'directory' && (
-                    <div className='space-y-2'>
-                      {!canReadFiles && <p className='text-sm text-muted-foreground'>当前角色无查看附件的权限。</p>}
-                      {canReadFiles && !files.length && !canLoadOlder && <p className='text-sm text-muted-foreground'>本会话暂无附件。</p>}
-                      {canReadFiles && files.map((file) => (
-                        <Item key={file.id} size='sm' asChild className='w-full min-w-0 flex-nowrap text-start hover:bg-accent'>
-                          <button type='button' title={file.name} onClick={() => onChange((current) => openTab(current, fileTab(file)))}>
-                            <ItemMedia><FileTypeIcon file={file} className='size-4' /></ItemMedia>
-                            <ItemContent className='min-w-0'><ItemTitle className='block w-full truncate'>{file.name}</ItemTitle></ItemContent>
-                          </button>
-                        </Item>
-                      ))}
-                      {canReadFiles && canLoadOlder && (
-                        <Button type='button' size='sm' variant='ghost' disabled={loadingOlder} onClick={onLoadOlder}>
-                          {loadingOlder ? '正在查找…' : '查找更早的附件'}
-                        </Button>
-                      )}
-                    </div>
-                  )}
+                  {tab.kind === 'directory' && <ConversationDirectory key={sessionId} sessionId={sessionId} canRead={canReadFiles}
+                    preview={(entry) => onChange((current) => openTab(current, fileTab({
+                      id: entry.id, name: entry.name, size: entry.size ?? 0,
+                      content_type: entry.content_type ?? 'application/octet-stream', url: personalFiles.download(entry.id),
+                    })))} />}
                 </div>
               </ScrollArea>
             )}

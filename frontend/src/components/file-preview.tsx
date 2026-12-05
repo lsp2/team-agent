@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query'
 import { AlertCircle, Download, FileCode2, FileQuestion, Maximize, Minimize, Minus, Plus, RotateCcw, RotateCw, Search } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { toast } from 'sonner'
-import type { BundledLanguage } from 'shiki'
+import { codeLanguages, fileExtension, mimeByExtension } from '@/lib/file-formats'
 import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 import {
   CodeBlock, CodeBlockActions, CodeBlockCopyButton, CodeBlockFilename, CodeBlockHeader, CodeBlockTitle,
@@ -32,26 +32,7 @@ const pdfOptions = {
 const plugins = [pdfPlugin(pdfOptions), officePlugin({ pdf: pdfOptions }), imagePlugin(), textPlugin()]
 const toolbar = { download: false, print: false }
 const maxCodePreviewBytes = 256 * 1024
-const codeLanguages = new Map(Object.entries({
-  py: 'python', js: 'javascript', jsx: 'jsx', ts: 'typescript', tsx: 'tsx',
-  css: 'css', html: 'html', sql: 'sql', sh: 'bash', ps1: 'powershell',
-  java: 'java', go: 'go', rs: 'rust', cpp: 'cpp', c: 'c', cs: 'csharp',
-  json: 'json', xml: 'xml', yaml: 'yaml', yml: 'yaml',
-  txt: 'text', log: 'text',
-}) as [string, BundledLanguage][])
 const maxPreviewBytes = 16 * 1024 ** 2
-const mimeByExtension = new Map(Object.entries({
-  pdf: 'application/pdf',
-  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  xls: 'application/vnd.ms-excel',
-  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  ods: 'application/vnd.oasis.opendocument.spreadsheet',
-  csv: 'text/csv', tsv: 'text/tab-separated-values',
-  txt: 'text/plain', log: 'text/plain', md: 'text/markdown', json: 'application/json',
-  xml: 'application/xml', yaml: 'text/yaml', yml: 'text/yaml',
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp',
-}))
 
 type PreviewSource = { name: string; url: string; size: number }
 
@@ -67,7 +48,7 @@ function decodeSource(bytes: Uint8Array, truncated: boolean) {
 
 export function FilePreview({ source, showDownload = false }: { source: PreviewSource; showDownload?: boolean }) {
   const downloadUrl = showDownload ? source.url : undefined
-  const extension = source.name.match(/\.([^.]+)$/)?.[1].toLowerCase() ?? ''
+  const extension = fileExtension(source.name)
   const language = codeLanguages.get(extension)
   const mime = mimeByExtension.get(extension)
   const supported = Boolean((mime || language) && source.size <= maxPreviewBytes)

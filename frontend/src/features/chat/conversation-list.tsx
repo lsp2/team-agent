@@ -147,7 +147,7 @@ export function ConversationList({ sessions, selectedId, runningIds, disabled, o
             <AlertDialogDescription className='break-all'>
               确定删除「{dialog?.row.title}」及其全部消息吗？
               {dialog && (dialog.row.running || runningIds.has(dialog.row.id)) && '当前回复也会停止。'}
-              此操作无法撤销。
+              个人文件中的会话附件会保留。此操作无法撤销。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

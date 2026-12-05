@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, ChevronDown, Clock3, Pencil, Play, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { Bot, ChevronDown, Clock3, Folder, Pencil, Play, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import {
@@ -15,6 +15,8 @@ import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/comp
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
+import { folderPath } from '@/features/personal-files/api'
+import { Link } from '@/lib/router'
 import { chatApi } from '@/features/chat/api'
 import { automationApi, type AutomationAgent, type Run, type Task, type TaskOperation } from './api'
 import { TaskEditor } from './editor'
@@ -48,7 +50,7 @@ function TaskState({ task }: { task: Task }) {
 }
 
 function RunLog({ run, timezone }: { run: Run; timezone: string }) {
-  const hasResult = Boolean(run.output || run.error)
+  const hasResult = Boolean(run.output || run.error || run.file_folder_id)
   const row = (
     <>
       <div className='flex min-w-0 flex-wrap items-center gap-2 text-left'>
@@ -70,7 +72,10 @@ function RunLog({ run, timezone }: { run: Run; timezone: string }) {
         <Button variant='ghost' className='h-auto min-h-9 w-full justify-between whitespace-normal px-3 py-2'>{row}</Button>
       </CollapsibleTrigger>
       <CollapsibleContent className='space-y-2 border-t p-3 text-sm'>
-        <p className='whitespace-pre-wrap break-words leading-relaxed'>{run.error ?? run.output}</p>
+        {(run.error || run.output) && <p className='whitespace-pre-wrap break-words leading-relaxed'>{run.error ?? run.output}</p>}
+        {run.file_folder_id && <Button asChild size='sm' variant='outline'>
+          <Link to={folderPath(run.file_folder_id)}><Folder />查看生成文件</Link>
+        </Button>}
         {run.finished_at && <p className='text-xs text-muted-foreground'>结束于 {scheduleTime(run.finished_at, timezone, true)}</p>}
       </CollapsibleContent>
     </Collapsible>

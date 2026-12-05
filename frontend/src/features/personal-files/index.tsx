@@ -1,0 +1,386 @@
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowDown, ArrowUp, Download, Ellipsis, Folder, FolderInput, FolderPlus, Home, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react'
+import { lazy, Suspense, useEffect, useRef, useState, type DragEvent, type HTMLAttributes } from 'react'
+import { toast } from 'sonner'
+import { FileTree, FileTreeActions, FileTreeFile, FileTreeFolder } from '@/components/ai-elements/file-tree'
+import { FilePreviewSkeleton } from '@/components/file-preview-feedback'
+import { FileTypeIcon } from '@/components/file-type-icon'
+import { personalUploadAccept } from '@/lib/file-formats'
+import { TableEmptyState } from '@/components/table-empty-state'
+import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Input } from '@/components/ui/input'
+import { Progress } from '@/components/ui/progress'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { formatTableDate } from '@/lib/table-date'
+import { navigate } from '@/lib/router'
+import { cn } from '@/lib/utils'
+import { folderPath, personalFiles, type Entry, type Sort } from './api'
+import { FileDialog, folderChain, ROOT, type Operation } from './dialogs'
+import { useFileTransfers } from './use-file-transfers'
+
+const MAX_SELECTION = 200
+const FILE_MIME = 'application/x-team-agent-file-selection'
+const FilePreview = lazy(() => import('@/components/file-preview').then((module) => ({ default: module.FilePreview })))
+
+function fileSize(size: number | null) {
+  if (size == null) return '—'
+  if (size >= 1024 ** 2) return (size / 1024 ** 2).toFixed(1) + ' MiB'
+  return size >= 1024 ? (size / 1024).toFixed(1) + ' KiB' : size + ' B'
+}
+
+function EntryMenu({ item, writable, onEdit }: { item: Entry; writable: boolean; onEdit: (operation: Operation) => void }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type='button' size='icon-sm' variant='ghost' aria-label={item.name + ' 操作'} title={item.name + ' 操作'}>
+          <Ellipsis />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align='end' onClick={(event) => event.stopPropagation()}>
+        <DropdownMenuItem asChild>
+          <a href={item.kind === 'folder' ? personalFiles.archive([item.id]) : personalFiles.download(item.id)} download>
+            <Download />{item.kind === 'folder' ? '打包下载' : '下载'}
+          </a>
+        </DropdownMenuItem>
+        {writable && <>
+          <DropdownMenuItem onSelect={() => onEdit({ kind: 'rename', item })}>重命名</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => onEdit({ kind: 'move', ids: [item.id] })}>移动</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => onEdit({ kind: 'delete', ids: [item.id] })} className='text-destructive'>
+            删除
+          </DropdownMenuItem>
+        </>}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+export function PersonalFilesPage({ selectedFolder, writable }: { selectedFolder: string | null; writable: boolean }) {
+  const client = useQueryClient()
+  const input = useRef<HTMLInputElement>(null)
+  const dragged = useRef<string[]>([])
+  const [dropTarget, setDropTarget] = useState<string>()
+  const [expanded, setExpanded] = useState(new Set<string>())
+  const [selection, setSelection] = useState<string[]>([])
+  const [previewed, setPreviewed] = useState<Entry | null>(null)
+  const [search, setSearch] = useState('')
+  const [query, setQuery] = useState('')
+  const [sort, setSort] = useState<Sort>('name')
+  const [reverse, setReverse] = useState(false)
+  const [operation, setOperation] = useState<Operation | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const folders = useQuery({ queryKey: ['personal-files', 'tree'], queryFn: ({ signal }) => personalFiles.tree(signal) })
+  const available = folders.data?.items ?? []
+  const byId = new Map(available.map((item) => [item.id, item]))
+  const parent = selectedFolder && (!folders.isSuccess || byId.has(selectedFolder)) ? selectedFolder : null
+  const path = folderChain(byId, parent)
+  const children = new Map<string, Entry[]>()
+  for (const item of available) {
+    const key = item.parent_id ?? ROOT
+    const level = children.get(key) ?? []
+    level.push(item)
+    children.set(key, level)
+  }
+
+  const listing = useInfiniteQuery({
+    queryKey: ['personal-files', 'entries', parent, query, sort, reverse],
+    queryFn: ({ pageParam, signal }) => personalFiles.list(parent, query, sort, reverse, pageParam, signal),
+    initialPageParam: 0,
+    getNextPageParam: (page) => page.next_offset ?? undefined,
+  })
+  const items = listing.data?.pages.flatMap((page) => page.items) ?? []
+  const preview = previewed && (items.find((item) => item.id === previewed.id) ?? previewed)
+
+  function refresh() {
+    void client.invalidateQueries({ queryKey: ['personal-files'] })
+  }
+
+  const transfers = useFileTransfers(refresh)
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(search.trim()), 200)
+    return () => window.clearTimeout(timer)
+  }, [search])
+
+  useEffect(() => {
+    setSelection([])
+    setPreviewed(null)
+    setSearch('')
+    setQuery('')
+  }, [selectedFolder])
+
+  useEffect(() => {
+    if (!selectedFolder || !folders.data) return
+    const all = new Map(folders.data.items.map((item) => [item.id, item]))
+    setExpanded((current) => new Set([...current, ...folderChain(all, selectedFolder).map((item) => item.id)]))
+  }, [selectedFolder, folders.data])
+
+  function choose(id: string, multiple: boolean) {
+    setSelection((current) => {
+      if (!multiple) return [id]
+      if (current.includes(id)) return current.filter((item) => item !== id)
+      return current.length < MAX_SELECTION ? [...current, id] : current
+    })
+  }
+
+  function openFolder(id: string | null) {
+    navigate(folderPath(id).slice(1))
+  }
+
+  function dragStart(event: DragEvent, item: Entry) {
+    event.stopPropagation()
+    if (!writable || busy) return
+    dragged.current = selection.includes(item.id) ? selection : [item.id]
+    event.dataTransfer.setData(FILE_MIME, '1')
+    event.dataTransfer.effectAllowed = 'move'
+  }
+
+  function dragEnd() {
+    dragged.current = []
+    setDropTarget(undefined)
+  }
+
+  function dropProps(target: string | null): HTMLAttributes<HTMLElement> {
+    function accepts(event: DragEvent) {
+      return writable && !busy && (event.dataTransfer.types.includes('Files') ||
+        (dragged.current.length > 0 && event.dataTransfer.types.includes(FILE_MIME)))
+    }
+
+    return {
+      onDragOver: (event) => {
+        if (!accepts(event)) return
+        event.preventDefault()
+        event.stopPropagation()
+        event.dataTransfer.dropEffect = dragged.current.length ? 'move' : 'copy'
+        setDropTarget(target ?? ROOT)
+      },
+      onDragLeave: (event) => {
+        if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
+        setDropTarget((current) => current === (target ?? ROOT) ? undefined : current)
+      },
+      onDrop: (event) => {
+        if (!accepts(event)) return
+        event.preventDefault()
+        event.stopPropagation()
+        const ids = dragged.current
+        dragEnd()
+        if (ids.length) void move(ids, target)
+        else if (event.dataTransfer.files.length) transfers.add(Array.from(event.dataTransfer.files), target)
+      },
+    }
+  }
+
+  async function move(ids: string[], target: string | null) {
+    if (busy) return
+    setBusy(true)
+    try {
+      const result = await personalFiles.move(ids, target)
+      if (result.count) toast.success('已移动 ' + result.count + ' 个项目')
+      setSelection([])
+      if (previewed && ids.includes(previewed.id)) setPreviewed(null)
+      setOperation(null)
+      refresh()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '移动失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function save(value?: string) {
+    if (!operation || busy) return
+    if (operation.kind === 'move') {
+      await move(operation.ids, value === ROOT ? null : value ?? null)
+      return
+    }
+    setBusy(true)
+    try {
+      if (operation.kind === 'new') {
+        await personalFiles.folder(value ?? '', parent)
+        toast.success('文件夹已创建')
+      } else if (operation.kind === 'rename') {
+        const renamed = await personalFiles.rename(operation.item.id, value ?? '')
+        if (previewed?.id === renamed.id) setPreviewed(renamed)
+        toast.success('已重命名')
+      } else {
+        await personalFiles.delete(operation.ids)
+        if (path.some((item) => operation.ids.includes(item.id))) openFolder(null)
+        setSelection([])
+        if (previewed && operation.ids.includes(previewed.id)) setPreviewed(null)
+        toast.success('已删除所选项目')
+      }
+      setOperation(null)
+      refresh()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '操作失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function renderTree(parentId: string) {
+    return (children.get(parentId) ?? []).map((item) => {
+      const actions = item.id === parent ? <FileTreeActions><EntryMenu item={item} writable={writable} onEdit={setOperation} /></FileTreeActions> : undefined
+      const props = {
+        ...dropProps(item.id), path: item.id, name: item.name, actions, title: item.name,
+        draggable: writable && !busy, onDragStart: (event: DragEvent) => dragStart(event, item), onDragEnd: dragEnd,
+        onClickCapture: (event: React.MouseEvent) => {
+          if (!(event.ctrlKey || event.metaKey) || !(event.target instanceof Element) ||
+              event.target.closest('[role=treeitem]') !== event.currentTarget) return
+          event.stopPropagation()
+          choose(item.id, true)
+        },
+        className: cn(children.has(item.id) ? '[&>div:first-child]:min-h-10' : 'min-h-10',
+          (dropTarget === item.id || selection.includes(item.id)) && 'rounded-md bg-accent'),
+      }
+      return children.has(item.id)
+        ? <FileTreeFolder {...props} key={item.id}>{expanded.has(item.id) ? renderTree(item.id) : null}</FileTreeFolder>
+        : <FileTreeFile {...props} key={item.id} icon={<Folder className='size-4 text-blue-500' />} />
+    })
+  }
+
+  return (
+    <div className={cn('grid min-h-[32rem] min-w-0 rounded-xl border bg-background md:grid-cols-[minmax(12rem,1fr)_minmax(0,4fr)]',
+        preview ? 'lg:h-[calc(100dvh-5rem)]' : 'md:h-[calc(100dvh-5rem)]')}>
+      <aside className='flex min-h-0 min-w-0 flex-col border-b md:border-b-0 md:border-r' aria-label='目录'>
+        <h2 className='shrink-0 border-b px-4 py-3 text-sm font-semibold'>文件夹</h2>
+        {folders.isPending ? <Skeleton className='m-3 h-12' /> :
+          <ScrollArea className='min-h-0 flex-1' viewportClassName='p-1.5 [&>div]:!block'>
+            <FileTree className='border-0 font-sans' selectedPath={parent ?? ROOT} expanded={expanded}
+              onExpandedChange={setExpanded} onSelect={(id) => openFolder(id === ROOT ? null : id)}>
+              <FileTreeFile path={ROOT} name='根目录' title='根目录' icon={<Home className='size-4' />}
+                {...dropProps(null)} className={cn('min-h-10', dropTarget === ROOT && 'bg-accent')} />
+              {renderTree(ROOT)}
+            </FileTree>
+          </ScrollArea>}
+      </aside>
+      <div className={cn('grid min-h-0 min-w-0 grid-cols-1', preview && 'lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]')}>
+      <section className={cn('flex min-h-0 min-w-0 flex-col', dropTarget === (parent ?? ROOT) && 'bg-accent/30')}
+        aria-label='目录内容' {...dropProps(parent)}>
+        <div className='grid shrink-0 gap-3 border-b p-3'>
+          <nav aria-label='当前目录' className='flex min-w-0 flex-wrap items-center gap-1 text-sm'>
+            <Button size='sm' variant={parent ? 'ghost' : 'secondary'} onClick={() => openFolder(null)}>根目录</Button>
+            {path.map((item) => <span key={item.id} className='flex min-w-0 items-center gap-1'>
+              <span aria-hidden='true' className='text-muted-foreground'>/</span>
+              <Button size='sm' variant={parent === item.id ? 'secondary' : 'ghost'} title={item.name}
+                aria-current={parent === item.id ? 'location' : undefined} onClick={() => openFolder(item.id)}
+                className='max-w-44 min-w-0'><span className='truncate'>{item.name}</span></Button>
+            </span>)}
+          </nav>
+          <div className='flex flex-wrap items-center gap-2'>
+            <div className='relative w-full max-w-60'>
+              <Search aria-hidden='true' className='pointer-events-none absolute start-3 top-2.5 size-4 text-muted-foreground' />
+              <Input aria-label='搜索当前目录' placeholder='搜索当前目录' value={search} className='ps-9'
+                onChange={(event) => { setSearch(event.target.value); setSelection([]) }} />
+            </div>
+            <Select value={sort} onValueChange={(value) => setSort(value as Sort)}>
+              <SelectTrigger aria-label='排序字段'><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value='name'>按名称</SelectItem><SelectItem value='time'>按时间</SelectItem></SelectContent>
+            </Select>
+            <Button size='icon' variant='outline' aria-label={reverse ? '切换为升序' : '切换为降序'} title={reverse ? '降序' : '升序'}
+              onClick={() => setReverse((current) => !current)}>{reverse ? <ArrowDown /> : <ArrowUp />}</Button>
+            <Button size='icon' variant='outline' aria-label='刷新' title='刷新' onClick={refresh}>
+              <RefreshCw className={listing.isFetching ? 'animate-spin' : undefined} />
+            </Button>
+            {writable && <div className='flex flex-wrap gap-2 sm:ms-auto'>
+              <input ref={input} type='file' accept={personalUploadAccept} multiple hidden onChange={(event) => {
+                transfers.add(Array.from(event.currentTarget.files ?? []), parent)
+                event.currentTarget.value = ''
+              }} />
+              <Button variant='outline' onClick={() => setOperation({ kind: 'new' })} disabled={busy}><FolderPlus />新建文件夹</Button>
+              <Button onClick={() => input.current?.click()} disabled={busy}><Upload />上传</Button>
+            </div>}
+          </div>
+          {selection.length > 0 && <div className='flex flex-wrap items-center gap-2'>
+            <span className='text-sm text-muted-foreground'>已选 {selection.length} 项</span>
+            <Button asChild size='sm' variant='outline'><a href={personalFiles.archive(selection)} download><Download />打包下载</a></Button>
+            {writable && <>
+              <Button size='sm' variant='outline' disabled={busy} onClick={() => setOperation({ kind: 'move', ids: selection })}><FolderInput />移动</Button>
+              <Button size='sm' variant='destructive' disabled={busy} onClick={() => setOperation({ kind: 'delete', ids: selection })}><Trash2 />删除</Button>
+            </>}
+            <Button size='icon-sm' variant='ghost' aria-label='取消选择' onClick={() => setSelection([])}><X /></Button>
+          </div>}
+        </div>
+        <ScrollArea className='min-h-0 flex-1' viewportClassName='p-1.5 [&>div]:!block'>
+          <div className='p-2'>
+            {listing.isPending ? <Skeleton className='h-24' />
+              : listing.isError && !items.length ? <Button variant='outline' onClick={refresh}>重新加载目录</Button>
+                : !items.length ? <TableEmptyState /> :
+                  <Table aria-label='当前目录内容'>
+                    <TableHeader><TableRow>
+                      <TableHead className='w-10'><span className='sr-only'>选择</span></TableHead>
+                      <TableHead>名称</TableHead><TableHead>修改时间</TableHead><TableHead>大小</TableHead><TableHead className='w-12 text-right'>操作</TableHead>
+                    </TableRow></TableHeader>
+                    <TableBody>{items.map((item) => {
+                      const checked = selection.includes(item.id)
+                      const isFolder = item.kind === 'folder'
+                      return (
+                        <TableRow key={item.id} className={cn('cursor-default', checked && 'bg-muted',
+                          isFolder && dropTarget === item.id && 'bg-accent')}
+                          {...(isFolder ? dropProps(item.id) : {})}
+                          draggable={writable && !busy} onDragStart={(event) => dragStart(event, item)} onDragEnd={dragEnd}
+                          onClick={(event) => choose(item.id, event.ctrlKey || event.metaKey)}
+                          onDoubleClick={(event) => { if (isFolder && !event.ctrlKey && !event.metaKey) openFolder(item.id) }}>
+                          <TableCell onClick={(event) => event.stopPropagation()}>
+                            <Checkbox aria-label={'选择 ' + item.name} checked={checked}
+                              disabled={!checked && selection.length >= MAX_SELECTION}
+                              onCheckedChange={() => choose(item.id, true)} />
+                          </TableCell>
+                          <TableCell className='w-full min-w-36'>
+                            <Button type='button' variant='ghost' size='sm' className='h-auto min-h-9 max-w-full justify-start whitespace-normal px-1 text-left'
+                              title={item.name} onClick={(event) => {
+                                event.stopPropagation()
+                                if (event.ctrlKey || event.metaKey) choose(item.id, true)
+                                else if (!isFolder) setPreviewed(item)
+                                else if (event.detail === 0) openFolder(item.id)
+                                else choose(item.id, false)
+                              }}>
+                              {isFolder ? <Folder className='text-blue-500' /> : <FileTypeIcon file={item} />}
+                              <span className='min-w-0 break-all'>{item.name}</span>
+                            </Button>
+                          </TableCell>
+                          <TableCell className='whitespace-nowrap tabular-nums'>{formatTableDate(item.updated_at)}</TableCell>
+                          <TableCell className='whitespace-nowrap text-muted-foreground'>{fileSize(item.size)}</TableCell>
+                          <TableCell onClick={(event) => event.stopPropagation()}><EntryMenu item={item} writable={writable} onEdit={setOperation} /></TableCell>
+                        </TableRow>
+                      )
+                    })}</TableBody>
+                  </Table>}
+            {listing.hasNextPage && <Button variant='ghost' size='sm' className='mt-2' disabled={listing.isFetchingNextPage}
+              onClick={() => void listing.fetchNextPage()}>加载更多</Button>}
+          </div>
+        </ScrollArea>
+        {transfers.items.length > 0 && <ScrollArea className='max-h-40 shrink-0 border-t' viewportClassName='max-h-40 p-2 [&>div]:!block'>
+          {transfers.items.map((item) => <div key={item.record.requestId} className='flex min-w-0 items-center gap-3 p-1 text-xs'>
+            <span title={item.file.name} className='min-w-0 flex-1 truncate'>{item.file.name}</span>
+            <Progress value={item.progress} aria-label='上传进度' className='w-20' />
+            <span className='shrink-0 text-muted-foreground'>{item.status === 'completed' ? '已上传' : item.status === 'failed' ? '失败' : item.progress + '%'}</span>
+            {item.status === 'failed' && <Button variant='outline' size='sm' onClick={() => transfers.retry(item.record.requestId)}>重试</Button>}
+            <Button variant='ghost' size='icon-xs' aria-label={item.status === 'completed' ? '清除上传记录' : '取消上传'}
+              onClick={() => transfers.dismiss(item.record.requestId)}><X /></Button>
+          </div>)}
+        </ScrollArea>}
+      </section>
+      {preview && <aside aria-label='文件预览' className='flex min-h-[24rem] min-w-0 flex-col border-t lg:min-h-0 lg:border-l lg:border-t-0'>
+        <header className='flex shrink-0 items-center gap-2 border-b px-3 py-2'>
+          <FileTypeIcon file={preview} />
+          <h2 className='min-w-0 flex-1 truncate text-sm font-medium' title={preview.name}>{preview.name}</h2>
+          <Button size='icon-sm' variant='ghost' title='关闭预览' aria-label='关闭预览' onClick={() => setPreviewed(null)}><X /></Button>
+        </header>
+        <div className='min-h-0 min-w-0 flex-1 overflow-hidden p-2'>
+          <Suspense fallback={<FilePreviewSkeleton />}>
+            <FilePreview key={preview.id} source={{ name: preview.name, size: preview.size ?? 0, url: personalFiles.download(preview.id) }} showDownload />
+          </Suspense>
+        </div>
+      </aside>}
+      </div>
+      {operation && <FileDialog operation={operation} folders={byId} parent={parent} busy={busy}
+        close={() => setOperation(null)} save={(value) => void save(value)} />}
+    </div>
+  )
+}

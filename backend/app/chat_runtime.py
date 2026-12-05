@@ -19,6 +19,7 @@ from .chat_tool_markup import BLOCKED_TOOL_NOTE, ToolMarkupFilter
 from .chat_usage import context_text_size, estimated_context_usage, provider_context_usage
 from .office_tools import OFFICE_FORMATS, OFFICE_INPUTS, office_tool_definition
 from .office_writes import OFFICE_WRITE_INPUTS, office_write_definition
+from .personal_files.tools import PERSONAL_FILE_TITLES, PERSONAL_FILE_TOOLS
 from .providers import model_status_message
 
 MAX_ANSWER = 96_000
@@ -323,7 +324,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                     difficulty: RunDifficulty = "medium", remaining=None, track_context=False,
                     session_files=None, skill_names=None, ask_user=None, show_provider_reasoning=False,
                     office_tools=(), read_office=None, write_office=None, save_file=None, knowledge=None, browser=None,
-                    mcp_tools=None, invoke_mcp=None, automation=None):
+                    mcp_tools=None, invoke_mcp=None, automation=None, personal_files=None):
     tools = []
     mcp_tools = mcp_tools or {}
     budget, ceiling, increment = RUN_BUDGETS[difficulty]
@@ -346,6 +347,8 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             tools.extend(office_tool_definition(name) for name in office_tools)
         if write_office is not None:
             tools.extend(office_write_definition(name) for name in OFFICE_WRITE_INPUTS)
+        if personal_files is not None:
+            tools.extend(PERSONAL_FILE_TOOLS)
         if automation is not None:
             tools.extend(AUTOMATION_TOOLS)
         if browser is not None:
@@ -353,7 +356,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
         if invoke_mcp is not None:
             tools.extend(tool.definition for tool in mcp_tools.values())
     names = [tool["function"]["name"] for tool in tools]
-    titles = {**TOOL_TITLES, **AUTOMATION_TITLES, **{name: tool.connector.name for name, tool in mcp_tools.items()}}
+    titles = {**TOOL_TITLES, **AUTOMATION_TITLES, **PERSONAL_FILE_TITLES, **{name: tool.connector.name for name, tool in mcp_tools.items()}}
     availability = (
         "本轮可调用工具 " + "、".join(f"{titles[name]}（{name}）" for name in names) + "。"
         if names else "本轮没有可调用工具。"
@@ -550,6 +553,8 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                             result = {"error": "请提供问题和 2 至 6 个不同的选项，或启用 allow_text 允许自填"}
                         else:
                             result = await ask_user(question)
+                    elif name in PERSONAL_FILE_TITLES and name in names:
+                        result = await personal_files(name, call["function"]["arguments"])
                     elif name in AUTOMATION_TITLES and name in names:
                         result = await automation(name, call["function"]["arguments"])
                     elif call["function"]["name"] == BROWSER_TOOL_NAME and BROWSER_TOOL_NAME in names:

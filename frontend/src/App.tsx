@@ -1,3 +1,4 @@
+import { PersonalFilesPage } from '@/features/personal-files'
 import { AutomationPage } from '@/features/automation'
 import { ApprovalsPage } from '@/features/approvals'
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
@@ -66,7 +67,8 @@ function ScopedWorkspace(props: WorkspaceProps) {
 }
 
 function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
-  const route = useRoute()
+  const locationRoute = useRoute()
+  const [route, folderId] = locationRoute.startsWith('personal-files/') ? locationRoute.split('/', 2) : [locationRoute]
   const queryClient = useQueryClient()
   const modules = useModules()
   const integrations = useIntegrationStatus()
@@ -125,6 +127,9 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
       )
     }
 
+    if (route === 'personal-files') return can('uploads.read')
+      ? <PersonalFilesPage selectedFolder={folderId ?? null} writable={can('uploads.write')} />
+      : <Alert><AlertDescription>当前角色无法读取个人文件</AlertDescription></Alert>
     if (route === 'overview') return <OverviewPage services={integrations.data!} />
     if (route === 'approvals') return <ApprovalsPage scope={scope} canReview={can('approvals.review')} />
     if (route === 'teams') {
@@ -191,7 +196,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
                 <SearchDialog modules={list} />
               </div>
             </Header>
-            <Main fluid={route === 'chat' || route === 'automation'}>{content()}</Main>
+            <Main fluid={route === 'chat' || route === 'automation' || route === 'personal-files'}>{content()}</Main>
           </SidebarInset>
         </SidebarProvider>
       </TooltipProvider>

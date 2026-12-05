@@ -1,8 +1,7 @@
 export type Toolset={id:string;name:string;description:string;capabilities:string[]}
 // IDs remain stable for persisted agent capability configuration.
 export const TOOLSETS:Toolset[]=[
-{id:'platform.files',name:'平台文件',description:'查看会话附件，保存可预览和下载的会话文件。',capabilities:['list_conversation_attachments','read_attachment','save_session_file']},
-{id:'documents.process',name:'文档与表格',description:'读取、编辑文档并查询表格数据。',capabilities:['docs.read','docs.write','docs.export','tables.query','tables.update']},
+{id:'platform.files',name:'平台文件',description:'浏览和管理个人文件，读取会话附件，把对话及自动化产物保存到对应目录。',capabilities:['list_personal_files','read_personal_file','download_personal_files','operate_personal_files','list_conversation_attachments','read_attachment','save_session_file']},
 {id:'office.read',name:'Office 工具集',description:'读写 Word、Excel 与 PowerPoint，支持 Word 文档样式、页眉页脚、页码与目录。',capabilities:['office_read_word','office_read_excel','office_read_powerpoint','office_write_word','office_write_excel','office_write_powerpoint']},
 {id:'knowledge.search',name:'知识库工具',description:'列出会话可访问的已绑定知识库，并检索索引中的资料。',capabilities:['list_knowledge_libraries','search_knowledge']},
 {id:'automation.tasks',name:'自动化任务',description:'管理当前智能体下的个人定时任务及其近期运行记录。',capabilities:['list_scheduled_tasks','get_scheduled_task','create_scheduled_task','update_scheduled_task','operate_scheduled_task']},

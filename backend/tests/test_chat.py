@@ -195,6 +195,7 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
         assert calls[0]["model"] == "alternate"
         assert {tool["function"]["name"] for tool in calls[0]["tools"]} == {
             "read_attachment", "list_conversation_attachments", "list_enabled_skills", "ask_user", "save_session_file",
+            "list_personal_files", "read_personal_file", "download_personal_files", "operate_personal_files",
         }
         instructions = calls[0]["messages"][0]["content"]
         assert '<agent_context type="SOUL">live soul</agent_context>' in instructions
@@ -230,6 +231,7 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
         assert calls[-1]["model"] == "default"
         assert {tool["function"]["name"] for tool in calls[-1]["tools"]} == {
             "list_conversation_attachments", "list_enabled_skills", "ask_user", "save_session_file",
+            "list_personal_files", "read_personal_file", "download_personal_files", "operate_personal_files",
         }
         assert calls[-1]["messages"][-2]["content"] == "新结果"
         assert "synthetic historical payload" not in json.dumps(calls[-1]["messages"])
@@ -481,8 +483,12 @@ def test_conversation_menu_updates_and_deletes_only_owned_sessions(tmp_path):
             generated_id, upload_id = uuid4(), uuid4()
             generated_key = f"chat-generated/{first['id']}/{turn_id}/{generated_id}"
             with app.state.db.session() as db:
+                attachments = [
+                    {"id": str(file_id), "name": "报告.txt", "size": 1, "content_type": "text/plain", "key": key}
+                    for file_id, key in ((generated_id, generated_key), (upload_id, "uploads/source"))
+                ]
                 db.add(ChatTurn(id=turn_id, conversation_id=first["id"], request_id=str(uuid4()),
-                                text="任务", model="default", max_steps=1, skills=[], attachments=[]))
+                                text="任务", model="default", max_steps=1, skills=[], attachments=attachments))
                 for file_id, key in ((generated_id, generated_key), (upload_id, "uploads/source")):
                     db.add(Upload(id=file_id, tenant_id="tenant-a", user_id="owner", request_id=uuid4(),
                                   name="报告.txt", size=1, status="completed", content_type="text/plain",
@@ -496,11 +502,16 @@ def test_conversation_menu_updates_and_deletes_only_owned_sessions(tmp_path):
             removed = []
             store = SimpleNamespace(available=True, bucket="test",
                                     _client=SimpleNamespace(remove_object=lambda bucket, key: removed.append((bucket, key))))
-            assert expire_batch(app.state.db, store) == 1
-            assert removed == [("test", generated_key)]
+            assert expire_batch(app.state.db, store) == 0
+            assert removed == []
+            from app.personal_files.entries import Entry
+
             with app.state.db.session() as db:
                 assert db.get(ChatTurn, turn_id) is None
                 assert db.get(Upload, upload_id).status == "completed"
+                assert db.get(Upload, generated_id).status == "completed"
+                attached = db.query(Entry).filter(Entry.upload_id.in_([generated_id, upload_id])).all()
+                assert len(attached) == 2 and attached[0].parent_id == attached[1].parent_id
     finally:
         engine.dispose()
 

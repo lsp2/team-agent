@@ -51,6 +51,7 @@ def test_automation_api_executes_with_bound_skills_and_revokes_access(tmp_path):
     import asyncio
     from dataclasses import replace
     import json
+    from types import SimpleNamespace
 
     import httpx
     from fastapi import Request
@@ -61,14 +62,18 @@ def test_automation_api_executes_with_bound_skills_and_revokes_access(tmp_path):
     from app.automation.tasks import AutomationRun, AutomationTask
     from app.identity import get_principal
     from app.identity.models import Role, Tenant, User
+    from app.personal_files.routes import router as files_router
     from app.settings import Settings
+    from app.uploads.service import Upload
     from app.skills_domain.models import SkillBinding, SkillRecord
+    from test_chat_files import MemoryObjects
     from test_platform_providers import make_client
 
     app, _, engine = make_client(tmp_path)
     app.state.config = Settings()
     app.include_router(router, prefix="/api/v1")
-    for table in (AutomationTask.__table__, AutomationRun.__table__):
+    app.include_router(files_router, prefix="/api/v1")
+    for table in (AutomationTask.__table__, AutomationRun.__table__, Upload.__table__):
         table.create(engine)
     normal_principal = app.dependency_overrides[get_principal]
 
@@ -80,10 +85,19 @@ def test_automation_api_executes_with_bound_skills_and_revokes_access(tmp_path):
     skill_id = "a" * 32
     unbound_skill_id = "b" * 32
     calls = []
+    app.state.store = SimpleNamespace(available=True, bucket="test", _client=MemoryObjects())
 
     def model(request):
         calls.append(json.loads(request.content))
-        data = json.dumps({"choices": [{"delta": {"content": "生成的后台结果"}}]})
+        if calls[-1]["messages"][-1]["role"] == "tool":
+            assert json.loads(calls[-1]["messages"][-1]["content"])["name"] == "摘要.md"
+            delta = {"content": "生成的后台结果"}
+        else:
+            assert any(item["function"]["name"] == "save_session_file" for item in calls[-1]["tools"])
+            delta = {"tool_calls": [{"index": 0, "id": "call-file", "type": "function", "function": {
+                "name": "save_session_file", "arguments": json.dumps({"name": "摘要.md", "content": "实际生成文件"}),
+            }}]}
+        data = json.dumps({"choices": [{"delta": delta}]})
         return httpx.Response(200, text=f"data: {data}\n\ndata: [DONE]\n\n",
                               headers={"content-type": "text/event-stream"})
 
@@ -92,7 +106,7 @@ def test_automation_api_executes_with_bound_skills_and_revokes_access(tmp_path):
     try:
         with app.state.db.session() as db, db.begin():
             db.add(Tenant(id="tenant-a", name="A"))
-            db.add(Role(tenant_id="tenant-a", slug="owner", permissions=["agents.read", "agents.write"]))
+            db.add(Role(tenant_id="tenant-a", slug="owner", permissions=["agents.read", "agents.write", "uploads.read", "uploads.write"]))
             db.add(User(id="owner", tenant_id="tenant-a", username="owner", password_hash="unused",
                         display_name="Owner", role="owner"))
             db.add_all([SkillRecord(id=id_, tenant_id="tenant-a", owner_id="owner", name=id_, content="技能测试文本")
@@ -104,7 +118,7 @@ def test_automation_api_executes_with_bound_skills_and_revokes_access(tmp_path):
             }).json()
             agent = api.post("/api/v1/agents", json={
                 "name": "后台智能体", "status": "published", "model": {"provider_id": provider["id"]},
-                "capabilities": {"skills": [skill_id]},
+                "capabilities": {"skills": [skill_id], "tools": ["platform.files"]},
             }).json()
             data = {"agent_id": agent["id"], "name": "汇总", "description": "输出摘要", "skill_ids": [skill_id],
                     "schedule": {"kind": "periodic", "period": "day", "time": "09:00"}}
@@ -127,6 +141,8 @@ def test_automation_api_executes_with_bound_skills_and_revokes_access(tmp_path):
             run = api.get(resource).json()["runs"][0]
             assert run["status"] == "completed", run
             assert run["output"] == "生成的后台结果"
+            assert run["file_folder_id"]
+            assert list(app.state.store._client.objects.values()) == ["实际生成文件".encode()]
             assert "技能测试文本" in calls[0]["messages"][0]["content"]
             assert "输出摘要" in calls[0]["messages"][-1]["content"]
             assert api.get(resource).json()["task"]["next_run_at"] == task["next_run_at"]
@@ -139,7 +155,7 @@ def test_automation_api_executes_with_bound_skills_and_revokes_access(tmp_path):
             detail = api.get(resource).json()
             assert detail["runs"][0]["status"] == "failed"
             assert detail["task"]["enabled"] is False
-            assert len(calls) == 1
+            assert len(calls) == 2
             assert api.post(resource + "/operation", json={"action": "delete"}).json()["deleted"]
     finally:
         asyncio.run(app.state.platform_http.aclose())

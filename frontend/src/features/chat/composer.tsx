@@ -1,3 +1,4 @@
+import { personalUploadAccept } from '@/lib/file-formats'
 import { ArrowUp, BookOpen, ChevronDown, FileText, Plus, RotateCw, Sparkles, Square, X } from 'lucide-react'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
@@ -181,7 +182,7 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, sessi
 
   return (
     <div className='mx-auto w-full max-w-3xl px-4 pb-4 pt-2'>
-      <input ref={picker} type='file' multiple className='hidden' onChange={(event) => {
+      <input ref={picker} type='file' accept={personalUploadAccept} multiple className='hidden' onChange={(event) => {
         attachments.add(Array.from(event.target.files ?? []))
         event.target.value = ''
       }} />

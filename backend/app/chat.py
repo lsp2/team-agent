@@ -37,9 +37,12 @@ from .knowledge.routes import active_agent_grant, agent_grant, get_library
 from .local_connectors import browser_connector_enabled, call_mcp_tool, configured_connectors, discover_mcp_tools
 from .office_tools import MAX_OFFICE_TEXT, OFFICE_FORMATS, OFFICE_TOOLSET, execute_office_tool
 from .office_writes import OFFICE_WRITE_INPUTS, build_office_file
+from .personal_files.entries import origin_entry, lock_tree
+from .personal_files.sources import chat_origin, conversation_folder
+from .personal_files.tools import FILE_TOOLSETS, execute_personal_tool
 from .platform_domain import PlatformRecord, _model_service, _provider_origin, context_defaults, default_agent_model
 from .skills_domain.models import SkillBinding, SkillRecord
-from .uploads.service import CHAT_FILE_PREFIX, Upload
+from .uploads.service import AUTOMATION_FILE_PREFIX, CHAT_FILE_PREFIX, Upload
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 RUN_TIMEOUT = 180
@@ -424,11 +427,9 @@ def delete_conversation(session_id: str, request: Request, principal: Reader):
         db.execute(update(ChatTurn).where(
             ChatTurn.conversation_id == row.id, ChatTurn.status == "running",
         ).values(stop_requested=True))
-        db.execute(update(Upload).where(
-            Upload.tenant_id == row.tenant_id, Upload.user_id == row.owner_id,
-            Upload.object_key.startswith(f"{CHAT_FILE_PREFIX}{row.id}/", autoescape=True),
-            Upload.status == "completed",
-        ).values(status="deleting", expires_at=now()))
+        has_attachments = db.scalar(select(ChatTurn.id).where(ChatTurn.conversation_id == row.id).limit(1))
+        if has_attachments:
+            conversation_folder(db, principal, row)
         db.delete(row)
         db.commit()
     return Response(status_code=204)
@@ -562,19 +563,25 @@ async def library_context(database, digest, session_id, libraries, question, fee
     return "\n\n".join(blocks)
 
 
-def read_uploads(db, principal, ids, *, permission="uploads.write", session_id=None):
+def read_uploads(db, principal, ids, *, permission="uploads.write", session_id=None, lock=False):
     if not ids:
         return []
     if not principal.allows(permission):
         raise HTTPException(403, "没有使用该附件的权限")
     ids = list(dict.fromkeys(ids))
+    if session_id:
+        for id_ in ids:
+            entry = origin_entry(db, principal, chat_origin(session_id, id_))
+            if entry is not None and entry.deleted_at is not None:
+                raise HTTPException(404, "该会话附件已删除")
     scope = ~Upload.object_key.startswith(CHAT_FILE_PREFIX)
     if session_id:
         scope = or_(scope, Upload.object_key.startswith(f"{CHAT_FILE_PREFIX}{session_id}/"))
-    uploads = db.scalars(select(Upload).where(
+    query = select(Upload).where(
         Upload.id.in_(ids), Upload.tenant_id == principal.tenant_id, Upload.user_id == principal.user_id,
-        Upload.status == "completed", scope,
-    )).all()
+        Upload.status == "completed", scope, ~Upload.object_key.startswith(AUTOMATION_FILE_PREFIX),
+    )
+    uploads = db.scalars(query.with_for_update() if lock else query).all()
     by_id = {upload.id: upload for upload in uploads}
     if len(by_id) != len(ids):
         raise HTTPException(422, "附件未上传完成或不可用")
@@ -626,6 +633,9 @@ def live_office_attachment(database, digest, session_id, file_id):
         agent = get_agent(db, actor, session.agent_id)
         if OFFICE_TOOLSET not in agent.capabilities.get("tools", ()):
             raise HTTPException(403, "当前智能体的 Office 工具集已停用")
+        entry = origin_entry(db, actor, chat_origin(session_id, file_id))
+        if entry is not None and entry.deleted_at is not None:
+            raise HTTPException(404, "该会话附件已删除")
         file = db.scalar(select(Upload).where(
             Upload.id == UUID(file_id), Upload.tenant_id == actor.tenant_id,
             Upload.user_id == actor.user_id, Upload.status == "completed",
@@ -695,8 +705,10 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None):
         skill_rows = [skills[id_] for id_ in ids]
         context = context_defaults(db, principal)
         instructions = system_prompt(agent, skill_rows, soul=context.soul, user=context.user)
+        if payload.upload_ids:
+            lock_tree(db, principal)
         files = list({file["id"]: file for file in (
-            *read_uploads(db, principal, payload.upload_ids),
+            *read_uploads(db, principal, payload.upload_ids, session_id=session_id, lock=True),
             *read_session_references(db, principal, session_id, payload.file_references),
         )}.values())
         libraries = [
@@ -704,19 +716,20 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None):
             for library in (require_chat_library(db, principal, agent, id_) for id_ in dict.fromkeys(payload.library_ids))
         ]
         toolsets = set(agent.capabilities.get("tools", ()))
-        tools_enabled = bool({"documents.process", "platform.files"} & toolsets)
+        tools_enabled = bool(FILE_TOOLSETS & toolsets)
         session_files = recent_attachment_metadata(db, session_id, files) if tools_enabled and principal.allows("uploads.read") else None
         office_enabled = OFFICE_TOOLSET in toolsets and principal.allows("uploads.read")
         office_files = office_attachment_catalog(db, principal, session_id, files) if office_enabled else {}
         can_write_office = office_enabled and principal.allows("uploads.write")
-        can_save_file = SAVE_FILE_TOOLSET in toolsets and principal.allows("uploads.read") and principal.allows("uploads.write")
+        can_personal_file = tools_enabled and principal.allows("uploads.read")
+        can_save_file = can_personal_file and principal.allows("uploads.write")
         knowledge_enabled = (KNOWLEDGE_TOOLSET in toolsets and principal.allows("knowledge.read")
                              and bool(agent.capabilities.get("knowledge_bases")))
         browser_enabled = bool(payload.browser_client_id and browser_connector_enabled(agent.capabilities))
         connector_ids = set(agent.capabilities.get("mcp", ()))
         mcp_connectors = tuple(connector for connector in configured_connectors(request, principal.tenant_id) if connector.key in connector_ids)
         automation_zone = request.app.state.config.automation_timezone if AUTOMATION_TOOLSET in toolsets else None
-        needs_identity = automation_zone or office_files or can_write_office or libraries or payload.file_references or can_save_file or knowledge_enabled or browser_enabled or mcp_connectors
+        needs_identity = can_personal_file or automation_zone or office_files or can_write_office or libraries or payload.file_references or can_save_file or knowledge_enabled or browser_enabled or mcp_connectors
         reference_digest = token_digest(token_from_request(request)) if needs_identity else None
         skill_names = None
         if "skills.manage" in toolsets:
@@ -750,6 +763,8 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None):
                         retry_of=root.id if root else None,
                         run_input=payload.model_dump(mode="json", include={"difficulty", "max_steps", "upload_ids", "file_references"}),
                         skills=[{"id": skill.id, "name": skill.name} for skill in skill_rows], attachments=files, libraries=libraries)
+        if payload.upload_ids:
+            conversation_folder(db, principal, session, payload.upload_ids)
         db.add(turn)
         session.updated_at = now()
         if not session.custom_title and session.title == "新会话":
@@ -760,7 +775,7 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None):
         show_provider_reasoning = _provider_origin(provider.data["url"]) == ("https", "api.deepseek.com", 443)
         return payload, (service, model, files, [{"role": "system", "content": instructions}, *history], view,
                 selected.get("context_window"), bool(selected.get("multimodal")), tools_enabled, session_files, skill_names, show_provider_reasoning,
-                office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone)
+                office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone, can_personal_file)
 
 
 def complete_turn(db, turn_id, status, answer, source, trace=None, context_usage=None, failure_message=None):
@@ -941,7 +956,9 @@ def authorize_file_save(db, digest, session_id, turn_id, toolset=SAVE_FILE_TOOLS
         raise HTTPException(403, "当前账号无权在会话中保存文件")
     session = owned_session(db, principal, session_id)
     agent = get_agent(db, principal, session.agent_id)
-    if toolset not in agent.capabilities.get("tools", ()):
+    enabled = set(agent.capabilities.get("tools", ()))
+    allowed = FILE_TOOLSETS if toolset == SAVE_FILE_TOOLSET else {toolset}
+    if allowed.isdisjoint(enabled):
         raise HTTPException(403, "当前智能体的文件写入工具已停用")
     turn = db.scalar(select(ChatTurn).where(
         ChatTurn.id == turn_id, ChatTurn.conversation_id == session_id,
@@ -967,7 +984,7 @@ _file_write_slots = anyio.CapacityLimiter(8)
 
 async def generate_turn(database, store, payload, reservation, feed):
     (service, model, files, messages, view, model_window, vision, tools_enabled, session_files, skill_names,
-     show_provider_reasoning, office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone) = reservation
+     show_provider_reasoning, office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone, can_personal_file) = reservation
     turn_id = view["id"]
     monitor = asyncio.create_task(monitor_turn(database, turn_id, feed, asyncio.current_task()))
     status, source, error = "interrupted", "", None
@@ -982,6 +999,11 @@ async def generate_turn(database, store, payload, reservation, feed):
             async def automation(name, arguments):
                 return await anyio.to_thread.run_sync(
                     execute_automation_tool, database, reference_digest, session_id, turn_id, automation_zone, name, arguments,
+                )
+
+            async def personal_files(name, arguments):
+                return await anyio.to_thread.run_sync(
+                    execute_personal_tool, database, store, reference_digest, session_id, turn_id, name, arguments,
                 )
 
             async def invoke_mcp(tool, arguments):
@@ -1193,6 +1215,7 @@ async def generate_turn(database, store, payload, reservation, feed):
                 save_file=save_file if can_save_file else None, knowledge=knowledge if knowledge_enabled else None,
                 browser=browser if browser_enabled else None, mcp_tools=mcp_tools, invoke_mcp=invoke_mcp,
                 automation=automation if automation_zone else None,
+                personal_files=personal_files if can_personal_file else None,
             )) as updates:
                 async for kind, update in updates:
                     if kind == "trace":
@@ -1350,8 +1373,10 @@ def attachment(session_id: str, turn_id: str, file_id: UUID, request: Request, p
         file = next((item for item in turn.attachments if item["id"] == str(file_id)), None) if (
             turn and turn.conversation_id == session_id
         ) else None
-        if file is None:
+        entry = origin_entry(db, principal, chat_origin(session_id, file_id)) if file else None
+        if file is None or (entry is not None and entry.deleted_at is not None):
             raise HTTPException(404, "消息附件不存在")
+        name = entry.name if entry is not None else file["name"]
     response = open_attachment(request.app.state.store, file["key"])
 
     def chunks():
@@ -1362,6 +1387,6 @@ def attachment(session_id: str, turn_id: str, file_id: UUID, request: Request, p
             response.release_conn()
 
     return StreamingResponse(chunks(), media_type="application/octet-stream", headers={
-        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(file["name"], safe=""),
+        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name, safe=""),
         "Content-Length": str(file["size"]), "X-Content-Type-Options": "nosniff", "X-Accel-Buffering": "no",
     })

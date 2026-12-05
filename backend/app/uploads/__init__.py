@@ -5,10 +5,11 @@ from uuid import UUID
 
 import anyio
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Request
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.identity import Principal, require
 
+from .formats import supports_personal_upload
 from .service import (
     MAX_PARTS,
     MAX_SIZE,
@@ -32,6 +33,7 @@ part_buffers = anyio.CapacityLimiter(4)
 
 class InitiateUpload(BaseModel):
     request_id: UUID
+    personal: bool = False
     name: str = Field(min_length=1, max_length=255)
     size: int = Field(gt=0, le=MAX_SIZE, strict=True)
     content_type: str = Field(
@@ -45,6 +47,13 @@ class InitiateUpload(BaseModel):
         if value in {".", ".."} or any(ord(char) < 32 or char in "/\\" for char in value):
             raise ValueError("文件名无效")
         return value
+
+
+    @model_validator(mode="after")
+    def valid_personal_type(self):
+        if self.personal and not supports_personal_upload(self.name):
+            raise ValueError("平台暂不支持该文件格式")
+        return self
 
 
 def dependencies(request):

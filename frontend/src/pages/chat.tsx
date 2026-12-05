@@ -15,7 +15,7 @@ import { createRequestId } from '@/features/uploads/upload-api'
 import { useChatBrowser } from '@/features/browser-extension/use-chat-browser'
 import { ConversationList } from '@/features/chat/conversation-list'
 import { ChatTranscript } from '@/features/chat/transcript'
-import { directoryTab, emptyDock, fileTab, guideTab, openTab, PreviewDock, type DockState } from '@/features/chat/preview-dock'
+import { emptyDock, fileTab, guideTab, openTab, PreviewDock, type DockState } from '@/features/chat/preview-dock'
 import { ChatWorkspace } from '@/features/chat/workspace'
 
 type Props = { scope: string; canUpload: boolean; canReadFiles: boolean }
@@ -384,9 +384,6 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
   const sessionFiles = sessionId && canReadFiles ? [...new Map(turns.flatMap((turn) => turn.files.map((file) => [
     file.id, { ...file, turn_id: turn.id },
   ] as const))).values()].reverse() : []
-  const previewFiles = dock.open && dock.active === directoryTab.id && sessionId ? sessionFiles.map((file) => ({
-    ...file, url: chatApi.fileUrl(sessionId, file.turn_id, file.id),
-  })) : []
 
   function updateDock(update: (current: DockState) => DockState) {
     setPreviewDocks((current) => ({ ...current, [dockKey]: update(current[dockKey] ?? emptyDock) }))
@@ -403,10 +400,10 @@ export function ChatPage({ scope, canUpload, canReadFiles }: Props) {
 
   return (
     <ChatWorkspace
-      preview={dock.open ? <PreviewDock dock={dock} files={previewFiles} canReadFiles={canReadFiles}
+      preview={dock.open ? <PreviewDock dock={dock} sessionId={sessionId ?? undefined} canReadFiles={canReadFiles}
         scope={scope} libraries={agentOptions.isError ? [] : agentOptions.data?.libraries ?? []}
         librariesLoading={agentOptions.isFetching && !agentOptions.data}
-        canLoadOlder={Boolean(before)} loadingOlder={loadingOlder} onLoadOlder={() => void loadOlder()} onChange={updateDock} onReturnFocus={() => previewToggle.current?.focus()} /> : undefined}
+        onChange={updateDock} onReturnFocus={() => previewToggle.current?.focus()} /> : undefined}
       sidebar={
         <section aria-label='会话列表' className='flex h-full min-h-0 min-w-0 flex-col'>
           <div className='space-y-3 p-3'>

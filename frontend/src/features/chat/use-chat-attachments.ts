@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { supportsPersonalUpload } from '@/lib/file-formats'
 import { abortUpload, createRecord, initiateUpload, MAX_UPLOAD_SIZE, uploadFileParts, type ResumeRecord } from '@/features/uploads/upload-api'
 
 type Status = 'queued' | 'uploading' | 'ready' | 'failed'
@@ -65,13 +66,15 @@ export function useChatAttachments(draftKey: string) {
   function add(selected: File[]) {
     const invalid = selected.some((file) => !file.size || file.size > MAX_UPLOAD_SIZE)
     if (invalid) toast.error('请选择大于 0 字节且不超过 512 MiB 的文件')
-    const valid = selected.filter((file) => file.size && file.size <= MAX_UPLOAD_SIZE)
+    const allowed = selected.filter((file) => supportsPersonalUpload(file.name))
+    if (allowed.length !== selected.length) toast.error('部分文件格式暂不支持')
+    const valid = allowed.filter((file) => file.size && file.size <= MAX_UPLOAD_SIZE)
     const draft = current.current.get(draftKey) ?? new Map<string, DraftFile>()
     current.current.set(draftKey, draft)
     const available = 8 - draft.size
     if (valid.length > available) toast.error('每条消息最多附加 8 个文件')
     for (const file of valid.slice(0, available)) {
-      const record = createRecord(file)
+      const record = { ...createRecord(file), personal: true }
       const item: DraftFile = { file, record, controller: new AbortController(), status: 'queued', bytes: 0 }
       draft.set(record.requestId, item)
       schedule(draftKey, item)

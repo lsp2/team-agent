@@ -128,9 +128,19 @@ def list_tasks(db, principal, agent_id, offset=0):
 
 
 def detail(db, task):
-    runs = db.scalars(select(AutomationRun).where(AutomationRun.task_id == task.id)
-                      .order_by(AutomationRun.started_at.desc(), AutomationRun.id.desc()).limit(20))
-    return {"task": task_view(task), "runs": [run_view(run) for run in runs]}
+    from app.personal_files.entries import Entry
+    from app.personal_files.sources import automation_origin
+
+    runs = list(db.scalars(select(AutomationRun).where(AutomationRun.task_id == task.id)
+                           .order_by(AutomationRun.started_at.desc(), AutomationRun.id.desc()).limit(20)))
+    origins = {run.id: automation_origin(run.id) for run in runs}
+    folders = dict(db.execute(select(Entry.origin_key, Entry.id).where(
+        Entry.tenant_id == task.tenant_id, Entry.owner_id == task.owner_id, Entry.deleted_at.is_(None),
+        Entry.origin_key.in_(origins.values()),
+    )).tuples().all()) if origins else {}
+    return {"task": task_view(task), "runs": [
+        {**run_view(run), "file_folder_id": folders.get(origins[run.id])} for run in runs
+    ]}
 
 
 def selected_skills(db, agent, principal, ids):
