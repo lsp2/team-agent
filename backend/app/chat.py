@@ -29,6 +29,7 @@ from .chat_files import SAVE_FILE_TOOLSET, publish_session_file, save_session_fi
 from .chat_runtime import MAX_ANSWER, MAX_HISTORY, RUN_BUDGETS, RunDifficulty, initial_rounds, run_agent, system_prompt
 from .chat_tool_markup import BLOCKED_TOOL_NOTE, strip_tool_markup
 from .db import Base
+from .evolution.memory import inline_rule, requests_rule, submit_rule
 from .identity.creator_names import usernames_by_id
 from .identity.http import principal_for_digest, token_digest, token_from_request
 from .knowledge.bm25 import search_index
@@ -748,7 +749,8 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None):
         mcp_connectors = tuple(connector for connector in configured_connectors(request, principal.tenant_id) if connector.key in connector_ids)
         automation_zone = request.app.state.config.automation_timezone if AUTOMATION_TOOLSET in toolsets else None
         needs_identity = can_personal_file or automation_zone or office_files or can_write_office or libraries or payload.file_references or payload.personal_file_ids or can_save_file or knowledge_enabled or browser_enabled or mcp_connectors
-        reference_digest = token_digest(token_from_request(request)) if needs_identity else None
+        can_remember = requests_rule(payload.text) and principal.allows("agents.write")
+        reference_digest = token_digest(token_from_request(request)) if needs_identity or can_remember else None
         skill_names = None
         if "skills.manage" in toolsets:
             skill_names = list(db.scalars(bound_skills(db, agent, principal).with_only_columns(
@@ -797,7 +799,7 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None):
         show_provider_reasoning = _provider_origin(provider.data["url"]) == ("https", "api.deepseek.com", 443)
         return payload, (service, model, files, [{"role": "system", "content": instructions}, *history], view,
                 selected.get("context_window"), bool(selected.get("multimodal")), tools_enabled, session_files, skill_names, show_provider_reasoning,
-                office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone, can_personal_file)
+                office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone, can_personal_file, can_remember)
 
 
 def complete_turn(db, turn_id, status, answer, source, trace=None, context_usage=None, failure_message=None):
@@ -1006,12 +1008,46 @@ _file_write_slots = anyio.CapacityLimiter(8)
 
 async def generate_turn(database, store, payload, reservation, feed):
     (service, model, files, messages, view, model_window, vision, tools_enabled, session_files, skill_names,
-     show_provider_reasoning, office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone, can_personal_file) = reservation
+     show_provider_reasoning, office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone, can_personal_file, can_remember) = reservation
     turn_id = view["id"]
     monitor = asyncio.create_task(monitor_turn(database, turn_id, feed, asyncio.current_task()))
     status, source, error = "interrupted", "", None
     try:
         async with asyncio.timeout(RUN_TIMEOUT) as deadline:
+            requested_memory = requests_rule(payload.text)
+            rule = inline_rule(payload.text) if can_remember else None
+            saved_memory = None
+            memory_error = None
+
+            async def remember_rule(proposal):
+                nonlocal saved_memory, memory_error
+                if saved_memory is not None:
+                    return saved_memory
+                try:
+                    saved_memory = await anyio.to_thread.run_sync(
+                        submit_rule, database, reference_digest, session_id, turn_id, proposal,
+                    )
+                except HTTPException as exc:
+                    memory_error = str(exc.detail)
+                    return {"error": memory_error}
+                return saved_memory
+
+            if rule is not None:
+                trace = {"id": "memory-request", "kind": "tool", "title": "提交个人经验", "name": "submit_memory_rule"}
+                result = await remember_rule(rule)
+                feed.publish("trace", step={**trace, "status": "failed" if memory_error else "completed",
+                                            "detail": memory_error or "已记录到进化中心 · " + result["name"]})
+                if memory_error:
+                    prompt = "用户要求记住规则，提交进化中心失败。请如实告知用户。"
+                elif result["status"] == "pending":
+                    prompt = "平台已将用户这条规则提交到进化中心的待审核区，审核通过后生效。请如实告知用户。"
+                else:
+                    prompt = "平台已处理过这条记忆请求。请提示用户到进化中心查看状态。"
+                messages[0]["content"] += "\n\n" + prompt
+            elif requested_memory and not can_remember:
+                memory_error = "当前账号没有提交个人经验的权限"
+                messages[0]["content"] += "\n\n" + memory_error + "。请如实告知用户。"
+
             async def ask_user(question):
                 return await wait_for_choice(database, turn_id, feed, deadline, question)
 
@@ -1239,6 +1275,7 @@ async def generate_turn(database, store, payload, reservation, feed):
                 browser=browser if browser_enabled else None, mcp_tools=mcp_tools, invoke_mcp=invoke_mcp,
                 automation=automation if automation_zone else None,
                 personal_files=personal_files if can_personal_file else None,
+                remember_rule=remember_rule if can_remember and rule is None else None,
             )) as updates:
                 async for kind, update in updates:
                     if kind == "trace":
@@ -1254,6 +1291,9 @@ async def generate_turn(database, store, payload, reservation, feed):
                         feed.publish("delta", text=update)
             if not "".join(feed.pieces).strip():
                 raise HTTPException(502, "模型未返回文本回复")
+            if requested_memory and saved_memory is None:
+                detail = memory_error or "请把要长期记住的规则完整写出来。"
+                feed.publish("delta", text="\n\n进化中心未收到规则。 " + detail)
             status = "completed"
     except HTTPException as exc:
         detail = strip_tool_markup(exc.detail) if isinstance(exc.detail, str) else ""

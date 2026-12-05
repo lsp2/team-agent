@@ -17,6 +17,7 @@ from .browser_extension.jobs import BROWSER_TOOL, BROWSER_TOOL_NAME, BrowserActi
 from .chat_files import MAX_SAVE_ARGUMENTS, SAVE_FILE_NAME, SAVE_FILE_TOOL, SaveFileInput
 from .chat_tool_markup import BLOCKED_TOOL_NOTE, ToolMarkupFilter
 from .chat_usage import context_text_size, estimated_context_usage, provider_context_usage
+from .evolution.memory import RuleInput, TOOL as MEMORY_TOOL, TOOL_NAME as MEMORY_TOOL_NAME
 from .office_tools import OFFICE_FORMATS, OFFICE_INPUTS, office_tool_definition
 from .office_writes import OFFICE_WRITE_INPUTS, office_write_definition
 from .personal_files.tools import PERSONAL_FILE_TITLES, PERSONAL_FILE_TOOLS
@@ -104,6 +105,7 @@ TOOL_TITLES = {
     BROWSER_TOOL_NAME: "浏览器操作",
     "ask_user": "请用户选择",
     SAVE_FILE_NAME: "保存会话文件",
+    MEMORY_TOOL_NAME: "提交个人经验",
     "office_write_word": "编辑并保存 Word",
     "office_write_excel": "编辑并保存 Excel",
     "office_write_powerpoint": "编辑并保存 PowerPoint",
@@ -327,7 +329,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                     difficulty: RunDifficulty = "medium", remaining=None, track_context=False,
                     session_files=None, skill_names=None, ask_user=None, show_provider_reasoning=False,
                     office_tools=(), read_office=None, write_office=None, save_file=None, knowledge=None, browser=None,
-                    mcp_tools=None, invoke_mcp=None, automation=None, personal_files=None, browser_tool=BROWSER_TOOL):
+                    mcp_tools=None, invoke_mcp=None, automation=None, personal_files=None, remember_rule=None, browser_tool=BROWSER_TOOL):
     tools = []
     mcp_tools = mcp_tools or {}
     budget, ceiling, increment = RUN_BUDGETS[difficulty]
@@ -342,6 +344,8 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             tools.append(LIST_ATTACHMENTS)
         if skill_names is not None:
             tools.append(LIST_SKILLS)
+        if remember_rule is not None:
+            tools.append(MEMORY_TOOL)
         if save_file is not None:
             tools.append(SAVE_FILE_TOOL)
         if knowledge is not None:
@@ -368,6 +372,11 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
         availability += (
             "需要用户作出决定或补充信息才能继续时，调用 ask_user 等待回答。可设置 multiple 允许多选，设置 allow_text 允许自填。"
             "用户要求可点击的选项时也必须调用它。不要在普通回复里列出同样的待答选项。"
+        )
+    if MEMORY_TOOL_NAME in names:
+        availability += (
+            "本轮用户明确要求记住规则。若能从用户自己的话确定规则，须先调用 submit_memory_rule。"
+            "只有工具确认提交成功后，才可告知用户去进化中心的待审核区；通过前不能声称已长期生效。"
         )
     if tools:
         availability += (
@@ -556,6 +565,13 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                             result = {"error": "请提供问题和 2 至 6 个不同的选项，或启用 allow_text 允许自填"}
                         else:
                             result = await ask_user(question)
+                    elif name == MEMORY_TOOL_NAME and name in names:
+                        try:
+                            rule = RuleInput.model_validate_json(call["function"]["arguments"])
+                        except ValidationError:
+                            result = {"error": "请提供经验名称、适用条件和明确的规则正文"}
+                        else:
+                            result = await remember_rule(rule)
                     elif name in PERSONAL_FILE_TITLES and name in names:
                         result = await personal_files(name, call["function"]["arguments"])
                     elif name in AUTOMATION_TITLES and name in names:

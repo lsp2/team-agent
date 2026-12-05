@@ -14,7 +14,7 @@ from app.platform_domain import PlatformRecord
 
 from .models import Direction, Experience, LearningJob, Revision, Usage
 from .schemas import Content, Correction, Decision, DirectionInput, Learn, Release, SettingsInput, Toggle
-from .service import SETTINGS_KEY, publish_revision, settings, source_file
+from .service import candidate, SETTINGS_KEY, publish_revision, settings, source_file
 
 router = APIRouter(prefix="/evolution", tags=["evolution"])
 PAGE_SIZE = 30
@@ -53,16 +53,6 @@ def target(db, principal, payload, *, team=False):
     if payload.direction_id and (not direction or direction.tenant_id != principal.tenant_id):
         raise HTTPException(404, "学习方向不存在")
     return agent, direction
-
-
-def candidate(db, principal, agent, direction, content, source, *, scope="private"):
-    row = Experience(id=uuid4().hex, tenant_id=principal.tenant_id, owner_id=principal.user_id,
-                     scope=scope, agent_id=agent.id, direction_id=direction.id if direction else None,
-                     business=direction.business if direction else "",
-                     draft=content, draft_source=source)
-    db.add(row)
-    db.flush()
-    return row
 
 
 def experience_view(item, revision, principal, *, review=False, agent_name=None):

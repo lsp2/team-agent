@@ -24,9 +24,8 @@ from app.platform_domain import PlatformRecord, model_service, resolve_agent_mod
 from app.schemas import Chat
 
 from .models import Direction, LearningJob
-from .routes import candidate
 from .schemas import Content, Payload
-from .service import settings, source_file
+from .service import candidate, settings, source_file
 
 logger = logging.getLogger(__name__)
 SOURCE_LIMIT = 12_000

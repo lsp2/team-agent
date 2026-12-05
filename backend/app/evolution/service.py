@@ -19,6 +19,7 @@ from app.uploads.service import owned_upload
 from .models import Experience, Revision, Term, Usage
 
 logger = logging.getLogger(__name__)
+ALWAYS_TERM = "_evolution_always_"
 SETTINGS_KEY = ("evolution", "defaults")
 BUDGETS = {"compact": (1, 256), "standard": (3, 768), "full": (5, 1500)}
 
@@ -52,9 +53,21 @@ def redact_input(value):
     return re.sub(r"(?i)((?:密码|令牌|password|api[_ -]?key|token)\s*[:=：]\s*)\S+", r"\1[已隐藏]", value)[:320]
 
 
+def candidate(db, principal, agent, direction, content, source, *, scope="private", id_=None):
+    row = Experience(id=id_ or uuid4().hex, tenant_id=principal.tenant_id, owner_id=principal.user_id,
+                     scope=scope, agent_id=agent.id, direction_id=direction.id if direction else None,
+                     business=direction.business if direction else "",
+                     draft=content, draft_source=source)
+    db.add(row)
+    db.flush()
+    return row
+
+
 def publish_revision(db, item, content, source, reviewer):
     version = (item.latest_version or 0) + 1
     counts = Counter(terms(" ".join((content["title"], content["trigger"], content["guidance"]))))
+    if content["trigger"] == "始终适用":
+        counts[ALWAYS_TERM] = 1
     db.add(Revision(experience_id=item.id, version=version, content=content, source=source,
                     reviewer_id=reviewer, length=sum(counts.values()) or 1))
     db.add_all(Term(experience_id=item.id, version=version, term=term, frequency=count)
@@ -69,8 +82,7 @@ def publish_revision(db, item, content, source, reviewer):
 def recall(db, principal, agent, query, kind, run_id, context_id, *, allow_personal=True, business=""):
     """Select released versions, then persist exactly the fragments added to MEMORY."""
     keywords = list(dict.fromkeys(terms(query[:1000], query=True)))[:48]
-    if not keywords:
-        return ""
+    keywords.append(ALWAYS_TERM)
     # A missing/temporarily unavailable module must not block the application run.
     try:
         with db.begin_nested():
@@ -103,13 +115,15 @@ def _recall(db, principal, agent, query, kind, run_id, context_id, allow_persona
     limit, budget = BUDGETS.get(settings(db, principal.tenant_id).get("strategy"), BUDGETS["standard"])
     score = func.sum(case(weight, value=matching.c.term, else_=0.0) * matching.c.frequency * 2.2 /
                      (matching.c.frequency + 1.2 * (0.25 + 0.75 * matching.c.length / float(average))))
-    ranked = select(matching.c.experience_id, matching.c.version, score.label("score")).group_by(
+    persistent = func.max(case((matching.c.term == ALWAYS_TERM, 1), else_=0))
+    ranked = select(matching.c.experience_id, matching.c.version, score.label("score"),
+                    persistent.label("persistent")).group_by(
         matching.c.experience_id, matching.c.version,
-    ).order_by(score.desc(), matching.c.experience_id).limit(32).subquery()
+    ).order_by(persistent.desc(), score.desc(), matching.c.experience_id).limit(32).subquery()
     rows = db.scalars(select(Revision).join(ranked, and_(
         ranked.c.experience_id == Revision.experience_id, ranked.c.version == Revision.version,
     )).join(Experience, Experience.id == Revision.experience_id).order_by(
-        (Experience.scope == "team").desc(), ranked.c.score.desc(), Revision.experience_id,
+        (Experience.scope == "team").desc(), ranked.c.persistent.desc(), ranked.c.score.desc(), Revision.experience_id,
     ))
     parts = []
     for row in rows:
