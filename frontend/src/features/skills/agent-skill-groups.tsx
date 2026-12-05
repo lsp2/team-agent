@@ -14,11 +14,12 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { agentListGroup, agentListGroups, visibilityGroup, visibilityOptions, type AgentListGroup } from '@/features/agents/list-filters'
+import { isTemplate } from '@/features/agents/api'
+import { visibilityGroup, visibilityOptions } from '@/features/agents/list-filters'
 import { skillsApi, type SkillAgent } from './api'
 
 export function AgentSkillGroups({ scope, canWrite }: { scope: string; canWrite: boolean }) {
-  const [group, setGroup] = useState<AgentListGroup>('agents')
+  const [group, setGroup] = useState('agents')
   const [visibility, setVisibility] = useState('all')
   const [enabled, setEnabled] = useState('all')
   const [selected, setSelected] = useState<SkillAgent>()
@@ -28,20 +29,21 @@ export function AgentSkillGroups({ scope, canWrite }: { scope: string; canWrite:
     queryKey: ['skill-agents', scope, enabled],
     queryFn: () => skillsApi.agents(enabled),
   })
-  const templates = group !== 'agents'
-  const groupName = agentListGroups[group]
-  const rows = (groups.data?.items ?? []).filter(row => agentListGroup(row.visibility) === group
-    && (templates || visibility === 'all' || visibilityGroup(row.visibility) === visibility))
+  const templates = group === 'templates'
+  const groupName = templates ? '模板' : '智能体'
+  const rows = (groups.data?.items ?? []).filter(row => isTemplate(row.visibility) === templates
+    && (visibility === 'all' || visibilityGroup(row.visibility) === visibility))
   const target = groups.data?.items.find(row => row.id === selected?.id) ?? selected
 
   return <section className='grid gap-3'>
-    <Tabs value={group} onValueChange={(value) => setGroup(value as AgentListGroup)}>
+    <Tabs value={group} onValueChange={setGroup}>
       <TabsList aria-label='技能绑定对象'>
-        {Object.entries(agentListGroups).map(([id, label]) => <TabsTrigger key={id} value={id}>{label}</TabsTrigger>)}
+        <TabsTrigger value='agents'>智能体</TabsTrigger>
+        <TabsTrigger value='templates'>模板</TabsTrigger>
       </TabsList>
     </Tabs>
     <div className='flex flex-wrap items-center gap-2'>
-      {!templates && <TableFilter label='绑定对象可见性' allLabel='全部' options={visibilityOptions} value={visibility} onChange={setVisibility} />}
+      <TableFilter label='绑定对象可见性' allLabel='全部' options={visibilityOptions} value={visibility} onChange={setVisibility} />
       <TableFilter label='绑定启用情况' allLabel='全部启用情况' options={{ enabled: '已启用', disabled: '未启用' }} value={enabled} onChange={setEnabled} />
       <TableRefresh busy={groups.isFetching} refresh={() => void groups.refetch()} />
     </div>
@@ -49,7 +51,7 @@ export function AgentSkillGroups({ scope, canWrite }: { scope: string; canWrite:
     {groups.isError && <Alert variant='destructive'><AlertDescription>{groups.error.message}</AlertDescription></Alert>}
     {groups.isSuccess && (rows.length ? <Table aria-label={groupName + '技能分组'}>
       <TableHeader><TableRow>
-        <TableHead>名称</TableHead>{!templates && <TableHead>可见性</TableHead>}<TableHead>绑定技能</TableHead>
+        <TableHead>名称</TableHead><TableHead>可见性</TableHead><TableHead>绑定技能</TableHead>
         <TableHead>已启用</TableHead><TableHead className='text-right'>操作</TableHead>
       </TableRow></TableHeader>
       <TableBody>{rows.map(row => <TableRow key={row.id}>
@@ -57,7 +59,7 @@ export function AgentSkillGroups({ scope, canWrite }: { scope: string; canWrite:
           {row.name}
           {row.pending_action && <StatusBadge tone='warning'>{row.pending_action === 'publish' ? '待审核' : '待审核删除'}</StatusBadge>}
         </div></TableCell>
-        {!templates && <TableCell><ScopeBadge scope={visibilityGroup(row.visibility)} /></TableCell>}
+        <TableCell><ScopeBadge scope={visibilityGroup(row.visibility)} /></TableCell>
         <TableCell>{row.bindings}</TableCell><TableCell>{row.enabled_bindings}</TableCell>
         <TableCell><div className='flex justify-end gap-1'>
           <Button size='sm' variant='outline' disabled={Boolean(row.pending_action)} aria-label={'管理技能 ' + row.name}

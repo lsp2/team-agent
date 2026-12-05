@@ -1,11 +1,4 @@
-import { isTemplate, type Visibility } from './api'
-
-export const agentListGroups = { agents: '智能体', private_template: '个人模板', template: '团队模板' } as const
-export type AgentListGroup = keyof typeof agentListGroups
-
-export function agentListGroup(visibility: Visibility): AgentListGroup {
-  return isTemplate(visibility) ? (visibility === 'template' ? 'template' : 'private_template') : 'agents'
-}
+import type { Visibility } from './api'
 
 export const visibilityOptions = { private: '个人', team: '团队' }
 

@@ -18,7 +18,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { agentApi, isTemplate, publicationLabels, publicationTones, type AgentDetail, type AgentInput, type AgentSummary } from './api'
-import { agentListGroup, agentListGroups, publicationFilterOptions, publicationFilterValue, visibilityGroup, visibilityOptions, type AgentListGroup } from './list-filters'
+import { publicationFilterOptions, publicationFilterValue, visibilityGroup, visibilityOptions } from './list-filters'
 import { AgentEditor } from './editor'
 
 type Mode = { kind: 'new'; visibility: 'private' | 'private_template' } |
@@ -33,18 +33,18 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
   const queryClient = useQueryClient()
   const listKey = ['agents', scope] as const
   const list = useQuery({ queryKey: listKey, queryFn: agentApi.list })
-  const [group, setGroup] = useState<AgentListGroup>('agents')
+  const [group, setGroup] = useState('agents')
   const [visibility, setVisibility] = useState('all')
   const [status, setStatus] = useState('all')
   const [search, setSearch] = useState('')
   const [mode, setMode] = useState<Mode | null>(null)
   const [confirming, setConfirming] = useState<AgentSummary>()
-  const templates = group !== 'agents'
-  const groupName = agentListGroups[group]
+  const templates = group === 'templates'
+  const groupName = templates ? '模板' : '智能体'
   const term = search.trim().toLowerCase()
   const rows = (list.data?.items ?? []).filter((row) =>
-    agentListGroup(row.visibility) === group &&
-    (templates || visibility === 'all' || visibilityGroup(row.visibility) === visibility) &&
+    isTemplate(row.visibility) === templates &&
+    (visibility === 'all' || visibilityGroup(row.visibility) === visibility) &&
     (status === 'all' || publicationFilterValue(row.status, row.pending_action) === status) &&
     [row.name, row.description, ...row.tags].some((value) => value.toLowerCase().includes(term))
   )
@@ -63,7 +63,7 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
     toast.success(result?.status === 'pending' ? '已提交审核申请' : '已' + action + resource)
     void queryClient.invalidateQueries({ queryKey: ['approvals', scope] })
     if (result) {
-      setGroup(agentListGroup(result.visibility))
+      setGroup(isTemplate(result.visibility) ? 'templates' : 'agents')
       if (mode?.kind !== 'view') {
         setVisibility('all')
         setStatus('all')
@@ -86,12 +86,13 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
   return (
     <section className='flex min-w-0 flex-col gap-4'>
       <div className='flex flex-wrap items-center justify-between gap-3'>
-        <Tabs value={group} onValueChange={value => { setGroup(value as AgentListGroup); setStatus('all') }}>
+        <Tabs value={group} onValueChange={value => { setGroup(value); setStatus('all') }}>
           <TabsList aria-label='智能体类型'>
-            {Object.entries(agentListGroups).map(([id, label]) => <TabsTrigger key={id} value={id}>{label}</TabsTrigger>)}
+            <TabsTrigger value='agents'>智能体</TabsTrigger>
+            <TabsTrigger value='templates'>模板</TabsTrigger>
           </TabsList>
         </Tabs>
-        {canWrite && group !== 'template' && (
+        {canWrite && (
           <Button onClick={() => setMode({ kind: 'new', visibility: templates ? 'private_template' : 'private' })}>
             <Plus aria-hidden='true' />新建{groupName}
           </Button>
@@ -99,7 +100,7 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
       </div>
       <div className='flex flex-wrap items-center gap-2'>
           <Input value={search} onChange={(event) => setSearch(event.target.value)} aria-label='搜索智能体和模板' placeholder='搜索名称或标签' className='h-8 w-44' />
-        {!templates && <TableFilter label='按可见性筛选' allLabel='全部可见性' options={visibilityOptions} value={visibility} onChange={setVisibility} />}
+        <TableFilter label='按可见性筛选' allLabel='全部可见性' options={visibilityOptions} value={visibility} onChange={setVisibility} />
         <TableFilter label='按发布状态筛选' allLabel='全部状态' options={publicationFilterOptions} value={status} onChange={setStatus} />
         <TableRefresh busy={list.isFetching} refresh={() => void list.refetch()} />
       </div>
@@ -117,7 +118,7 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
           <Table aria-label={groupName}>
             <TableHeader><TableRow>
               <TableHead>名称</TableHead><TableHead>创建者</TableHead>
-              {!templates && <><TableHead>可见性</TableHead><TableHead>状态</TableHead></>}
+              <TableHead>可见性</TableHead>{!templates && <TableHead>状态</TableHead>}
               <TableHead>创建日期</TableHead><TableHead>最后编辑日期</TableHead><TableHead className='text-right'>操作</TableHead>
             </TableRow></TableHeader>
             <TableBody>{rows.map((row) => <AgentRow key={row.id} row={row} canWrite={canWrite} canShare={canShare} canCreateTeam={canCreateTeam} onOpen={setMode} onRemove={setConfirming} />)}</TableBody>
@@ -184,7 +185,7 @@ function AgentRow({ row, canWrite, canShare, canCreateTeam, onOpen, onRemove }: 
         {row.tags.length > 0 && <p className='truncate text-xs text-muted-foreground'>{row.tags.join('、')}</p>}
       </TableCell>
       <TableCell><ResourceCreator username={row.creator_username} /></TableCell>
-      {!template && <TableCell className='whitespace-nowrap'><ScopeBadge scope={visibilityGroup(row.visibility)} /></TableCell>}
+      <TableCell className='whitespace-nowrap'><ScopeBadge scope={visibilityGroup(row.visibility)} /></TableCell>
       {!template && <TableCell className='whitespace-nowrap'>{status ?? '—'}</TableCell>}
       <TableCell className='whitespace-nowrap'><time dateTime={row.created_at}>{formatTableDate(row.created_at)}</time></TableCell>
       <TableCell className='whitespace-nowrap'><time dateTime={row.updated_at}>{formatTableDate(row.updated_at)}</time></TableCell>
