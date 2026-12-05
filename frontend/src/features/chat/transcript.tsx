@@ -113,7 +113,7 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
                 ))}
               </MessageScrollerContent>
             </MessageScrollerViewport>
-            <MessageScrollerButton aria-label='滚动到最新消息' />
+            <MessageScrollerButton className='rounded-full' aria-label='滚动到最新消息' />
           </MessageScroller>
         </MessageScrollerProvider>
       )}
