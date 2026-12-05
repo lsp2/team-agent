@@ -1,187 +1,134 @@
-import { ArrowRight, Boxes, ChartColumn, ClipboardCheck, History, MessageSquare } from 'lucide-react'
-import { Link } from '@/lib/router'
+import { Activity, ArrowRight, Boxes, ClipboardCheck, MessageSquare } from 'lucide-react'
 import { ModuleIcon } from '@/components/module-icon'
 import { Panel } from '@/components/panel'
-import { Badge } from '@/components/ui/badge'
+import { StatusBadge, type StatusTone } from '@/components/status-badge'
+import { TableEmptyState } from '@/components/table-empty-state'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader } from '@/components/ui/card'
-import type { IntegrationStatus } from '@/state/queries'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { useBrowserStatus } from '@/features/browser-extension/use-browser-status'
+import { Link } from '@/lib/router'
+import { formatTableDate } from '@/lib/table-date'
+import type { OverviewStatus } from '@/state/queries'
 
 const metrics = [
-  { name: '会话总数', icon: MessageSquare },
-  { name: '活跃智能体', icon: ChartColumn },
-  { name: '智能体总数', icon: Boxes },
-  { name: '配置待审批', icon: ClipboardCheck },
-]
+  { key: 'sessions', name: '我的会话', icon: MessageSquare },
+  { key: 'active_agents', name: '近 7 日活跃智能体', icon: Activity },
+  { key: 'agents', name: '可见智能体', icon: Boxes },
+  { key: 'pending_approvals', name: '待处理审批', icon: ClipboardCheck },
+] as const
 
-const flow = [
-  { id: 'workflow', title: '工作流', detail: '定义节点与输入参数' },
-  { id: 'business', title: '业务中心', detail: '绑定工作流与交付目标' },
-  { id: 'tasks', title: '任务中心', detail: '查看任务实例与执行结果' },
-]
+const resources = [
+  { key: 'templates', name: '模板', path: 'agents' },
+  { key: 'expert_teams', name: '专家团', path: 'teams' },
+  { key: 'skills', name: '技能', path: 'skills' },
+  { key: 'knowledge_libraries', name: '知识库', path: 'knowledge' },
+  { key: 'automation_tasks', name: '我的自动化任务', path: 'automation' },
+] as const
 
-const shortcuts = [
-  { id: 'agents', title: '智能体管理' },
-  { id: 'knowledge', title: '知识库' },
-  { id: 'collaboration', title: '任务看板' },
-]
+const status: Record<string, { label: string; tone: StatusTone }> = {
+  running: { label: '运行中', tone: 'info' },
+  completed: { label: '已完成', tone: 'success' },
+  failed: { label: '失败', tone: 'danger' },
+  interrupted: { label: '已中断', tone: 'neutral' },
+}
+const number = new Intl.NumberFormat('zh-CN')
 
-export function OverviewPage({ services }: { services: IntegrationStatus }) {
+export function OverviewPage({ data, canReadFiles }: { data: OverviewStatus; canReadFiles: boolean }) {
+  const browser = useBrowserStatus()
+  const { services, usage } = data
+  const canUseAgent = data.metrics.sessions !== null
+  const quickLinks = [
+    ...(canUseAgent ? [{ id: 'chat', title: '开始对话' }, { id: 'automation', title: '自动化' }] : []),
+    ...(canReadFiles ? [{ id: 'personal-files', title: '个人文件' }] : []),
+    ...(services.knowledge ? [{ id: 'knowledge', title: '知识库' }] : []),
+    { id: 'approvals', title: '审批治理' },
+  ]
   const serviceRows = [
-    { id: 'platform', name: '模型服务', value: services.model_configured ? '已配置地址' : '未配置' },
-    {
-      id: 'knowledge',
-      name: '知识库检索',
-      value: services.knowledge_configured ? 'BM25 可用' : '暂不可用',
-    },
-    { id: 'connectors', name: '本地化插件', value: '查看接口' },
+    ...(services.model_providers !== null ? [{ id: 'platform', label: '模型供应商', text: number.format(services.model_providers) + ' 家已配置 LLM' }] : []),
+    ...(services.knowledge ? [{ id: 'knowledge', label: '知识库检索', text: 'BM25' }] : []),
+    { id: 'connectors', label: '浏览器扩展', text: browser.isPending ? '正在检查' :
+      browser.data ? (browser.data.taskWindows ? '已连接' : '待更新') : '未连接' },
   ]
 
-  return (
-    <div className='flex flex-col gap-5'>
-      <div className='grid gap-5 xl:grid-cols-[minmax(0,2.1fr)_minmax(270px,1fr)]'>
-        <Card className='gap-0 overflow-hidden py-0'>
-          <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-3 px-5 pt-5 pb-2'>
-            <h2 className='text-base font-semibold'>运行概况</h2>
-            <span id='metric-state' className='text-xs text-muted-foreground'>
-              统计服务尚未接入
-            </span>
-          </CardHeader>
-          <CardContent className='px-2 pb-4 pt-3'>
-            <section
-              aria-label='运行指标'
-              aria-describedby='metric-state'
-              className='grid grid-cols-2 sm:grid-cols-4'
-            >
-              {metrics.map((metric, index) => (
-                <div
-                  key={metric.name}
-                  className={`px-3 py-1 sm:px-4 ${index ? 'sm:border-l' : ''}`}
-                >
-                  <div className='flex items-center gap-2 text-xs text-muted-foreground'>
-                    <metric.icon className='size-4' />
-                    {metric.name}
-                  </div>
-                  <strong className='mt-2 block text-[30px] font-medium leading-9'>—</strong>
-                </div>
-              ))}
-            </section>
-          </CardContent>
-        </Card>
-
-        <Card className='flex flex-col justify-between gap-0 bg-accent/55 py-0'>
-          <div className='flex items-center gap-3 p-5'>
-            <span className='grid size-10 place-items-center rounded-xl border border-primary/15 bg-card text-primary'>
-              <MessageSquare className='size-5' />
-            </span>
-            <h2 className='text-base font-semibold'>对话工作区</h2>
-          </div>
-          <div className='flex items-center justify-between gap-3 px-5 pb-5'>
-            <p className='text-sm text-muted-foreground'>会话与调用预览</p>
-            <Button asChild size='sm'>
-              <Link to='/chat'>
-                进入对话
-                <ArrowRight />
-              </Link>
-            </Button>
-          </div>
-        </Card>
-      </div>
-
-      <div className='grid gap-5 xl:grid-cols-[minmax(0,2.1fr)_minmax(270px,1fr)]'>
-        <div className='flex min-w-0 flex-col gap-5'>
-          <Panel title='业务执行路径'>
-            <div className='grid gap-2 md:grid-cols-3'>
-              {flow.map((step) => (
-                <Link
-                  key={step.id}
-                  to={'/' + step.id}
-                  className='group relative rounded-lg border bg-card p-4 hover:border-primary/40 hover:bg-accent/30'
-                >
-                  <div className='mb-4 flex items-center justify-between'>
-                    <ModuleIcon id={step.id} className='size-5 text-primary' />
-                    <ArrowRight className='size-4 text-muted-foreground group-hover:text-primary' />
-                  </div>
-                  <h3 className='font-semibold'>{step.title}</h3>
-                  <p className='mt-1 text-xs leading-5 text-muted-foreground'>{step.detail}</p>
-                </Link>
-              ))}
+  return <div className='grid min-w-0 gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(17rem,1fr)]'>
+    <div className='grid min-w-0 content-start gap-4'>
+      <Panel title='运行概况'>
+        <dl className='grid grid-cols-2 gap-4 sm:grid-cols-4'>
+          {metrics.map(({ key, name, icon: Icon }) => {
+            const value = data.metrics[key]
+            if (value === null) return null
+            return <div key={key} className='min-w-0 space-y-1'>
+              <dt className='flex items-center gap-2 text-sm text-muted-foreground'><Icon aria-hidden='true' className='size-4 shrink-0' />{name}</dt>
+              <dd className='text-2xl font-semibold tabular-nums'>{number.format(value)}</dd>
             </div>
-          </Panel>
-
-          <Panel
-            title='最近运行记录'
-            action={
-              <Button asChild variant='link' size='sm' className='h-auto p-0'>
-                <Link to='/runtimes'>
-                  运行时实例
-                  <ArrowRight />
-                </Link>
-              </Button>
-            }
-          >
-            <div className='flex items-center justify-center gap-2 rounded-lg bg-muted py-7 text-muted-foreground'>
-              <History className='size-5' />
-              运行记录尚未接入
-            </div>
-          </Panel>
-        </div>
-
-        <div className='flex min-w-0 flex-col gap-5'>
-          <Panel title='服务接入'>
-            <dl className='divide-y'>
-              {serviceRows.map((row) => (
-                <div key={row.id} className='flex min-h-11 items-center justify-between gap-3 py-2'>
-                  <dt>{row.name}</dt>
-                  <dd>
-                    <Link
-                      to={'/' + row.id}
-                      aria-label={`${row.name}，${row.value}`}
-                      className='flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary'
-                    >
-                      {row.value}
-                      <ArrowRight className='size-3.5' />
-                    </Link>
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </Panel>
-
-          <Panel title='常用模块'>
-            <div className='flex flex-wrap gap-2'>
-              {shortcuts.map((item) => (
-                <Button key={item.id} asChild variant='outline' size='sm'>
-                  <Link to={'/' + item.id}>
-                    <ModuleIcon id={item.id} className='size-4' />
-                    {item.title}
-                  </Link>
-                </Button>
-              ))}
-            </div>
-          </Panel>
-        </div>
-      </div>
-
-      <div className='grid gap-5 md:grid-cols-2'>
-        <Panel title='资源分布'>
-          <p className='flex items-center gap-3 text-muted-foreground'>
-            <Boxes className='size-5' />
-            资源统计尚未接入
-          </p>
-        </Panel>
-        <Panel title='模型用量'>
-          <p className='flex items-center gap-3 text-muted-foreground'>
-            <ChartColumn className='size-5' />
-            用量统计尚未接入
-          </p>
-        </Panel>
-      </div>
-
-      <div className='flex items-center gap-3 text-xs text-muted-foreground'>
-        <Badge variant='outline'>首期框架</Badge>
-        模块目录由后端统一发布，业务页面在接入真实服务前显示空状态。
-      </div>
+          })}
+        </dl>
+      </Panel>
+      {canUseAgent && <Panel title='最近运行'>
+        {data.recent_runs.length ? <Table aria-label='最近运行记录'>
+          <TableHeader><TableRow><TableHead>名称</TableHead><TableHead>类型</TableHead><TableHead>状态</TableHead><TableHead>时间</TableHead></TableRow></TableHeader>
+          <TableBody>
+            {data.recent_runs.map((run) => {
+              const state = status[run.status]
+              return <TableRow key={run.kind + ':' + run.id}>
+                <TableCell className='min-w-40 max-w-xs'>
+                  <span className='block truncate font-medium' title={run.title}>{run.title}</span>
+                  <span className='block truncate text-xs text-muted-foreground'>{run.agent_name}</span>
+                </TableCell>
+                <TableCell>{run.kind === 'chat' ? '对话' : '自动化'}</TableCell>
+                <TableCell><StatusBadge tone={state?.tone ?? 'neutral'}>{state?.label ?? run.status}</StatusBadge></TableCell>
+                <TableCell className='whitespace-nowrap tabular-nums'><time dateTime={run.at}>{formatTableDate(run.at)}</time></TableCell>
+              </TableRow>
+            })}
+          </TableBody>
+        </Table> : <TableEmptyState />}
+      </Panel>}
+      {usage && <Panel title='近 7 日对话上下文用量'>
+        {usage.turns ? <>
+          <dl className='grid grid-cols-2 gap-4 sm:grid-cols-3'>
+            {([['输入 Token', usage.input_tokens], ['输出 Token', usage.output_tokens], ['已记录轮次', usage.turns]] as const).map(([label, value]) =>
+              <div key={label} className='space-y-1'>
+                <dt className='text-sm text-muted-foreground'>{label}</dt>
+                <dd className='text-xl font-semibold tabular-nums'>{number.format(value)}</dd>
+              </div>)}
+          </dl>
+          <p className='mt-3 text-xs text-muted-foreground'>每轮取最后一次上下文记录{usage.estimated_turns ? '，其中 ' + usage.estimated_turns + ' 轮含估算' : ''}。</p>
+        </> : <TableEmptyState />}
+      </Panel>}
     </div>
-  )
+    <div className='grid min-w-0 content-start gap-4'>
+      <Panel title='常用入口'>
+        <div className='flex flex-wrap gap-2'>
+          {quickLinks.map((entry) => <Button key={entry.id} asChild variant='outline' size='sm'>
+            <Link to={'/' + entry.id}><ModuleIcon id={entry.id} className='size-4' />{entry.title}</Link>
+          </Button>)}
+        </div>
+      </Panel>
+      {Object.values(data.resources).some((value) => value !== null) && <Panel title='资源分布'>
+        <dl className='divide-y text-sm'>
+          {resources.map(({ key, name, path }) => {
+            const value = data.resources[key]
+            if (value === null) return null
+            return <div key={key} className='flex items-center justify-between gap-2 py-2'>
+              <dt><Link to={'/' + path} className='hover:underline'>{name}</Link></dt>
+              <dd className='font-medium tabular-nums'>{number.format(value)}</dd>
+            </div>
+          })}
+        </dl>
+      </Panel>}
+      <Panel title='服务接入'>
+        <dl className='divide-y text-sm'>
+          {serviceRows.map((row) => <div key={row.id} className='flex items-center justify-between gap-2 py-2'>
+            <dt>{row.label}</dt>
+            <dd><Link to={'/' + row.id} className='flex items-center gap-1 text-muted-foreground hover:text-foreground'>
+              {row.text}<ArrowRight aria-hidden='true' className='size-3.5' />
+            </Link></dd>
+          </div>)}
+          <div className='flex items-center justify-between gap-2 py-2'>
+            <dt>对象存储</dt><dd className='text-muted-foreground'>{services.object_store ? '可用' : '暂不可用'}</dd>
+          </div>
+        </dl>
+      </Panel>
+    </div>
+  </div>
 }

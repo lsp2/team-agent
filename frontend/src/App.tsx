@@ -30,7 +30,7 @@ import { ResourceListPage } from '@/pages/resource-list'
 import { RolePermissionsPage } from '@/pages/role-permissions'
 import { UserDirectoryPage } from '@/pages/user-directory'
 import { WorkflowPage } from '@/pages/workflow'
-import { useConnectors, useIntegrationStatus, useModules } from '@/state/queries'
+import { useConnectors, useModules, useOverview } from '@/state/queries'
 
 const ChatPage = lazy(() => import('@/pages/chat').then((module) => ({ default: module.ChatPage })))
 
@@ -72,7 +72,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
   const [route, folderId] = locationRoute.startsWith('personal-files/') ? locationRoute.split('/', 2) : [locationRoute]
   const queryClient = useQueryClient()
   const modules = useModules()
-  const integrations = useIntegrationStatus()
+  const overview = useOverview(scope, route === 'overview')
   const connectors = useConnectors()
   const { clientId: browserClientId } = useChatBrowser(scope, hasPermission(session, 'agents.read'))
 
@@ -82,9 +82,9 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
 
   const list = modules.data ?? []
   const current = list.find((item) => item.id === route)
-  const loading = modules.isPending || integrations.isPending || connectors.isPending
-  const failure = modules.error ?? integrations.error ?? connectors.error
-  const busy = modules.isFetching || integrations.isFetching || connectors.isFetching
+  const loading = modules.isPending || connectors.isPending
+  const failure = modules.error ?? connectors.error
+  const busy = modules.isFetching || overview.isFetching || connectors.isFetching
 
   function refresh() {
     void queryClient.invalidateQueries()
@@ -123,7 +123,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
         <div className='flex flex-col items-start gap-3'>
           <p className='text-muted-foreground'>模块不存在</p>
           <Button asChild>
-            <Link to='/overview'>返回工作台概览</Link>
+            <Link to='/overview'>返回概览</Link>
           </Button>
         </div>
       )
@@ -133,7 +133,14 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
       ? <PersonalFilesPage selectedFolder={folderId ?? null} writable={can('uploads.write')}
         canAddToKnowledge={can('knowledge.read') && can('knowledge.write')} />
       : <Alert><AlertDescription>当前角色无法读取个人文件</AlertDescription></Alert>
-    if (route === 'overview') return <OverviewPage services={integrations.data!} />
+    if (route === 'overview') {
+      if (overview.isPending) return <Skeleton className='h-56 w-full' aria-label='正在加载概览' />
+      if (overview.isError) return <Alert variant='destructive'>
+        <AlertTitle>无法加载概览</AlertTitle>
+        <AlertDescription><Button size='sm' variant='outline' onClick={() => void overview.refetch()}>重新加载</Button></AlertDescription>
+      </Alert>
+      return <OverviewPage data={overview.data} canReadFiles={can('uploads.read')} />
+    }
     if (route === 'approvals') return <ApprovalsPage scope={scope} canReview={can('approvals.review')} />
     if (route === 'teams') {
       return can('agents.read') ? <ExpertTeamsPage scope={scope} canWrite={can('agents.write')} />

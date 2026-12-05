@@ -8,9 +8,14 @@ export interface WorkspaceModule {
   stage: string
 }
 
-export interface IntegrationStatus {
-  model_configured: boolean
-  knowledge_configured: boolean
+export interface OverviewStatus {
+  metrics: Record<'sessions' | 'active_agents' | 'agents' | 'pending_approvals', number | null>
+  resources: Record<'templates' | 'expert_teams' | 'skills' | 'knowledge_libraries' | 'automation_tasks', number | null>
+  recent_runs: {
+    id: string; title: string; agent_name: string; status: string; kind: 'chat' | 'automation'; at: string
+  }[]
+  usage: { input_tokens: number; output_tokens: number; turns: number; estimated_turns: number } | null
+  services: { model_providers: number | null; knowledge: boolean; object_store: boolean }
 }
 
 export interface ConnectorStatus {
@@ -29,10 +34,12 @@ export function useModules() {
   return useQuery({ queryKey: ['modules'], queryFn: () => getJson<WorkspaceModule[]>('/modules') })
 }
 
-export function useIntegrationStatus() {
+export function useOverview(scope: string, enabled: boolean) {
   return useQuery({
-    queryKey: ['integrations'],
-    queryFn: () => getJson<IntegrationStatus>('/integrations/status'),
+    queryKey: ['overview', scope],
+    queryFn: () => getJson<OverviewStatus>('/overview'),
+    enabled,
+    staleTime: 0,
   })
 }
 

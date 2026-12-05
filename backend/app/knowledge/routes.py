@@ -55,6 +55,17 @@ def _grant(db, library_id, principal):
     return row
 
 
+def library_read_scope(principal):
+    user = str(principal.user_id)
+    has_grant = select(LibraryGrant.library_id).where(
+        LibraryGrant.library_id == Library.id, LibraryGrant.subject_type == "user",
+        LibraryGrant.subject_id == user, or_(LibraryGrant.expires_at.is_(None), LibraryGrant.expires_at > now()),
+    ).exists()
+    return (Library.tenant_id == str(principal.tenant_id),
+            or_(Library.created_by == user, Library.visibility == "tenant",
+                (Library.visibility == "shared") & has_grant))
+
+
 def access(db, library, principal, level="read"):
     if library.tenant_id != str(principal.tenant_id):
         raise HTTPException(404, "知识库不存在")
@@ -147,7 +158,7 @@ def list_libraries(request: Request, visibility: str | None = None, q: str | Non
                    principal: Principal = Depends(require("knowledge.read"))):
     db = db_for(request)
     with db.session() as session:
-        rows = list(session.scalars(select(Library).where(Library.tenant_id == str(principal.tenant_id)).order_by(Library.created_at.desc())))
+        rows = list(session.scalars(select(Library).where(*library_read_scope(principal)).order_by(Library.created_at.desc())))
         items = []
         for row in rows:
             try:

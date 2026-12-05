@@ -109,13 +109,9 @@ export function ExpertTeamsPage({ scope, canWrite }: {
   const experts = (agents.data?.items ?? []).filter((agent) => agent.status === 'published' && !isTemplate(agent.visibility) && !agent.pending_action)
   return (
     <section className='flex min-w-0 flex-col gap-4'>
-      <div className='flex flex-wrap items-center justify-between gap-3'>
-        <div>
-          <h2 className='text-lg font-semibold'>专家团目录</h2>
-          <p className='text-sm text-muted-foreground'>将已发布的专家组合起来，配置可见范围和协作方式。</p>
-        </div>
-        {canWrite && <Button onClick={() => setSelected('create')}><Plus aria-hidden='true' />新建专家团</Button>}
-      </div>
+      {canWrite && <div className='flex justify-end'>
+        <Button onClick={() => setSelected('create')}><Plus aria-hidden='true' />新建专家团</Button>
+      </div>}
       <div className='flex flex-wrap items-center gap-2'>
         <TableFilter label='专家团可见性' allLabel='全部可见性' options={visibilityLabels} value={visibility} onChange={setVisibility} />
         <TableFilter label='专家团状态' allLabel='全部状态' options={publicationFilterOptions} value={status} onChange={setStatus} />
