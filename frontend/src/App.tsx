@@ -5,7 +5,7 @@ import { EvolutionPage } from '@/features/evolution'
 import { ApprovalsPage } from '@/features/approvals'
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { AppSidebar } from '@/components/layout/app-sidebar'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
@@ -58,7 +58,12 @@ function ScopedWorkspace(props: WorkspaceProps) {
     defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, staleTime: 30_000 } },
   }))
 
-  useEffect(() => () => { client.clear() }, [client])
+  // StrictMode replays cleanup; dispose the cache only if this workspace stays unmounted.
+  const disposeTimer = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    window.clearTimeout(disposeTimer.current)
+    return () => { disposeTimer.current = window.setTimeout(() => client.clear(), 0) }
+  }, [client])
 
   return (
     <QueryClientProvider client={client}>
@@ -73,7 +78,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
   const queryClient = useQueryClient()
   const modules = useModules()
   const overview = useOverview(scope, route === 'overview')
-  const connectors = useConnectors()
+  const connectors = useConnectors(route === 'connectors')
   const { clientId: browserClientId } = useChatBrowser(scope, hasPermission(session, 'agents.read'))
 
   useEffect(() => {
@@ -82,9 +87,9 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
 
   const list = modules.data ?? []
   const current = list.find((item) => item.id === route)
-  const loading = modules.isPending || connectors.isPending
-  const failure = modules.error ?? connectors.error
-  const busy = modules.isFetching || overview.isFetching || connectors.isFetching
+  const loading = modules.isPending
+  const failure = modules.error
+  const busy = modules.isFetching || overview.isFetching
 
   function refresh() {
     void queryClient.invalidateQueries()
@@ -174,7 +179,14 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
       return <KnowledgePage scope={scope} canWrite={can('knowledge.write')} canShare={can('knowledge.share')}
         canUpload={can('uploads.write') && can('uploads.read')} />
     }
-    if (route === 'connectors') return <ConnectorsPage plugin={connectors.data!} />
+    if (route === 'connectors') {
+      if (connectors.isPending) return <Skeleton className='h-48 w-full' aria-label='正在加载连接器' />
+      if (connectors.isError) return <Alert variant='destructive'>
+        <AlertTitle>无法加载连接器</AlertTitle>
+        <AlertDescription><Button size='sm' variant='outline' onClick={() => void connectors.refetch({ cancelRefetch: false })}>重新加载</Button></AlertDescription>
+      </Alert>
+      return <ConnectorsPage plugin={connectors.data} />
+    }
     if (route === 'users') {
       return can('identity.manage') ? <UserDirectoryPage session={session} sessionClient={sessionClient} />
         : <Alert><AlertDescription>当前角色无法访问用户管理</AlertDescription></Alert>

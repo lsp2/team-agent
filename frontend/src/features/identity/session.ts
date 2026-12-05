@@ -36,11 +36,14 @@ async function readSession(signal: AbortSignal): Promise<IdentitySession | null>
 export function useIdentitySession() {
   return useQuery({
     queryKey: identitySessionKey,
-    queryFn: ({ signal }) => readSession(signal),
+    queryFn: async (context) => {
+      await Promise.resolve()
+      return readSession(context.signal)
+    },
     retry: false,
     staleTime: 0,
     refetchOnWindowFocus: true,
-    refetchInterval: 30_000,
+    refetchInterval: 60_000,
   })
 }
 

@@ -1,4 +1,4 @@
-import { queryOptions, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
+import { queryOptions, type InfiniteData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { PanelRight, Plus, Search } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { ChatAgentPicker } from '@/features/chat/agent-picker'
-import { chatApi, type ChatFile, type ChatSession, type FeedbackRating, type QuestionAnswer, type RetryInput, type SendInput, type SessionChanges, type Turn } from '@/features/chat/api'
+import { chatApi, ChatRequestError, type ChatFile, type ChatSession, type History, type FeedbackRating, type QuestionAnswer, type RetryInput, type SendInput, type SessionChanges, type Turn } from '@/features/chat/api'
 import { ChatComposer } from '@/features/chat/composer'
 import { ChatContext } from '@/features/chat/chat-context'
 import { useChatDrafts } from '@/features/chat/chat-drafts'
@@ -21,15 +21,25 @@ type Props = { scope: string; browserClientId?: string; canUpload: boolean; canR
 
 const agentListQuery = (scope: string) => queryOptions({
   queryKey: ['chat', scope, 'agents'],
-  queryFn: ({ signal }) => chatApi.agents(signal),
+  queryFn: async (context) => {
+    await Promise.resolve()
+    return chatApi.agents(context.signal)
+  },
   staleTime: 3000,
 })
 
 const agentOptionsQuery = (scope: string, agentId: string) => queryOptions({
   queryKey: ['chat', scope, 'options', agentId],
-  queryFn: ({ signal }) => chatApi.options(agentId, signal),
+  queryFn: async (context) => {
+    await Promise.resolve()
+    return chatApi.options(agentId, context.signal)
+  },
   staleTime: 3000,
 })
+
+function unavailableTurn(error: unknown) {
+  return error instanceof ChatRequestError && [401, 403, 404].includes(error.status)
+}
 
 export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canFeedback }: Props) {
   const client = useQueryClient()
@@ -59,6 +69,7 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canF
   const dock = previewDocks[dockKey] ?? emptyDock
   const autoOpenedFiles = useRef(new Map<string, Set<string>>())
   const fileAccess = useRef(canReadFiles)
+  const progressActivity = useRef<{ turn?: Turn; changedAt: number }>({ changedAt: 0 })
   const runs = useRef(new Map<string, AbortController>())
   const newSessionRequest = useRef<AbortController | null>(null)
   const olderRequest = useRef<AbortController | null>(null)
@@ -70,10 +81,14 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canF
   const listKey = ['chat', scope, 'sessions', term]
   const sessions = useInfiniteQuery({
     queryKey: listKey,
-    queryFn: ({ pageParam, signal }) => chatApi.sessions(term, pageParam, signal),
+    queryFn: async (context) => {
+      await Promise.resolve()
+      return chatApi.sessions(term, context.pageParam, context.signal)
+    },
     initialPageParam: 0,
     getNextPageParam: (page) => page.next_offset ?? undefined,
-    refetchInterval: (query) => query.state.data?.pages.some((page) => page.items.some((row) => row.running)) ? 2500 : 15000,
+    refetchInterval: (query) => query.state.data?.pages.some((page) =>
+      page.items.some((row) => row.running && !runningIds.has(row.id))) ? 2500 : 15000,
   })
   const rows = [...new Map(sessions.data?.pages.flatMap((page) => page.items.map((row) => [row.id, row] as const))).values()]
   const listedSession = rows.find((row) => row.id === sessionId)
@@ -81,7 +96,10 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canF
   const historyKey = ['chat', scope, 'history', sessionId]
   const history = useQuery({
     queryKey: historyKey,
-    queryFn: ({ signal }) => chatApi.history(sessionId!, signal),
+    queryFn: async (context) => {
+      await Promise.resolve()
+      return chatApi.history(sessionId!, context.signal)
+    },
     enabled: Boolean(sessionId),
   })
   const session = history.data ?? selected
@@ -108,8 +126,19 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canF
     queryKey: ['chat', scope, 'turn', sessionId, persistedRun?.id],
     queryFn: ({ signal }) => chatApi.turnState(sessionId!, persistedRun!.id, signal),
     enabled: Boolean(sessionId && persistedRun && !busy),
-    refetchInterval: (query) => !query.state.data || query.state.data.status === 'running' ? 1200 : false,
+    refetchInterval: (query) => {
+      const { data, error, fetchFailureCount } = query.state
+      if (unavailableTurn(error) || (data && data.status !== 'running')) return false
+      if (fetchFailureCount) return Math.min(1200 * 2 ** fetchFailureCount, 12_000)
+      const now = Date.now()
+      if (data !== progressActivity.current.turn || !progressActivity.current.changedAt) {
+        progressActivity.current = { turn: data, changedAt: now }
+      }
+      const idle = now - progressActivity.current.changedAt
+      return idle > 15_000 ? 6000 : idle > 6000 ? 3000 : 1200
+    },
   })
+  const progressUnavailable = unavailableTurn(progress.error)
   const live = localTurn ?? (persistedRun && progress.data?.id === persistedRun.id ? progress.data : undefined)
   const unreadId = history.data?.unread_turn_id
   const messages = new Map([...older, ...(history.data?.turns ?? [])].map((turn) => [turn.root_id ?? turn.id, turn]))
@@ -122,7 +151,7 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canF
     model.name === (contextTurn?.model ?? agentOptions.data?.default_model))
   const currentRun = live ?? persistedRun
   const runningTurn = currentRun?.status === 'running' ? currentRun : undefined
-  const generating = Boolean(runningTurn || listedSession?.running)
+  const generating = !progressUnavailable && Boolean(runningTurn || listedSession?.running)
   const waiting = !busy && generating
   const [stoppingSession, setStoppingSession] = useState<string>()
   const before = cursor === undefined ? history.data?.before : cursor
@@ -149,13 +178,18 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canF
 
   useEffect(() => {
     if (!persistedRun || !progress.data || progress.data.status === 'running') return
-    void client.invalidateQueries({ queryKey: ['chat', scope, 'history', sessionId] })
-    void client.invalidateQueries({ queryKey: ['chat', scope, 'sessions'] })
-  }, [client, scope, sessionId, persistedRun, progress.data])
+    void client.invalidateQueries({ queryKey: ['chat', scope, 'history', sessionId] }, { cancelRefetch: false })
+    void client.invalidateQueries({ queryKey: ['chat', scope, 'sessions'] }, { cancelRefetch: false })
+  }, [client, scope, sessionId, persistedRun?.id, progress.data])
 
   useEffect(() => {
-    if (sessionId && (listedUnreadId || listedSession?.running)) {
-      void client.invalidateQueries({ queryKey: ['chat', scope, 'history', sessionId] })
+    if (!sessionId || runs.current.has(sessionId)) return
+    const key = ['chat', scope, 'history', sessionId]
+    const cached = client.getQueryData<History>(key)
+    // The selected session's history and recovery snapshot already cover its active turn.
+    if (cached && ((listedUnreadId && listedUnreadId !== cached.unread_turn_id) ||
+        (listedSession?.running && !cached.running))) {
+      void client.invalidateQueries({ queryKey: key }, { cancelRefetch: false })
     }
   }, [client, scope, sessionId, listedUnreadId, listedSession?.running])
 
@@ -163,19 +197,22 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canF
     if (!visible || !viewingLatestResult || !sessionId || !unreadId) return
     const controller = new AbortController()
     void chatApi.markRead(sessionId, unreadId, controller.signal).then(() => {
-      client.setQueryData<typeof history.data>(['chat', scope, 'history', sessionId], (cached) =>
+      client.setQueriesData<InfiniteData<Awaited<ReturnType<typeof chatApi.sessions>>>>({ queryKey: ['chat', scope, 'sessions'] }, (cached) =>
+        cached && { ...cached, pages: cached.pages.map((page) => ({ ...page, items: page.items.map((row) =>
+          row.id === sessionId && row.unread_turn_id === unreadId ? { ...row, unread_turn_id: null } : row) })) })
+      client.setQueryData<History>(['chat', scope, 'history', sessionId], (cached) =>
         cached?.unread_turn_id === unreadId ? { ...cached, unread_turn_id: null } : cached)
-      return client.invalidateQueries({ queryKey: ['chat', scope, 'sessions'] })
     }).catch((error: Error) => {
       if (!controller.signal.aborted) toast.error(error.message)
     })
     return () => controller.abort()
   }, [client, scope, sessionId, unreadId, visible, viewingLatestResult])
 
+  const requestError = history.error ?? agentList.error ?? agentOptions.error ?? sessions.error ??
+    (progressUnavailable ? progress.error : null)
   useEffect(() => {
-    const error = history.error ?? agentList.error ?? agentOptions.error ?? sessions.error
-    if (error) toast.error(error.message)
-  }, [history.error, agentList.error, agentOptions.error, sessions.error])
+    if (requestError) toast.error(requestError.message)
+  }, [requestError])
 
   useEffect(() => {
     fileAccess.current = canReadFiles
@@ -331,10 +368,15 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canF
           }
           if (newSessionRequest.current === abort) {
             drafts.initializeSession(id, false)
+            client.setQueryData<History>(['chat', scope, 'history', id], {
+              ...current, running: true, turns: [event.turn], before: null,
+            })
+            client.setQueryData<InfiniteData<Awaited<ReturnType<typeof chatApi.sessions>>>>(['chat', scope, 'sessions', ''], (cached) =>
+              cached && { ...cached, pages: cached.pages.map((page, index) => index === 0 ?
+                { ...page, items: [current, ...page.items.filter((row) => row.id !== id)] } : page) })
             selectSession(current)
             releaseNewSession()
           }
-          void client.invalidateQueries({ queryKey: ['chat', scope, 'sessions'] })
         } else if (event.type === 'delta') {
           updateLive(id, (turn) => turn ? { ...turn, answer: turn.answer + event.text } : turn)
         } else if (event.type === 'context') {
@@ -386,8 +428,8 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canF
             (turn.root_id ?? turn.id) === (persisted.root_id ?? persisted.id) ? persisted : turn))
         }
         await Promise.all([
-          client.invalidateQueries({ queryKey: ['chat', scope, 'history', id] }),
-          client.invalidateQueries({ queryKey: ['chat', scope, 'sessions'] }),
+          client.invalidateQueries({ queryKey: ['chat', scope, 'history', id] }, { cancelRefetch: false }),
+          client.invalidateQueries({ queryKey: ['chat', scope, 'sessions'] }, { cancelRefetch: false }),
         ])
       }
       updateLive(id, () => undefined)
@@ -509,7 +551,7 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canF
           onRetry={retryTurn} onFeedback={canFeedback ? submitFeedback : undefined} onPreview={showFile} onAnswer={answer} />
         <ChatComposer key={draftKey} options={agentOptions.data} draft={drafts.draft} onDraftChange={drafts.update}
           attachments={attachments} canReadFiles={canReadFiles} onOpenOptions={loadAgentOptions}
-          disabled={!agent || history.isError || agentOptions.isLoadingError} busy={busy} waiting={waiting}
+          disabled={!agent || history.isError || agentOptions.isLoadingError || progressUnavailable} busy={busy} waiting={waiting}
           canUpload={canUpload} canStop={generating && stoppingSession !== sessionId}
           onStop={() => void stop()} onSend={send} />
       </section>

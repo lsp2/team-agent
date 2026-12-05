@@ -111,11 +111,17 @@ type TurnEvent =
 const base = '/api/v1/conversations'
 const jsonHeaders = { 'Content-Type': 'application/json' }
 
+export class ChatRequestError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message)
+  }
+}
+
 async function request(path: string, options?: RequestInit) {
   const response = await fetch(base + path, { credentials: 'same-origin', ...options })
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { detail?: unknown } | null
-    throw new Error(typeof payload?.detail === 'string' ? payload.detail : '对话请求失败，请重试')
+    throw new ChatRequestError(response.status, typeof payload?.detail === 'string' ? payload.detail : '对话请求失败，请重试')
   }
   return response
 }

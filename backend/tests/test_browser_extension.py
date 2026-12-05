@@ -153,8 +153,14 @@ def test_browser_jobs_can_only_be_claimed_once_by_the_owning_client(tmp_path):
                 db.commit()
             assert api.post(endpoint + "/claim", json={"client_id": str(uuid4())}).status_code == 204
             assert api.post(endpoint + "/claim", json={"client_id": client}, headers={"x-test-user": "reader"}).status_code == 204
-            job = api.post(endpoint + "/claim", json={"client_id": client}).json()
+            grouped = {"client_id": str(uuid4()), "other_client_ids": [client]}
+            assert api.post(endpoint + "/claim", json={**grouped, "scope": ["tenant-a", "reader"]}).status_code == 403
+            grouped["scope"] = ["tenant-a", "owner"]
+            assert api.post(endpoint + "/claim", json={**grouped, "scope": ["tenant-a", "reader"]},
+                            headers={"x-test-user": "reader"}).status_code == 204
+            job = api.post(endpoint + "/claim", json=grouped).json()
             assert job["id"] == "job"
+            assert job["client_id"] == client
             assert job["turn_id"] == turn_id
             activity = endpoint + "/active-turns"
             assert api.post(activity, json=scope).json() == [turn_id]

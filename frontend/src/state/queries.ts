@@ -43,9 +43,10 @@ export function useOverview(scope: string, enabled: boolean) {
   })
 }
 
-export function useConnectors() {
+export function useConnectors(enabled: boolean) {
   return useQuery({
     queryKey: ['connectors'],
     queryFn: () => getJson<ConnectorStatus>('/connectors/local'),
+    enabled,
   })
 }

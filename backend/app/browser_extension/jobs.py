@@ -158,6 +158,11 @@ class BrowserClient(BaseModel):
     client_id: UUID
 
 
+class BrowserClaim(BrowserClient):
+    other_client_ids: list[UUID] = Field(default_factory=list, max_length=49)
+    scope: tuple[str, str] | None = None
+
+
 class BrowserTurnCheck(BaseModel):
     turn_ids: list[Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]] = Field(min_length=1, max_length=50)
 
@@ -231,32 +236,37 @@ def active_browser_turns(request: Request, payload: BrowserTurnCheck, principal:
 
 
 @router.post("/jobs/claim")
-async def claim(request: Request, payload: BrowserClient,
+async def claim(request: Request, payload: BrowserClaim,
                 wait_seconds: Annotated[int, Query(ge=0, le=20)] = 0, principal: Principal = reader):
+    if payload.scope is not None and payload.scope != (principal.tenant_id, principal.user_id):
+        raise HTTPException(403, "浏览器连接所属账号已变更")
     workspaces = database(request)
     digest = token_digest(token_from_request(request)) if wait_seconds else None
     deadline = time.monotonic() + wait_seconds
+    clients = tuple(dict.fromkeys(map(str, (payload.client_id, *payload.other_client_ids))))
+    interval = 1.5
     while True:
-        job = await anyio.to_thread.run_sync(claim_job, workspaces, principal, payload.client_id, digest)
+        job = await anyio.to_thread.run_sync(claim_job, workspaces, principal, clients, digest)
         if job is not None:
             return job
         remaining = deadline - time.monotonic()
         if remaining <= 0 or await request.is_disconnected():
             return Response(status_code=204)
-        await anyio.sleep(min(1.5, remaining))
+        await anyio.sleep(min(interval, remaining))
+        interval = min(interval + 0.5, 3.0)
 
 
-def claim_job(workspaces, principal, client_id, digest):
+def claim_job(workspaces, principal, clients, digest):
     with workspaces.session() as db, db.begin():
-        client = str(client_id)
         job = db.scalar(select(BrowserJob).where(
             BrowserJob.tenant_id == principal.tenant_id, BrowserJob.user_id == principal.user_id,
             BrowserJob.status == "queued", BrowserJob.expires_at > now(),
-            or_(BrowserJob.client_id == client,
+            or_(BrowserJob.client_id.in_(clients),
                 and_(BrowserJob.kind == "automation", BrowserJob.client_id == "")),
         ).order_by(BrowserJob.expires_at, BrowserJob.id).limit(1).with_for_update(skip_locked=True))
         if job is None:
             return None
+        client = job.client_id or clients[0]
         if digest is not None:
             principal = principal_for_digest(db, digest)
             if not principal.allows("agents.read"):
@@ -276,7 +286,7 @@ def claim_job(workspaces, principal, client_id, digest):
             return None
 
         job.client_id, job.status = client, "claimed"
-        return {"id": job.id, "turn_id": job.turn_id, "command": job.command}
+        return {"id": job.id, "turn_id": job.turn_id, "client_id": client, "command": job.command}
 
 
 @router.post("/jobs/{job_id}/finish", status_code=204)

@@ -22,7 +22,7 @@ export type BrowserResult = {
   page?: BrowserTab & { text: string; viewport: { width: number; height: number } }
   copied?: string
 }
-export type BrowserJob = { id: string; turn_id: string; command: { action: string } }
+export type BrowserJob = { id: string; turn_id: string; client_id: string; command: { action: string } }
 
 async function request(path: string, signal?: AbortSignal, payload?: object) {
   const response = await fetch(base + path, {
@@ -41,7 +41,10 @@ export const browserApi = {
   release: (signal?: AbortSignal) => request('', signal) as Promise<BrowserRelease>,
   publish: (upload_id: string, version: string, description: string) =>
     request('/releases', undefined, { upload_id, version, description }) as Promise<BrowserRelease>,
-  claim: (client_id: string, signal?: AbortSignal) => request('/jobs/claim?wait_seconds=18', signal, { client_id }) as Promise<BrowserJob | null>,
+  claim: (client_id: string, signal?: AbortSignal, other_client_ids?: string[], scope?: string) =>
+    request('/jobs/claim?wait_seconds=' + (other_client_ids ? 12 : 18), signal, {
+      client_id, other_client_ids, scope: scope ? JSON.parse(scope) : undefined,
+    }) as Promise<BrowserJob | null>,
   finish: (job: string, client_id: string, result: BrowserResult, signal?: AbortSignal) =>
     request('/jobs/' + encodeURIComponent(job) + '/finish', signal, { client_id, result }),
 }
