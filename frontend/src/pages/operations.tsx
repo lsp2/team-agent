@@ -11,11 +11,10 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
 import { collaborationApi, type Board } from '@/features/collaboration/api'
-import { BoardActions } from '@/features/collaboration/board-actions'
 import { CollaborationEditor } from '@/features/collaboration/editor'
 
 const BoardDetail = lazy(() => import('@/features/collaboration/detail').then(({ BoardDetail }) => ({ default: BoardDetail })))
@@ -98,13 +97,13 @@ export function OperationsPage({ scope, canWrite }: Props) {
                   const state = statuses[board.state]
                   const completed = board.steps.filter((step) => step.state === 'completed').length
                   const running = board.steps.filter((step) => step.state === 'running').length
-                  return <Card key={board.id}>
+                  const titleId = 'collaboration-title-' + board.id
+                  return <Card key={board.id} className='relative'>
+                    <button type='button' aria-labelledby={titleId} aria-haspopup='dialog'
+                      className='absolute inset-0 cursor-pointer rounded-[inherit]' onClick={() => setDetail(board)} />
                     <CardHeader>
                       <div className='flex items-start justify-between gap-2'>
-                        <CardTitle className='min-w-0'>
-                          <Button type='button' variant='link' size='xs' className='h-auto max-w-full whitespace-normal break-words p-0 text-start text-sm font-semibold'
-                            onClick={() => setDetail(board)}>{config.name}</Button>
-                        </CardTitle>
+                        <CardTitle id={titleId} className='min-w-0 break-words'>{config.name}</CardTitle>
                         <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
                       </div>
                       <CardDescription className='line-clamp-2 break-words'>{config.goal}</CardDescription>
@@ -119,9 +118,6 @@ export function OperationsPage({ scope, canWrite }: Props) {
                       </dl>
                       {board.error && <p className='mt-2 line-clamp-2 break-words text-sm text-destructive' title={board.error}>{board.error}</p>}
                     </CardContent>
-                    {canWrite && <CardFooter>
-                      <BoardActions board={board} busy={deletion.isPending} onConfigure={setEditor} onDelete={setConfirm} />
-                    </CardFooter>}
                   </Card>
                 })}
             </div>

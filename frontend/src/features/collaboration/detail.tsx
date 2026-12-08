@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, Settings2, Trash2 } from 'lucide-react'
 import { useId, useState } from 'react'
 import { toast } from 'sonner'
 import { StatusBadge } from '@/components/status-badge'
@@ -17,7 +17,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
 import { collaborationApi, type Action, type Board, type BoardStep, type StepAction } from './api'
-import { BoardActions } from './board-actions'
 import { CandidateRoster, RelationshipGraph, stepStates } from './relations'
 
 export function BoardDetail({ scope, board: summary, canWrite, onChanged, onConfigure, onDelete, close }: {
@@ -110,8 +109,8 @@ export function BoardDetail({ scope, board: summary, canWrite, onChanged, onConf
           </div>
         </div>
       </ScrollArea>
-      {editable && <SheetFooter className='flex-wrap'>
-        <div className='flex flex-wrap items-center gap-2'>
+      {canWrite && <SheetFooter className='flex-wrap sm:flex-row'>
+        {editable && <div className='flex flex-wrap items-center gap-2'>
           {['queued', 'running', 'waiting'].includes(board.state) &&
             <Button variant='outline' disabled={operation.isPending} onClick={() => operation.mutate({ action: 'pause' })}>暂停调度</Button>}
           {['waiting', 'failed'].includes(board.state) && !board.busy && board.steps.some((step) =>
@@ -124,8 +123,14 @@ export function BoardDetail({ scope, board: summary, canWrite, onChanged, onConf
             <Button variant='outline' disabled={operation.isPending} onClick={() => operation.mutate({ action: 'run' })}>直接执行</Button>
             <Button disabled={operation.isPending} onClick={() => operation.mutate({ action: 'triage' })}>分解任务</Button>
           </>}
+        </div>}
+        <div className='ms-auto flex justify-end gap-2'>
+          <Button type='button' variant='ghost' size='icon-sm' aria-label='配置' title='配置'
+            disabled={!editable || operation.isPending} onClick={() => onConfigure(board)}><Settings2 aria-hidden='true' /></Button>
+          <Button type='button' variant='destructive' size='icon-sm' aria-label='删除' title='删除'
+            disabled={!editable || operation.isPending || board.busy || board.state === 'queued' || board.state === 'running'}
+            onClick={() => onDelete(board)}><Trash2 aria-hidden='true' /></Button>
         </div>
-        <BoardActions board={board} busy={operation.isPending} onConfigure={onConfigure} onDelete={onDelete} />
       </SheetFooter>}
       {editIndex !== undefined && board.steps[editIndex] && <StepEditor key={editIndex} scope={scope} board={board}
         step={board.steps[editIndex]} saving={operation.isPending} onClose={() => setEditIndex(undefined)}
