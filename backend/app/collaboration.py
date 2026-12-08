@@ -74,8 +74,35 @@ class BoardUpdate(BoardInput):
 
 
 class BoardAction(Payload):
-    action: Literal["triage", "run", "advance"]
+    action: Literal["triage", "run", "advance", "pause", "resume"]
     version: Version
+
+
+class StepAction(Payload):
+    action: Literal["run", "pause", "resume", "assign"]
+    version: Version
+    agent_id: Reference | None = None
+    instruction: Annotated[str, Field(min_length=1, max_length=4000)] | None = None
+
+
+def dependencies_met(steps, item):
+    return item["parent"] is None or steps[item["parent"]]["state"] == "completed"
+
+
+def ready_steps(steps, states=("pending",)):
+    return [index for index, item in enumerate(steps)
+            if item["state"] in states and dependencies_met(steps, item)]
+
+
+def schedule_ready(row):
+    if ready_steps(row.steps, ("queued",)):
+        enqueue(row, "single")
+        return
+    config = row.definition
+    if config["auto_dispatch"]:
+        ready = ready_steps(row.steps)
+        if ready and (config["auto_advance"] or any(row.steps[index]["parent"] is None for index in ready)):
+            enqueue(row, "execute" if config["auto_advance"] else "execute_roots")
 
 
 def candidates(db, actor, ids=None):
@@ -145,7 +172,7 @@ def view(row, *, detail=True):
         {key: value for key, value in item.items() if key not in ("output", "error")} for item in row.steps
     ]
     return {"id": row.id, "definition": row.definition, "state": row.state, "version": row.version,
-            "steps": steps, "error": row.error, "created_at": row.created_at}
+            "steps": steps, "error": row.error, "created_at": row.created_at, "busy": row.claim_id is not None}
 
 
 def checked_version(row, version):
@@ -222,19 +249,91 @@ def operate(board_id: str, payload: BoardAction, request: Request, actor: Writer
     with _db(request).session() as db, db.begin():
         row = find_board(db, actor, board_id, lock=True)
         checked_version(row, payload.version)
-        if row.state not in ("draft", "waiting", "failed"):
-            raise HTTPException(409, "当前任务状态不支持此操作")
-        authorize_members(db, actor, row.definition)
-        if payload.action == "advance":
-            if not row.steps or not any(item["state"] in ("pending", "failed") for item in row.steps):
-                raise HTTPException(409, "没有待推进的任务")
-            row.steps = [{**item, "state": "pending", "error": None} if item["state"] == "failed" else item for item in row.steps]
-        elif row.steps:
-            raise HTTPException(409, "当前任务已存在执行计划")
-        elif payload.action == "run":
-            definition = row.definition
-            row.steps = [step(definition["name"], definition["goal"], definition["executor_id"])]
-        enqueue(row, "triage" if payload.action == "triage" else "execute")
+        if payload.action == "pause":
+            if row.state not in ("queued", "running", "waiting"):
+                raise HTTPException(409, "当前任务无法暂停")
+            if row.state == "waiting":
+                row.phase = None
+            row.state = "paused"
+        elif payload.action == "resume":
+            if row.state != "paused":
+                raise HTTPException(409, "当前任务未暂停")
+            authorize_members(db, actor, row.definition)
+            if row.claim_id:
+                row.state = "running"
+            elif not row.steps:
+                enqueue(row, "triage")
+            elif row.phase and ready_steps(row.steps, ("pending", "queued")):
+                enqueue(row, row.phase)
+            else:
+                row.state = "waiting"
+                schedule_ready(row)
+        else:
+            queue_board_action(db, actor, row, payload.action)
+        row.version += 1
+        return view(row)
+
+
+def queue_board_action(db, actor, row, action):
+    if row.state not in ("draft", "waiting", "failed"):
+        raise HTTPException(409, "当前任务状态不支持此操作")
+    authorize_members(db, actor, row.definition)
+    if action == "advance":
+        if not ready_steps(row.steps, ("pending", "failed")):
+            raise HTTPException(409, "没有可以推进的步骤，请先处理暂停任务或完成父任务")
+        row.steps = [{**item, "state": "pending", "error": None} if item["state"] == "failed" else item for item in row.steps]
+    elif row.steps:
+        raise HTTPException(409, "当前任务已存在执行计划")
+    elif action == "run":
+        definition = row.definition
+        row.steps = [step(definition["name"], definition["goal"], definition["executor_id"])]
+    enqueue(row, "triage" if action == "triage" else "execute")
+
+
+@router.post("/{board_id}/steps/{index}/actions")
+def operate_step(board_id: str, index: int, payload: StepAction, request: Request, actor: Writer):
+    writer(actor)
+    with _db(request).session() as db, db.begin():
+        row = find_board(db, actor, board_id, lock=True)
+        checked_version(row, payload.version)
+        if not 0 <= index < len(row.steps):
+            raise HTTPException(404, "步骤不存在")
+        steps = list(row.steps)
+        item = {**steps[index]}
+        action = payload.action
+        status = item["state"]
+        if action == "pause" and status in ("pending", "queued", "running"):
+            item["state"] = "paused"
+        elif action == "resume" and status == "paused":
+            item["state"], item["error"] = "pending", None
+        elif action == "assign" and status in ("pending", "queued", "paused", "failed"):
+            members, _ = authorize_members(db, actor, row.definition)
+            if payload.agent_id not in members:
+                raise HTTPException(422, "请选择仍有权限使用的候选成员")
+            item["agent_id"] = payload.agent_id
+            if payload.instruction is not None:
+                if not payload.instruction.strip():
+                    raise HTTPException(422, "请填写步骤指令")
+                item["instruction"] = payload.instruction.strip()
+            row.definition = {**row.definition, "member_names": {key: agent.name for key, agent in members.items()}}
+        elif action == "run" and status in ("pending", "failed", "paused"):
+            if row.state == "paused":
+                raise HTTPException(409, "请先继续协作任务")
+            if not dependencies_met(steps, item):
+                raise HTTPException(409, "父任务尚未完成")
+            authorize_members(db, actor, row.definition)
+            item["state"], item["error"] = "queued", None
+        else:
+            raise HTTPException(409, "当前步骤状态不支持此操作")
+        steps[index] = item
+        row.steps = steps
+        if not row.claim_id and row.state != "paused":
+            if action == "run" and row.state != "queued":
+                enqueue(row, "single")
+            elif action == "pause" and row.state == "queued" and not ready_steps(steps, ("queued", "pending")):
+                row.state = "waiting"
+            elif action == "resume" and row.state == "waiting":
+                schedule_ready(row)
         row.version += 1
         return view(row)
 
@@ -245,7 +344,7 @@ def remove(board_id: str, request: Request, actor: Writer, version: Annotated[in
     with _db(request).session() as db, db.begin():
         row = find_board(db, actor, board_id, lock=True)
         checked_version(row, version)
-        if row.state in ("queued", "running"):
+        if row.state in ("queued", "running") or row.claim_id:
             raise HTTPException(409, "排队或运行中的任务暂不能删除")
         db.delete(row)
     return Response(status_code=204)

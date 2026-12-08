@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from app.agents_domain.models import now
-from app.collaboration import Board, router
+from app.collaboration import Board, router, step
 from app.collaboration_worker import claim, execute, parse_plan
 from app.expert_teams import Team, router as teams
 from app.identity.models import Role, Tenant, User
@@ -32,10 +32,18 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
 
     calls = []
     agents = {}
+    slow_started = asyncio.Event()
+    slow_cancelled = asyncio.Event()
 
     async def model(request):
         messages = json.loads(request.content)["messages"]
         calls.append(messages)
+        if "保持运行" in messages[1]["content"]:
+            slow_started.set()
+            try:
+                await asyncio.Future()
+            finally:
+                slow_cancelled.set()
         if "仅返回 JSON 数组" in messages[0]["content"]:
             reply = json.dumps([
                 {"title": "准备", "instruction": "准备检查项", "agent_id": agents["executor"]},
@@ -68,7 +76,7 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
                 })
                 assert response.status_code == 201, response.text
                 agents[name] = response.json()["id"]
-            team_response = api.post("/api/v1/expert-teams", json={"name": "测试专家团", "members": list(agents.values())})
+            team_response = api.post("/api/v1/expert-teams", json={"name": "测试专家团", "concurrency": 2, "members": list(agents.values())})
             assert team_response.status_code == 201, team_response.text
             team = team_response.json()["id"]
             assert api.get(PATH + "/options").json()["teams"][0]["id"] == team
@@ -103,6 +111,65 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
             assert all(word in calls[-1][1]["content"] for word in ("项目背景", "给出结论", "保留依据", "可复查"))
             assert final["steps"][1]["output"] == "验收完成"
             assert "output" not in api.get(PATH).json()["items"][0]["steps"][1]
+
+            manual = api.post(PATH, json={**payload, "auto_dispatch": False, "auto_triage": False}).json()
+            manual_id = manual["id"]
+            manual_path = PATH + "/" + manual_id
+            with app.state.db.session() as db:
+                row = db.get(Board, manual_id)
+                row.state = "waiting"
+                row.steps = [step("准备", "保持运行", agents["coordinator"]),
+                             step("独立步骤", "独立完成", agents["executor"]),
+                             step("验收", "检查父任务", agents["executor"], 0)]
+                db.commit()
+            assert api.post(manual_path + "/steps/2/actions", json={"action": "run", "version": manual["version"]}).status_code == 409
+            paused_board = api.post(manual_path + "/actions", json={"action": "pause", "version": manual["version"]}).json()
+            assert paused_board["state"] == "paused"
+            assert claim(app.state.db) is None
+            resumed_board = api.post(manual_path + "/actions", json={"action": "resume", "version": paused_board["version"]}).json()
+            queued = api.post(manual_path + "/actions", json={"action": "advance", "version": resumed_board["version"]}).json()
+            assert queued["state"] == "queued"
+            paused_queue = api.post(manual_path + "/actions", json={"action": "pause", "version": queued["version"]}).json()
+            assert paused_queue["state"] == "paused" and claim(app.state.db) is None
+            requeued = api.post(manual_path + "/actions", json={"action": "resume", "version": paused_queue["version"]}).json()
+            assert requeued["state"] == "queued"
+
+            async def pause_running_step():
+                work = asyncio.create_task(process(manual_id))
+                try:
+                    await asyncio.wait_for(slow_started.wait(), 3)
+                    running = await asyncio.to_thread(api.get, manual_path)
+                    assert running.json()["steps"][0]["state"] == "running"
+                    response = await asyncio.to_thread(api.post, manual_path + "/steps/0/actions",
+                                                       json={"action": "pause", "version": running.json()["version"]})
+                    assert response.status_code == 200, response.text
+                    await asyncio.wait_for(slow_cancelled.wait(), 4)
+                    await work
+                finally:
+                    if not work.done():
+                        work.cancel()
+                        await asyncio.gather(work, return_exceptions=True)
+
+            asyncio.run(pause_running_step())
+            stopped = api.get(manual_path).json()
+            assert [item["state"] for item in stopped["steps"]] == ["paused", "completed", "pending"]
+            assert stopped["steps"][0]["output"] is None
+            assert stopped["steps"][1]["output"]
+            adjust = {"action": "assign", "version": stopped["version"], "agent_id": agents["executor"], "instruction": "手工调整"}
+            assert api.post(manual_path + "/steps/0/actions", json=adjust,
+                            headers={"x-test-user": "reader"}).status_code == 404
+            edited = api.post(manual_path + "/steps/0/actions", json=adjust).json()
+            assert edited["steps"][0]["instruction"] == "手工调整"
+            assert edited["steps"][0]["agent_id"] == agents["executor"]
+            assert api.post(manual_path + "/steps/0/actions", json={"action": "run", "version": edited["version"]}).status_code == 200
+            asyncio.run(process(manual_id))
+            result = api.get(manual_path).json()
+            assert [item["state"] for item in result["steps"]] == ["completed", "completed", "pending"]
+            assert claim(app.state.db) is None
+            assert "手工调整" in calls[-1][1]["content"]
+            assert api.post(manual_path + "/steps/2/actions", json={"action": "run", "version": result["version"]}).status_code == 200
+            asyncio.run(process(manual_id))
+            assert api.get(manual_path).json()["state"] == "completed"
 
             response = api.post(PATH, json={**payload, "team_id": None, "agent_ids": list(agents.values())})
             next_board = response.json()["id"]

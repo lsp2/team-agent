@@ -21,7 +21,7 @@ export type BoardStep = {
   instruction: string
   agent_id: string
   parent: number | null
-  state: 'pending' | 'completed' | 'failed'
+  state: 'pending' | 'queued' | 'running' | 'paused' | 'completed' | 'failed'
   output?: string | null
   error?: string | null
 }
@@ -29,8 +29,9 @@ export type BoardStep = {
 export type Board = {
   id: string
   definition: Definition & { member_names: Record<string, string>; team_name: string | null }
-  state: 'draft' | 'queued' | 'running' | 'waiting' | 'completed' | 'failed'
+  state: 'draft' | 'queued' | 'running' | 'waiting' | 'paused' | 'completed' | 'failed'
   version: number
+  busy: boolean
   steps: BoardStep[]
   error: string | null
   created_at: string
@@ -42,7 +43,9 @@ export type Options = {
   max_parallel: number
 }
 
-export type Action = 'triage' | 'run' | 'advance'
+export type Action = 'triage' | 'run' | 'advance' | 'pause' | 'resume'
+export type StepAction = { action: 'run' | 'pause' | 'resume' } |
+  { action: 'assign'; agent_id: string; instruction: string }
 const root = '/collaboration'
 
 export const collaborationApi = {
@@ -54,5 +57,7 @@ export const collaborationApi = {
     : platformRequest<Board>(root, 'POST', data),
   act: (board: Board, action: Action) =>
     platformRequest<Board>(root + '/' + board.id + '/actions', 'POST', { action, version: board.version }),
+  actOnStep: (board: Board, index: number, action: StepAction) =>
+    platformRequest<Board>(root + '/' + board.id + '/steps/' + index + '/actions', 'POST', { ...action, version: board.version }),
   remove: (board: Board) => platformRequest<void>(root + '/' + board.id + '?version=' + board.version, 'DELETE'),
 }
