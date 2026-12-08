@@ -74,6 +74,9 @@ class Database:
                     initialize_shared_soul(connection)
                     connection.exec_driver_sql("ALTER TABLE IF EXISTS browser_extension_jobs ADD COLUMN IF NOT EXISTS kind VARCHAR(16) NOT NULL DEFAULT 'chat'")
                     connection.exec_driver_sql("ALTER TABLE IF EXISTS automation_runs ADD COLUMN IF NOT EXISTS browser_client_id VARCHAR(36)")
+                    connection.exec_driver_sql(
+                        "ALTER TABLE IF EXISTS collaboration_boards ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ"
+                    )
                     inspector = inspect(connection)
                     if inspector.has_table("chat_sessions"):
                         session_columns = {column["name"] for column in inspector.get_columns("chat_sessions")}

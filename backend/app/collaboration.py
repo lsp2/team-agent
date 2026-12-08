@@ -35,6 +35,7 @@ class Board(Base):
     steps: Mapped[list] = mapped_column(JSON, default=list)
     state: Mapped[str] = mapped_column(String(16), default="draft")
     phase: Mapped[str | None] = mapped_column(String(16))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     claim_id: Mapped[str | None] = mapped_column(String(32))
@@ -167,12 +168,14 @@ def step(title, instruction, agent_id, parent=None):
             "state": "pending", "output": None, "error": None}
 
 
-def view(row, *, detail=True):
+def view(row, actor, *, detail=True):
     steps = row.steps if detail else [
         {key: value for key, value in item.items() if key not in ("output", "error")} for item in row.steps
     ]
     return {"id": row.id, "definition": row.definition, "state": row.state, "version": row.version,
-            "steps": steps, "phase": row.phase, "error": row.error, "created_at": row.created_at, "busy": row.claim_id is not None}
+            "steps": steps, "phase": row.phase, "error": row.error, "created_at": row.created_at,
+            "started_at": row.started_at, "creator_username": actor.username or actor.display_name,
+            "busy": row.claim_id is not None}
 
 
 def checked_version(row, version):
@@ -209,7 +212,7 @@ def list_boards(request: Request, actor: Reader, offset: Annotated[int, Query(ge
     with _db(request).session() as db:
         rows = db.scalars(owned(actor).order_by(Board.created_at.desc(), Board.id.desc())
                           .offset(offset).limit(PAGE_SIZE + 1)).all()
-        return {"items": [view(row, detail=False) for row in rows[:PAGE_SIZE]],
+        return {"items": [view(row, actor, detail=False) for row in rows[:PAGE_SIZE]],
                 "next_offset": offset + PAGE_SIZE if len(rows) > PAGE_SIZE else None}
 
 
@@ -222,7 +225,7 @@ def detail(board_id: str, request: Request, actor: Reader):
         if definition["team_id"]:
             team = published_teams(db, actor, definition["team_id"]).get(definition["team_id"])
             ids = team.definition["members"] if team else []
-        return {**view(row), "candidate_names": {id_: agent.name for id_, agent in candidates(db, actor, ids).items()} if ids else {}}
+        return {**view(row, actor), "candidate_names": {id_: agent.name for id_, agent in candidates(db, actor, ids).items()} if ids else {}}
 
 
 @router.post("", status_code=201)
@@ -233,7 +236,7 @@ def create(payload: BoardInput, request: Request, actor: Writer):
         set_definition(db, actor, row, payload)
         db.add(row)
         db.flush()
-        return view(row)
+        return view(row, actor)
 
 
 @router.put("/{board_id}")
@@ -246,7 +249,7 @@ def edit(board_id: str, payload: BoardUpdate, request: Request, actor: Writer):
             raise HTTPException(409, "已分解或执行的任务无法修改配置")
         set_definition(db, actor, row, payload)
         row.version += 1
-        return view(row)
+        return view(row, actor)
 
 
 @router.post("/{board_id}/restart")
@@ -256,7 +259,7 @@ def restart(board_id: str, payload: BoardUpdate, request: Request, actor: Writer
         row = find_board(db, actor, board_id, lock=True)
         checked_version(row, payload.version)
         row.steps = []
-        row.claim_id = row.lease_until = row.phase = row.queued_at = None
+        row.claim_id = row.lease_until = row.phase = row.queued_at = row.started_at = None
         set_definition(db, actor, row, payload)
         if payload.auto_triage:
             if row.state == "draft":
@@ -265,7 +268,7 @@ def restart(board_id: str, payload: BoardUpdate, request: Request, actor: Writer
             row.steps = [step(payload.name, payload.goal, payload.executor_id)]
             enqueue(row, "execute")
         row.version += 1
-        return view(row)
+        return view(row, actor)
 
 
 @router.post("/{board_id}/actions")
@@ -296,7 +299,7 @@ def operate(board_id: str, payload: BoardAction, request: Request, actor: Writer
         else:
             queue_board_action(db, actor, row, payload.action)
         row.version += 1
-        return view(row)
+        return view(row, actor)
 
 
 def queue_board_action(db, actor, row, action):
@@ -360,7 +363,7 @@ def operate_step(board_id: str, index: int, payload: StepAction, request: Reques
             elif action == "resume" and row.state == "waiting":
                 schedule_ready(row)
         row.version += 1
-        return view(row)
+        return view(row, actor)
 
 
 @router.delete("/{board_id}", status_code=204)

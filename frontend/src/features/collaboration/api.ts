@@ -37,6 +37,8 @@ export type Board = {
   steps: BoardStep[]
   error: string | null
   created_at: string
+  creator_username: string
+  started_at: string | null
 }
 
 export type Options = {

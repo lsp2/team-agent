@@ -75,7 +75,10 @@ def claim(database):
             return None
         row.state = "running"
         row.claim_id = uuid4().hex
-        row.lease_until = now() + timedelta(seconds=LEASE_SECONDS)
+        claimed_at = now()
+        if row.started_at is None:
+            row.started_at = claimed_at
+        row.lease_until = claimed_at + timedelta(seconds=LEASE_SECONDS)
         row.version += 1
         return row.id, row.claim_id
 

@@ -91,12 +91,17 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
             assert response.status_code == 201, response.text
             record = response.json()
             assert record["state"] == "queued"
+            assert record["creator_username"] == "owner"
+            assert record["started_at"] is None
             board_id = record["id"]
             assert api.get(PATH, headers={"x-test-user": "reader"}).json()["items"] == []
             path = PATH + "/" + board_id
             assert api.get(path, headers={"x-test-user": "reader"}).status_code == 404
             asyncio.run(process(board_id))
-            assert api.get(path).json()["steps"][0]["agent_id"] == agents["coordinator"]
+            planned = api.get(path).json()
+            assert planned["steps"][0]["agent_id"] == agents["coordinator"]
+            assert planned["started_at"] is not None
+            assert api.get(PATH).json()["items"][0]["started_at"] == planned["started_at"]
 
             asyncio.run(process(board_id))
             waiting = api.get(path).json()
@@ -108,6 +113,7 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
             asyncio.run(process(board_id))
             final = api.get(path).json()
             assert final["state"] == "completed"
+            assert final["started_at"] == planned["started_at"]
             assert all(word in calls[-1][1]["content"] for word in ("项目背景", "给出结论", "保留依据", "可复查"))
             assert final["steps"][1]["output"] == "验收完成"
             assert "output" not in api.get(PATH).json()["items"][0]["steps"][1]
@@ -211,6 +217,8 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
                         assert restarted["id"] == old["id"]
                         assert not restarted["busy"] and restarted["steps"][0]["title"] == "新协作"
                         assert restarted["state"] == "queued"
+                        assert running["started_at"] and restarted["started_at"] is None
+                        assert restarted["creator_username"] == old["creator_username"]
                         await asyncio.to_thread(save_step_result, app.state.db, *job, (0, "旧执行的结果", None))
                         await asyncio.wait_for(slow_cancelled.wait(), 4)
                         await work

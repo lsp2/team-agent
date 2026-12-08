@@ -3,6 +3,8 @@ import { Plus } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
 import { toast } from 'sonner'
 import { StatusBadge, type StatusTone } from '@/components/status-badge'
+import { ResourceCreator } from '@/components/username-avatar'
+import { formatTableDate } from '@/lib/table-date'
 import { TableRefresh } from '@/components/table-filter'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
@@ -113,6 +115,12 @@ export function OperationsPage({ scope, canWrite }: Props) {
                         <dt className='text-muted-foreground'>进度</dt>
                         <dd className='tabular-nums'>{board.steps.length ? completed + '/' + board.steps.length + ' 已完成' : '尚无步骤'}
                           {running > 0 && ' · ' + running + ' 执行中'}</dd>
+                        <dt className='self-center text-muted-foreground'>创建者</dt>
+                        <dd className='min-w-0'><ResourceCreator username={board.creator_username} /></dd>
+                        <dt className='text-muted-foreground'>开始时间</dt>
+                        <dd className='tabular-nums'>{board.started_at ? <time dateTime={board.started_at}>
+                          {formatTableDate(board.started_at)}
+                        </time> : '—'}</dd>
                         <dt className='text-muted-foreground'>调度</dt>
                         <dd>{config.auto_dispatch ? '自动' : '手动'} · 并发 {config.max_parallel}</dd>
                       </dl>

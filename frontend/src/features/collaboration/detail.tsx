@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, Settings2, Trash2 } from 'lucide-react'
 import { useId, useState } from 'react'
 import { toast } from 'sonner'
+import { ResourceCreator } from '@/components/username-avatar'
+import { formatTableDate } from '@/lib/table-date'
 import { StatusBadge } from '@/components/status-badge'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -76,6 +78,18 @@ export function BoardDetail({ scope, board: summary, canWrite, onChanged, onConf
       <SheetHeader>
         <SheetTitle>{definition.name}</SheetTitle>
         <SheetDescription>{definition.team_name ?? '协作任务'} · <span role='status'>{completed}/{board.steps.length} 个步骤已完成</span></SheetDescription>
+        <dl className='flex flex-wrap items-center gap-x-6 gap-y-2 text-sm'>
+          <div className='flex min-w-0 items-center gap-2'>
+            <dt className='shrink-0 text-muted-foreground'>创建者</dt>
+            <dd className='min-w-0'><ResourceCreator username={board.creator_username} /></dd>
+          </div>
+          <div className='flex items-center gap-2'>
+            <dt className='text-muted-foreground'>开始时间</dt>
+            <dd className='tabular-nums'>{board.started_at ? <time dateTime={board.started_at}>
+              {formatTableDate(board.started_at)}
+            </time> : '—'}</dd>
+          </div>
+        </dl>
       </SheetHeader>
       {detail.isError && <Alert variant='destructive'><AlertDescription>{detail.error.message}</AlertDescription></Alert>}
       <ScrollArea className='min-h-0 flex-1 px-4' viewportClassName='p-1.5'>
