@@ -85,7 +85,7 @@ export function OperationsPage({ scope, canWrite }: Props) {
       {boards.isPending && <Skeleton className='h-40 w-full' aria-label='正在加载任务' />}
       {boards.isError && <Alert variant='destructive'><AlertDescription>{boards.error.message}</AlertDescription></Alert>}
       {boards.isSuccess && (
-        <div className='grid gap-4 md:grid-cols-2 xl:grid-cols-4'>
+        <div className='grid grid-cols-[repeat(4,minmax(14rem,1fr))] gap-4 overflow-x-auto'>
           {lanes.map((lane) => {
             const items = rows.filter((board) => laneFor(board) === lane)
             return <div key={lane} role='group' aria-label={lane}
