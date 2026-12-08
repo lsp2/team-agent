@@ -38,9 +38,16 @@ function active(board: Board) {
 
 function laneFor(board: Board): typeof lanes[number] {
   if (board.state === 'completed') return '已完成'
+  if (board.phase === 'triage' || board.steps.length === 0) return '待分解'
   if (board.state === 'running') return '执行中'
-  if (board.state === 'queued' || board.steps.length) return '待执行'
-  return '待分解'
+  return '待执行'
+}
+
+function statusFor(board: Board): { label: string; tone: StatusTone } {
+  if (board.phase === 'triage' && board.state === 'queued') return { label: '等待分解', tone: 'warning' }
+  if (board.phase === 'triage' && board.state === 'running') return { label: '分解中', tone: 'info' }
+  if (board.state === 'failed' && board.steps.length === 0) return { label: '分解失败', tone: 'danger' }
+  return statuses[board.state]
 }
 
 type Props = { scope: string; canWrite: boolean }
@@ -96,7 +103,7 @@ export function OperationsPage({ scope, canWrite }: Props) {
               {items.length === 0 ? <Empty><EmptyHeader><EmptyTitle>暂无结果</EmptyTitle></EmptyHeader></Empty> :
                 items.map((board) => {
                   const config = board.definition
-                  const state = statuses[board.state]
+                  const state = statusFor(board)
                   const completed = board.steps.filter((step) => step.state === 'completed').length
                   const running = board.steps.filter((step) => step.state === 'running').length
                   const titleId = 'collaboration-title-' + board.id

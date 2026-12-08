@@ -116,8 +116,8 @@ export function CandidateRoster({ board, selectedAgent, onSelect }: {
         const parent = step.parent === null ? undefined : steps[step.parent]
         return parent && parent.state !== 'completed' && parent.agent_id !== id
       })
-      const working = planning || running.length > 0
-      const status: { label: string; tone: StatusTone } = working ? { label: '执行中', tone: 'info' }
+      const status: { label: string; tone: StatusTone } = planning ? { label: '分解中', tone: 'info' }
+        : running.length > 0 ? { label: '执行中', tone: 'info' }
         : waiting ? { label: '等待其他智能体', tone: 'warning' }
         : { label: '空闲', tone: 'neutral' }
       const current = planning ? '正在规划任务' : running.map((step) => step.title).join('、') || '—'
