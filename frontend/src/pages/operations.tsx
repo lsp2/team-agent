@@ -48,7 +48,6 @@ export function OperationsPage({ scope, canWrite }: Props) {
   const client = useQueryClient()
   const key = ['collaboration', scope, 'boards']
   const [editor, setEditor] = useState<'new' | Board | null>(null)
-  const [reopening, setReopening] = useState(false)
   const [detail, setDetail] = useState<Board | null>(null)
   const [confirm, setConfirm] = useState<Board | null>(null)
   const boards = useInfiniteQuery({
@@ -59,7 +58,6 @@ export function OperationsPage({ scope, canWrite }: Props) {
     refetchInterval: (query) => query.state.data?.pages.some((page) => page.items.some(active)) ? 3000 : false,
   })
   const rows = [...new Map(boards.data?.pages.flatMap((page) => page.items.map((board) => [board.id, board] as const))).values()]
-  const closeEditor = () => { setEditor(null); setReopening(false) }
   const refresh = () => client.invalidateQueries({ queryKey: key }, { cancelRefetch: false })
   const mutation = useMutation({
     mutationFn: async ({ board, action }: { board: Board; action: Action | 'delete' }) => {
@@ -130,7 +128,7 @@ export function OperationsPage({ scope, canWrite }: Props) {
                     <CardFooter>
                       <div className='flex w-full items-center justify-between gap-2'>
                         <Button type='button' size='sm' variant='outline' onClick={() => setDetail(board)}>详情</Button>
-                        {(canPlan || canAdvance || canPause || canResume || canRemove) &&
+                        {canWrite &&
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                               <Button type='button' variant='outline' size='icon-sm' aria-label={config.name + '的更多操作'}
@@ -140,11 +138,11 @@ export function OperationsPage({ scope, canWrite }: Props) {
                               {canPlan && <>
                                 <DropdownMenuItem onSelect={() => act('triage')}>分解任务</DropdownMenuItem>
                                 <DropdownMenuItem onSelect={() => act('run')}>直接执行</DropdownMenuItem>
-                                <DropdownMenuItem onSelect={() => setEditor(board)}>配置</DropdownMenuItem>
                               </>}
                               {canAdvance && <DropdownMenuItem onSelect={() => act('advance')}>推进任务</DropdownMenuItem>}
                               {canPause && <DropdownMenuItem onSelect={() => act('pause')}>暂停调度</DropdownMenuItem>}
                               {canResume && <DropdownMenuItem onSelect={() => act('resume')}>继续调度</DropdownMenuItem>}
+                              <DropdownMenuItem onSelect={() => setEditor(board)}>配置</DropdownMenuItem>
                               {canRemove && <DropdownMenuItem variant='destructive' onSelect={() => setConfirm(board)}>删除</DropdownMenuItem>}
                             </DropdownMenuContent>
                           </DropdownMenu>}
@@ -161,18 +159,14 @@ export function OperationsPage({ scope, canWrite }: Props) {
       )}
       {editor && <CollaborationEditor key={editor === 'new' ? editor : editor.id} scope={scope}
         board={editor === 'new' ? undefined : rows.find((row) => row.id === editor.id && row.version > editor.version) ?? editor}
-        restart={reopening} close={() => { if (reopening && editor !== 'new') setDetail(editor); closeEditor() }}
+        close={() => setEditor(null)}
         onSaved={(next) => {
-          if (reopening) setDetail(next)
-          closeEditor()
+          if (editor !== 'new') setDetail(next)
+          setEditor(null)
           void refresh()
         }} />}
-      {detail && <Suspense><BoardDetail key={detail.id} scope={scope} board={rows.find((row) => row.id === detail.id && row.version >= detail.version) ?? detail}
-        canWrite={canWrite} onRestart={(board) => {
-          setDetail(null)
-          setReopening(true)
-          setEditor(board)
-        }} onChanged={() => { void refresh() }} close={() => setDetail(null)} /></Suspense>}
+      {detail && !editor && <Suspense><BoardDetail key={detail.id} scope={scope} board={rows.find((row) => row.id === detail.id && row.version >= detail.version) ?? detail}
+        canWrite={canWrite} onConfigure={setEditor} onChanged={() => { void refresh() }} close={() => setDetail(null)} /></Suspense>}
       <AlertDialog open={confirm !== null} onOpenChange={(open) => { if (!open && !mutation.isPending) setConfirm(null) }}>
         <AlertDialogContent>
           <AlertDialogHeader>

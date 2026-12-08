@@ -54,9 +54,7 @@ export const collaborationApi = {
   list: (offset: number) => platformRequest<{ items: Board[]; next_offset: number | null }>(root + '?offset=' + offset),
   detail: (id: string) => platformRequest<Board>(root + '/' + encodeURIComponent(id)),
   options: () => platformRequest<Options>(root + '/options'),
-  save: (data: Definition, board?: Board) => board
-    ? platformRequest<Board>(root + '/' + board.id, 'PUT', { ...data, version: board.version })
-    : platformRequest<Board>(root, 'POST', data),
+  create: (data: Definition) => platformRequest<Board>(root, 'POST', data),
   restart: (data: Definition, board: Board) =>
     platformRequest<Board>(root + '/' + board.id + '/restart', 'POST', { ...data, version: board.version }),
   act: (board: Board, action: Action) =>

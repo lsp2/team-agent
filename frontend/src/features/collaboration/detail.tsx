@@ -11,17 +11,16 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
-import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '@/components/ui/item'
+import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from '@/components/ui/item'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { collaborationApi, type Action, type Board, type BoardStep, type StepAction } from './api'
 import { CandidateRoster, RelationshipGraph, stepStates } from './relations'
 
-export function BoardDetail({ scope, board: summary, canWrite, onChanged, onRestart, close }: {
-  scope: string; board: Board; canWrite: boolean; onChanged: () => void; onRestart: (board: Board) => void; close: () => void
+export function BoardDetail({ scope, board: summary, canWrite, onChanged, onConfigure, close }: {
+  scope: string; board: Board; canWrite: boolean; onChanged: () => void; onConfigure: (board: Board) => void; close: () => void
 }) {
   const client = useQueryClient()
   const key = ['collaboration', scope, 'detail', summary.id, summary.version]
@@ -46,17 +45,6 @@ export function BoardDetail({ scope, board: summary, canWrite, onChanged, onRest
   })
   const editable = canWrite && !detail.isPending && !detail.isError
   const completed = board.steps.filter((step) => step.state === 'completed').length
-  const details = [
-    ['编排 Profile', definition.member_names[definition.coordinator_id]],
-    ['默认执行者', definition.member_names[definition.executor_id]],
-    ['最大同时运行任务数', definition.max_parallel],
-    ['自动分解', definition.auto_triage ? '启用' : '关闭'],
-    ['自动推进子任务', definition.auto_advance ? '启用' : '关闭'],
-    ['自动调度', definition.auto_dispatch ? '启用' : '关闭'],
-    ['任务背景', definition.background], ['任务目标', definition.goal],
-    ['约束', definition.constraints], ['验收标准', definition.acceptance],
-  ] as const
-
   const children = new Map<number | null, number[]>()
   board.steps.forEach((step, index) => {
     children.set(step.parent, [...(children.get(step.parent) ?? []), index])
@@ -89,59 +77,40 @@ export function BoardDetail({ scope, board: summary, canWrite, onChanged, onRest
         <SheetTitle>{definition.name}</SheetTitle>
         <SheetDescription>{definition.team_name ?? '协作任务'} · <span role='status'>{completed}/{board.steps.length} 个步骤已完成</span></SheetDescription>
       </SheetHeader>
-      <Tabs defaultValue='plan' className='min-h-0 flex-1 px-4'>
-        <TabsList className='self-start' aria-label='协作任务详情'>
-          <TabsTrigger value='plan'>推进与协作</TabsTrigger>
-          <TabsTrigger value='config'>协作配置</TabsTrigger>
-        </TabsList>
-        {detail.isError && <Alert variant='destructive'><AlertDescription>{detail.error.message}</AlertDescription></Alert>}
-        <TabsContent value='plan' className='min-h-0'>
-          <ScrollArea className='h-full' viewportClassName='p-1.5'>
-            <div className='flex flex-col gap-4'>
-              <Card>
-                <CardHeader><CardTitle>候选智能体</CardTitle></CardHeader>
-                <CardContent>
-                  {Object.keys(board.candidate_names ?? definition.member_names).length
-                    ? <CandidateRoster board={board} />
-                    : <p className='text-sm text-muted-foreground'>暂无可用成员</p>}
-                </CardContent>
-              </Card>
-              <div className='grid items-start gap-4 lg:grid-cols-2'>
-                <Card className='min-w-0'>
-                  <CardHeader><CardTitle>任务推进</CardTitle></CardHeader>
-                  <CardContent>
-                    {board.error && <Alert variant='destructive'><AlertDescription>{board.error}</AlertDescription></Alert>}
-                    {tree(null) ?? <Empty><EmptyHeader><EmptyTitle>
-                      {board.phase === 'triage' && board.busy ? '正在规划步骤' :
-                        board.phase === 'triage' && board.state === 'queued' ? '等待规划' : '暂无任务步骤'}
-                    </EmptyTitle></EmptyHeader></Empty>}
-                  </CardContent>
-                </Card>
-                <Card className='min-w-0 lg:sticky lg:top-1.5'>
-                  <CardHeader><CardTitle>协作关系</CardTitle></CardHeader>
-                  <CardContent>
-                    {board.steps.length ? <RelationshipGraph board={board} /> :
-                      <Empty><EmptyHeader><EmptyTitle>暂无步骤关系</EmptyTitle></EmptyHeader></Empty>}
-                  </CardContent>
-                </Card>
-              </div>
-            </div>
-          </ScrollArea>
-        </TabsContent>
-        <TabsContent value='config' className='min-h-0 flex-col gap-2 data-[state=active]:flex'>
-          {canWrite && <Button className='self-end' variant='outline' disabled={!editable || operation.isPending}
-            onClick={() => onRestart(board)}>修改配置并重开</Button>}
-          <ScrollArea className='min-h-0 flex-1' viewportClassName='p-1.5'>
-            <ItemGroup>
-              {details.map(([label, value]) => <Item key={label}><ItemContent>
-                <ItemTitle>{label}</ItemTitle>
-                <p className='whitespace-pre-wrap break-words'>{value || '—'}</p>
-              </ItemContent></Item>)}
-            </ItemGroup>
-          </ScrollArea>
-        </TabsContent>
-      </Tabs>
+      {detail.isError && <Alert variant='destructive'><AlertDescription>{detail.error.message}</AlertDescription></Alert>}
+      <ScrollArea className='min-h-0 flex-1 px-4' viewportClassName='p-1.5'>
+        <div className='flex flex-col gap-4'>
+          <Card>
+            <CardHeader><CardTitle>候选智能体</CardTitle></CardHeader>
+            <CardContent>
+              {Object.keys(board.candidate_names ?? definition.member_names).length
+                ? <CandidateRoster board={board} />
+                : <p className='text-sm text-muted-foreground'>暂无可用成员</p>}
+            </CardContent>
+          </Card>
+          <div className='grid items-start gap-4 lg:grid-cols-2'>
+            <Card className='min-w-0'>
+              <CardHeader><CardTitle>任务推进</CardTitle></CardHeader>
+              <CardContent>
+                {board.error && <Alert variant='destructive'><AlertDescription>{board.error}</AlertDescription></Alert>}
+                {tree(null) ?? <Empty><EmptyHeader><EmptyTitle>
+                  {board.phase === 'triage' && board.busy ? '正在规划步骤' :
+                    board.phase === 'triage' && board.state === 'queued' ? '等待规划' : '暂无任务步骤'}
+                </EmptyTitle></EmptyHeader></Empty>}
+              </CardContent>
+            </Card>
+            <Card className='min-w-0 lg:sticky lg:top-1.5'>
+              <CardHeader><CardTitle>协作关系</CardTitle></CardHeader>
+              <CardContent>
+                {board.steps.length ? <RelationshipGraph board={board} /> :
+                  <Empty><EmptyHeader><EmptyTitle>暂无步骤关系</EmptyTitle></EmptyHeader></Empty>}
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      </ScrollArea>
       {editable && <SheetFooter>
+        <Button variant='outline' disabled={operation.isPending} onClick={() => onConfigure(board)}>配置</Button>
         {['queued', 'running', 'waiting'].includes(board.state) &&
           <Button variant='outline' disabled={operation.isPending} onClick={() => operation.mutate({ action: 'pause' })}>暂停调度</Button>}
         {['waiting', 'failed'].includes(board.state) && !board.busy && board.steps.some((step) =>
