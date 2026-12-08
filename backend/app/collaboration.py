@@ -172,7 +172,7 @@ def view(row, *, detail=True):
         {key: value for key, value in item.items() if key not in ("output", "error")} for item in row.steps
     ]
     return {"id": row.id, "definition": row.definition, "state": row.state, "version": row.version,
-            "steps": steps, "error": row.error, "created_at": row.created_at, "busy": row.claim_id is not None}
+            "steps": steps, "phase": row.phase, "error": row.error, "created_at": row.created_at, "busy": row.claim_id is not None}
 
 
 def checked_version(row, version):
@@ -216,7 +216,13 @@ def list_boards(request: Request, actor: Reader, offset: Annotated[int, Query(ge
 @router.get("/{board_id}")
 def detail(board_id: str, request: Request, actor: Reader):
     with _db(request).session() as db:
-        return view(find_board(db, actor, board_id))
+        row = find_board(db, actor, board_id)
+        definition = row.definition
+        ids = definition["agent_ids"]
+        if definition["team_id"]:
+            team = published_teams(db, actor, definition["team_id"]).get(definition["team_id"])
+            ids = team.definition["members"] if team else []
+        return {**view(row), "candidate_names": {id_: agent.name for id_, agent in candidates(db, actor, ids).items()} if ids else {}}
 
 
 @router.post("", status_code=201)
@@ -239,6 +245,25 @@ def edit(board_id: str, payload: BoardUpdate, request: Request, actor: Writer):
         if row.state not in ("draft", "failed") or row.steps:
             raise HTTPException(409, "已分解或执行的任务无法修改配置")
         set_definition(db, actor, row, payload)
+        row.version += 1
+        return view(row)
+
+
+@router.post("/{board_id}/restart")
+def restart(board_id: str, payload: BoardUpdate, request: Request, actor: Writer):
+    writer(actor)
+    with _db(request).session() as db, db.begin():
+        row = find_board(db, actor, board_id, lock=True)
+        checked_version(row, payload.version)
+        row.steps = []
+        row.claim_id = row.lease_until = row.phase = row.queued_at = None
+        set_definition(db, actor, row, payload)
+        if payload.auto_triage:
+            if row.state == "draft":
+                enqueue(row, "triage")
+        else:
+            row.steps = [step(payload.name, payload.goal, payload.executor_id)]
+            enqueue(row, "execute")
         row.version += 1
         return view(row)
 

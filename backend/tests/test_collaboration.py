@@ -9,7 +9,7 @@ import pytest
 
 from app.agents_domain.models import now
 from app.collaboration import Board, router, step
-from app.collaboration_worker import claim, execute, parse_plan
+from app.collaboration_worker import claim, execute, parse_plan, save_step_result
 from app.expert_teams import Team, router as teams
 from app.identity.models import Role, Tenant, User
 from test_platform_providers import make_client
@@ -138,10 +138,16 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
                 work = asyncio.create_task(process(manual_id))
                 try:
                     await asyncio.wait_for(slow_started.wait(), 3)
-                    running = await asyncio.to_thread(api.get, manual_path)
-                    assert running.json()["steps"][0]["state"] == "running"
+                    async with asyncio.timeout(3):
+                        while True:
+                            running = (await asyncio.to_thread(api.get, manual_path)).json()
+                            if running["steps"][1]["state"] == "completed":
+                                break
+                            await asyncio.sleep(0.02)
+                    assert running["steps"][0]["state"] == "running"
+                    assert running["steps"][1]["output"] == "检查项已完成"
                     response = await asyncio.to_thread(api.post, manual_path + "/steps/0/actions",
-                                                       json={"action": "pause", "version": running.json()["version"]})
+                                                       json={"action": "pause", "version": running["version"]})
                     assert response.status_code == 200, response.text
                     await asyncio.wait_for(slow_cancelled.wait(), 4)
                     await work
@@ -170,6 +176,62 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
             assert api.post(manual_path + "/steps/2/actions", json={"action": "run", "version": result["version"]}).status_code == 200
             asyncio.run(process(manual_id))
             assert api.get(manual_path).json()["state"] == "completed"
+
+            assert api.get(manual_path).json()["candidate_names"] == {
+                id_: name for name, id_ in agents.items()
+            }
+            slow_started = asyncio.Event()
+            slow_cancelled = asyncio.Event()
+            direct = {**payload, "auto_dispatch": False, "auto_triage": False}
+            old = api.post(PATH, json={**direct, "goal": "保持运行"}).json()
+            reset_path = PATH + "/" + old["id"]
+            assert api.post(reset_path + "/actions", json={"action": "run", "version": old["version"]}).status_code == 200
+
+            async def restart_running_board():
+                async with httpx.AsyncClient(transport=httpx.MockTransport(model)) as client:
+                    app.state.platform_http = client
+                    job = claim(app.state.db)
+                    assert job and job[0] == old["id"]
+                    work = asyncio.create_task(execute(app.state, *job))
+                    try:
+                        await asyncio.wait_for(slow_started.wait(), 3)
+                        running = (await asyncio.to_thread(api.get, reset_path)).json()
+                        assert running["steps"][0]["state"] == "running"
+                        path = reset_path + "/restart"
+                        updated = {**direct, "name": "新协作", "version": running["version"]}
+                        assert (await asyncio.to_thread(
+                            api.post, path, json=updated, headers={"x-test-user": "reader"},
+                        )).status_code == 404
+                        assert (await asyncio.to_thread(
+                            api.post, path, json={**updated, "version": old["version"]},
+                        )).status_code == 409
+                        response = await asyncio.to_thread(api.post, path, json=updated)
+                        assert response.status_code == 200, response.text
+                        restarted = response.json()
+                        assert restarted["id"] == old["id"]
+                        assert not restarted["busy"] and restarted["steps"][0]["title"] == "新协作"
+                        assert restarted["state"] == "queued"
+                        await asyncio.to_thread(save_step_result, app.state.db, *job, (0, "旧执行的结果", None))
+                        await asyncio.wait_for(slow_cancelled.wait(), 4)
+                        await work
+                        assert (await asyncio.to_thread(api.get, reset_path)).json()["steps"][0]["output"] is None
+                    finally:
+                        if not work.done():
+                            work.cancel()
+                            await asyncio.gather(work, return_exceptions=True)
+
+            asyncio.run(restart_running_board())
+            asyncio.run(process(old["id"]))
+            completed = api.get(reset_path).json()
+            assert completed["steps"][0]["output"] == "检查项已完成"
+            reset = api.post(reset_path + "/restart", json={
+                **direct, "auto_triage": True, "version": completed["version"],
+            }).json()
+            assert reset["phase"] == "triage" and reset["steps"] == []
+            asyncio.run(process(old["id"]))
+            replanned = api.get(reset_path).json()
+            assert replanned["state"] == "waiting"
+            assert [item["title"] for item in replanned["steps"]] == ["准备", "验收"]
 
             response = api.post(PATH, json={**payload, "team_id": None, "agent_ids": list(agents.values())})
             next_board = response.json()["id"]

@@ -2,9 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown } from 'lucide-react'
 import { useId, useState } from 'react'
 import { toast } from 'sonner'
-import { StatusBadge, type StatusTone } from '@/components/status-badge'
+import { StatusBadge } from '@/components/status-badge'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -17,18 +18,10 @@ import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetT
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { collaborationApi, type Action, type Board, type BoardStep, type StepAction } from './api'
+import { CandidateRoster, RelationshipGraph, stepStates } from './relations'
 
-const states: Record<BoardStep['state'], { label: string; tone: StatusTone }> = {
-  pending: { label: '待执行', tone: 'neutral' },
-  queued: { label: '排队中', tone: 'warning' },
-  running: { label: '执行中', tone: 'info' },
-  paused: { label: '已暂停', tone: 'warning' },
-  completed: { label: '已完成', tone: 'success' },
-  failed: { label: '失败', tone: 'danger' },
-}
-
-export function BoardDetail({ scope, board: summary, canWrite, onChanged, close }: {
-  scope: string; board: Board; canWrite: boolean; onChanged: () => void; close: () => void
+export function BoardDetail({ scope, board: summary, canWrite, onChanged, onRestart, close }: {
+  scope: string; board: Board; canWrite: boolean; onChanged: () => void; onRestart: (board: Board) => void; close: () => void
 }) {
   const client = useQueryClient()
   const key = ['collaboration', scope, 'detail', summary.id, summary.version]
@@ -52,6 +45,7 @@ export function BoardDetail({ scope, board: summary, canWrite, onChanged, close 
     },
   })
   const editable = canWrite && !detail.isPending && !detail.isError
+  const completed = board.steps.filter((step) => step.state === 'completed').length
   const details = [
     ['编排 Profile', definition.member_names[definition.coordinator_id]],
     ['默认执行者', definition.member_names[definition.executor_id]],
@@ -64,17 +58,15 @@ export function BoardDetail({ scope, board: summary, canWrite, onChanged, close 
   ] as const
 
   const children = new Map<number | null, number[]>()
-  const assignments = new Map(Object.keys(definition.member_names).map((id) => [id, [] as number[]]))
   board.steps.forEach((step, index) => {
     children.set(step.parent, [...(children.get(step.parent) ?? []), index])
-    assignments.set(step.agent_id, [...(assignments.get(step.agent_id) ?? []), index])
   })
 
-  function renderStep(index: number, showParent = false) {
+  function renderStep(index: number) {
     const step = board.steps[index]
     const parent = step.parent === null ? undefined : board.steps[step.parent]
     const blocked = parent !== undefined && parent.state !== 'completed'
-    return <StepItem key={index} step={step} blocked={blocked} parentName={showParent ? parent?.title : undefined}
+    return <StepItem key={index} step={step} blocked={blocked} parentName={parent?.title} number={index + 1}
       agentName={definition.member_names[step.agent_id] ?? '成员已变更'} editable={editable}
       busy={operation.isPending} paused={board.state === 'paused'} onEdit={() => setEditIndex(index)}
       onAction={(action) => operation.mutate({ index, action: { action } })} />
@@ -92,36 +84,54 @@ export function BoardDetail({ scope, board: summary, canWrite, onChanged, close 
   }
 
   return <Sheet open onOpenChange={(open) => { if (!open) close() }}>
-    <SheetContent className='sm:max-w-2xl'>
+    <SheetContent className='sm:max-w-5xl'>
       <SheetHeader>
         <SheetTitle>{definition.name}</SheetTitle>
-        <SheetDescription>{definition.team_name ?? '协作任务'} · {board.steps.filter((step) => step.state === 'completed').length}/{board.steps.length} 个步骤已完成</SheetDescription>
+        <SheetDescription>{definition.team_name ?? '协作任务'} · <span role='status'>{completed}/{board.steps.length} 个步骤已完成</span></SheetDescription>
       </SheetHeader>
       <Tabs defaultValue='plan' className='min-h-0 flex-1 px-4'>
         <TabsList className='self-start' aria-label='协作任务详情'>
-          <TabsTrigger value='plan'>任务层级</TabsTrigger>
-          <TabsTrigger value='members'>按智能体</TabsTrigger>
+          <TabsTrigger value='plan'>推进与协作</TabsTrigger>
           <TabsTrigger value='config'>协作配置</TabsTrigger>
         </TabsList>
         {detail.isError && <Alert variant='destructive'><AlertDescription>{detail.error.message}</AlertDescription></Alert>}
         <TabsContent value='plan' className='min-h-0'>
           <ScrollArea className='h-full' viewportClassName='p-1.5'>
-            {tree(null) ?? <Empty><EmptyHeader><EmptyTitle>暂无任务步骤</EmptyTitle></EmptyHeader></Empty>}
-          </ScrollArea>
-        </TabsContent>
-        <TabsContent value='members' className='min-h-0'>
-          <ScrollArea className='h-full' viewportClassName='p-1.5'>
             <div className='flex flex-col gap-4'>
-              {[...assignments].map(([agentId, steps]) => <section key={agentId} className='flex flex-col gap-2'>
-                <h3 className='font-semibold'>{definition.member_names[agentId] ?? '成员已变更'}</h3>
-                {steps.length ? <ItemGroup>{steps.map((index) => renderStep(index, true))}</ItemGroup> :
-                  <p className='text-sm text-muted-foreground'>暂无分配步骤</p>}
-              </section>)}
+              <Card>
+                <CardHeader><CardTitle>候选智能体</CardTitle></CardHeader>
+                <CardContent>
+                  {Object.keys(board.candidate_names ?? definition.member_names).length
+                    ? <CandidateRoster board={board} />
+                    : <p className='text-sm text-muted-foreground'>暂无可用成员</p>}
+                </CardContent>
+              </Card>
+              <div className='grid items-start gap-4 lg:grid-cols-2'>
+                <Card className='min-w-0'>
+                  <CardHeader><CardTitle>任务推进</CardTitle></CardHeader>
+                  <CardContent>
+                    {board.error && <Alert variant='destructive'><AlertDescription>{board.error}</AlertDescription></Alert>}
+                    {tree(null) ?? <Empty><EmptyHeader><EmptyTitle>
+                      {board.phase === 'triage' && board.busy ? '正在规划步骤' :
+                        board.phase === 'triage' && board.state === 'queued' ? '等待规划' : '暂无任务步骤'}
+                    </EmptyTitle></EmptyHeader></Empty>}
+                  </CardContent>
+                </Card>
+                <Card className='min-w-0 lg:sticky lg:top-1.5'>
+                  <CardHeader><CardTitle>协作关系</CardTitle></CardHeader>
+                  <CardContent>
+                    {board.steps.length ? <RelationshipGraph board={board} /> :
+                      <Empty><EmptyHeader><EmptyTitle>暂无步骤关系</EmptyTitle></EmptyHeader></Empty>}
+                  </CardContent>
+                </Card>
+              </div>
             </div>
           </ScrollArea>
         </TabsContent>
-        <TabsContent value='config' className='min-h-0'>
-          <ScrollArea className='h-full' viewportClassName='p-1.5'>
+        <TabsContent value='config' className='min-h-0 flex-col gap-2 data-[state=active]:flex'>
+          {canWrite && <Button className='self-end' variant='outline' disabled={!editable || operation.isPending}
+            onClick={() => onRestart(board)}>修改配置并重开</Button>}
+          <ScrollArea className='min-h-0 flex-1' viewportClassName='p-1.5'>
             <ItemGroup>
               {details.map(([label, value]) => <Item key={label}><ItemContent>
                 <ItemTitle>{label}</ItemTitle>
@@ -134,6 +144,10 @@ export function BoardDetail({ scope, board: summary, canWrite, onChanged, close 
       {editable && <SheetFooter>
         {['queued', 'running', 'waiting'].includes(board.state) &&
           <Button variant='outline' disabled={operation.isPending} onClick={() => operation.mutate({ action: 'pause' })}>暂停调度</Button>}
+        {['waiting', 'failed'].includes(board.state) && !board.busy && board.steps.some((step) =>
+          (step.state === 'pending' || step.state === 'failed') &&
+          (step.parent === null || board.steps[step.parent]?.state === 'completed')) &&
+          <Button disabled={operation.isPending} onClick={() => operation.mutate({ action: 'advance' })}>推进任务</Button>}
         {board.state === 'paused' &&
           <Button disabled={operation.isPending} onClick={() => operation.mutate({ action: 'resume' })}>继续调度</Button>}
         {!board.steps.length && (board.state === 'draft' || board.state === 'failed') && <>
@@ -150,11 +164,11 @@ export function BoardDetail({ scope, board: summary, canWrite, onChanged, close 
 
 type StepCommand = 'run' | 'pause' | 'resume'
 
-function StepItem({ step, blocked, parentName, agentName, editable, busy, paused, onEdit, onAction }: {
-  step: BoardStep; blocked: boolean; parentName?: string; agentName: string; editable: boolean; busy: boolean; paused: boolean
+function StepItem({ step, number, blocked, parentName, agentName, editable, busy, paused, onEdit, onAction }: {
+  step: BoardStep; number: number; blocked: boolean; parentName?: string; agentName: string; editable: boolean; busy: boolean; paused: boolean
   onEdit: () => void; onAction: (action: StepCommand) => void
 }) {
-  const state = states[step.state]
+  const state = stepStates[step.state]
   const canRun = ['pending', 'paused', 'failed'].includes(step.state) && !paused
   const canPause = ['pending', 'queued', 'running'].includes(step.state)
   const canEdit = step.state !== 'running' && step.state !== 'completed'
@@ -162,7 +176,7 @@ function StepItem({ step, blocked, parentName, agentName, editable, busy, paused
     <Collapsible>
       <Item variant='outline'>
         <ItemContent>
-          <ItemTitle>{step.title}</ItemTitle>
+          <ItemTitle>{number}. {step.title}</ItemTitle>
           <ItemDescription>{agentName}{parentName ? ' · 父任务 ' + parentName : ''}</ItemDescription>
         </ItemContent>
         <ItemActions>

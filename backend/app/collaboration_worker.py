@@ -153,7 +153,7 @@ async def ask_model(index, service, model, instructions, prompt):
         return index, None, str(exc.detail)[:500]
 
 
-def finish(database, board_id, claim_id, *, plan=None, results=(), error=None, skipped=False):
+def finish(database, board_id, claim_id, *, plan=None, error=None, skipped=False):
     with database.session() as db, db.begin():
         row = db.scalar(select(Board).where(Board.id == board_id, Board.claim_id == claim_id).with_for_update())
         if row is None:
@@ -166,12 +166,10 @@ def finish(database, board_id, claim_id, *, plan=None, results=(), error=None, s
                 enqueue(row, row.phase)
             return
         row.phase = None
-        results = [result for result in results if row.steps[result[0]]["state"] == "running"]
         if error is None:
             try:
                 _, members, _ = authorized_board(db, row)
-                checked_steps = plan if plan is not None else [row.steps[index] for index, _, _ in results]
-                if any(item["agent_id"] not in members for item in checked_steps):
+                if any(item["agent_id"] not in members for item in (plan or [])):
                     raise HTTPException(403, "计划中的执行者已离开候选成员")
             except HTTPException as exc:
                 error = str(exc.detail)
@@ -182,12 +180,6 @@ def finish(database, board_id, claim_id, *, plan=None, results=(), error=None, s
             return
         if plan is not None:
             row.steps = plan
-        else:
-            steps = list(row.steps)
-            for index, output, failure in results:
-                steps[index] = {**steps[index], "state": "failed" if failure else "completed",
-                                "output": output, "error": failure}
-            row.steps = steps
         if row.steps and all(item["state"] == "completed" for item in row.steps):
             row.state, row.error = "completed", None
         elif paused:
@@ -199,24 +191,57 @@ def finish(database, board_id, claim_id, *, plan=None, results=(), error=None, s
             schedule_ready(row)
 
 
+def save_step_result(database, board_id, claim_id, result):
+    index, output, failure = result
+    with database.session() as db, db.begin():
+        row = db.scalar(select(Board).where(Board.id == board_id, Board.claim_id == claim_id).with_for_update())
+        if row is None or row.steps[index]["state"] != "running":
+            return
+        _, members, _ = authorized_board(db, row)
+        item = row.steps[index]
+        if item["agent_id"] not in members:
+            raise HTTPException(403, "计划中的执行者已离开候选成员")
+        steps = list(row.steps)
+        steps[index] = {**item, "state": "failed" if failure else "completed", "output": output, "error": failure}
+        row.steps = steps
+        row.version += 1
+
+
 def running_indices(database, board_id, claim_id):
     with database.session() as db:
-        steps = db.scalar(select(Board.steps).where(Board.id == board_id, Board.claim_id == claim_id))
-        return {index for index, item in enumerate(steps or []) if item["state"] == "running"}
+        row = db.execute(select(Board.phase, Board.steps).where(Board.id == board_id, Board.claim_id == claim_id)).one_or_none()
+        if row is None:
+            return set()
+        if row.phase == "triage":
+            return {-1}
+        return {index for index, item in enumerate(row.steps) if item["state"] == "running"}
 
 
-async def execute_steps(database, board_id, claim_id, calls):
-    async with asyncio.TaskGroup() as group:
-        jobs = {group.create_task(ask_model(*args)): args[0] for args in calls}
-        pending = set(jobs)
+async def execute_calls(database, board_id, claim_id, calls):
+    jobs = {asyncio.create_task(ask_model(*args)): args[0] for args in calls}
+    pending = set(jobs)
+    plan_result = None
+    try:
         while pending:
-            _, pending = await asyncio.wait(pending, timeout=1)
+            done, pending = await asyncio.wait(pending, timeout=1)
+            for task in done:
+                if task.cancelled():
+                    continue
+                result = task.result()
+                if result[0] < 0:
+                    plan_result = result
+                else:
+                    await anyio.to_thread.run_sync(save_step_result, database, board_id, claim_id, result)
             if pending:
                 active = await anyio.to_thread.run_sync(running_indices, database, board_id, claim_id)
                 for task in pending:
                     if jobs[task] not in active:
                         task.cancel()
-    return [task.result() for task in jobs if not task.cancelled()]
+    finally:
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*jobs, return_exceptions=True)
+    return plan_result
 
 
 async def execute(state, board_id, claim_id):
@@ -228,13 +253,12 @@ async def execute(state, board_id, claim_id):
                 finish_values["skipped"] = True
             else:
                 calls, definition, member_ids = prepared
-                if calls and calls[0][0] < 0:
-                    _, raw, error = await ask_model(*calls[0])
+                result = await execute_calls(state.db, board_id, claim_id, calls)
+                if result is not None:
+                    _, raw, error = result
                     if error:
                         raise HTTPException(502, error)
                     finish_values["plan"] = parse_plan(raw, member_ids, definition["coordinator_id"], definition["executor_id"])
-                elif calls:
-                    finish_values["results"] = await execute_steps(state.db, board_id, claim_id, calls)
     except asyncio.CancelledError:
         raise
     except HTTPException as exc:

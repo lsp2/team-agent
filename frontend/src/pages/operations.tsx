@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { toast } from 'sonner'
 import { StatusBadge, type StatusTone } from '@/components/status-badge'
 import { TableRefresh } from '@/components/table-filter'
@@ -17,7 +17,8 @@ import { Item, ItemContent, ItemDescription, ItemFooter, ItemGroup, ItemTitle } 
 import { Skeleton } from '@/components/ui/skeleton'
 import { collaborationApi, type Action, type Board } from '@/features/collaboration/api'
 import { CollaborationEditor } from '@/features/collaboration/editor'
-import { BoardDetail } from '@/features/collaboration/detail'
+
+const BoardDetail = lazy(() => import('@/features/collaboration/detail').then(({ BoardDetail }) => ({ default: BoardDetail })))
 
 const lanes = ['待分解', '待执行', '执行中', '已完成'] as const
 const statuses: Record<Board['state'], { label: string; tone: StatusTone }> = {
@@ -47,6 +48,7 @@ export function OperationsPage({ scope, canWrite }: Props) {
   const client = useQueryClient()
   const key = ['collaboration', scope, 'boards']
   const [editor, setEditor] = useState<'new' | Board | null>(null)
+  const [reopening, setReopening] = useState(false)
   const [detail, setDetail] = useState<Board | null>(null)
   const [confirm, setConfirm] = useState<Board | null>(null)
   const boards = useInfiniteQuery({
@@ -57,6 +59,7 @@ export function OperationsPage({ scope, canWrite }: Props) {
     refetchInterval: (query) => query.state.data?.pages.some((page) => page.items.some(active)) ? 3000 : false,
   })
   const rows = [...new Map(boards.data?.pages.flatMap((page) => page.items.map((board) => [board.id, board] as const))).values()]
+  const closeEditor = () => { setEditor(null); setReopening(false) }
   const refresh = () => client.invalidateQueries({ queryKey: key }, { cancelRefetch: false })
   const mutation = useMutation({
     mutationFn: async ({ board, action }: { board: Board; action: Action | 'delete' }) => {
@@ -148,10 +151,19 @@ export function OperationsPage({ scope, canWrite }: Props) {
         <Button variant='outline' className='self-center' disabled={boards.isFetching} onClick={() => void boards.fetchNextPage({ cancelRefetch: false })}>加载更多</Button>
       )}
       {editor && <CollaborationEditor key={editor === 'new' ? editor : editor.id} scope={scope}
-        board={editor === 'new' ? undefined : editor} close={() => setEditor(null)}
-        onSaved={() => { setEditor(null); void refresh() }} />}
-      {detail && <BoardDetail key={detail.id} scope={scope} board={rows.find((row) => row.id === detail.id) ?? detail}
-        canWrite={canWrite} onChanged={() => { void refresh() }} close={() => setDetail(null)} />}
+        board={editor === 'new' ? undefined : rows.find((row) => row.id === editor.id && row.version > editor.version) ?? editor}
+        restart={reopening} close={() => { if (reopening && editor !== 'new') setDetail(editor); closeEditor() }}
+        onSaved={(next) => {
+          if (reopening) setDetail(next)
+          closeEditor()
+          void refresh()
+        }} />}
+      {detail && <Suspense><BoardDetail key={detail.id} scope={scope} board={rows.find((row) => row.id === detail.id && row.version >= detail.version) ?? detail}
+        canWrite={canWrite} onRestart={(board) => {
+          setDetail(null)
+          setReopening(true)
+          setEditor(board)
+        }} onChanged={() => { void refresh() }} close={() => setDetail(null)} /></Suspense>}
       <AlertDialog open={confirm !== null} onOpenChange={(open) => { if (!open && !mutation.isPending) setConfirm(null) }}>
         <AlertDialogContent>
           <AlertDialogHeader>

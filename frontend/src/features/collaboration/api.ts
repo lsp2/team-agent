@@ -30,6 +30,8 @@ export type Board = {
   id: string
   definition: Definition & { member_names: Record<string, string>; team_name: string | null }
   state: 'draft' | 'queued' | 'running' | 'waiting' | 'paused' | 'completed' | 'failed'
+  phase: 'triage' | 'execute' | 'execute_roots' | 'single' | null
+  candidate_names?: Record<string, string>
   version: number
   busy: boolean
   steps: BoardStep[]
@@ -55,6 +57,8 @@ export const collaborationApi = {
   save: (data: Definition, board?: Board) => board
     ? platformRequest<Board>(root + '/' + board.id, 'PUT', { ...data, version: board.version })
     : platformRequest<Board>(root, 'POST', data),
+  restart: (data: Definition, board: Board) =>
+    platformRequest<Board>(root + '/' + board.id + '/restart', 'POST', { ...data, version: board.version }),
   act: (board: Board, action: Action) =>
     platformRequest<Board>(root + '/' + board.id + '/actions', 'POST', { action, version: board.version }),
   actOnStep: (board: Board, index: number, action: StepAction) =>

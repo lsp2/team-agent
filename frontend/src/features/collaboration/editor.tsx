@@ -4,6 +4,10 @@ import { toast } from 'sonner'
 import { RequiredMark } from '@/components/required-mark'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -38,13 +42,14 @@ function initial(board?: Board): Definition {
   }
 }
 
-export function CollaborationEditor({ scope, board, close, onSaved }: {
-  scope: string; board?: Board; close: () => void; onSaved: () => void
+export function CollaborationEditor({ scope, board, restart, close, onSaved }: {
+  scope: string; board?: Board; restart?: boolean; close: () => void; onSaved: (board: Board) => void
 }) {
   const id = useId()
   const [input, setInput] = useState(() => initial(board))
   const [source, setSource] = useState<'agents' | 'team'>(board?.definition.team_id ? 'team' : 'agents')
   const [search, setSearch] = useState('')
+  const [confirm, setConfirm] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const options = useQuery({ queryKey: ['collaboration', scope, 'options'], queryFn: collaborationApi.options })
@@ -75,10 +80,11 @@ export function CollaborationEditor({ scope, board, close, onSaved }: {
     setSaving(true)
     setError('')
     try {
-      await collaborationApi.save(input, board)
-      toast.success('协作任务已保存')
-      onSaved()
+      const next = restart && board ? await collaborationApi.restart(input, board) : await collaborationApi.save(input, board)
+      toast.success(restart ? '协作任务已重开' : '协作任务已保存')
+      onSaved(next)
     } catch (failure) {
+      setConfirm(false)
       setError(failure instanceof Error ? failure.message : '无法保存协作任务')
     } finally {
       setSaving(false)
@@ -89,11 +95,16 @@ export function CollaborationEditor({ scope, board, close, onSaved }: {
     <Sheet open onOpenChange={(open) => { if (!open && !saving) close() }}>
       <SheetContent className='sm:max-w-xl'>
         <SheetHeader>
-          <SheetTitle>{board ? '配置协作任务' : '新建协作任务'}</SheetTitle>
+          <SheetTitle>{restart ? '修改配置并重开' : board ? '配置协作任务' : '新建协作任务'}</SheetTitle>
           <SheetDescription>设置参与成员、共享上下文与调度规则。</SheetDescription>
         </SheetHeader>
         <ScrollArea className='min-h-0 flex-1 px-4' viewportClassName='p-1.5'>
-          <form id={id} onSubmit={(event) => { event.preventDefault(); void save() }}>
+          <form id={id} onSubmit={(event) => {
+            event.preventDefault()
+            if (!valid || saving) return
+            if (restart) setConfirm(true)
+            else void save()
+          }}>
             <FieldGroup>
               {error && <Alert variant='destructive'><AlertDescription>{error}</AlertDescription></Alert>}
               <Field>
@@ -207,8 +218,24 @@ export function CollaborationEditor({ scope, board, close, onSaved }: {
         </ScrollArea>
         <SheetFooter>
           <Button type='button' variant='outline' onClick={close} disabled={saving}>取消</Button>
-          <Button type='submit' form={id} disabled={!valid || saving}>{saving ? '正在保存…' : '保存'}</Button>
+          <Button type='submit' form={id} disabled={!valid || saving}>{saving ? '正在保存…' : restart ? '保存并重开' : '保存'}</Button>
         </SheetFooter>
+        <AlertDialog open={confirm} onOpenChange={(open) => { if (!saving) setConfirm(open) }}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>重开协作任务</AlertDialogTitle>
+              <AlertDialogDescription>旧执行将停止，现有计划与步骤结果将丢弃。{input.auto_triage
+                ? '编排 Profile 将重新规划步骤。' : '默认执行者将按新配置执行。'}</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={saving}>取消</AlertDialogCancel>
+              <AlertDialogAction disabled={saving} onClick={(event) => {
+                event.preventDefault()
+                void save()
+              }}>{saving ? '正在重开…' : '确认重开'}</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </SheetContent>
     </Sheet>
   )
