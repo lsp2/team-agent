@@ -179,6 +179,9 @@ export function CollaborationEditor({ scope, board, close, onSaved }: {
                       {members.map((agent) => <SelectItem key={agent.id} value={agent.id}>{agent.name}</SelectItem>)}
                     </SelectContent>
                   </Select>
+                  <FieldDescription>{key === 'coordinator_id'
+                    ? '负责首次规划和分配步骤。'
+                    : '直接执行任务，或接手计划中未指定执行者的步骤。'}</FieldDescription>
                 </Field>
               ))}
               <FieldSet disabled={saving}>

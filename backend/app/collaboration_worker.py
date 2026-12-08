@@ -36,7 +36,7 @@ class PlanItem(Payload):
 plan_adapter = TypeAdapter(list[PlanItem])
 
 
-def parse_plan(text, member_ids, coordinator, executor):
+def parse_plan(text, member_ids, executor):
     raw = text.strip()
     if raw.startswith("```") and raw.endswith("```"):
         _, _, raw = raw[3:-3].partition("\n")
@@ -51,9 +51,7 @@ def parse_plan(text, member_ids, coordinator, executor):
             raise ValueError
     except (ValidationError, ValueError) as exc:
         raise HTTPException(502, "编排模型返回的任务计划无效，可重新分解") from exc
-    parents = {item.parent for item in items}
-    return [step(item.title, item.instruction.strip(), coordinator if index in parents else (item.agent_id or executor), item.parent)
-            for index, item in enumerate(items)]
+    return [step(item.title, item.instruction.strip(), item.agent_id or executor, item.parent) for item in items]
 
 
 def claim(database):
@@ -103,8 +101,14 @@ def prepare(state, board_id, claim_id):
             ("background", "任务背景"), ("goal", "任务目标"), ("constraints", "约束"), ("acceptance", "验收标准"),
         ) if definition[key].strip())
         if row.phase == "triage":
-            assignments = [(-1, definition["coordinator_id"], shared + "\n\n可分配成员\n" +
-                            json.dumps({id_: agent.name for id_, agent in agents.items()}, ensure_ascii=False))]
+            allocation = {
+                "编排者": definition["coordinator_id"],
+                "默认执行者": definition["executor_id"],
+                "候选成员": {id_: {"名称": agent.name, "说明": (agent.description or "")[:320]}
+                           for id_, agent in agents.items()},
+            }
+            assignments = [(-1, definition["coordinator_id"], shared + "\n\n分工配置\n" +
+                            json.dumps(allocation, ensure_ascii=False))]
         else:
             team_limit = team.definition.get("concurrency", definition["max_parallel"]) if team else definition["max_parallel"]
             limit = min(definition["max_parallel"], team_limit)
@@ -138,9 +142,12 @@ def prepare(state, board_id, claim_id):
 async def ask_model(index, service, model, instructions, prompt):
     if index < 0:
         instructions += (
-            '\n将共享任务拆为 1–20 个步骤。仅返回 JSON 数组。每项含 title、instruction、'
-            '可选 agent_id 和可选 parent。parent 为父步骤从 0 开始的索引，只允许引用较早步骤。'
-            '无父步骤用 null，agent_id 只用候选成员标识，缺省时使用默认执行者。'
+            '\n只负责制定计划与分工，将共享任务拆为 1–20 个步骤。'
+            '根据各候选智能体的职责和说明，为每个步骤选择合适的执行者；'
+            '父步骤与子步骤都按实际工作内容独立分配。确定执行者时写入其候选成员标识，'
+            '只有没有合适的明确人选时才省略 agent_id，交由默认执行者。'
+            '仅返回 JSON 数组。每项含 title、instruction、可选 agent_id 和可选 parent。'
+            'parent 为前置步骤从 0 开始的索引，只允许引用较早步骤，无前置步骤用 null。'
         )
     else:
         instructions += "\n执行分配给你的步骤，遵守共享目标、约束和验收标准。直接给出该步骤产物。"
@@ -261,7 +268,7 @@ async def execute(state, board_id, claim_id):
                     _, raw, error = result
                     if error:
                         raise HTTPException(502, error)
-                    finish_values["plan"] = parse_plan(raw, member_ids, definition["coordinator_id"], definition["executor_id"])
+                    finish_values["plan"] = parse_plan(raw, member_ids, definition["executor_id"])
     except asyncio.CancelledError:
         raise
     except HTTPException as exc:

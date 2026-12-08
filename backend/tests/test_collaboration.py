@@ -45,8 +45,10 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
             finally:
                 slow_cancelled.set()
         if "仅返回 JSON 数组" in messages[0]["content"]:
+            assert "负责检查项编写" in messages[1]["content"]
+            assert "负责最终验收" in messages[1]["content"]
             reply = json.dumps([
-                {"title": "准备", "instruction": "准备检查项", "agent_id": agents["executor"]},
+                {"title": "准备", "instruction": "准备检查项", "agent_id": agents["specialist"]},
                 {"title": "验收", "instruction": "依据检查项验收", "parent": 0},
             ])
         elif "父任务结果" in messages[1]["content"]:
@@ -70,9 +72,11 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
                 "provider": "compatible", "display_name": "测试供应商", "url": "https://model.example/v1",
                 "models": [{"name": "default", "display_name": "默认", "kind": "llm", "enabled_by_default": True}],
             }).json()
-            for name in ("coordinator", "executor"):
+            for name, description in (
+                ("coordinator", "负责任务分工"), ("executor", "负责最终验收"), ("specialist", "负责检查项编写"),
+            ):
                 response = api.post("/api/v1/agents", json={
-                    "name": name, "status": "published", "model": {"provider_id": provider["id"]},
+                    "name": name, "description": description, "status": "published", "model": {"provider_id": provider["id"]},
                 })
                 assert response.status_code == 201, response.text
                 agents[name] = response.json()["id"]
@@ -99,7 +103,7 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
             assert api.get(path, headers={"x-test-user": "reader"}).status_code == 404
             asyncio.run(process(board_id))
             planned = api.get(path).json()
-            assert planned["steps"][0]["agent_id"] == agents["coordinator"]
+            assert [item["agent_id"] for item in planned["steps"]] == [agents["specialist"], agents["executor"]]
             assert planned["started_at"] is not None
             assert api.get(PATH).json()["items"][0]["started_at"] == planned["started_at"]
 
@@ -255,6 +259,6 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
 
 def test_triage_rejects_invalid_dependencies_and_non_member_assignments():
     with pytest.raises(HTTPException, match="任务计划无效"):
-        parse_plan('[{"title":"环","instruction":"执行","parent":0}]', ["agent"], "agent", "agent")
+        parse_plan('[{"title":"环","instruction":"执行","parent":0}]', ["agent"], "agent")
     with pytest.raises(HTTPException, match="任务计划无效"):
-        parse_plan('[{"title":"越界","instruction":"执行","agent_id":"unknown"}]', ["agent"], "agent", "agent")
+        parse_plan('[{"title":"越界","instruction":"执行","agent_id":"unknown"}]', ["agent"], "agent")
