@@ -2,7 +2,8 @@
 
 import * as React from 'react'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
-import { XIcon } from 'lucide-react'
+import { Maximize2, Minimize2, XIcon } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
 function Dialog({
@@ -49,12 +50,17 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  expandable = false,
   overlayClassName,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
+  expandable?: boolean
   overlayClassName?: string
 }) {
+  const [expanded, setExpanded] = React.useState(false)
+  const fullscreen = expandable && expanded
+
   return (
     <DialogPortal data-slot='dialog-portal'>
       <DialogOverlay className={overlayClassName} />
@@ -62,11 +68,18 @@ function DialogContent({
         data-slot='dialog-content'
         className={cn(
           'fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border bg-background p-6 shadow-lg duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-lg',
-          className
+          className,
+          fullscreen && 'left-0 top-0 h-full max-h-none max-w-none translate-x-0 translate-y-0 rounded-none sm:max-w-none'
         )}
         {...props}
       >
         {children}
+        {expandable && <Button type='button' variant='ghost' size='icon-xs'
+          className={cn('absolute top-3', showCloseButton ? 'end-10' : 'end-3')}
+          aria-label={fullscreen ? '退出全屏' : '全屏'} title={fullscreen ? '退出全屏' : '全屏'}
+          onClick={() => setExpanded((value) => !value)}>
+          {fullscreen ? <Minimize2 aria-hidden='true' /> : <Maximize2 aria-hidden='true' />}
+        </Button>}
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot='dialog-close'

@@ -96,7 +96,7 @@ export function RelationshipGraph({ board, selectedAgent, onInspect }: {
   return <div className='h-96 min-w-0' role='group' aria-label='任务规划流程图，箭头从前置步骤指向后续步骤'>
     <Canvas nodes={nodes} edges={edges} nodeTypes={nodeTypes} nodesDraggable={false} nodesConnectable={false}
       nodesFocusable={false} edgesFocusable={false} elementsSelectable={false} deleteKeyCode={null} panOnDrag
-      panOnScroll={false} zoomOnScroll={false} selectionOnDrag={false} fitViewOptions={{ maxZoom: 1 }} minZoom={0.1}>
+      panOnScroll={false} zoomOnScroll={false} selectionOnDrag={false} fitView={false} defaultViewport={{ x: 24, y: 24, zoom: 1 }} minZoom={0.1}>
       <Controls showInteractive={false} />
     </Canvas>
   </div>

@@ -146,22 +146,22 @@ function StepDetails({ step, blocked, parentName, agentName, editable, busy, pau
   const canPause = ['pending', 'queued', 'running'].includes(step.state)
   const canEdit = step.state !== 'running' && step.state !== 'completed'
   return <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-    <DialogContent className='flex max-h-[85vh] flex-col'>
-      <DialogHeader>
+    <DialogContent expandable className='flex max-h-[85dvh] flex-col overflow-hidden'>
+      <DialogHeader className='shrink-0 pe-14'>
         <DialogTitle>{step.title}</DialogTitle>
         <DialogDescription>
           {agentName} · {blocked && step.state === 'pending' ? '等待前置步骤' : stepStates[step.state].label}
           {parentName ? ' · 前置步骤 ' + parentName : ''}
         </DialogDescription>
       </DialogHeader>
-      <ScrollArea className='min-h-0'>
+      <ScrollArea type='auto' className='flex min-h-0 flex-auto overflow-hidden' viewportClassName='h-auto min-w-0 p-1.5'>
         <div className='flex flex-col gap-2 text-sm'>
-          <p className='whitespace-pre-wrap break-words'>{step.instruction}</p>
+          <p className='whitespace-pre-wrap [overflow-wrap:anywhere]'>{step.instruction}</p>
           {step.error && <Alert variant='destructive'><AlertDescription>{step.error}</AlertDescription></Alert>}
-          {step.output && <p className='whitespace-pre-wrap break-words'>{step.output}</p>}
+          {step.output && <p className='whitespace-pre-wrap [overflow-wrap:anywhere]'>{step.output}</p>}
         </div>
       </ScrollArea>
-      {editable && <DialogFooter>
+      {editable && <DialogFooter className='shrink-0'>
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Button variant='outline' size='sm' disabled={busy}>操作</Button></DropdownMenuTrigger>
           <DropdownMenuContent align='end'>
@@ -192,32 +192,34 @@ function StepEditor({ scope, board, step, saving, onClose, onSave }: {
   const valid = members.some((agent) => agent.id === agentId) && Boolean(instruction.trim())
 
   return <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose() }}>
-    <DialogContent>
-      <DialogHeader>
+    <DialogContent expandable className='flex max-h-[85dvh] flex-col overflow-hidden'>
+      <DialogHeader className='shrink-0 pe-14'>
         <DialogTitle>调整步骤</DialogTitle>
         <DialogDescription>{step.title}</DialogDescription>
       </DialogHeader>
       {options.isError && <Alert variant='destructive'><AlertDescription>{options.error.message}</AlertDescription></Alert>}
-      <form id={id} onSubmit={(event) => {
-        event.preventDefault()
-        if (valid && !saving) onSave({ action: 'assign', agent_id: agentId, instruction: instruction.trim() })
-      }}>
-        <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor={id + '-agent'}>执行者</FieldLabel>
-            <Select value={members.some((agent) => agent.id === agentId) ? agentId : ''} onValueChange={setAgentId} disabled={saving || !members.length}>
-              <SelectTrigger id={id + '-agent'}><SelectValue placeholder='选择执行者' /></SelectTrigger>
-              <SelectContent>{members.map((agent) => <SelectItem key={agent.id} value={agent.id}>{agent.name}</SelectItem>)}</SelectContent>
-            </Select>
-          </Field>
-          <Field>
-            <FieldLabel htmlFor={id + '-instruction'}>步骤指令</FieldLabel>
-            <Textarea id={id + '-instruction'} rows={5} value={instruction} onChange={(event) => setInstruction(event.target.value)}
-              required maxLength={4000} disabled={saving} />
-          </Field>
-        </FieldGroup>
-      </form>
-      <DialogFooter>
+      <ScrollArea type='auto' className='flex min-h-0 flex-auto overflow-hidden' viewportClassName='h-auto min-w-0 p-1.5'>
+        <form id={id} onSubmit={(event) => {
+          event.preventDefault()
+          if (valid && !saving) onSave({ action: 'assign', agent_id: agentId, instruction: instruction.trim() })
+        }}>
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor={id + '-agent'}>执行者</FieldLabel>
+              <Select value={members.some((agent) => agent.id === agentId) ? agentId : ''} onValueChange={setAgentId} disabled={saving || !members.length}>
+                <SelectTrigger id={id + '-agent'}><SelectValue placeholder='选择执行者' /></SelectTrigger>
+                <SelectContent>{members.map((agent) => <SelectItem key={agent.id} value={agent.id}>{agent.name}</SelectItem>)}</SelectContent>
+              </Select>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor={id + '-instruction'}>步骤指令</FieldLabel>
+              <Textarea id={id + '-instruction'} rows={5} value={instruction} onChange={(event) => setInstruction(event.target.value)}
+                required maxLength={4000} disabled={saving} />
+            </Field>
+          </FieldGroup>
+        </form>
+      </ScrollArea>
+      <DialogFooter className='shrink-0'>
         <Button variant='outline' onClick={onClose} disabled={saving}>取消</Button>
         <Button type='submit' form={id} disabled={!valid || saving}>保存</Button>
       </DialogFooter>
