@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Ellipsis, Plus } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
 import { toast } from 'sonner'
 import { StatusBadge, type StatusTone } from '@/components/status-badge'
@@ -13,9 +13,9 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
-import { collaborationApi, type Action, type Board } from '@/features/collaboration/api'
+import { collaborationApi, type Board } from '@/features/collaboration/api'
+import { BoardActions } from '@/features/collaboration/board-actions'
 import { CollaborationEditor } from '@/features/collaboration/editor'
 
 const BoardDetail = lazy(() => import('@/features/collaboration/detail').then(({ BoardDetail }) => ({ default: BoardDetail })))
@@ -59,20 +59,20 @@ export function OperationsPage({ scope, canWrite }: Props) {
   })
   const rows = [...new Map(boards.data?.pages.flatMap((page) => page.items.map((board) => [board.id, board] as const))).values()]
   const refresh = () => client.invalidateQueries({ queryKey: key }, { cancelRefetch: false })
-  const mutation = useMutation({
-    mutationFn: async ({ board, action }: { board: Board; action: Action | 'delete' }) => {
-      if (action === 'delete') await collaborationApi.remove(board)
-      else await collaborationApi.act(board, action)
-    },
-    onSuccess: (_result, { board, action }) => {
+  const deletion = useMutation({
+    mutationFn: collaborationApi.remove,
+    onSuccess: (_result, board) => {
       setConfirm(null)
-      toast.success(action === 'delete' ? '协作任务已删除' : action === 'pause' ? '已暂停调度' :
-        action === 'resume' ? '已恢复调度' : '协作任务已加入队列')
-      void client.invalidateQueries({ queryKey: ['collaboration', scope, 'detail', board.id] })
+      setDetail((current) => current?.id === board.id ? null : current)
+      toast.success('协作任务已删除')
       void refresh()
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => {
+      toast.error(error.message)
+      void refresh()
+    },
   })
+  const removal = rows.find((row) => row.id === confirm?.id && row.version > confirm.version) ?? confirm
 
   return (
     <section aria-label='任务看板' className='flex w-full min-w-0 flex-col gap-4'>
@@ -96,21 +96,15 @@ export function OperationsPage({ scope, canWrite }: Props) {
                 items.map((board) => {
                   const config = board.definition
                   const state = statuses[board.state]
-                  const canStart = canWrite && !active(board) && board.state !== 'completed' && board.state !== 'paused'
-                  const canAdvance = canStart && board.steps.some((step) =>
-                    (step.state === 'pending' || step.state === 'failed') &&
-                    (step.parent === null || board.steps[step.parent]?.state === 'completed'))
-                  const canPlan = canStart && board.steps.length === 0
-                  const canPause = canWrite && ['queued', 'running', 'waiting'].includes(board.state)
-                  const canResume = canWrite && board.state === 'paused'
-                  const canRemove = canWrite && !active(board)
                   const completed = board.steps.filter((step) => step.state === 'completed').length
                   const running = board.steps.filter((step) => step.state === 'running').length
-                  const act = (action: Action) => mutation.mutate({ board, action })
                   return <Card key={board.id}>
                     <CardHeader>
                       <div className='flex items-start justify-between gap-2'>
-                        <CardTitle className='min-w-0 break-words'>{config.name}</CardTitle>
+                        <CardTitle className='min-w-0'>
+                          <Button type='button' variant='link' size='xs' className='h-auto max-w-full whitespace-normal break-words p-0 text-start text-sm font-semibold'
+                            onClick={() => setDetail(board)}>{config.name}</Button>
+                        </CardTitle>
                         <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
                       </div>
                       <CardDescription className='line-clamp-2 break-words'>{config.goal}</CardDescription>
@@ -125,29 +119,9 @@ export function OperationsPage({ scope, canWrite }: Props) {
                       </dl>
                       {board.error && <p className='mt-2 line-clamp-2 break-words text-sm text-destructive' title={board.error}>{board.error}</p>}
                     </CardContent>
-                    <CardFooter>
-                      <div className='flex w-full items-center justify-between gap-2'>
-                        <Button type='button' size='sm' variant='outline' onClick={() => setDetail(board)}>详情</Button>
-                        {canWrite &&
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button type='button' variant='outline' size='icon-sm' aria-label={config.name + '的更多操作'}
-                                disabled={mutation.isPending}><Ellipsis aria-hidden='true' /></Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align='end'>
-                              {canPlan && <>
-                                <DropdownMenuItem onSelect={() => act('triage')}>分解任务</DropdownMenuItem>
-                                <DropdownMenuItem onSelect={() => act('run')}>直接执行</DropdownMenuItem>
-                              </>}
-                              {canAdvance && <DropdownMenuItem onSelect={() => act('advance')}>推进任务</DropdownMenuItem>}
-                              {canPause && <DropdownMenuItem onSelect={() => act('pause')}>暂停调度</DropdownMenuItem>}
-                              {canResume && <DropdownMenuItem onSelect={() => act('resume')}>继续调度</DropdownMenuItem>}
-                              <DropdownMenuItem onSelect={() => setEditor(board)}>配置</DropdownMenuItem>
-                              {canRemove && <DropdownMenuItem variant='destructive' onSelect={() => setConfirm(board)}>删除</DropdownMenuItem>}
-                            </DropdownMenuContent>
-                          </DropdownMenu>}
-                      </div>
-                    </CardFooter>
+                    {canWrite && <CardFooter>
+                      <BoardActions board={board} busy={deletion.isPending} onConfigure={setEditor} onDelete={setConfirm} />
+                    </CardFooter>}
                   </Card>
                 })}
             </div>
@@ -165,19 +139,19 @@ export function OperationsPage({ scope, canWrite }: Props) {
           setEditor(null)
           void refresh()
         }} />}
-      {detail && !editor && <Suspense><BoardDetail key={detail.id} scope={scope} board={rows.find((row) => row.id === detail.id && row.version >= detail.version) ?? detail}
-        canWrite={canWrite} onConfigure={setEditor} onChanged={() => { void refresh() }} close={() => setDetail(null)} /></Suspense>}
-      <AlertDialog open={confirm !== null} onOpenChange={(open) => { if (!open && !mutation.isPending) setConfirm(null) }}>
+      {detail && !editor && !confirm && <Suspense><BoardDetail key={detail.id} scope={scope} board={rows.find((row) => row.id === detail.id && row.version >= detail.version) ?? detail}
+        canWrite={canWrite} onConfigure={setEditor} onDelete={setConfirm} onChanged={() => { void refresh() }} close={() => setDetail(null)} /></Suspense>}
+      <AlertDialog open={confirm !== null} onOpenChange={(open) => { if (!open && !deletion.isPending) setConfirm(null) }}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>删除协作任务</AlertDialogTitle>
-            <AlertDialogDescription>将删除「{confirm?.definition.name}」的配置和执行记录。</AlertDialogDescription>
+            <AlertDialogDescription>将删除「{removal?.definition.name}」的配置和执行记录。</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={mutation.isPending}>取消</AlertDialogCancel>
-            <AlertDialogAction disabled={mutation.isPending} onClick={(event) => {
+            <AlertDialogCancel disabled={deletion.isPending}>取消</AlertDialogCancel>
+            <AlertDialogAction disabled={deletion.isPending || !removal || active(removal)} onClick={(event) => {
               event.preventDefault()
-              if (confirm) mutation.mutate({ board: confirm, action: 'delete' })
+              if (removal && !active(removal)) deletion.mutate(removal)
             }}>删除</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

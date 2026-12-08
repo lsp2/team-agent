@@ -17,10 +17,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
 import { collaborationApi, type Action, type Board, type BoardStep, type StepAction } from './api'
+import { BoardActions } from './board-actions'
 import { CandidateRoster, RelationshipGraph, stepStates } from './relations'
 
-export function BoardDetail({ scope, board: summary, canWrite, onChanged, onConfigure, close }: {
-  scope: string; board: Board; canWrite: boolean; onChanged: () => void; onConfigure: (board: Board) => void; close: () => void
+export function BoardDetail({ scope, board: summary, canWrite, onChanged, onConfigure, onDelete, close }: {
+  scope: string; board: Board; canWrite: boolean; onChanged: () => void; onConfigure: (board: Board) => void; onDelete: (board: Board) => void; close: () => void
 }) {
   const client = useQueryClient()
   const key = ['collaboration', scope, 'detail', summary.id, summary.version]
@@ -109,20 +110,22 @@ export function BoardDetail({ scope, board: summary, canWrite, onChanged, onConf
           </div>
         </div>
       </ScrollArea>
-      {editable && <SheetFooter>
-        <Button variant='outline' disabled={operation.isPending} onClick={() => onConfigure(board)}>配置</Button>
-        {['queued', 'running', 'waiting'].includes(board.state) &&
-          <Button variant='outline' disabled={operation.isPending} onClick={() => operation.mutate({ action: 'pause' })}>暂停调度</Button>}
-        {['waiting', 'failed'].includes(board.state) && !board.busy && board.steps.some((step) =>
-          (step.state === 'pending' || step.state === 'failed') &&
-          (step.parent === null || board.steps[step.parent]?.state === 'completed')) &&
-          <Button disabled={operation.isPending} onClick={() => operation.mutate({ action: 'advance' })}>推进任务</Button>}
-        {board.state === 'paused' &&
-          <Button disabled={operation.isPending} onClick={() => operation.mutate({ action: 'resume' })}>继续调度</Button>}
-        {!board.steps.length && (board.state === 'draft' || board.state === 'failed') && <>
-          <Button variant='outline' disabled={operation.isPending} onClick={() => operation.mutate({ action: 'run' })}>直接执行</Button>
-          <Button disabled={operation.isPending} onClick={() => operation.mutate({ action: 'triage' })}>分解任务</Button>
-        </>}
+      {editable && <SheetFooter className='flex-wrap'>
+        <div className='flex flex-wrap items-center gap-2'>
+          {['queued', 'running', 'waiting'].includes(board.state) &&
+            <Button variant='outline' disabled={operation.isPending} onClick={() => operation.mutate({ action: 'pause' })}>暂停调度</Button>}
+          {['waiting', 'failed'].includes(board.state) && !board.busy && board.steps.some((step) =>
+            (step.state === 'pending' || step.state === 'failed') &&
+            (step.parent === null || board.steps[step.parent]?.state === 'completed')) &&
+            <Button disabled={operation.isPending} onClick={() => operation.mutate({ action: 'advance' })}>推进任务</Button>}
+          {board.state === 'paused' &&
+            <Button disabled={operation.isPending} onClick={() => operation.mutate({ action: 'resume' })}>继续调度</Button>}
+          {!board.steps.length && (board.state === 'draft' || board.state === 'failed') && <>
+            <Button variant='outline' disabled={operation.isPending} onClick={() => operation.mutate({ action: 'run' })}>直接执行</Button>
+            <Button disabled={operation.isPending} onClick={() => operation.mutate({ action: 'triage' })}>分解任务</Button>
+          </>}
+        </div>
+        <BoardActions board={board} busy={operation.isPending} onConfigure={onConfigure} onDelete={onDelete} />
       </SheetFooter>}
       {editIndex !== undefined && board.steps[editIndex] && <StepEditor key={editIndex} scope={scope} board={board}
         step={board.steps[editIndex]} saving={operation.isPending} onClose={() => setEditIndex(undefined)}
