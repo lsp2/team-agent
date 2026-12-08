@@ -227,7 +227,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
                 <SearchDialog modules={list} />
               </div>
             </Header>
-            <Main fluid={route === 'chat' || route === 'automation' || route === 'personal-files'}>{content()}</Main>
+            <Main fluid={route === 'chat' || route === 'automation' || route === 'personal-files' || route === 'collaboration'}>{content()}</Main>
           </SidebarInset>
         </SidebarProvider>
       </TooltipProvider>

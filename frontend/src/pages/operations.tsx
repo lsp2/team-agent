@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Plus } from 'lucide-react'
+import { Ellipsis, Plus } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
 import { toast } from 'sonner'
 import { StatusBadge, type StatusTone } from '@/components/status-badge'
@@ -11,9 +11,9 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
-import { Item, ItemContent, ItemDescription, ItemFooter, ItemGroup, ItemTitle } from '@/components/ui/item'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
 import { collaborationApi, type Action, type Board } from '@/features/collaboration/api'
 import { CollaborationEditor } from '@/features/collaboration/editor'
@@ -77,7 +77,7 @@ export function OperationsPage({ scope, canWrite }: Props) {
   })
 
   return (
-    <section aria-label='任务看板' className='flex min-w-0 flex-col gap-4'>
+    <section aria-label='任务看板' className='flex w-full min-w-0 flex-col gap-4'>
       <div className='flex flex-wrap items-center gap-2'>
         <TableRefresh busy={boards.isFetching} refresh={() => void boards.refetch({ cancelRefetch: false })} />
         {canWrite && <Button className='ms-auto' onClick={() => setEditor('new')}><Plus aria-hidden='true' />新建协作任务</Button>}
@@ -85,65 +85,74 @@ export function OperationsPage({ scope, canWrite }: Props) {
       {boards.isPending && <Skeleton className='h-40 w-full' aria-label='正在加载任务' />}
       {boards.isError && <Alert variant='destructive'><AlertDescription>{boards.error.message}</AlertDescription></Alert>}
       {boards.isSuccess && (
-        <div className='grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-4'>
+        <div className='grid gap-4 md:grid-cols-2 xl:grid-cols-4'>
           {lanes.map((lane) => {
             const items = rows.filter((board) => laneFor(board) === lane)
-            return <Card key={lane} aria-label={lane}>
-              <CardHeader>
-                <CardTitle>{lane}</CardTitle>
-                <CardAction><Badge variant='secondary'>{items.length}</Badge></CardAction>
-              </CardHeader>
-              <CardContent>
-                {items.length === 0 ? <Empty><EmptyHeader><EmptyTitle>暂无结果</EmptyTitle></EmptyHeader></Empty> :
-                  <ItemGroup>
-                    {items.map((board) => {
-                      const config = board.definition
-                      const state = statuses[board.state]
-                      const canStart = canWrite && !active(board) && board.state !== 'completed' && board.state !== 'paused'
-                      const canAdvance = board.steps.some((step) => (step.state === 'pending' || step.state === 'failed') &&
-                        (step.parent === null || board.steps[step.parent]?.state === 'completed'))
-                      return (
-                        <Item key={board.id} variant='outline'>
-                          <ItemContent>
-                            <ItemTitle>{config.name}</ItemTitle>
-                            <ItemDescription>{config.team_name ?? Object.values(config.member_names).join('、')}</ItemDescription>
-                            <div className='flex flex-col gap-2'>
-                              <div><StatusBadge tone={state.tone}>{state.label}</StatusBadge></div>
-                              <p className='line-clamp-2 break-words'>{config.goal}</p>
-                              <p className='text-sm text-muted-foreground'>并发上限 {config.max_parallel} · {config.auto_dispatch ? '自动调度' : '手动调度'}
-                                {board.steps.length > 0 && ' · 已完成 ' + board.steps.filter((step) => step.state === 'completed').length + '/' + board.steps.length}
-                              </p>
-                              {board.error && <Alert variant='destructive'><AlertDescription>{board.error}</AlertDescription></Alert>}
-                            </div>
-                          </ItemContent>
-                          <ItemFooter>
-                            <div className='flex flex-wrap gap-2'>
-                              <Button type='button' size='sm' variant='outline' onClick={() => setDetail(board)}>详情</Button>
-                              {canWrite && board.state === 'paused' && <Button type='button' size='sm' variant='outline'
-                                disabled={mutation.isPending} onClick={() => mutation.mutate({ board, action: 'resume' })}>继续调度</Button>}
-                              {canWrite && ['queued', 'running', 'waiting'].includes(board.state) && <Button type='button' size='sm' variant='outline'
-                                disabled={mutation.isPending} onClick={() => mutation.mutate({ board, action: 'pause' })}>暂停调度</Button>}
-                              {canStart && (board.steps.length ? (canAdvance &&
-                                <Button type='button' size='sm' disabled={mutation.isPending}
-                                  onClick={() => mutation.mutate({ board, action: 'advance' })}>推进任务</Button>
-                              ) : <>
-                                <Button type='button' size='sm' disabled={mutation.isPending}
-                                  onClick={() => mutation.mutate({ board, action: 'triage' })}>分解任务</Button>
-                                <Button type='button' size='sm' variant='outline' disabled={mutation.isPending}
-                                  onClick={() => mutation.mutate({ board, action: 'run' })}>直接执行</Button>
-                                <Button type='button' size='sm' variant='outline' onClick={() => setEditor(board)}>配置</Button>
-                              </>)}
-                              {canWrite && !active(board) && (
-                                <Button type='button' size='sm' variant='destructive' onClick={() => setConfirm(board)}>删除</Button>
-                              )}
-                            </div>
-                          </ItemFooter>
-                        </Item>
-                      )
-                    })}
-                  </ItemGroup>}
-              </CardContent>
-            </Card>
+            return <div key={lane} role='group' aria-label={lane}
+              className='flex min-w-0 flex-col gap-3 rounded-xl bg-muted/60 p-3'>
+              <div className='flex items-center justify-between gap-2 px-1'>
+                <h2 className='text-sm font-semibold'>{lane}</h2>
+                <Badge variant='secondary'>{items.length}</Badge>
+              </div>
+              {items.length === 0 ? <Empty><EmptyHeader><EmptyTitle>暂无结果</EmptyTitle></EmptyHeader></Empty> :
+                items.map((board) => {
+                  const config = board.definition
+                  const state = statuses[board.state]
+                  const canStart = canWrite && !active(board) && board.state !== 'completed' && board.state !== 'paused'
+                  const canAdvance = canStart && board.steps.some((step) =>
+                    (step.state === 'pending' || step.state === 'failed') &&
+                    (step.parent === null || board.steps[step.parent]?.state === 'completed'))
+                  const canPlan = canStart && board.steps.length === 0
+                  const canPause = canWrite && ['queued', 'running', 'waiting'].includes(board.state)
+                  const canResume = canWrite && board.state === 'paused'
+                  const canRemove = canWrite && !active(board)
+                  const completed = board.steps.filter((step) => step.state === 'completed').length
+                  const running = board.steps.filter((step) => step.state === 'running').length
+                  const act = (action: Action) => mutation.mutate({ board, action })
+                  return <Card key={board.id}>
+                    <CardHeader>
+                      <div className='flex items-start justify-between gap-2'>
+                        <CardTitle className='min-w-0 break-words'>{config.name}</CardTitle>
+                        <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
+                      </div>
+                      <CardDescription className='line-clamp-2 break-words'>{config.goal}</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <dl className='grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm'>
+                        <dt className='text-muted-foreground'>进度</dt>
+                        <dd className='tabular-nums'>{board.steps.length ? completed + '/' + board.steps.length + ' 已完成' : '尚无步骤'}
+                          {running > 0 && ' · ' + running + ' 执行中'}</dd>
+                        <dt className='text-muted-foreground'>调度</dt>
+                        <dd>{config.auto_dispatch ? '自动' : '手动'} · 并发 {config.max_parallel}</dd>
+                      </dl>
+                      {board.error && <p className='mt-2 line-clamp-2 break-words text-sm text-destructive' title={board.error}>{board.error}</p>}
+                    </CardContent>
+                    <CardFooter>
+                      <div className='flex w-full items-center justify-between gap-2'>
+                        <Button type='button' size='sm' variant='outline' onClick={() => setDetail(board)}>详情</Button>
+                        {(canPlan || canAdvance || canPause || canResume || canRemove) &&
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button type='button' variant='outline' size='icon-sm' aria-label={config.name + '的更多操作'}
+                                disabled={mutation.isPending}><Ellipsis aria-hidden='true' /></Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align='end'>
+                              {canPlan && <>
+                                <DropdownMenuItem onSelect={() => act('triage')}>分解任务</DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => act('run')}>直接执行</DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => setEditor(board)}>配置</DropdownMenuItem>
+                              </>}
+                              {canAdvance && <DropdownMenuItem onSelect={() => act('advance')}>推进任务</DropdownMenuItem>}
+                              {canPause && <DropdownMenuItem onSelect={() => act('pause')}>暂停调度</DropdownMenuItem>}
+                              {canResume && <DropdownMenuItem onSelect={() => act('resume')}>继续调度</DropdownMenuItem>}
+                              {canRemove && <DropdownMenuItem variant='destructive' onSelect={() => setConfirm(board)}>删除</DropdownMenuItem>}
+                            </DropdownMenuContent>
+                          </DropdownMenu>}
+                      </div>
+                    </CardFooter>
+                  </Card>
+                })}
+            </div>
           })}
         </div>
       )}
