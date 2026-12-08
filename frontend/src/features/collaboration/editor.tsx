@@ -87,14 +87,14 @@ export function CollaborationEditor({ scope, board, close, onSaved }: {
 
   return (
     <Sheet open onOpenChange={(open) => { if (!open && !saving) close() }}>
-      <SheetContent className='sm:max-w-xl'>
-        <SheetHeader>
+      <SheetContent side='right' className='w-full gap-0 overflow-hidden sm:max-w-xl'>
+        <SheetHeader className='shrink-0 border-b pe-12'>
           <SheetTitle>{board ? '配置协作任务' : '新建协作任务'}</SheetTitle>
           <SheetDescription>{board
             ? '重建会结束旧执行并清除旧计划与结果，随后按当前表单配置开始。'
             : '设置参与成员、共享上下文与调度规则。'}</SheetDescription>
         </SheetHeader>
-        <ScrollArea className='min-h-0 flex-1 px-4' viewportClassName='p-1.5'>
+        <ScrollArea className='min-h-0 flex-1 p-4' viewportClassName='p-1.5'>
           <form id={id} onSubmit={(event) => {
             event.preventDefault()
             void save()
@@ -210,7 +210,7 @@ export function CollaborationEditor({ scope, board, close, onSaved }: {
             </FieldGroup>
           </form>
         </ScrollArea>
-        <SheetFooter className='flex-row flex-wrap justify-end'>
+        <SheetFooter className='shrink-0 flex-row flex-wrap justify-end border-t'>
           <Button type='button' size='sm' variant='outline' onClick={close} disabled={saving}>取消</Button>
           <Button type='submit' size='sm' form={id} disabled={!valid || saving}>{board ? (saving ? '重建中…' : '重建') : (saving ? '正在保存…' : '保存')}</Button>
         </SheetFooter>

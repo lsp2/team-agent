@@ -74,8 +74,8 @@ export function BoardDetail({ scope, board: summary, canWrite, onChanged, onConf
   }
 
   return <Sheet open onOpenChange={(open) => { if (!open) close() }}>
-    <SheetContent className='sm:max-w-5xl'>
-      <SheetHeader>
+    <SheetContent side='right' className='w-full gap-0 overflow-hidden sm:max-w-5xl'>
+      <SheetHeader className='shrink-0 border-b pe-12'>
         <SheetTitle>{definition.name}</SheetTitle>
         <SheetDescription>{definition.team_name ?? '协作任务'} · <span role='status'>{completed}/{board.steps.length} 个步骤已完成</span></SheetDescription>
         <dl className='flex flex-wrap items-center gap-x-6 gap-y-2 text-sm'>
@@ -91,8 +91,8 @@ export function BoardDetail({ scope, board: summary, canWrite, onChanged, onConf
           </div>
         </dl>
       </SheetHeader>
-      {detail.isError && <Alert variant='destructive'><AlertDescription>{detail.error.message}</AlertDescription></Alert>}
-      <ScrollArea className='min-h-0 flex-1 px-4' viewportClassName='p-1.5'>
+      {detail.isError && <Alert variant='destructive' className='mx-4 mt-4 w-auto shrink-0'><AlertDescription>{detail.error.message}</AlertDescription></Alert>}
+      <ScrollArea className='min-h-0 flex-1 p-4' viewportClassName='p-1.5'>
         <div className='flex flex-col gap-4'>
           <Card>
             <CardHeader><CardTitle>候选智能体</CardTitle></CardHeader>
@@ -123,7 +123,7 @@ export function BoardDetail({ scope, board: summary, canWrite, onChanged, onConf
           </div>
         </div>
       </ScrollArea>
-      {canWrite && <SheetFooter className='flex-row flex-wrap items-center'>
+      {canWrite && <SheetFooter className='shrink-0 flex-row flex-wrap items-center border-t'>
         {editable && <div className='flex flex-wrap items-center gap-2'>
           {['queued', 'running', 'waiting'].includes(board.state) &&
             <Button size='sm' variant='outline' disabled={operation.isPending} onClick={() => operation.mutate({ action: 'pause' })}>暂停调度</Button>}
