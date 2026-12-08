@@ -1,41 +1,74 @@
 import { Controls, MarkerType, type Edge, type Node as FlowNode, type NodeProps } from '@xyflow/react'
+import { CircleCheck, CircleDashed, CirclePause, CircleX, Clock3, LoaderCircle } from 'lucide-react'
 import { Canvas } from '@/components/ai-elements/canvas'
-import { Node, NodeContent, NodeDescription, NodeHeader, NodeTitle } from '@/components/ai-elements/node'
+import { Node, NodeHeader, NodeTitle } from '@/components/ai-elements/node'
 import { StatusBadge, type StatusTone } from '@/components/status-badge'
-import { Button } from '@/components/ui/button'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
+import { Item } from '@/components/ui/item'
+import { cn } from '@/lib/utils'
 import type { Board, BoardStep } from './api'
 
-export const stepStates: Record<BoardStep['state'], { label: string; tone: StatusTone }> = {
-  pending: { label: '待执行', tone: 'neutral' },
-  queued: { label: '排队中', tone: 'warning' },
-  running: { label: '执行中', tone: 'info' },
-  paused: { label: '已暂停', tone: 'warning' },
-  completed: { label: '已完成', tone: 'success' },
-  failed: { label: '失败', tone: 'danger' },
-}
+export const stepStates = {
+  pending: { label: '待执行', tone: 'neutral', Icon: CircleDashed, color: 'text-muted-foreground' },
+  queued: { label: '排队中', tone: 'warning', Icon: Clock3, color: 'text-muted-foreground' },
+  running: { label: '执行中', tone: 'info', Icon: LoaderCircle, color: 'text-primary' },
+  paused: { label: '已暂停', tone: 'warning', Icon: CirclePause, color: 'text-muted-foreground' },
+  completed: { label: '成功', tone: 'success', Icon: CircleCheck, color: 'text-emerald-600' },
+  failed: { label: '失败', tone: 'danger', Icon: CircleX, color: 'text-destructive' },
+} as const
 
 type StepNode = FlowNode<{
   step: BoardStep
   agent: string
-  number: number
+  index: number
+  blocked: boolean
+  highlighted: boolean
   hasChildren: boolean
+  onInspect: (index: number) => void
 }, 'step'>
 
-function RelationshipNode({ data }: NodeProps<StepNode>) {
-  const status = stepStates[data.step.state]
-  return <Node handles={{ target: data.step.parent !== null, source: data.hasChildren }}>
+function RelationshipNode({ id, data }: NodeProps<StepNode>) {
+  const { step, agent, index, blocked, highlighted, hasChildren, onInspect } = data
+  const { label, tone, Icon, color } = stepStates[step.state]
+  const state = blocked && step.state === 'pending' ? '等待前置步骤' : label
+  return <Node handles={{ target: step.parent !== null, source: hasChildren }}
+    className={cn('w-64', highlighted && 'ring-2 ring-primary ring-offset-2')}>
+    <HoverCard>
+      <HoverCardTrigger asChild>
+        <button type='button' aria-labelledby={'collaboration-step-' + id} aria-haspopup='dialog'
+          aria-describedby={'collaboration-step-state-' + id}
+          className='nodrag nopan pointer-events-auto absolute inset-0 cursor-pointer rounded-[inherit]'
+          onClick={() => onInspect(index)} />
+      </HoverCardTrigger>
+      <HoverCardContent align='start'>
+        <dl className='grid gap-2'>
+          <div>
+            <dt className='text-muted-foreground'>执行者</dt>
+            <dd className='break-words'>{agent}</dd>
+          </div>
+          <div>
+            <dt className='text-muted-foreground'>执行结果</dt>
+            <dd className='mt-1'><StatusBadge tone={tone}>{state}</StatusBadge></dd>
+          </div>
+        </dl>
+        {(step.error || step.output) && <p className='mt-2 line-clamp-4 whitespace-pre-wrap break-words'>{step.error || step.output}</p>}
+      </HoverCardContent>
+    </HoverCard>
     <NodeHeader>
-      <NodeTitle className='truncate' title={data.step.title}>{data.number}. {data.step.title}</NodeTitle>
-      <NodeDescription className='truncate'>{data.agent}</NodeDescription>
+      <div className='flex items-center gap-2'>
+        <Icon aria-hidden='true' className={cn('size-4 shrink-0', color)} />
+        <NodeTitle id={'collaboration-step-' + id} className='min-w-0 truncate'>{index + 1}. {step.title}</NodeTitle>
+      </div>
+      <span id={'collaboration-step-state-' + id} className='sr-only'>{state} · {agent}</span>
     </NodeHeader>
-    <NodeContent><StatusBadge tone={status.tone}>{status.label}</StatusBadge></NodeContent>
   </Node>
 }
 
 const nodeTypes = { step: RelationshipNode }
 
-export function RelationshipGraph({ board }: { board: Board }) {
+export function RelationshipGraph({ board, selectedAgent, onInspect }: {
+  board: Board; selectedAgent: string | null; onInspect: (index: number) => void
+}) {
   const parents = new Set(board.steps.map((step) => step.parent))
   const columns: number[] = []
   const columnSizes = new Map<number, number>()
@@ -50,63 +83,54 @@ export function RelationshipGraph({ board }: { board: Board }) {
       markerEnd: { type: MarkerType.ArrowClosed },
     })
     return {
-      id: String(index), type: 'step', position: { x: column * 432, y: row * 144 },
-      data: { step, number: index + 1, agent: board.candidate_names?.[step.agent_id] ?? board.definition.member_names[step.agent_id] ?? '成员已变更',
-        hasChildren: parents.has(index) },
+      id: String(index), type: 'step', position: { x: column * 312, y: row * 72 },
+      data: {
+        step, index, onInspect, highlighted: step.agent_id === selectedAgent,
+        agent: board.candidate_names?.[step.agent_id] ?? board.definition.member_names[step.agent_id] ?? '成员已变更',
+        hasChildren: parents.has(index),
+        blocked: step.parent !== null && board.steps[step.parent]?.state !== 'completed',
+      },
     }
   })
 
-  return <div className='h-80 min-w-0' role='group' aria-label='协作关系图，箭头从前置步骤指向后续步骤'>
+  return <div className='h-96 min-w-0' role='group' aria-label='任务规划流程图，箭头从前置步骤指向后续步骤'>
     <Canvas nodes={nodes} edges={edges} nodeTypes={nodeTypes} nodesDraggable={false} nodesConnectable={false}
-      elementsSelectable={false} deleteKeyCode={null} panOnDrag panOnScroll={false} zoomOnScroll={false}
-      selectionOnDrag={false} fitViewOptions={{ maxZoom: 1 }} minZoom={0.1}>
+      nodesFocusable={false} edgesFocusable={false} elementsSelectable={false} deleteKeyCode={null} panOnDrag
+      panOnScroll={false} zoomOnScroll={false} selectionOnDrag={false} fitViewOptions={{ maxZoom: 1 }} minZoom={0.1}>
       <Controls showInteractive={false} />
     </Canvas>
   </div>
 }
 
-export function CandidateRoster({ board }: { board: Board }) {
+export function CandidateRoster({ board, selectedAgent, onSelect }: {
+  board: Board; selectedAgent: string | null; onSelect: (id: string | null) => void
+}) {
   const { definition, steps } = board
-  return <ul className='flex flex-wrap gap-2'>
+  return <ul className='flex flex-col gap-2'>
     {Object.entries(board.candidate_names ?? definition.member_names).map(([id, name]) => {
       const assignments = steps.filter((step) => step.agent_id === id)
       const planning = board.phase === 'triage' && board.busy && id === definition.coordinator_id
       const running = assignments.filter((step) => step.state === 'running')
       const pending = assignments.filter((step) => step.state === 'pending' || step.state === 'queued')
-      const completed = assignments.filter((step) => step.state === 'completed')
-      const blockers = pending.flatMap((step) => {
+      const waiting = pending.length > 0 && pending.every((step) => {
         const parent = step.parent === null ? undefined : steps[step.parent]
-        return parent && parent.state !== 'completed' && parent.agent_id !== id ? [parent] : []
+        return parent && parent.state !== 'completed' && parent.agent_id !== id
       })
-      const waiting = pending.length > 0 && blockers.length === pending.length
       const working = planning || running.length > 0
-      const status = working ? { label: '工作中', tone: 'info' } as const
-        : waiting ? { label: '等待其他智能体', tone: 'warning' } as const
-        : { label: '空闲', tone: 'neutral' } as const
-      const roles = [
-        id === definition.coordinator_id ? '编排 Profile' : '',
-        id === definition.executor_id ? '默认执行者' : '',
-      ].filter(Boolean)
-      return <li key={id} className='max-w-full'>
-        <HoverCard>
-          <HoverCardTrigger asChild>
-            <Button variant='outline' type='button' className='max-w-full'>
-              <span className='truncate'>{name}</span><StatusBadge tone={status.tone}>{status.label}</StatusBadge>
-            </Button>
-          </HoverCardTrigger>
-          <HoverCardContent align='start' className='break-words'>
-            <div className='flex flex-col gap-2 text-sm'>
-              <p className='font-medium'>{name}</p>
-              {roles.length > 0 && <p className='text-muted-foreground'>{roles.join(' · ')}</p>}
-              {planning && <p>正在规划任务</p>}
-              {running.map((step) => <p key={steps.indexOf(step)}>正在执行 · {step.title}</p>)}
-              {[...new Set(blockers)].map((step) => <p key={steps.indexOf(step)}>
-                等待 · {definition.member_names[step.agent_id] ?? '成员已变更'} · {step.title}
-              </p>)}
-              <p className='text-muted-foreground'>{assignments.length ? '已完成 ' + completed.length + '/' + assignments.length + ' 个步骤' : '暂无分配步骤'}</p>
-            </div>
-          </HoverCardContent>
-        </HoverCard>
+      const status: { label: string; tone: StatusTone } = working ? { label: '执行中', tone: 'info' }
+        : waiting ? { label: '等待其他智能体', tone: 'warning' }
+        : { label: '空闲', tone: 'neutral' }
+      const current = planning ? '正在规划任务' : running.map((step) => step.title).join('、') || '—'
+      const selected = selectedAgent === id
+      return <li key={id}>
+        <Item asChild size='sm' variant={selected ? 'muted' : 'outline'}>
+          <button type='button' aria-pressed={selected} onClick={() => onSelect(selected ? null : id)}
+            className='w-full cursor-pointer flex-nowrap text-start'>
+            <span className='w-1/4 shrink-0 truncate font-medium' title={name}>{name}</span>
+            <span className='min-w-0 flex-1 truncate text-muted-foreground' title={current}>{current}</span>
+            <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+          </button>
+        </Item>
       </li>
     })}
   </ul>

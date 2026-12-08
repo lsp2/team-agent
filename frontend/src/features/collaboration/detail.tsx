@@ -1,19 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { toast } from 'sonner'
 import { ResourceCreator } from '@/components/username-avatar'
 import { formatTableDate } from '@/lib/table-date'
-import { StatusBadge } from '@/components/status-badge'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
-import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from '@/components/ui/item'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
@@ -25,16 +21,23 @@ export function BoardDetail({ scope, board: summary, canWrite, onChanged, onConf
   scope: string; board: Board; canWrite: boolean; onChanged: () => void; onConfigure: (board: Board) => void; onDelete: (board: Board) => void; close: () => void
 }) {
   const client = useQueryClient()
-  const key = ['collaboration', scope, 'detail', summary.id, summary.version]
+  const key = ['collaboration', scope, 'detail', summary.id]
   const detail = useQuery({ queryKey: key, queryFn: () => collaborationApi.detail(summary.id) })
-  const board = detail.data && detail.data.version >= summary.version ? detail.data : summary
+  const { data, refetch } = detail
+  useEffect(() => {
+    if (data && data.version < summary.version) void refetch({ cancelRefetch: false })
+  }, [data, refetch, summary.version])
+  const board = data ?? summary
   const definition = board.definition
   const [editIndex, setEditIndex] = useState<number>()
+  const [inspectIndex, setInspectIndex] = useState<number>()
+  const [selectedAgent, setSelectedAgent] = useState<string | null>(null)
   const operation = useMutation({
     mutationFn: (input: { action: Action } | { index: number; action: StepAction }) =>
       'index' in input ? collaborationApi.actOnStep(board, input.index, input.action) : collaborationApi.act(board, input.action),
     onSuccess: (next) => {
-      client.setQueryData(key, next)
+      client.setQueryData<Board>(key, (previous) => ({ candidate_names: previous?.candidate_names, ...next }))
+      void client.invalidateQueries({ queryKey: key, exact: true }, { cancelRefetch: false })
       setEditIndex(undefined)
       onChanged()
       toast.success('协作任务已更新')
@@ -45,33 +48,11 @@ export function BoardDetail({ scope, board: summary, canWrite, onChanged, onConf
       onChanged()
     },
   })
-  const editable = canWrite && !detail.isPending && !detail.isError
+  const editable = canWrite && !detail.isPending && !detail.isError && board.version >= summary.version
   const completed = board.steps.filter((step) => step.state === 'completed').length
-  const children = new Map<number | null, number[]>()
-  board.steps.forEach((step, index) => {
-    children.set(step.parent, [...(children.get(step.parent) ?? []), index])
-  })
-
-  function renderStep(index: number) {
-    const step = board.steps[index]
-    const parent = step.parent === null ? undefined : board.steps[step.parent]
-    const blocked = parent !== undefined && parent.state !== 'completed'
-    return <StepItem key={index} step={step} blocked={blocked} parentName={parent?.title} number={index + 1}
-      agentName={definition.member_names[step.agent_id] ?? '成员已变更'} editable={editable}
-      busy={operation.isPending} paused={board.state === 'paused'} onEdit={() => setEditIndex(index)}
-      onAction={(action) => operation.mutate({ index, action: { action } })} />
-  }
-
-  function tree(parent: number | null, depth = 0) {
-    const indexes = children.get(parent)
-    if (!indexes?.length) return null
-    return <ol className={depth > 0 && depth <= 4 ? 'ms-3 flex flex-col gap-2 border-s ps-3' : 'flex flex-col gap-2'}>
-      {indexes.map((index) => <li key={index} className='flex min-w-0 flex-col gap-2'>
-        {renderStep(index)}
-        {tree(index, depth + 1)}
-      </li>)}
-    </ol>
-  }
+  const inspected = inspectIndex === undefined ? undefined : board.steps[inspectIndex]
+  const parent = inspected?.parent == null ? undefined : board.steps[inspected.parent]
+  const canInspectEdit = editable && inspected?.state !== 'completed'
 
   return <Sheet open onOpenChange={(open) => { if (!open) close() }}>
     <SheetContent side='right' className='w-full gap-0 overflow-hidden sm:max-w-5xl'>
@@ -95,32 +76,25 @@ export function BoardDetail({ scope, board: summary, canWrite, onChanged, onConf
       <ScrollArea className='min-h-0 flex-1 p-4' viewportClassName='p-1.5'>
         <div className='flex flex-col gap-4'>
           <Card>
-            <CardHeader><CardTitle>候选智能体</CardTitle></CardHeader>
+            <CardHeader><CardTitle>任务规划</CardTitle></CardHeader>
             <CardContent>
-              {Object.keys(board.candidate_names ?? definition.member_names).length
-                ? <CandidateRoster board={board} />
-                : <p className='text-sm text-muted-foreground'>暂无可用成员</p>}
-            </CardContent>
-          </Card>
-          <div className='grid items-start gap-4 lg:grid-cols-2'>
-            <Card className='min-w-0'>
-              <CardHeader><CardTitle>任务推进</CardTitle></CardHeader>
-              <CardContent>
-                {board.error && <Alert variant='destructive'><AlertDescription>{board.error}</AlertDescription></Alert>}
-                {tree(null) ?? <Empty><EmptyHeader><EmptyTitle>
+              {board.error && <Alert variant='destructive'><AlertDescription>{board.error}</AlertDescription></Alert>}
+              {board.steps.length
+                ? <RelationshipGraph board={board} selectedAgent={selectedAgent} onInspect={setInspectIndex} />
+                : <Empty><EmptyHeader><EmptyTitle>
                   {board.phase === 'triage' && board.busy ? '正在规划步骤' :
                     board.phase === 'triage' && board.state === 'queued' ? '等待规划' : '暂无任务步骤'}
                 </EmptyTitle></EmptyHeader></Empty>}
-              </CardContent>
-            </Card>
-            <Card className='min-w-0 lg:sticky lg:top-1.5'>
-              <CardHeader><CardTitle>协作关系</CardTitle></CardHeader>
-              <CardContent>
-                {board.steps.length ? <RelationshipGraph board={board} /> :
-                  <Empty><EmptyHeader><EmptyTitle>暂无步骤关系</EmptyTitle></EmptyHeader></Empty>}
-              </CardContent>
-            </Card>
-          </div>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader><CardTitle>候选智能体</CardTitle></CardHeader>
+            <CardContent>
+              {Object.keys(board.candidate_names ?? definition.member_names).length
+                ? <CandidateRoster board={board} selectedAgent={selectedAgent} onSelect={setSelectedAgent} />
+                : <p className='text-sm text-muted-foreground'>暂无可用成员</p>}
+            </CardContent>
+          </Card>
         </div>
       </ScrollArea>
       {canWrite && <SheetFooter className='shrink-0 flex-row flex-wrap items-center border-t'>
@@ -146,6 +120,15 @@ export function BoardDetail({ scope, board: summary, canWrite, onChanged, onConf
             onClick={() => onDelete(board)}>删除</Button>
         </div>
       </SheetFooter>}
+      {inspectIndex !== undefined && inspected && <StepDetails step={inspected}
+        agentName={board.candidate_names?.[inspected.agent_id] ?? definition.member_names[inspected.agent_id] ?? '成员已变更'}
+        parentName={parent?.title} blocked={parent !== undefined && parent.state !== 'completed'}
+        editable={canInspectEdit} busy={operation.isPending} paused={board.state === 'paused'}
+        onClose={() => setInspectIndex(undefined)} onEdit={() => {
+          setInspectIndex(undefined)
+          setEditIndex(inspectIndex)
+        }}
+        onAction={(action) => operation.mutate({ index: inspectIndex, action: { action } })} />}
       {editIndex !== undefined && board.steps[editIndex] && <StepEditor key={editIndex} scope={scope} board={board}
         step={board.steps[editIndex]} saving={operation.isPending} onClose={() => setEditIndex(undefined)}
         onSave={(action) => operation.mutate({ index: editIndex, action })} />}
@@ -155,51 +138,44 @@ export function BoardDetail({ scope, board: summary, canWrite, onChanged, onConf
 
 type StepCommand = 'run' | 'pause' | 'resume'
 
-function StepItem({ step, number, blocked, parentName, agentName, editable, busy, paused, onEdit, onAction }: {
-  step: BoardStep; number: number; blocked: boolean; parentName?: string; agentName: string; editable: boolean; busy: boolean; paused: boolean
-  onEdit: () => void; onAction: (action: StepCommand) => void
+function StepDetails({ step, blocked, parentName, agentName, editable, busy, paused, onClose, onEdit, onAction }: {
+  step: BoardStep; blocked: boolean; parentName?: string; agentName: string; editable: boolean; busy: boolean; paused: boolean
+  onClose: () => void; onEdit: () => void; onAction: (action: StepCommand) => void
 }) {
-  const state = stepStates[step.state]
   const canRun = ['pending', 'paused', 'failed'].includes(step.state) && !paused
   const canPause = ['pending', 'queued', 'running'].includes(step.state)
   const canEdit = step.state !== 'running' && step.state !== 'completed'
-  return (
-    <Collapsible>
-      <Item variant='outline'>
-        <ItemContent>
-          <ItemTitle>{number}. {step.title}</ItemTitle>
-          <ItemDescription>{agentName}{parentName ? ' · 父任务 ' + parentName : ''}</ItemDescription>
-        </ItemContent>
-        <ItemActions>
-          <StatusBadge tone={state.tone}>{blocked && step.state === 'pending' ? '等待父任务' : state.label}</StatusBadge>
-          {editable && step.state !== 'completed' && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild><Button type='button' variant='outline' size='sm' disabled={busy}
-                aria-label={'操作 ' + step.title}>操作</Button></DropdownMenuTrigger>
-              <DropdownMenuContent align='end'>
-                {canRun && <DropdownMenuItem disabled={blocked} onSelect={() => onAction('run')}>
-                  {step.state === 'failed' ? '重试此步骤' : '单独执行'}
-                </DropdownMenuItem>}
-                {canPause && <DropdownMenuItem onSelect={() => onAction('pause')}>暂停此步骤</DropdownMenuItem>}
-                {step.state === 'paused' && <DropdownMenuItem onSelect={() => onAction('resume')}>恢复待执行</DropdownMenuItem>}
-                {canEdit && <DropdownMenuItem onSelect={onEdit}>调整执行者与指令</DropdownMenuItem>}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-          <CollapsibleTrigger asChild>
-            <Button type='button' size='icon-sm' variant='ghost' aria-label={'查看步骤内容 ' + step.title}><ChevronDown aria-hidden='true' /></Button>
-          </CollapsibleTrigger>
-        </ItemActions>
-        <CollapsibleContent className='w-full min-w-0'>
-          <div className='flex flex-col gap-2'>
-            <p className='whitespace-pre-wrap break-words text-sm'>{step.instruction}</p>
-            {step.error && <Alert variant='destructive'><AlertDescription>{step.error}</AlertDescription></Alert>}
-            {step.output && <p className='whitespace-pre-wrap break-words text-sm'>{step.output}</p>}
-          </div>
-        </CollapsibleContent>
-      </Item>
-    </Collapsible>
-  )
+  return <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
+    <DialogContent className='flex max-h-[85vh] flex-col'>
+      <DialogHeader>
+        <DialogTitle>{step.title}</DialogTitle>
+        <DialogDescription>
+          {agentName} · {blocked && step.state === 'pending' ? '等待前置步骤' : stepStates[step.state].label}
+          {parentName ? ' · 前置步骤 ' + parentName : ''}
+        </DialogDescription>
+      </DialogHeader>
+      <ScrollArea className='min-h-0'>
+        <div className='flex flex-col gap-2 text-sm'>
+          <p className='whitespace-pre-wrap break-words'>{step.instruction}</p>
+          {step.error && <Alert variant='destructive'><AlertDescription>{step.error}</AlertDescription></Alert>}
+          {step.output && <p className='whitespace-pre-wrap break-words'>{step.output}</p>}
+        </div>
+      </ScrollArea>
+      {editable && <DialogFooter>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild><Button variant='outline' size='sm' disabled={busy}>操作</Button></DropdownMenuTrigger>
+          <DropdownMenuContent align='end'>
+            {canRun && <DropdownMenuItem disabled={blocked} onSelect={() => onAction('run')}>
+              {step.state === 'failed' ? '重试此步骤' : '单独执行'}
+            </DropdownMenuItem>}
+            {canPause && <DropdownMenuItem onSelect={() => onAction('pause')}>暂停此步骤</DropdownMenuItem>}
+            {step.state === 'paused' && <DropdownMenuItem onSelect={() => onAction('resume')}>恢复待执行</DropdownMenuItem>}
+            {canEdit && <DropdownMenuItem onSelect={onEdit}>调整执行者与指令</DropdownMenuItem>}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </DialogFooter>}
+    </DialogContent>
+  </Dialog>
 }
 
 function StepEditor({ scope, board, step, saving, onClose, onSave }: {

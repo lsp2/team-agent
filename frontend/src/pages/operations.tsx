@@ -139,7 +139,10 @@ export function OperationsPage({ scope, canWrite }: Props) {
         board={editor === 'new' ? undefined : rows.find((row) => row.id === editor.id && row.version > editor.version) ?? editor}
         close={() => setEditor(null)}
         onSaved={(next) => {
-          if (editor !== 'new') setDetail(next)
+          if (editor !== 'new') {
+            client.setQueryData(['collaboration', scope, 'detail', next.id], next)
+            setDetail(next)
+          }
           setEditor(null)
           void refresh()
         }} />}
