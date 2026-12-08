@@ -210,9 +210,9 @@ export function CollaborationEditor({ scope, board, close, onSaved }: {
             </FieldGroup>
           </form>
         </ScrollArea>
-        <SheetFooter>
-          <Button type='button' variant='outline' onClick={close} disabled={saving}>取消</Button>
-          <Button type='submit' form={id} disabled={!valid || saving}>{board ? (saving ? '重建中…' : '重建') : (saving ? '正在保存…' : '保存')}</Button>
+        <SheetFooter className='flex-row flex-wrap justify-end'>
+          <Button type='button' size='sm' variant='outline' onClick={close} disabled={saving}>取消</Button>
+          <Button type='submit' size='sm' form={id} disabled={!valid || saving}>{board ? (saving ? '重建中…' : '重建') : (saving ? '正在保存…' : '保存')}</Button>
         </SheetFooter>
       </SheetContent>
     </Sheet>
