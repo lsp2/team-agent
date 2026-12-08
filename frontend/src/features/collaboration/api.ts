@@ -1,0 +1,58 @@
+import { platformRequest } from '@/features/platform/api'
+
+export type Definition = {
+  name: string
+  max_parallel: number
+  agent_ids: string[]
+  team_id: string | null
+  coordinator_id: string
+  executor_id: string
+  background: string
+  goal: string
+  constraints: string
+  acceptance: string
+  auto_triage: boolean
+  auto_advance: boolean
+  auto_dispatch: boolean
+}
+
+export type BoardStep = {
+  title: string
+  instruction: string
+  agent_id: string
+  parent: number | null
+  state: 'pending' | 'completed' | 'failed'
+  output?: string | null
+  error?: string | null
+}
+
+export type Board = {
+  id: string
+  definition: Definition & { member_names: Record<string, string>; team_name: string | null }
+  state: 'draft' | 'queued' | 'running' | 'waiting' | 'completed' | 'failed'
+  version: number
+  steps: BoardStep[]
+  error: string | null
+  created_at: string
+}
+
+export type Options = {
+  agents: { id: string; name: string; description: string }[]
+  teams: { id: string; name: string; members: string[] }[]
+  max_parallel: number
+}
+
+export type Action = 'triage' | 'run' | 'advance'
+const root = '/collaboration'
+
+export const collaborationApi = {
+  list: (offset: number) => platformRequest<{ items: Board[]; next_offset: number | null }>(root + '?offset=' + offset),
+  detail: (id: string) => platformRequest<Board>(root + '/' + encodeURIComponent(id)),
+  options: () => platformRequest<Options>(root + '/options'),
+  save: (data: Definition, board?: Board) => board
+    ? platformRequest<Board>(root + '/' + board.id, 'PUT', { ...data, version: board.version })
+    : platformRequest<Board>(root, 'POST', data),
+  act: (board: Board, action: Action) =>
+    platformRequest<Board>(root + '/' + board.id + '/actions', 'POST', { action, version: board.version }),
+  remove: (board: Board) => platformRequest<void>(root + '/' + board.id + '?version=' + board.version, 'DELETE'),
+}

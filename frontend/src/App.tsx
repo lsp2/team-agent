@@ -174,7 +174,9 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
         canConfigure={can('platform.write')} canUpload={can('uploads.write') && can('uploads.read')}
         canReadFiles={can('uploads.read')} canReadKnowledge={can('knowledge.read')} />
       : <Alert><AlertDescription>当前角色无法查看进化中心</AlertDescription></Alert>
-    if (route === 'collaboration') return <OperationsPage />
+    if (route === 'collaboration') return can('agents.read')
+      ? <OperationsPage scope={scope} canWrite={can('agents.write')} />
+      : <Alert><AlertDescription>当前角色无法访问任务看板</AlertDescription></Alert>
     if (route === 'knowledge') {
       return <KnowledgePage scope={scope} canWrite={can('knowledge.write')} canShare={can('knowledge.share')}
         canUpload={can('uploads.write') && can('uploads.read')} />
