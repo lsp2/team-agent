@@ -98,6 +98,13 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
             assert record["creator_username"] == "owner"
             assert record["started_at"] is None
             board_id = record["id"]
+            matching = api.get(PATH, params={"q": " 作任 ", "lanes": "triage"}).json()
+            assert matching["has_active"] and matching["items"][0]["lane"] == "triage"
+            assert matching["items"][0]["id"] == board_id
+            hidden = api.get(PATH, params={"q": "作任", "lanes": "completed"}).json()
+            assert hidden["items"] == [] and hidden["has_active"]
+            assert api.get(PATH, params={"q": "%"}).json()["items"] == []
+            assert api.get(PATH, params={"lanes": "invalid"}).status_code == 422
             assert api.get(PATH, headers={"x-test-user": "reader"}).json()["items"] == []
             path = PATH + "/" + board_id
             assert api.get(path, headers={"x-test-user": "reader"}).status_code == 404
@@ -120,7 +127,10 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
             assert final["started_at"] == planned["started_at"]
             assert all(word in calls[-1][1]["content"] for word in ("项目背景", "给出结论", "保留依据", "可复查"))
             assert final["steps"][1]["output"] == "验收完成"
-            assert "output" not in api.get(PATH).json()["items"][0]["steps"][1]
+            finished = api.get(PATH, params=[("lanes", "completed"), ("lanes", "running")]).json()
+            assert not finished["has_active"]
+            assert finished["items"][0]["lane"] == "completed"
+            assert "output" not in finished["items"][0]["steps"][1]
 
             manual = api.post(PATH, json={**payload, "auto_dispatch": False, "auto_triage": False}).json()
             manual_id = manual["id"]

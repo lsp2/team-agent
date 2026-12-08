@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import Field, model_validator
-from sqlalchemy import DateTime, Index, Integer, JSON, String, select
+from sqlalchemy import DateTime, Index, Integer, JSON, String, case, func, or_, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .agents_domain.models import AgentRecord, now
@@ -19,6 +19,7 @@ from .sharing import pending_requests
 router = APIRouter(prefix="/collaboration", tags=["collaboration"])
 MAX_PARALLEL = 8
 PAGE_SIZE = 50
+BoardLane = Literal["triage", "queued", "running", "completed"]
 
 
 class Board(Base):
@@ -208,12 +209,32 @@ def options(request: Request, actor: Reader):
 
 
 @router.get("")
-def list_boards(request: Request, actor: Reader, offset: Annotated[int, Query(ge=0)] = 0):
+def list_boards(
+    request: Request,
+    actor: Reader,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    q: Annotated[str, Query(max_length=128)] = "",
+    lanes: Annotated[list[BoardLane] | None, Query(max_length=4)] = None,
+):
+    lane = case(
+        (Board.state == "completed", "completed"),
+        (or_(Board.phase == "triage", func.json_array_length(Board.steps) == 0), "triage"),
+        (Board.state == "running", "running"),
+        else_="queued",
+    )
+    base = owned(actor)
+    if term := q.strip():
+        base = base.where(Board.definition["name"].as_string().icontains(term, autoescape=True))
+    visible = base.where(lane.in_(lanes)) if lanes is not None else base
     with _db(request).session() as db:
-        rows = db.scalars(owned(actor).order_by(Board.created_at.desc(), Board.id.desc())
+        rows = db.execute(visible.add_columns(lane).order_by(Board.created_at.desc(), Board.id.desc())
                           .offset(offset).limit(PAGE_SIZE + 1)).all()
-        return {"items": [view(row, actor, detail=False) for row in rows[:PAGE_SIZE]],
-                "next_offset": offset + PAGE_SIZE if len(rows) > PAGE_SIZE else None}
+        has_active = db.scalar(select(base.where(or_(
+            Board.claim_id.is_not(None), Board.state.in_(("queued", "running")),
+        )).exists()))
+        return {"items": [{**view(row, actor, detail=False), "lane": board_lane} for row, board_lane in rows[:PAGE_SIZE]],
+                "next_offset": offset + PAGE_SIZE if len(rows) > PAGE_SIZE else None,
+                "has_active": bool(has_active)}
 
 
 @router.get("/{board_id}")

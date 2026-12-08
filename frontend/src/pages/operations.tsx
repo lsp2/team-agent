@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Plus } from 'lucide-react'
-import { lazy, Suspense, useState } from 'react'
+import { Plus, Settings2 } from 'lucide-react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { StatusBadge, type StatusTone } from '@/components/status-badge'
 import { ResourceCreator } from '@/components/username-avatar'
@@ -15,13 +15,20 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
-import { collaborationApi, type Board } from '@/features/collaboration/api'
+import { collaborationApi, type Board, type BoardLane } from '@/features/collaboration/api'
 import { CollaborationEditor } from '@/features/collaboration/editor'
 
 const BoardDetail = lazy(() => import('@/features/collaboration/detail').then(({ BoardDetail }) => ({ default: BoardDetail })))
 
-const lanes = ['待分解', '待执行', '执行中', '已完成'] as const
+const lanes: { id: BoardLane; label: string }[] = [
+  { id: 'triage', label: '待分解' },
+  { id: 'queued', label: '待执行' },
+  { id: 'running', label: '执行中' },
+  { id: 'completed', label: '已完成' },
+]
 const statuses: Record<Board['state'], { label: string; tone: StatusTone }> = {
   draft: { label: '待分解', tone: 'neutral' },
   queued: { label: '排队中', tone: 'warning' },
@@ -36,13 +43,6 @@ function active(board: Board) {
   return board.busy || board.state === 'queued' || board.state === 'running'
 }
 
-function laneFor(board: Board): typeof lanes[number] {
-  if (board.state === 'completed') return '已完成'
-  if (board.phase === 'triage' || board.steps.length === 0) return '待分解'
-  if (board.state === 'running') return '执行中'
-  return '待执行'
-}
-
 function statusFor(board: Board): { label: string; tone: StatusTone } {
   if (board.phase === 'triage' && board.state === 'queued') return { label: '等待分解', tone: 'warning' }
   if (board.phase === 'triage' && board.state === 'running') return { label: '分解中', tone: 'info' }
@@ -55,15 +55,27 @@ type Props = { scope: string; canWrite: boolean }
 export function OperationsPage({ scope, canWrite }: Props) {
   const client = useQueryClient()
   const key = ['collaboration', scope, 'boards']
+  const [search, setSearch] = useState('')
+  const [query, setQuery] = useState('')
+  const [visible, setVisible] = useState(() => lanes.map((lane) => lane.id))
+  const visibleLanes = lanes.filter((lane) => visible.includes(lane.id))
+  const laneIds = visibleLanes.map((lane) => lane.id)
+  const hasVisibleLanes = laneIds.length > 0
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(search.trim()), 250)
+    return () => window.clearTimeout(timer)
+  }, [search])
   const [editor, setEditor] = useState<'new' | Board | null>(null)
   const [detail, setDetail] = useState<Board | null>(null)
   const [confirm, setConfirm] = useState<Board | null>(null)
   const boards = useInfiniteQuery({
-    queryKey: key,
-    queryFn: ({ pageParam }) => collaborationApi.list(pageParam),
+    queryKey: [...key, query, laneIds],
+    queryFn: ({ pageParam }) => collaborationApi.list(pageParam, query, laneIds),
+    enabled: hasVisibleLanes,
     initialPageParam: 0,
     getNextPageParam: (page) => page.next_offset ?? undefined,
-    refetchInterval: (query) => query.state.data?.pages.some((page) => page.items.some(active)) ? 3000 : false,
+    refetchInterval: (query) => hasVisibleLanes && query.state.data?.pages[0]?.has_active ? 3000 : false,
   })
   const rows = [...new Map(boards.data?.pages.flatMap((page) => page.items.map((board) => [board.id, board] as const))).values()]
   const refresh = () => client.invalidateQueries({ queryKey: key }, { cancelRefetch: false })
@@ -85,19 +97,38 @@ export function OperationsPage({ scope, canWrite }: Props) {
   return (
     <section aria-label='任务看板' className='flex w-full min-w-0 flex-col gap-4'>
       <div className='flex flex-wrap items-center gap-2'>
-        <TableRefresh busy={boards.isFetching} refresh={() => void boards.refetch({ cancelRefetch: false })} />
+        <Input type='search' size={20} maxLength={128} value={search} onChange={(event) => setSearch(event.target.value)}
+          className='h-8 w-52 max-w-full' aria-label='搜索任务名称' placeholder='搜索任务名称' />
+        {hasVisibleLanes && <TableRefresh busy={boards.isFetching} refresh={() => void boards.refetch({ cancelRefetch: false })} />}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type='button' size='icon-sm' variant='outline' aria-label='调整分区' title='调整分区'>
+              <Settings2 aria-hidden='true' />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align='start'>
+            <DropdownMenuLabel>显示分区</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            {lanes.map(({ id, label }) => <DropdownMenuCheckboxItem key={id} checked={visible.includes(id)}
+              onSelect={(event) => event.preventDefault()}
+              onCheckedChange={(checked) => setVisible((current) => checked ? [...current, id] : current.filter((item) => item !== id))}>
+              {label}
+            </DropdownMenuCheckboxItem>)}
+          </DropdownMenuContent>
+        </DropdownMenu>
         {canWrite && <Button className='ms-auto' onClick={() => setEditor('new')}><Plus aria-hidden='true' />新建协作任务</Button>}
       </div>
-      {boards.isPending && <Skeleton className='h-40 w-full' aria-label='正在加载任务' />}
-      {boards.isError && <Alert variant='destructive'><AlertDescription>{boards.error.message}</AlertDescription></Alert>}
-      {boards.isSuccess && (
-        <div className='grid grid-cols-[repeat(4,minmax(14rem,1fr))] gap-4 overflow-x-auto'>
-          {lanes.map((lane) => {
-            const items = rows.filter((board) => laneFor(board) === lane)
-            return <div key={lane} role='group' aria-label={lane}
+      {!hasVisibleLanes && <Empty><EmptyHeader><EmptyTitle>请在分区设置中选择要显示的分区</EmptyTitle></EmptyHeader></Empty>}
+      {hasVisibleLanes && boards.isPending && <Skeleton className='h-40 w-full' aria-label='正在加载任务' />}
+      {hasVisibleLanes && boards.isError && <Alert variant='destructive'><AlertDescription>{boards.error.message}</AlertDescription></Alert>}
+      {hasVisibleLanes && boards.isSuccess && (
+        <div className='grid grid-flow-col auto-cols-[minmax(14rem,1fr)] gap-4 overflow-x-auto'>
+          {visibleLanes.map(({ id, label }) => {
+            const items = rows.filter((board) => board.lane === id)
+            return <div key={id} role='group' aria-label={label}
               className='flex min-w-0 flex-col gap-3 rounded-xl bg-muted/60 p-3'>
               <div className='flex items-center justify-between gap-2 px-1'>
-                <h2 className='text-sm font-semibold'>{lane}</h2>
+                <h2 className='text-sm font-semibold'>{label}</h2>
                 <Badge variant='secondary'>{items.length}</Badge>
               </div>
               {items.length === 0 ? <Empty><EmptyHeader><EmptyTitle>暂无结果</EmptyTitle></EmptyHeader></Empty> :
@@ -139,7 +170,7 @@ export function OperationsPage({ scope, canWrite }: Props) {
           })}
         </div>
       )}
-      {boards.hasNextPage && (
+      {hasVisibleLanes && boards.hasNextPage && (
         <Button variant='outline' className='self-center' disabled={boards.isFetching} onClick={() => void boards.fetchNextPage({ cancelRefetch: false })}>加载更多</Button>
       )}
       {editor && <CollaborationEditor key={editor === 'new' ? editor : editor.id} scope={scope}

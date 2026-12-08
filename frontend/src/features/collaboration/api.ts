@@ -41,6 +41,8 @@ export type Board = {
   started_at: string | null
 }
 
+export type BoardLane = 'triage' | 'queued' | 'running' | 'completed'
+
 export type Options = {
   agents: { id: string; name: string; description: string }[]
   teams: { id: string; name: string; members: string[] }[]
@@ -53,7 +55,12 @@ export type StepAction = { action: 'run' | 'pause' | 'resume' } |
 const root = '/collaboration'
 
 export const collaborationApi = {
-  list: (offset: number) => platformRequest<{ items: Board[]; next_offset: number | null }>(root + '?offset=' + offset),
+  list: (offset: number, search: string, lanes: BoardLane[]) => {
+    const params = new URLSearchParams({ offset: String(offset) })
+    if (search) params.set('q', search)
+    for (const lane of lanes) params.append('lanes', lane)
+    return platformRequest<{ items: (Board & { lane: BoardLane })[]; next_offset: number | null; has_active: boolean }>(root + '?' + params)
+  },
   detail: (id: string) => platformRequest<Board>(root + '/' + encodeURIComponent(id)),
   options: () => platformRequest<Options>(root + '/options'),
   create: (data: Definition) => platformRequest<Board>(root, 'POST', data),
