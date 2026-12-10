@@ -87,6 +87,21 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
                         </MessageContent>
                       </Message>
                     </MessageScrollerItem>
+                    {turn.supplements?.map((item) => (
+                      <MessageScrollerItem key={item.id} messageId={item.id} scrollAnchor>
+                        <Message align='end'>
+                          <MessageContent>
+                            <Bubble align='end' variant='muted'>
+                              <BubbleContent>
+                                <p className='text-xs text-muted-foreground'>本轮补充</p>
+                                <p className='whitespace-pre-wrap break-words'>{item.text}</p>
+                              </BubbleContent>
+                            </Bubble>
+                            <MessageFooter className='px-0'><CopyMessageAction text={item.text} label='复制消息' /></MessageFooter>
+                          </MessageContent>
+                        </Message>
+                      </MessageScrollerItem>
+                    ))}
                     <MessageScrollerItem messageId={turn.id + '-assistant'}>
                       <Message>
                         <MessageContent>

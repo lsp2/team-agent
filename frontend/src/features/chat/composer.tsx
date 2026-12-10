@@ -38,6 +38,7 @@ type Props = {
   canStop: boolean
   onOpenOptions: () => void
   onStop: () => void
+  onSupplement?: (text: string, requestId: string) => Promise<void>
   onSend: (message: SendInput, accepted: () => void) => Promise<void>
 }
 
@@ -53,11 +54,13 @@ const executionLevels = {
 const choicesLabel = { skill: '已绑定技能', library: '知识库', file: '个人文件' }
 const choiceKey = (item: Choice) => item.kind + ':' + item.id
 
-export function ChatComposer({ options, draft, onDraftChange, attachments, canReadFiles, disabled, busy, waiting, canUpload, canStop, onOpenOptions, onStop, onSend }: Props) {
+export function ChatComposer({ options, draft, onDraftChange, attachments, canReadFiles, disabled, busy, waiting, canUpload, canStop, onOpenOptions, onStop, onSupplement, onSend }: Props) {
   const { text, selected, model, difficulty } = draft
   const [caret, setCaret] = useState(0)
   const [closed, setClosed] = useState(false)
   const [activeId, setActiveId] = useState('')
+  const [supplementing, setSupplementing] = useState(false)
+  const pendingSupplement = useRef<{ text: string; id: string } | undefined>(undefined)
   const textarea = useRef<HTMLTextAreaElement>(null)
   const restoreCaret = useRef<number | null>(null)
   const picker = useRef<HTMLInputElement>(null)
@@ -109,9 +112,11 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, canRe
   const filesReady = attachments.files.every((item) => item.status === 'ready')
   const hasLibrary = selected.some((item) => item.kind === 'library')
   const referencedFiles = selected.filter((item) => item.kind === 'file')
-  const canSend = !disabled && !waiting && filesReady && Boolean(
+  const canSend = !disabled && !busy && !waiting && !supplementing && filesReady && Boolean(
     text.trim() || (!hasLibrary && (attachments.files.length || referencedFiles.length)),
   )
+
+  const canSupplement = Boolean(onSupplement && !supplementing && text.trim() && text.trim().length <= 6000)
 
   useLayoutEffect(() => {
     const element = textarea.current
@@ -170,14 +175,33 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, canRe
       event.preventDefault()
       if (open) {
         if (active) choose(active)
-      } else if (!busy && canSend) {
+      } else if (canSend || canSupplement) {
         event.currentTarget.form?.requestSubmit()
       }
     }
   }
 
   async function submit() {
-    if (!canSend || busy) return
+    if (onSupplement) {
+      if (!canSupplement || supplementing) return
+      const content = text.trim()
+      const entry = pendingSupplement.current?.text === content ? pendingSupplement.current
+        : { text: content, id: createRequestId() }
+      pendingSupplement.current = entry
+      setSupplementing(true)
+      try {
+        await onSupplement(content, entry.id)
+        pendingSupplement.current = undefined
+        onDraftChange({ text: '' })
+        setCaret(0)
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : '补充消息发送失败')
+      } finally {
+        setSupplementing(false)
+      }
+      return
+    }
+    if (!canSend) return
     if (attachments.files.length + referencedFiles.length > 8) {
       toast.error('每条消息最多使用 8 个文件')
       return
@@ -255,11 +279,11 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, canRe
                     })}
                   </InputGroupAddon>
                 )}
-                <InputGroupTextarea ref={textarea} value={text} rows={1} maxLength={24_000}
+                <InputGroupTextarea ref={textarea} value={text} rows={1} maxLength={onSupplement ? 6000 : 24_000}
                     className='max-h-40 p-3 focus-visible:outline-none [field-sizing:content]'
-                    readOnly={busy || waiting} disabled={disabled}
+                    readOnly={supplementing} disabled={disabled && !onSupplement}
                     aria-label='消息内容' aria-controls={open ? listId : undefined} aria-autocomplete='list'
-                    placeholder={disabled ? '选择智能体后开始对话' : '发消息，/ 选择技能，@ 引用资料'}
+                    placeholder={onSupplement ? '补充本轮任务（文本）' : disabled ? '选择智能体后开始对话' : '发消息，/ 选择技能，@ 引用资料'}
                     onChange={(event) => {
                       onDraftChange({ text: event.currentTarget.value })
                       setCaret(event.currentTarget.selectionStart)
@@ -329,13 +353,14 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, canRe
                       </DropdownMenuRadioGroup>
                     </DropdownMenuContent>
                   </DropdownMenu>
-                  {busy || waiting ? (
-                    <InputGroupButton size='icon-sm' variant='default' className='rounded-full' onClick={onStop} disabled={!canStop}
+                  {(busy || waiting || onSupplement) && (
+                    <InputGroupButton type='button' size='icon-sm' variant='outline' className='rounded-full' onClick={onStop} disabled={!canStop}
                       aria-label='停止生成' title='停止生成'><Square /></InputGroupButton>
-                  ) : (
-                    <InputGroupButton type='submit' size='icon-sm' variant='default' className='rounded-full'
-                      disabled={!canSend} aria-label='发送消息' title='发送消息'><ArrowUp /></InputGroupButton>
                   )}
+                  <InputGroupButton type='submit' size='icon-sm' variant='default' className='rounded-full'
+                    disabled={onSupplement ? !canSupplement : !canSend}
+                    aria-label={onSupplement ? '发送补充消息' : '发送消息'}
+                    title={onSupplement ? '发送补充消息' : '发送消息'}><ArrowUp /></InputGroupButton>
                 </InputGroupAddon>
               </InputGroup>
             </form>

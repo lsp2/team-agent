@@ -64,6 +64,7 @@ export type ChatContextUsage = {
 }
 export type FeedbackRating = 'good' | 'bad'
 export type Feedback = { rating: FeedbackRating; job_id: string }
+export type TurnSupplement = { id: string; text: string }
 export type Turn = {
   id: string
   root_id?: string
@@ -73,6 +74,8 @@ export type Turn = {
   status: 'running' | 'completed' | 'interrupted' | 'failed'
   failure_message?: string | null
   stopped_by_user?: boolean
+  supplements?: TurnSupplement[]
+  accepts_supplements?: boolean
   model: string
   created_at: string
   files: ChatFile[]
@@ -157,9 +160,13 @@ export const chatApi = {
     json<Feedback>('/' + sessionId + '/turns/' + turnId + '/feedback', {
       method: 'POST', headers: jsonHeaders, body: JSON.stringify({ rating, reason }),
     }),
-  async stopConversation(id: string) {
-    await request('/' + id + '/stop', { method: 'POST' })
+  async stopConversation(id: string, turnId?: string) {
+    await request('/' + id + (turnId ? '/turns/' + turnId : '') + '/stop', { method: 'POST' })
   },
+  supplement: (sessionId: string, turnId: string, request_id: string, text: string) =>
+    json<TurnSupplement>('/' + sessionId + '/turns/' + turnId + '/supplements', {
+      method: 'POST', headers: jsonHeaders, body: JSON.stringify({ request_id, text }),
+    }),
   async answerQuestion(sessionId: string, turnId: string, questionId: string, answer: QuestionAnswer) {
     await request('/' + sessionId + '/turns/' + turnId + '/questions/' + questionId + '/answer', {
       method: 'POST', headers: jsonHeaders, body: JSON.stringify(answer),

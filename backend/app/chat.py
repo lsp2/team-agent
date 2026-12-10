@@ -102,6 +102,7 @@ class ChatTurn(Base):
     context_usage: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     run_trace: Mapped[list] = mapped_column(JSON, default=list)
     questions: Mapped[list] = mapped_column(JSON, default=list)
+    supplements: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     stop_requested: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
@@ -287,6 +288,8 @@ def turn_view(row, *, queued=False):
     data["answer"] = answer
     data["failure_message"] = row.failure_message or (BLOCKED_TOOL_NOTE if answer != row.answer else None)
     data["stopped_by_user"] = row.stop_requested
+    data["supplements"] = (row.supplements or {}).get("messages", [])
+    data["accepts_supplements"] = not (row.supplements or {}).get("closed", False)
     lease = row.lease_until or row.created_at + timedelta(seconds=LEASE_SECONDS)
     if row.status == "running" and lease.replace(tzinfo=now().tzinfo) < now():
         data["status"] = "interrupted"
@@ -396,6 +399,34 @@ def latest_replies(db, session_id, roots, *, completed=False):
         ranked, ranked.c.id == ChatTurn.id,
     ).where(ranked.c.position == 1))}
     return [retries.get(root.id, root) for root in roots]
+
+
+def conversation_context(db, session_id, before=None):
+    query = select(ChatTurn).where(ChatTurn.conversation_id == session_id,
+                                  ChatTurn.retry_of.is_(None), ChatTurn.status != "running")
+    if before is not None:
+        query = query.where(previous_roots(before))
+    roots = db.scalars(query.order_by(ChatTurn.created_at.desc(), ChatTurn.id.desc()).limit(20)).all()
+    groups, remaining = [], MAX_HISTORY
+    for old in latest_replies(db, session_id, roots, completed=True):
+        source = (old.model_text or old.text)[:min(12_000, remaining)]
+        remaining -= len(source)
+        parts = [{"role": "user", "content": source}] if source else []
+        for item in (old.supplements or {}).get("messages", []):
+            if remaining <= 0:
+                break
+            text = item["text"][:min(6000, remaining)]
+            parts.append({"role": "user", "content": text})
+            remaining -= len(text)
+        answer = strip_tool_markup(old.answer) or (BLOCKED_TOOL_NOTE if old.answer else "")
+        if answer and remaining > 0:
+            text = answer[:min(16_000, remaining)]
+            parts.append({"role": "assistant", "content": text})
+            remaining -= len(text)
+        groups.append(parts)
+        if remaining <= 0:
+            break
+    return [message for group in reversed(groups) for message in group]
 
 
 def previous_roots(turn):
@@ -818,28 +849,7 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
             skill_names = list(db.scalars(bound_skills(db, agent, principal).with_only_columns(
                 SkillRecord.name,
             ).order_by(SkillRecord.name, SkillRecord.id).limit(100)))
-        history = []
-        remaining = MAX_HISTORY
-        completed_retries = select(ChatTurn.retry_of).where(
-            ChatTurn.conversation_id == session_id, ChatTurn.retry_of.is_not(None), ChatTurn.status == "completed",
-        )
-        history_query = select(ChatTurn).where(
-            ChatTurn.conversation_id == session_id, ChatTurn.retry_of.is_(None),
-            or_(ChatTurn.status == "completed", ChatTurn.id.in_(completed_retries)),
-        )
-        if root is not None:
-            history_query = history_query.where(previous_roots(root))
-        history_roots = db.scalars(history_query.order_by(ChatTurn.created_at.desc(), ChatTurn.id.desc()).limit(20)).all()
-        for old in latest_replies(db, session_id, history_roots, completed=True):
-            source = old.model_text or old.text
-            answer = strip_tool_markup(old.answer)
-            if old.answer and not answer:
-                answer = BLOCKED_TOOL_NOTE
-            remaining -= len(source) + len(answer)
-            if remaining < 0:
-                break
-            history.extend([{"role": "assistant", "content": answer}, {"role": "user", "content": source}])
-        history.reverse()
+        history = conversation_context(db, session_id, root or claimed_turn)
         from .evolution.service import recall
 
         memory = recall(db, principal, agent, payload.text, "chat", turn.id, session_id)
@@ -1317,11 +1327,14 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
                         "status": "completed" if listing else "failed",
                         "detail": f"发现 {len(listing)} 项已授权工具" if listing else "暂未发现已授权的工具",
                     })
+            async def supplements(cursor, seal):
+                return await anyio.to_thread.run_sync(read_turn_supplements, database, view["id"], cursor, seal)
+
             size = 0
             async with aclosing(run_agent(
                 service, model, messages, history_attachments, tools_enabled, payload.max_steps,
                 difficulty=payload.difficulty, remaining=lambda: deadline.when() - asyncio.get_running_loop().time(),
-                track_context=True,
+                track_context=True, get_supplements=supplements,
                 session_files=session_files, skill_names=skill_names, ask_user=ask_user,
                 show_provider_reasoning=show_provider_reasoning,
                 office_tools=office_tools, read_office=model_read_office,
@@ -1439,6 +1452,49 @@ def turn_state(session_id: str, turn_id: str, request: Request, principal: Reade
             raise HTTPException(404, "会话消息不存在")
         queued = getattr(request.app.state, "chat_queue_enabled", False) and db.get(ChatJob, turn_id) is not None
         return turn_view(turn, queued=queued)
+
+
+class TurnSupplement(BaseModel):
+    request_id: UUID
+    text: Annotated[str, Field(min_length=1, max_length=6000)]
+
+
+@router.post("/{session_id}/turns/{turn_id}/supplements", status_code=201)
+def add_turn_supplement(session_id: str, turn_id: str, payload: TurnSupplement, request: Request, principal: Reader):
+    text = payload.text.strip()
+    if not text or "\x00" in text:
+        raise HTTPException(422, "请输入有效的补充消息")
+    with _db(request).session() as db, db.begin():
+        owned_session(db, principal, session_id)
+        turn = db.scalar(select(ChatTurn).where(ChatTurn.conversation_id == session_id,
+                                                ChatTurn.id == turn_id).with_for_update())
+        if turn is None:
+            raise HTTPException(404, "会话消息不存在")
+        state = turn.supplements or {}
+        items = state.get("messages", [])
+        key = str(payload.request_id)
+        if existing := next((item for item in items if item["id"] == key), None):
+            return existing
+        if turn_view(turn)["status"] != "running" or turn.stop_requested or state.get("closed"):
+            raise HTTPException(409, "本轮已结束，补充内容已保留在输入框，可作为下一条消息发送")
+        if len(items) >= 12:
+            raise HTTPException(429, "每轮最多发送 12 条补充消息")
+        item = {"id": key, "text": text}
+        turn.supplements = {**state, "messages": [*items, item]}
+        return item
+
+
+def read_turn_supplements(database, turn_id, cursor, seal):
+    with database.session() as db, db.begin():
+        query = select(ChatTurn).where(ChatTurn.id == turn_id, ChatTurn.status == "running")
+        turn = db.scalar(query.with_for_update() if seal else query)
+        if turn is None:
+            return []
+        state = turn.supplements or {}
+        pending = state.get("messages", [])[cursor:]
+        if seal and not pending and not state.get("closed"):
+            turn.supplements = {**state, "closed": True}
+        return [item["text"] for item in pending]
 
 
 def interrupt_turns(request, principal, session_id, turn_id=None):

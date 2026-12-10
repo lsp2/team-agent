@@ -9,7 +9,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from app.chat import ChatJob, ChatSession, ChatTurn, NewTurn, TurnFeed, generate_turn, now, reserve_turn, router
+from app.chat import ChatJob, ChatSession, ChatTurn, NewTurn, TurnFeed, conversation_context, generate_turn, now, reserve_turn, router
 from app.chat_queue import claim_job, prepare_job, snapshot, stream_job
 from app.identity.http import principal_for_digest
 from app.identity.models import LoginSession, Role, Tenant, User
@@ -75,6 +75,45 @@ def test_waiting_turn_is_claimed_once_and_permission_is_rechecked(tmp_path):
             events = asyncio.run(replay())
             assert [item["type"] for item in events] == ["start", "snapshot", "done"]
             assert events[1]["turn"]["answer"] == completed["answer"]
+
+            active = enqueue()
+            job = claim_job(app.state.db)
+            path = f"/api/v1/conversations/{session['id']}/turns/{active['id']}/supplements"
+            request = {"request_id": str(uuid4()), "text": "改用简短中文"}
+            requests = []
+
+            async def with_supplement():
+                async def respond(upstream):
+                    messages = json.loads(upstream.content)["messages"]
+                    requests.append(messages)
+                    if len(requests) == 1:
+                        sent = await asyncio.to_thread(api.post, path, json=request)
+                        assert sent.status_code == 201, sent.text
+                        duplicate = await asyncio.to_thread(api.post, path, json=request)
+                        assert duplicate.json() == sent.json()
+                        result = "初稿"
+                    else:
+                        assert messages[-1] == {"role": "user", "content": request["text"]}
+                        result = "好。"
+                    return httpx.Response(
+                        200, headers={"Content-Type": "text/event-stream"},
+                        text="data: " + json.dumps({"choices": [{"delta": {"content": result},
+                                                                  "finish_reason": "stop"}]}) + "\n\ndata: [DONE]\n\n",
+                    )
+
+                async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as model_client:
+                    app.state.platform_http = model_client
+                    payload, reservation = prepare_job(app, *job)
+                    await generate_turn(app.state.db, app.state.store, payload, reservation, TurnFeed(), managed_lease=True)
+
+            asyncio.run(with_supplement())
+            continued = snapshot(app.state.db, active["id"])
+            assert len(requests) == 2 and continued["status"] == "completed"
+            assert continued["answer"] == "初稿\n\n好。"
+            assert continued["supplements"] == [{"id": request["request_id"], "text": request["text"]}]
+            assert api.post(path, json={**request, "request_id": str(uuid4())}).status_code == 409
+            with app.state.db.session() as db:
+                assert {"role": "user", "content": request["text"]} in conversation_context(db, session["id"])
 
             cancelled = enqueue()
             assert api.post(f"/api/v1/conversations/{session['id']}/stop").status_code == 204

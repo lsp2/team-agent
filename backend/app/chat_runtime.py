@@ -329,7 +329,8 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                     difficulty: RunDifficulty = "medium", remaining=None, track_context=False,
                     session_files=None, skill_names=None, ask_user=None, show_provider_reasoning=False,
                     office_tools=(), read_office=None, write_office=None, save_file=None, knowledge=None, browser=None,
-                    mcp_tools=None, invoke_mcp=None, automation=None, personal_files=None, remember_rule=None, browser_tool=BROWSER_TOOL):
+                    mcp_tools=None, invoke_mcp=None, automation=None, personal_files=None, remember_rule=None, browser_tool=BROWSER_TOOL,
+                    get_supplements=None):
     tools = []
     mcp_tools = mcp_tools or {}
     budget, ceiling, increment = RUN_BUDGETS[difficulty]
@@ -394,7 +395,16 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
     final_reason = None
     recovery_used = False
     closing_noted = False
+    supplement_cursor = 0
+
+    async def pull_supplements(seal=False):
+        nonlocal supplement_cursor
+        texts = await get_supplements(supplement_cursor, seal) if get_supplements else []
+        supplement_cursor += len(texts)
+        return [{"role": "user", "content": text} for text in texts]
+
     while True:
+        messages.extend(await pull_supplements())
         step += 1
         if tools and final_reason is None:
             available_time = budget_timeout(remaining, FINAL_RESPONSE_RESERVE)
@@ -503,6 +513,15 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
         display_remaining -= len(summary or shown_thought)
         if track_context and not timed_out:
             yield "context", reported_usage or estimated_context_usage(request_messages, options.get("tools"), output_bytes)
+        fresh = await pull_supplements(seal=not calls and not timed_out and not answer_filter.blocked and (
+            bool(answer.strip()) or not tools
+        ))
+        if fresh:
+            if answer.strip():
+                messages.append({"role": "assistant", "content": answer})
+                yield "delta", "\n\n"
+            messages.extend(fresh)
+            continue
         if answer_filter.blocked and not calls:
             if not recovery_used and budget_timeout(remaining, 2) != 0:
                 recovery_used = True

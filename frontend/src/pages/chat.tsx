@@ -151,7 +151,7 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canF
     model.name === (contextTurn?.model ?? agentOptions.data?.default_model))
   const currentRun = live ?? persistedRun
   const runningTurn = currentRun?.status === 'running' ? currentRun : undefined
-  const generating = !progressUnavailable && Boolean(runningTurn || listedSession?.running)
+  const generating = !progressUnavailable && Boolean(currentRun ? runningTurn : listedSession?.running)
   const waiting = !busy && generating
   const [stoppingSession, setStoppingSession] = useState<string>()
   const before = cursor === undefined ? history.data?.before : cursor
@@ -451,7 +451,7 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canF
     const id = sessionId
     setStoppingSession(id)
     try {
-      await chatApi.stopConversation(id)
+      await chatApi.stopConversation(id, runningTurn?.id)
       await Promise.all([
         client.invalidateQueries({ queryKey: ['chat', scope, 'history', id] }),
         client.invalidateQueries({ queryKey: ['chat', scope, 'turn', id] }),
@@ -462,6 +462,18 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canF
     } finally {
       setStoppingSession((current) => current === id ? undefined : current)
     }
+  }
+
+  async function supplement(text: string, requestId: string) {
+    if (!sessionId || !runningTurn) throw new Error('本轮已结束，可作为下一条消息发送')
+    const turnId = runningTurn.id
+    const item = await chatApi.supplement(sessionId, turnId, requestId, text)
+    const append = (turn: Turn) => turn.id === turnId && !turn.supplements?.some((entry) => entry.id === item.id)
+      ? { ...turn, supplements: [...(turn.supplements ?? []), item] } : turn
+    updateLive(sessionId, (turn) => turn && append(turn))
+    client.setQueryData<Turn>(['chat', scope, 'turn', sessionId, turnId], (turn) => turn && append(turn))
+    client.setQueryData<History>(['chat', scope, 'history', sessionId], (cached) =>
+      cached && { ...cached, turns: cached.turns.map(append) })
   }
 
   async function submitFeedback(turnId: string, rating: FeedbackRating, reason: string) {
@@ -556,7 +568,8 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canF
           attachments={attachments} canReadFiles={canReadFiles} onOpenOptions={loadAgentOptions}
           disabled={!agent || history.isError || agentOptions.isLoadingError || progressUnavailable} busy={busy} waiting={waiting}
           canUpload={canUpload} canStop={generating && stoppingSession !== sessionId}
-          onStop={() => void stop()} onSend={send} />
+          onStop={() => void stop()} onSend={send}
+          onSupplement={runningTurn && runningTurn.accepts_supplements !== false ? supplement : undefined} />
       </section>
     </ChatWorkspace>
   )
