@@ -13,7 +13,7 @@ def test_builtin_extension_is_a_chrome_109_package():
     with ZipFile(BytesIO(bundled_archive())) as package:
         manifest = json.loads(package.read("manifest.json"))
         assert manifest["manifest_version"] == 3
-        assert manifest["version"] == "1.0.6"
+        assert manifest["version"] == "1.0.7"
         assert manifest["host_permissions"] == ["http://*/*", "https://*/*"]
         assert "optional_host_permissions" not in manifest
         assert b"permissions.request" not in package.read("popup.js")
@@ -56,7 +56,7 @@ def test_new_versions_are_assigned_by_tenant_and_require_permission(tmp_path):
             archive.writestr("manifest.json", json.dumps({"manifest_version": 3, "version": version}))
         return file.getvalue()
 
-    data = {"fixture/1": package("1.0.7"), "fixture/2": package("1.0.0")}
+    data = {"fixture/1": package("1.0.8"), "fixture/2": package("1.0.0")}
 
     class Body(BytesIO):
         def stream(self, size):
@@ -98,23 +98,23 @@ def test_new_versions_are_assigned_by_tenant_and_require_permission(tmp_path):
     path = "/api/v1/connectors/browser-extension"
     try:
         with TestClient(app) as api:
-            assert api.get(path).json()["version"] == "1.0.6"
-            assert api.get(path).json()["next_version"] == "1.0.7"
+            assert api.get(path).json()["version"] == "1.0.7"
+            assert api.get(path).json()["next_version"] == "1.0.8"
             assert api.get(path, headers={"x-test-user": "reader"}).json()["can_publish"] is False
-            first = {"upload_id": str(upload_ids[0]), "version": "1.0.7", "description": "第一版更新"}
+            first = {"upload_id": str(upload_ids[0]), "version": "1.0.8", "description": "第一版更新"}
             assert api.post(path + "/releases", json=first, headers={"x-test-user": "reader"}).status_code == 403
             response = api.post(path + "/releases", json=first)
             assert response.status_code == 201, response.text
-            assert response.json()["next_version"] == "1.0.8"
-            assert api.post(path + "/releases", json=first).json()["version"] == "1.0.7"
-            second = {"upload_id": str(upload_ids[1]), "version": "1.0.7"}
+            assert response.json()["next_version"] == "1.0.9"
+            assert api.post(path + "/releases", json=first).json()["version"] == "1.0.8"
+            second = {"upload_id": str(upload_ids[1]), "version": "1.0.8"}
             assert api.post(path + "/releases", json=second).status_code == 409
-            assert api.post(path + "/releases", json={**second, "version": "1.0.8"}).json()["version"] == "1.0.8"
+            assert api.post(path + "/releases", json={**second, "version": "1.0.9"}).json()["version"] == "1.0.9"
             with ZipFile(BytesIO(api.get(path + "/download").content)) as archive:
-                assert json.loads(archive.read("manifest.json"))["version"] == "1.0.8"
+                assert json.loads(archive.read("manifest.json"))["version"] == "1.0.9"
             with ZipFile(BytesIO(data["fixture/2"])) as uploaded:
                 assert json.loads(uploaded.read("manifest.json"))["version"] == "1.0.0"
-            assert api.get(path, headers={"x-test-user": "outsider"}).json()["version"] == "1.0.6"
+            assert api.get(path, headers={"x-test-user": "outsider"}).json()["version"] == "1.0.7"
     finally:
         engine.dispose()
 
@@ -172,6 +172,8 @@ def test_browser_jobs_can_only_be_claimed_once_by_the_owning_client(tmp_path):
             assert api.post(endpoint + "/claim", json={"client_id": client}).status_code == 204
             result = {"client_id": client, "result": {"tabs": []}}
             assert api.post(endpoint + "/job/finish", json=result, headers={"x-test-user": "reader"}).status_code == 404
+            assert api.post(endpoint + "/job/authorize", json={"client_id": client},
+                            headers={"x-test-user": "reader"}).status_code == 404
             assert api.post(endpoint + "/job/finish", json=result).status_code == 204
             assert api.post(endpoint + "/job/finish", json=result).status_code == 404
     finally:
@@ -195,6 +197,26 @@ def test_open_browser_action_accepts_http_addresses_without_credentials():
     ):
         with pytest.raises(ValidationError):
             BrowserAction.model_validate(command)
+
+
+def test_click_requires_an_element_from_a_snapshot():
+    from pydantic import ValidationError
+    from app.browser_extension.jobs import BrowserAction, BrowserResult
+
+    snapshot = "a" * 32
+    assert BrowserAction(action="click", tab_id=1, snapshot_id=snapshot, target_index=1).target_index == 1
+    assert BrowserAction(action="scroll", tab_id=1, delta_y=-400).delta_y == -400
+    assert BrowserAction(action="keypress", tab_id=1, key="Enter").key == "Enter"
+    with pytest.raises(ValidationError):
+        BrowserAction(action="click", tab_id=1, x=10, y=20)
+    with pytest.raises(ValidationError):
+        BrowserAction(action="scroll", tab_id=1, delta_y=1, target_index=3)
+    page = BrowserResult.model_validate({"page": {
+        "id": 1, "title": "Example", "origin": "https://example.test", "viewport": {"width": 100, "height": 100},
+        "text": "", "path": "/dashboard", "snapshot_id": snapshot, "ready_state": "interactive",
+        "targets": [{"index": 1, "label": "继续", "role": "button", "visible": False}],
+    }}).model_dump(exclude_none=True)["page"]
+    assert page["snapshot_id"] == snapshot and page["targets"][0]["role"] == "button"
 
 
 def test_browser_tool_round_trip_through_running_chat(tmp_path, monkeypatch):
@@ -269,6 +291,11 @@ def test_browser_tool_round_trip_through_running_chat(tmp_path, monkeypatch):
                         pytest.fail("未收到模型请求的浏览器任务")
                     job = response.json()
                     assert job["command"] == command
+                    auth_path = path + f"/{job['id']}/authorize"
+                    assert api.post(auth_path, json={"client_id": str(uuid4())}).status_code == 404
+                    authorized = api.post(auth_path, json={"client_id": client_id})
+                    assert authorized.json() == {**command, "turn_id": job["turn_id"]}
+                    assert api.post(auth_path, json={"client_id": client_id}).status_code == 404
                     assert api.post(path + f"/{job['id']}/finish", json={
                         "client_id": client_id, "result": {"tabs": [{"id": 3, "title": "Approved", "origin": "https://example.com"}]},
                     }).status_code == 204

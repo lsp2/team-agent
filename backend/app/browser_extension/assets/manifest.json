@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "智能体工作台浏览器扩展",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "minimum_chrome_version": "109",
   "description": "为智能体打开独立的 Chrome 任务窗口，并在任务结束后自动关闭。",
   "permissions": ["alarms", "debugger", "scripting", "storage"],

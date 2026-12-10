@@ -12,7 +12,7 @@ export type BrowserRelease = {
   can_publish: boolean
 }
 
-export type BrowserConnection = { version: string; taskWindows?: boolean }
+export type BrowserConnection = { version: string; taskWindows?: boolean; verifiedJobs?: boolean }
 
 type BrowserTab = { id: number; title: string; origin: string }
 export type BrowserResult = {
@@ -21,6 +21,7 @@ export type BrowserResult = {
   tabs?: BrowserTab[]
   page?: BrowserTab & { text: string; viewport: { width: number; height: number } }
   copied?: string
+  outcome?: 'changed' | 'no_visible_change' | 'unverified'
 }
 export type BrowserJob = { id: string; turn_id: string; client_id: string; command: { action: string } }
 

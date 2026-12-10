@@ -17,10 +17,12 @@ function workspaceClient(scope: string, replace = false) {
   }
 }
 
-async function executeJob(job: BrowserJob, clientId: string, signal: AbortSignal) {
+async function executeJob(job: BrowserJob, clientId: string, signal: AbortSignal, verified: boolean) {
   if (signal.aborted) return
-  const result = await extensionRequest<BrowserResult>('execute', { ...job.command, turn_id: job.turn_id })
-    .catch((error: Error): BrowserResult => ({ error: error.message }))
+  const result = verified
+    ? await extensionRequest<BrowserResult>('execute', { job_id: job.id, client_id: clientId })
+      .catch((error: Error): BrowserResult => ({ error: error.message }))
+    : { error: '请从连接器下载新版浏览器扩展并重新加载后再操作' }
   await browserApi.finish(job.id, clientId, result)
 }
 
@@ -28,6 +30,7 @@ export function useChatBrowser(scope: string, active: boolean) {
   const status = useBrowserStatus()
   const [clientId, setClientId] = useState(() => workspaceClient(scope))
   const connected = status.data?.taskWindows === true
+  const verified = status.data?.verifiedJobs === true
 
   useEffect(() => {
     if (!connected || !active) return
@@ -42,7 +45,7 @@ export function useChatBrowser(scope: string, active: boolean) {
       if (controller.signal.aborted) return
       try {
         const job = await browserApi.claim(clientId, controller.signal, undefined, scope)
-        if (job) await executeJob(job, clientId, controller.signal)
+        if (job) await executeJob(job, clientId, controller.signal, verified)
         void poll()
       } catch {
         if (!controller.signal.aborted) retryTimer = window.setTimeout(() => void poll(), 2500)
@@ -87,7 +90,7 @@ export function useChatBrowser(scope: string, active: boolean) {
             setClientId(workspaceClient(scope, true))
           } else if (data.type === 'register-again') register()
           else if (data.type === 'job') {
-            void executeJob(data.job, clientId, controller.signal).catch(() => undefined)
+            void executeJob(data.job, clientId, controller.signal, verified).catch(() => undefined)
               .finally(() => port?.postMessage({ type: 'ready' }))
           }
         }
@@ -107,7 +110,7 @@ export function useChatBrowser(scope: string, active: boolean) {
       window.clearTimeout(retryTimer)
       closePort()
     }
-  }, [active, clientId, connected, scope])
+  }, [active, clientId, connected, scope, verified])
 
   return { clientId: active && connected ? clientId : undefined }
 }

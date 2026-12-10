@@ -1,5 +1,5 @@
 const scriptId = 'team-agent-workbench';
-const commandTimeout = 12_000;
+const commandTimeout = 11_000;
 
 async function bounded(operation, timeout, message) {
   let timer;
@@ -56,23 +56,171 @@ function usableTab(tab, windowId, workbench) {
   return Boolean(origin && origin !== workbench && tab.windowId === windowId && !tab.incognito);
 }
 
-function inspectPage() {
-  const elements = [...document.querySelectorAll('a[href],button,input:not([type=password]):not([type=file]),textarea,select,[role=button],[contenteditable=true]')]
-    .filter(element => {
-      const rect = element.getBoundingClientRect();
-      return rect.width && rect.height && rect.left + rect.width / 2 >= 0 && rect.left + rect.width / 2 < innerWidth &&
-        rect.top + rect.height / 2 >= 0 && rect.top + rect.height / 2 < innerHeight &&
-        getComputedStyle(element).visibility === 'visible';
-    })
-    .slice(0, 40);
-  const targets = elements.map((element, index) => {
+// executeScript serializes this function. Snapshot references stay in the isolated world
+// of the specific document and are never exposed by a DOM attribute.
+function pageOperation(mode, scope, command, expectedUrl) {
+  const pool = globalThis.__agentWorkbenchSnapshots ??= new Map();
+  if (location.href !== expectedUrl) return { error: '页面地址已变化，请重新读取页面' };
+  const now = Date.now();
+  for (const [id, snapshot] of pool) {
+    if (snapshot.expires < now || snapshot.url !== location.href) pool.delete(id);
+  }
+
+  const selector = 'a[href],button,input:not([type=password]):not([type=file]):not([type=hidden]),textarea,select,summary,' +
+    '[role=button],[role=link],[role=menuitem],[role=checkbox],[role=radio],[role=switch],[role=tab],[contenteditable=true]';
+  const eligible = (element) => element.matches(selector) &&
+    !element.matches('input[type=password],input[type=file],input[type=hidden],iframe');
+  const parent = (node) => node.assignedSlot || node.parentElement || node.getRootNode().host;
+  const root = document.scrollingElement || document.documentElement;
+  const scroll = () => ({ x: Math.round(window.scrollX), y: Math.round(window.scrollY),
+    max_x: Math.max(0, root.scrollWidth - innerWidth), max_y: Math.max(0, root.scrollHeight - innerHeight) });
+  const viewport = { width: innerWidth, height: innerHeight };
+  const disabled = (element) => {
+    if (element.matches(':disabled')) return true;
+    for (let node = element; node; node = parent(node)) {
+      if (node.hasAttribute('inert') || node.getAttribute('aria-disabled') === 'true') return true;
+    }
+    return false;
+  };
+  const rendered = (element) => {
+    if (!element.isConnected || !element.getClientRects().length) return false;
+    for (let node = element; node; node = parent(node)) {
+      const style = getComputedStyle(node);
+      if (style.visibility !== 'visible' || style.display === 'none' || Number(style.opacity) === 0) return false;
+    }
+    return true;
+  };
+  function hit(element, x, y) {
+    let node = document.elementFromPoint(x, y);
+    while (node?.shadowRoot) {
+      const deeper = node.shadowRoot.elementFromPoint(x, y);
+      if (!deeper || deeper === node) break;
+      node = deeper;
+    }
+    for (; node; node = parent(node)) if (node === element) return true;
+    return false;
+  }
+  function pointFor(element) {
+    if (getComputedStyle(element).pointerEvents === 'none') return null;
     const rect = element.getBoundingClientRect();
-    return { index: index + 1, label: (element.getAttribute('aria-label') || element.innerText ||
-      element.getAttribute('placeholder') || element.tagName).trim().slice(0, 100),
-      x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
-  });
-  return { title: document.title.slice(0, 200), origin: location.origin, viewport: { width: innerWidth, height: innerHeight },
-    text: (document.body?.innerText || '').trim().slice(0, 6000), targets };
+    const left = Math.max(0, rect.left), right = Math.min(innerWidth, rect.right);
+    const top = Math.max(0, rect.top), bottom = Math.min(innerHeight, rect.bottom);
+    if (right <= left || bottom <= top) return null;
+    for (const [rx, ry] of [[.5, .5], [.25, .5], [.75, .5], [.5, .25], [.5, .75]]) {
+      const x = Math.floor(left + (right - left) * rx);
+      const y = Math.floor(top + (bottom - top) * ry);
+      if (hit(element, x, y)) return { x, y };
+    }
+    return null;
+  }
+  function labelOf(element) {
+    const tree = element.getRootNode();
+    const labelled = (element.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
+      .map(id => (tree.getElementById(id) || document.getElementById(id))?.textContent || '').join(' ');
+    const native = element.labels ? Array.from(element.labels, label => label.innerText).join(' ') : '';
+    const text = element.tagName === 'SELECT' ? element.selectedOptions[0]?.text :
+      element.tagName === 'INPUT' && ['button', 'submit', 'reset'].includes(element.type) ? element.value : element.innerText;
+    return [labelled, element.getAttribute('aria-label'), native, text, element.getAttribute('placeholder'),
+      element.getAttribute('title'), element.tagName].find(value => value?.trim()).trim().replace(/\s+/g, ' ').slice(0, 100);
+  }
+  function roleOf(element) {
+    return (element.getAttribute('role') || ({ A: 'link', BUTTON: 'button', SELECT: 'combobox',
+      INPUT: ({ checkbox: 'checkbox', radio: 'radio', button: 'button', submit: 'button' })[element.type] || 'textbox',
+      TEXTAREA: 'textbox', SUMMARY: 'button' })[element.tagName] || 'interactive').slice(0, 32);
+  }
+  const identity = (element) => JSON.stringify([
+    labelOf(element), roleOf(element), element.type || '', element.getAttribute('href') || '',
+  ]);
+  const mainText = () => (document.body?.innerText || '').trim();
+  if (mode === 'wait') return { found: mainText().includes(command.text) };
+  if (mode === 'state') return { viewport, scroll: scroll() };
+
+  if (mode === 'read') {
+    const visible = [], offscreen = [];
+    const roots = [document];
+    let visited = 0, limited = false;
+    for (let index = 0; index < roots.length && !limited; index++) {
+      const walk = document.createTreeWalker(roots[index], NodeFilter.SHOW_ELEMENT);
+      for (let element = walk.nextNode(); element; element = walk.nextNode()) {
+        if (++visited > 12000 || visible.length + offscreen.length >= 1000) {
+          limited = true;
+          break;
+        }
+        if (element.shadowRoot) roots.push(element.shadowRoot);
+        if (!eligible(element) || !rendered(element)) continue;
+        const rect = element.getBoundingClientRect();
+        const inViewport = rect.right > 0 && rect.left < innerWidth && rect.bottom > 0 && rect.top < innerHeight;
+        const candidate = { element, inViewport };
+        (inViewport ? visible : offscreen).push(candidate);
+      }
+    }
+    const candidates = [...visible, ...offscreen];
+    const offset = command.target_offset ?? 0;
+    const selected = candidates.slice(offset, offset + 40);
+    const refs = new Map();
+    const targets = selected.map(({ element, inViewport }, index) => {
+      const number = index + offset + 1;
+      refs.set(number, { element, identity: identity(element) });
+      const isDisabled = disabled(element);
+      const position = inViewport && !isDisabled ? pointFor(element) : null;
+      const check = element.getAttribute('aria-checked');
+      return { index: number, label: labelOf(element), role: roleOf(element),
+        type: typeof element.type === 'string' ? element.type.slice(0, 32) : undefined,
+        checked: check === 'true' || check === 'false' ? check === 'true' :
+          ['checkbox', 'radio'].includes(element.type) ? element.checked : undefined,
+        has_value: typeof element.value === 'string' ? Boolean(element.value) : undefined,
+        disabled: isDisabled, visible: inViewport, actionable: Boolean(position), ...position };
+    });
+    const snapshot_id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+    while (pool.size >= 4) pool.delete(pool.keys().next().value);
+    pool.set(snapshot_id, { refs, url: location.href, scope, expires: now + 90_000 });
+    const text = mainText();
+    return { title: document.title.slice(0, 200), origin: location.origin, path: location.pathname.slice(0, 2048),
+      viewport, scroll: scroll(), ready_state: document.readyState, snapshot_id, text: text.slice(0, 6000),
+      text_truncated: text.length > 6000, targets, targets_truncated: limited || offset + 40 < candidates.length,
+      next_target_offset: offset + 40 < candidates.length ? offset + 40 : undefined };
+  }
+
+  const snapshot = pool.get(command.snapshot_id);
+  const reference = snapshot?.scope === scope ? snapshot.refs.get(command.target_index) : null;
+  const element = reference?.element;
+  if (mode === 'confirm') return { hit: Boolean(element && snapshot.clicked === element) };
+  if (mode === 'scroll' && !command.snapshot_id) {
+    window.scrollBy({ top: command.delta_y, behavior: 'instant' });
+    return { scroll: scroll() };
+  }
+  if (!element?.isConnected || !eligible(element) || !rendered(element) ||
+      (mode !== 'confirm' && identity(element) !== reference.identity)) {
+    return { error: '目标已失效，请重新读取页面并选择目标' };
+  }
+  if (mode === 'scroll') {
+    let container = parent(element);
+    while (container && container !== root) {
+      if (container.scrollHeight > container.clientHeight &&
+          ['auto', 'scroll'].includes(getComputedStyle(container).overflowY)) break;
+      container = parent(container);
+    }
+    (container || root).scrollBy({ top: command.delta_y, behavior: 'instant' });
+    return { scroll: scroll() };
+  }
+  if (disabled(element)) return { error: '目标已禁用，无法操作' };
+  if (mode === 'prepare') {
+    const rect = element.getBoundingClientRect();
+    if (rect.left < 0 || rect.right > innerWidth || rect.top < 0 || rect.bottom > innerHeight) {
+      element.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    }
+  }
+  const point = pointFor(element);
+  if (!point) return { error: '目标被遮挡或无法接收指针，请重新读取页面' };
+  if (mode === 'arm') {
+    snapshot.clicked = null;
+    const listener = (event) => {
+      if (event.isTrusted && event.composedPath().includes(element)) snapshot.clicked = element;
+    };
+    window.addEventListener('click', listener, { capture: true, once: true });
+    setTimeout(() => window.removeEventListener('click', listener, true), 1000);
+  }
+  return point;
 }
 
 function pageSelection(text) {
@@ -84,8 +232,25 @@ function pageSelection(text) {
   return { x, y, width, height };
 }
 
-function hasEditableFocus() {
-  const target = document.activeElement;
+function safeDragPoints(url, x, y, endX, endY) {
+  if (location.href !== url) return false;
+  return [[x, y], [endX, endY]].every(([left, top]) => {
+    const element = document.elementFromPoint(left, top);
+    return element && !element.closest('iframe,input[type=password],input[type=file],:disabled,[aria-disabled=true],[inert]');
+  });
+}
+
+function keyTargetAllowed(url) {
+  if (location.href !== url) return false;
+  let target = document.activeElement;
+  while (target?.shadowRoot?.activeElement) target = target.shadowRoot.activeElement;
+  return Boolean(target && !target.closest('iframe,input[type=password],input[type=file],:disabled,[aria-disabled=true],[inert]'));
+}
+
+function hasEditableFocus(url) {
+  if (location.href !== url) return false;
+  let target = document.activeElement;
+  while (target?.shadowRoot?.activeElement) target = target.shadowRoot.activeElement;
   return Boolean(target?.isContentEditable ||
     (target instanceof HTMLTextAreaElement && !target.readOnly && !target.disabled) ||
     (target instanceof HTMLInputElement && !target.readOnly && !target.disabled &&
@@ -108,7 +273,7 @@ async function acquireDebugger(id) {
   const target = { tabId: id };
   if (!entry) {
     const attaching = chrome.debugger.attach(target, '1.3');
-    entry = { users: 0, ready: bounded(attaching, 2500, '无法建立 Chrome 调试连接') };
+    entry = { users: 0, detached: false, ready: bounded(attaching, 2500, '无法建立 Chrome 调试连接') };
     debugSessions.set(id, entry);
     void entry.ready.catch(() => {
       // If Chrome completes an expired attach, release it before allowing another attach.
@@ -122,14 +287,20 @@ async function acquireDebugger(id) {
   entry.users++;
   async function release() {
     if (--entry.users !== 0 || debugSessions.get(id) !== entry || entry.closing) return;
-    entry.closing = bounded(chrome.debugger.detach(target), 1000, '调试连接释放超时').catch(() => undefined)
-      .finally(() => {
-        if (debugSessions.get(id) === entry) debugSessions.delete(id);
-      });
-    await entry.closing;
+    if (entry.detached) {
+      debugSessions.delete(id);
+      return;
+    }
+    // Keep the generation registered until Chrome finishes the detach. A timeout
+    // on this caller cannot start a new attach while the old detach is in flight.
+    entry.closing = chrome.debugger.detach(target).catch(() => undefined).finally(() => {
+      if (debugSessions.get(id) === entry) debugSessions.delete(id);
+    });
+    await bounded(entry.closing, 1000, '调试连接释放超时').catch(() => undefined);
   }
   try {
     await entry.ready;
+    if (entry.detached) throw new Error('Chrome 调试连接已断开，请重新读取页面');
   } catch (error) {
     await release();
     throw error;
@@ -137,7 +308,12 @@ async function acquireDebugger(id) {
   return release;
 }
 
-chrome.debugger.onDetach.addListener(({ tabId }) => debugSessions.delete(tabId));
+chrome.debugger.onDetach.addListener(({ tabId }) => {
+  const entry = debugSessions.get(tabId);
+  if (!entry || entry.closing) return;
+  entry.detached = true;
+  if (!entry.users) debugSessions.delete(tabId);
+});
 
 const windowPrefix = 'task-window:';
 const windowAlarm = 'team-agent-task-windows';
@@ -276,7 +452,7 @@ async function openTaskPage(address, owner, turn, workbench) {
   });
 
   let tab = openedTab;
-  const deadline = Date.now() + 4500;
+  const deadline = Date.now() + 6500;
   while ((!tab.url || tab.status === 'loading') && Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, 150));
     tab = await chrome.tabs.get(tab.id);
@@ -292,7 +468,8 @@ async function openTaskPage(address, owner, turn, workbench) {
 
 async function execute(message, sender, workbench) {
   const command = message.action;
-  if (!command || !['open', 'list', 'read', 'click', 'drag', 'select', 'copy', 'paste'].includes(command.action)) {
+  if (!command || !['open', 'list', 'read', 'click', 'drag', 'select', 'copy', 'paste', 'scroll',
+    'hover', 'type', 'keypress', 'back', 'forward', 'reload', 'wait_for'].includes(command.action)) {
     throw new Error('浏览器操作不受支持');
   }
   const turn = command.turn_id;
@@ -324,13 +501,35 @@ async function execute(message, sender, workbench) {
     if (!releaseDebugger) releaseDebugger = await acquireDebugger(id);
   }
   try {
-    const before = await step(inPage(id, inspectPage));
-    if (before.origin !== startOrigin) throw new Error('页面已切换，请重新读取页面');
-    const point = (x, y) => Number.isInteger(x) && Number.isInteger(y) &&
-      x >= 0 && y >= 0 && x < before.viewport.width && y < before.viewport.height;
+    const currentTab = await step(chrome.tabs.get(id));
+    if (!usableTab(currentTab, windowId, workbench) || currentTab.url !== tab.url ||
+        (currentTab.pendingUrl && currentTab.pendingUrl !== currentTab.url)) {
+      throw new Error('页面已切换或正在跳转，请重新读取页面');
+    }
+    const scope = owner + ':' + turn;
+    const inDocument = async (mode, address = currentTab.url) => {
+      const result = await step(inPage(id, pageOperation, [mode, scope, command, address]));
+      if (!result || result.error) throw new Error(result?.error || '无法读取当前页面');
+      return result;
+    };
+    if (command.action === 'read') return { page: { id, ...await inDocument('read') } };
     const clipboard = clipboardKey(owner, turn);
-    let copied;
-    if (command.action === 'select') {
+    let copied, outcome;
+    if (command.action === 'wait_for') {
+      if (typeof command.text !== 'string' || !command.text.trim()) throw new Error('请输入要等待的页面文本');
+      const waitUntil = Date.now() + 6500;
+      while (!(await inDocument('wait')).found) {
+        if (Date.now() >= waitUntil) throw new Error('未找到指定文本，请重新读取页面');
+        await new Promise(resolve => setTimeout(resolve, 200));
+      }
+    } else if (command.action === 'back' || command.action === 'forward' || command.action === 'reload') {
+      const navigate = { back: chrome.tabs.goBack, forward: chrome.tabs.goForward, reload: chrome.tabs.reload }[command.action];
+      await step(navigate.call(chrome.tabs, id));
+      outcome = 'unverified';
+    } else if (command.action === 'scroll') {
+      if (!Number.isInteger(command.delta_y) || !command.delta_y || Math.abs(command.delta_y) > 4000) throw new Error('滚动距离无效');
+      await inDocument('scroll');
+    } else if (command.action === 'select') {
       if (typeof command.text !== 'string' || !command.text.trim() || command.text.length > 4000) {
         throw new Error('没有找到可选取的文本');
       }
@@ -340,36 +539,77 @@ async function execute(message, sender, workbench) {
       copied = await step(inPage(id, pageSelection, [null]));
       if (!copied) throw new Error('请先在页面中选取要复制的文本');
       await chrome.storage.session.set({ [clipboard]: copied });
-    } else if (command.action !== 'read') {
-      await attach();
+    } else {
       const send = (method, params) => step(chrome.debugger.sendCommand(target, method, params));
-      if (command.action === 'paste') {
-        if (!await step(inPage(id, hasEditableFocus))) throw new Error('请先聚焦网页中的可编辑输入框');
-        const text = command.text ?? (await chrome.storage.session.get(clipboard))[clipboard];
-        if (typeof text !== 'string' || !text.length || text.length > 4000) throw new Error('没有可粘贴的文本');
-        await send('Input.insertText', { text });
-      } else {
-        const { x, y, to_x: endX, to_y: endY } = command;
-        if (!point(x, y) || (command.action === 'drag' && !point(endX, endY))) throw new Error('坐标超出网页视口');
-        await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
-        if (command.action === 'drag') {
-          for (let step = 1; step <= 8; step++) {
-            const moveX = x + (endX - x) * step / 8;
-            const moveY = y + (endY - y) * step / 8;
-            await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: moveX, y: moveY, button: 'left', buttons: 1 });
+      if (command.action === 'click' || command.action === 'hover') {
+        if (!command.snapshot_id || !Number.isInteger(command.target_index)) throw new Error('缺少网页快照和目标编号');
+        const before = await inDocument('read');
+        await inDocument('prepare');
+        await attach();
+        let point = await inDocument('prepare');
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+        if (command.action === 'click') {
+          point = await inDocument('arm');
+          if ((await step(chrome.tabs.get(id))).url !== currentTab.url) throw new Error('页面已切换，请重新读取页面');
+          await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 });
+          await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', buttons: 0, clickCount: 1 });
+          const latest = await step(chrome.tabs.get(id)).catch(() => null);
+          if (latest?.url === currentTab.url && !latest.pendingUrl) {
+            if (!(await inDocument('confirm')).hit) throw new Error('未确认点击命中目标，请重新读取页面');
+            const after = await inDocument('read');
+            const signature = ({ title, text, targets }) => JSON.stringify([title, text,
+              targets.map(({ label, role, disabled, checked, has_value, actionable }) =>
+                [label, role, disabled, checked, has_value, actionable])]);
+            return { page: { id, ...after }, outcome: signature(before) === signature(after) ? 'no_visible_change' : 'changed' };
           }
+          outcome = 'unverified';
         }
-        await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: endX ?? x, y: endY ?? y,
-          button: 'left', buttons: 0, clickCount: 1 });
+      } else if (command.action === 'paste' || command.action === 'type') {
+        await attach();
+        if (!await step(inPage(id, hasEditableFocus, [currentTab.url]))) throw new Error('请聚焦支持的可编辑输入框');
+        const text = command.text ?? (await chrome.storage.session.get(clipboard))[clipboard];
+        if (typeof text !== 'string' || !text.length || text.length > 4000) throw new Error('没有可输入的文本');
+        await send('Input.insertText', { text });
+      } else if (command.action === 'keypress') {
+        const key = command.key;
+        const keys = { Enter: 13, Escape: 27, Tab: 9, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39 };
+        if (!Object.prototype.hasOwnProperty.call(keys, key)) throw new Error('按键不受支持');
+        await attach();
+        if (!await step(inPage(id, keyTargetAllowed, [currentTab.url]))) throw new Error('当前控件需要用户在 Chrome 中操作');
+        for (const type of ['rawKeyDown', 'keyUp']) {
+          await send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: keys[key] });
+        }
+      } else {
+        const { viewport } = await inDocument('state');
+        const valid = (x, y) => Number.isInteger(x) && Number.isInteger(y) &&
+          x >= 0 && y >= 0 && x < viewport.width && y < viewport.height;
+        const { x, y, to_x: endX, to_y: endY } = command;
+        if (!valid(x, y) || !valid(endX, endY)) throw new Error('坐标超出网页视口');
+        await attach();
+        if (!await step(inPage(id, safeDragPoints, [currentTab.url, x, y, endX, endY]))) {
+          throw new Error('拖拽坐标无法命中受支持的页面元素');
+        }
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+        await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+        try {
+          for (let n = 1; n <= 8; n++) {
+            await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + (endX - x) * n / 8,
+              y: y + (endY - y) * n / 8, button: 'left', buttons: 1 });
+          }
+        } finally {
+          await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: endX, y: endY, button: 'left', buttons: 0 });
+        }
+        outcome = 'unverified';
       }
     }
     const current = await step(chrome.tabs.get(id)).catch(() => null);
-    if (!usableTab(current, windowId, workbench)) return { name: '操作已完成，页面已离开可用范围' };
-    const page = command.action === 'read' ? before : await step(inPage(id, inspectPage)).catch(() => null);
-    if (!page || page.origin !== originOf(current.url)) {
-      return { name: '操作已完成，页面正在跳转，请重新读取' };
+    if (!usableTab(current, windowId, workbench) || !await hasHostAccess(originOf(current.url))) {
+      return { name: '页面已离开可用范围', outcome: 'unverified' };
     }
-    return { name: page.title, page: { id, ...page }, ...(copied ? { copied } : {}) };
+    if (current.pendingUrl) return { name: '页面正在跳转，请重新读取', outcome: 'unverified' };
+    const page = await inDocument('read', current.url).catch(() => null);
+    return { ...(page ? { page: { id, ...page } } : { name: '页面暂不可读取', outcome: 'unverified' }),
+      ...(copied ? { copied } : {}), ...(outcome ? { outcome } : {}) };
   } finally {
     if (releaseDebugger) await releaseDebugger();
     busyTabs.delete(id);
@@ -383,7 +623,7 @@ async function handle(message, sender) {
   if (sender.tab && sender.frameId === 0 && origin && origin === workbench && !sender.tab.incognito) {
     if (!await hasHostAccess(workbench)) throw new Error('请在 Chrome 扩展设置中允许访问工作台网站');
     if (message.type === 'status') {
-      return { taskWindows: true, version: chrome.runtime.getManifest().version };
+      return { taskWindows: true, verifiedJobs: true, version: chrome.runtime.getManifest().version };
     }
     if (message.type === 'execute') return execute(message, sender, workbench);
     if (message.type === 'window-turns') {
