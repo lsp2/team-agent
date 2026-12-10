@@ -9,13 +9,6 @@ const activeCalls = new Set();
 const activeSetups = new Set();
 let creatingOffscreen;
 
-function safeURL(value) {
-  const url = new URL(value);
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.hash ||
-      [...url.searchParams.keys()].some((key) => sensitiveField.test(key))) throw new Error('请使用不含凭据的 HTTP(S) 地址');
-  return url;
-}
-
 function permission(origin) {
   const { protocol, hostname } = new URL(origin);
   return { origins: [protocol + '//' + hostname + '/*'] };
@@ -30,7 +23,7 @@ async function workbench(sender) {
 }
 
 async function setupWorkBench(tabId, url) {
-  const { origin } = safeURL(url);
+  const { origin } = httpURL(url);
   const app = await chrome.tabs.get(tabId);
   if (app.incognito || new URL(app.url).origin !== origin) throw new Error('工作台页面已更改');
   if (!await chrome.permissions.contains(permission(origin))) throw new Error('请允许工作台站点访问');
@@ -62,12 +55,13 @@ function consentKey(workbench, account, origin) {
 }
 
 async function newSetup(origin, account, platform, tool, transform = true, studioTab = null) {
-  const login = safeURL(platform.login_url);
+  const login = httpURL(platform.login_url, true);
   if (JSON.stringify({ platform, tool }).length > 40_000) throw new Error('请求定义过长');
   if (!/^[a-z][a-z0-9_]{0,27}$/.test(platform.id)) throw new Error('平台标识无效');
-  if (tool && (safeURL(tool.url).origin !== login.origin || !['GET', 'POST'].includes(tool.method))) {
+  if (tool && (httpURL(tool.url).origin !== login.origin || !['GET', 'POST'].includes(tool.method))) {
     throw new Error('业务接口必须与登录页同源');
   }
+  if (tool && containsCredentials(tool.body)) throw new Error('接口测试正文不能包含密码或验证码');
   const key = setupPrefix + consentKey(origin, account, login.origin);
   const { [key]: previous } = await chrome.storage.session.get(key);
   if (previous && previous.until > Date.now() && previous.workbench === origin && previous.studioTab === studioTab && !tool && !previous.tool) {
@@ -98,7 +92,7 @@ async function lookupSetup(id) {
 }
 
 async function platformTab(platform, open) {
-  const url = safeURL(platform.login_url);
+  const url = httpURL(platform.login_url, true);
   const key = 'tab:' + url.origin;
   const { [key]: tabId } = await chrome.storage.session.get(key);
   const tab = tabId && await chrome.tabs.get(tabId).catch(() => null);
@@ -112,8 +106,8 @@ async function platformTab(platform, open) {
 }
 
 async function runRequest(platform, tool, arguments_, preview = false, transform = true) {
-  const url = safeURL(tool.url);
-  if (!['GET', 'POST'].includes(tool.method) || url.origin !== safeURL(platform.login_url).origin ||
+  const url = httpURL(tool.url);
+  if (!['GET', 'POST'].includes(tool.method) || url.origin !== httpURL(platform.login_url, true).origin ||
       !Array.isArray(tool.dynamic_headers) || tool.dynamic_headers.some((name) => name !== 'x-client') ||
       Object.keys(tool.headers).some((name) => !['accept', 'accept-language', 'content-type'].includes(name))) {
     return { error: '工具定义无效' };
@@ -165,7 +159,7 @@ async function execute(workbenchOrigin, action) {
   const tool = bundle.tools.find((item) => item.id === action.tool_id);
   const platform = tool && bundle.platforms.find((item) => item.id === tool.platform_id);
   if (!platform) throw new Error('当前扩展没有此工具');
-  const { origin } = safeURL(platform.login_url);
+  const { origin } = httpURL(platform.login_url, true);
   if (origin === workbenchOrigin) throw new Error('数据工具不能访问工作台自身的接口');
   const key = consentKey(workbenchOrigin, action.account, origin);
   const { [key]: approved } = await chrome.storage.local.get(key);
@@ -203,7 +197,7 @@ async function dispatch(message, sender) {
   }
   if (sender.url?.split('#')[0] === chrome.runtime.getURL('setup.html')) {
     const record = await lookupSetup(message.id);
-    const origin = safeURL(record.platform.login_url).origin;
+    const origin = httpURL(record.platform.login_url, true).origin;
     if (message.type === 'read-setup') return { platform: record.platform, tool: record.tool, draft: record.studioTab !== null, permission: permission(origin) };
     if (message.type === 'confirm-setup') {
       if (record.result) return record.result;

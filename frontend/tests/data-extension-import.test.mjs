@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { test } from 'node:test'
+import { transformWithEsbuild } from 'vite'
+
+const source = await readFile(new URL('../src/features/data-extension/import-fetch.ts', import.meta.url), 'utf8')
+const { code } = await transformWithEsbuild(source, 'import-fetch.ts', { format: 'cjs' })
+const module = { exports: {} }
+new Function('require', 'module', 'exports', code)(createRequire(import.meta.url), module, module.exports)
+const { importFetch } = module.exports
+
+const loginEndpoint = 'http://example.test:880/api/v1/user/verify'
+function copiedRequest(url, body) {
+  return 'fetch(' + JSON.stringify(url) + ', ' + JSON.stringify({
+    headers: { accept: 'application/json, text/plain, */*', 'content-type': 'application/json;charset=UTF-8' },
+    body: JSON.stringify(body), method: 'POST', credentials: 'omit',
+  }) + ');'
+}
+
+test('a login POST is recognized without exporting username, password or 2FA data', () => {
+  const result = importFetch(copiedRequest(loginEndpoint, { username: 'sample', password: '', code2fa: '' }))
+  assert.deepEqual(result, { kind: 'sign-in', origin: 'http://example.test:880' })
+})
+
+test('an ordinary POST remains available as a JSON request', () => {
+  const result = importFetch(copiedRequest('http://example.test:880/api/account', { limit: 1 }))
+  assert.equal(result.kind, 'request')
+  assert.equal(result.method, 'POST')
+  assert.deepEqual(result.body, { limit: 1 })
+})

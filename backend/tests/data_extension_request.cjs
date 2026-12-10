@@ -39,3 +39,11 @@ test('request uses same-origin browser credentials and generates a new x-client'
   assert.equal(fetch.mock.callCount(), 2);
   delete global.location;
 });
+
+test('login navigation preserves a hash route while HTTP requests reject fragments', () => {
+  const { httpURL } = require('../app/data_extension/assets/request.js');
+  const login = 'http://example.test:880/#/auth/login';
+  assert.equal(httpURL(login, true).href, login);
+  assert.throws(() => httpURL(login));
+  assert.throws(() => httpURL(login + '?access_token=example', true));
+});

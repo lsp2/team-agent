@@ -55,8 +55,28 @@ async function requestJSON(plan, expectedOrigin) {
   }
 }
 
-const sensitiveField = /password|passwd|secret|credential|authorization|cookie|token|session.?id|api.?key|csrf|signature|^sid$|^jwt$/i;
+const sensitiveField = /password|passwd|^passcode$|^totp$|code.?2fa|two.?factor|(^|_)otp($|_)|secret|credential|authorization|cookie|token|session.?id|api.?key|csrf|signature|^sid$|^jwt$/i;
 const prototypeField = /^(?:__proto__|constructor|prototype)$/;
+
+function httpURL(value, allowFragment = false) {
+  let url;
+  try { url = new URL(value); }
+  catch { throw new Error('请输入有效的 HTTP(S) 地址'); }
+  const hash = url.hash.slice(1);
+  const queryStart = hash.indexOf('?');
+  const fragmentQuery = queryStart >= 0 ? hash.slice(queryStart + 1) : hash.includes('=') ? hash : '';
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || (!allowFragment && hash) ||
+      [...url.searchParams.keys(), ...new URLSearchParams(fragmentQuery).keys()].some((key) => sensitiveField.test(key))) {
+    throw new Error(allowFragment ? '登录页地址不能包含凭据' : '接口地址须为不含凭据和片段的 HTTP(S) 地址');
+  }
+  return url;
+}
+
+function containsCredentials(data) {
+  if (data === null || typeof data !== 'object') return false;
+  return Object.entries(data).some(([key, value]) => sensitiveField.test(key) || containsCredentials(value));
+}
+
 
 function project(data, fields) {
   const pick = {};
@@ -98,4 +118,4 @@ function exampleFields(value, path = '', result = [], depth = 0) {
   return result;
 }
 
-if (typeof module !== 'undefined') module.exports = { requestJSON, project, publicJSON, exampleFields };
+if (typeof module !== 'undefined') module.exports = { httpURL, requestJSON, project, publicJSON, exampleFields };

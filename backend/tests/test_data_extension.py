@@ -199,3 +199,19 @@ def test_data_job_is_claimed_only_by_matching_extension_and_rechecks_agent_bindi
             assert client.post(f"{root}/{second}/authorize", json={"client_id": client_id}).status_code == 403
     finally:
         engine.dispose()
+
+
+def test_login_preserves_spa_route_and_accepts_a_same_origin_post_probe():
+    data = sample()
+    platform = data["platforms"][0] | {
+        "login_url": "https://sales.example/#/auth/login",
+        "probe": {"url": "https://sales.example/api/account", "method": "POST", "body": {"limit": 1}},
+    }
+    data["platforms"] = [platform]
+    definition = Catalog.model_validate(data).platforms[0]
+    assert str(definition.login_url).endswith("/#/auth/login")
+    assert definition.probe.method == "POST" and definition.probe.body == {"limit": 1}
+    with pytest.raises(ValidationError):
+        Catalog.model_validate(data | {"platforms": [platform | {"login_url": "https://sales.example/#/auth/login?access_token=example"}]})
+    with pytest.raises(ValidationError):
+        Catalog.model_validate(data | {"platforms": [platform | {"probe": platform["probe"] | {"body": {"code2fa": "example"}}}]})

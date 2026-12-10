@@ -1,6 +1,5 @@
 import { createRoot } from 'react-dom/client'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Toaster } from '@/components/ui/sonner'
 import '@/styles/index.css'
 import { DataExtensionConfiguration } from './configuration'
 import { installedCatalog } from './studio-api'
@@ -15,7 +14,6 @@ void installedCatalog().then((catalog) => {
         <p className='text-sm text-muted-foreground'>当前版本 {catalog.version}。打包后可在工作台连接器页面上传发布。</p>
       </header>
       <DataExtensionConfiguration initial={{ platforms: catalog.platforms, tools: catalog.tools }} version={catalog.version} />
-      <Toaster />
     </main>,
   )
 }).catch(() => root.render(

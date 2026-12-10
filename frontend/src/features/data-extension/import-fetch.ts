@@ -1,7 +1,8 @@
 import { parse } from 'acorn'
-import type { DataTool } from './catalog'
+import type { DataRequest } from './catalog'
 
-const sensitive = /password|passwd|secret|credential|authorization|cookie|token|session.?id|api.?key|csrf|signature|^sid$|^jwt$/i
+const sensitive = /password|passwd|^passcode$|^totp$|code.?2fa|two.?factor|(^|_)otp($|_)|secret|credential|authorization|cookie|token|session.?id|api.?key|csrf|signature|^sid$|^jwt$/i
+const signInField = /password|passwd|^passcode$|code.?2fa|two.?factor|^otp$|^totp$/i
 const publicHeaders = ['accept', 'accept-language', 'content-type']
 
 function object(value: unknown): Record<string, unknown> {
@@ -15,7 +16,14 @@ function cleanBody(value: unknown): unknown {
   return Object.fromEntries(Object.entries(value).filter(([name]) => !sensitive.test(name)).map(([name, item]) => [name, cleanBody(item)]))
 }
 
-export function importFetch(code: string): Pick<DataTool, 'url' | 'method' | 'headers' | 'dynamic_headers' | 'body'> & { dropped: string[] } {
+function hasSignInField(value: unknown): boolean {
+  if (value === null || typeof value !== 'object') return false
+  return Object.entries(value).some(([key, item]) => signInField.test(key) || hasSignInField(item))
+}
+
+type ImportedFetch = ({ kind: 'request'; dropped: string[] } & DataRequest) | { kind: 'sign-in'; origin: string }
+
+export function importFetch(code: string): ImportedFetch {
   if (!code.trim() || code.length > 80_000) throw new Error('请粘贴有效的 Copy as fetch 文本')
   const ast = parse(code, { ecmaVersion: 2022, allowAwaitOutsideFunction: true })
   const statement = ast.body[0]
@@ -39,8 +47,8 @@ export function importFetch(code: string): Pick<DataTool, 'url' | 'method' | 'he
   const init = config ? object(JSON.parse(code.slice(config.start, config.end))) : {}
   const method = String(init.method || 'GET').toUpperCase()
   if (method !== 'GET' && method !== 'POST') throw new Error('只支持 GET 和用于查询的 POST')
-  const headers: DataTool['headers'] = {}
-  const dynamic_headers: DataTool['dynamic_headers'] = []
+  const headers: DataRequest['headers'] = {}
+  const dynamic_headers: DataRequest['dynamic_headers'] = []
   for (const [key, value] of Object.entries(init.headers === undefined ? {} : object(init.headers))) {
     const name = key.toLowerCase()
     if (name === 'x-client') {
@@ -56,8 +64,9 @@ export function importFetch(code: string): Pick<DataTool, 'url' | 'method' | 'he
   if (method === 'POST' && init.body != null) {
     if (typeof init.body !== 'string') throw new Error('POST 查询只接受 JSON 字符串正文')
     const original = object(JSON.parse(init.body))
+    if (hasSignInField(original)) return { kind: 'sign-in', origin: url.origin }
     body = object(cleanBody(original))
     if (JSON.stringify(body) !== JSON.stringify(original)) dropped.add('正文中的敏感字段')
   }
-  return { url: url.href, method, headers, dynamic_headers, body, dropped: [...dropped] }
+  return { kind: 'request', url: url.href, method, headers, dynamic_headers, body, dropped: [...dropped] }
 }
