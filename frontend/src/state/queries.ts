@@ -18,12 +18,6 @@ export interface OverviewStatus {
   services: { model_providers: number | null; knowledge: boolean; object_store: boolean }
 }
 
-export interface ConnectorStatus {
-  enabled: boolean
-  providers: string[]
-  capabilities: string[]
-}
-
 async function getJson<T>(path: string): Promise<T> {
   const response = await fetch('/api/v1' + path, { headers: { Accept: 'application/json' } })
   if (!response.ok) throw new Error('服务返回 ' + response.status)
@@ -40,13 +34,5 @@ export function useOverview(scope: string, enabled: boolean) {
     queryFn: () => getJson<OverviewStatus>('/overview'),
     enabled,
     staleTime: 0,
-  })
-}
-
-export function useConnectors(enabled: boolean) {
-  return useQuery({
-    queryKey: ['connectors'],
-    queryFn: () => getJson<ConnectorStatus>('/connectors/local'),
-    enabled,
   })
 }

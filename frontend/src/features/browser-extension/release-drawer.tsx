@@ -12,10 +12,13 @@ import { cn } from '@/lib/utils'
 import { createRecord, getUpload, initiateUpload, MAX_UPLOAD_SIZE, uploadFileParts, type ResumeRecord } from '@/features/uploads/upload-api'
 import { browserApi, type BrowserRelease } from './api'
 
-export function BrowserReleaseDrawer({ version, close, onPublished }: {
+export function BrowserReleaseDrawer({ version, close, onPublished, extensionName = "浏览器扩展", uploadPackage, fileLimit = MAX_UPLOAD_SIZE }: {
   version: string
   close: () => void
   onPublished: (release: BrowserRelease) => void
+  extensionName?: string
+  fileLimit?: number
+  uploadPackage?: (file: File, version: string, description: string, signal: AbortSignal) => Promise<BrowserRelease>
 }) {
   const id = useId()
   const picker = useRef<HTMLInputElement>(null)
@@ -33,8 +36,8 @@ export function BrowserReleaseDrawer({ version, close, onPublished }: {
   function select(files: FileList | null) {
     const next = files?.item(0)
     if (!next) return
-    if (files?.length !== 1 || !next.name.toLowerCase().endsWith('.zip') || !next.size || next.size > MAX_UPLOAD_SIZE) {
-      toast.error('请选择一个不超过 512 MiB 的 ZIP 扩展包')
+    if (files?.length !== 1 || !next.name.toLowerCase().endsWith('.zip') || !next.size || next.size > fileLimit) {
+      toast.error('请选择一个不超过 ' + (fileLimit >= 1024 ** 2 ? fileLimit / 1024 ** 2 + ' MiB' : fileLimit / 1024 + ' KiB') + ' 的 ZIP 扩展包')
       return
     }
     stagedUpload.current = undefined
@@ -50,15 +53,20 @@ export function BrowserReleaseDrawer({ version, close, onPublished }: {
     setSaving(true)
     try {
       const { signal } = controller
-      const pending = stagedUpload.current ?? createRecord(file)
-      stagedUpload.current = pending
-      const record = pending.uploadId ? await getUpload(pending.uploadId, signal) : await initiateUpload(pending, signal)
-      stagedUpload.current = { ...pending, uploadId: record.id }
-      const upload = await uploadFileParts(file, record, signal, (bytes) => setProgress(Math.floor(bytes * 100 / file.size)))
+      let release
+      if (uploadPackage) {
+        release = await uploadPackage(file, version, description, signal)
+      } else {
+        const pending = stagedUpload.current ?? createRecord(file)
+        stagedUpload.current = pending
+        const record = pending.uploadId ? await getUpload(pending.uploadId, signal) : await initiateUpload(pending, signal)
+        stagedUpload.current = { ...pending, uploadId: record.id }
+        const upload = await uploadFileParts(file, record, signal, (bytes) => setProgress(Math.floor(bytes * 100 / file.size)))
+        if (signal.aborted) return
+        release = await browserApi.publish(upload.id, version, description)
+      }
       if (signal.aborted) return
-      const release = await browserApi.publish(upload.id, version, description)
-      if (signal.aborted) return
-      toast.success('已发布浏览器扩展 ' + release.version)
+      toast.success('已发布' + extensionName + ' ' + release.version)
       onPublished(release)
     } catch (failure) {
       if (!controller.signal.aborted) toast.error(failure instanceof Error ? failure.message : '发布失败，请重试')
@@ -72,15 +80,15 @@ export function BrowserReleaseDrawer({ version, close, onPublished }: {
     <Sheet open onOpenChange={(open) => { if (!open && !saving) close() }}>
       <SheetContent side='right' showCloseButton={!saving} className='gap-0 overflow-hidden sm:max-w-lg'>
         <SheetHeader className='shrink-0 border-b pe-12'>
-          <SheetTitle>上传浏览器扩展版本</SheetTitle>
-          <SheetDescription>上传包含 manifest.json 的 ZIP 压缩包。</SheetDescription>
+          <SheetTitle>上传{extensionName}版本</SheetTitle>
+          <SheetDescription>{uploadPackage ? "上传配置端为当前版本打包的 ZIP 扩展。" : "上传包含 manifest.json 的 ZIP 压缩包。"}</SheetDescription>
         </SheetHeader>
         <ScrollArea className='min-h-0 flex-1 p-4' viewportClassName='p-1.5'>
           <form id={id} className='grid gap-5' onSubmit={publish}>
             <Field className='gap-2'>
               <FieldLabel htmlFor={id + '-version'}>版本号</FieldLabel>
               <Input id={id + '-version'} value={version} readOnly />
-              <FieldDescription>平台发布时自动分配版本，并同步 ZIP 内的扩展版本。</FieldDescription>
+              <FieldDescription>{uploadPackage ? "请使用此版本号打包。" : "平台发布时自动分配版本，并同步 ZIP 内的扩展版本。"}</FieldDescription>
             </Field>
             <Field className='gap-2'>
               <FieldLabel htmlFor={id + '-file'}>扩展压缩包</FieldLabel>
@@ -106,7 +114,7 @@ export function BrowserReleaseDrawer({ version, close, onPublished }: {
                     onClick={() => { setFile(null); stagedUpload.current = undefined; setProgress(undefined) }}><X /></Button>}
                 </div>
                 {saving && <p role='status' className='text-sm text-muted-foreground'>
-                  {progress === undefined ? '正在准备上传…' : progress < 100 ? '正在上传 ' + progress + '%' : '正在发布…'}
+                  {uploadPackage ? '正在上传并发布…' : progress === undefined ? '正在准备上传…' : progress < 100 ? '正在上传 ' + progress + '%' : '正在发布…'}
                 </p>}
               </Empty>
             </Field>

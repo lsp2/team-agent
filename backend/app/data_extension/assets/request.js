@@ -1,0 +1,101 @@
+/* This function is serialized by chrome.scripting; it cannot use worker globals. */
+async function requestJSON(plan, expectedOrigin) {
+  if (location.origin !== expectedOrigin) return { error: '登录页尚未返回目标平台，请完成登录后重试' };
+  const uri = new URL(plan.url);
+  if (uri.origin !== expectedOrigin || uri.username || uri.password || !['GET', 'POST'].includes(plan.method)) {
+    return { error: '目标地址与已授权的平台不一致' };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8500);
+  try {
+    const headers = new Headers(plan.headers);
+    if (plan.dynamic_headers.includes('x-client')) {
+      const bytes = crypto.getRandomValues(new Uint8Array(16));
+      bytes[6] = (bytes[6] & 15) | 64;
+      bytes[8] = (bytes[8] & 63) | 128;
+      const value = Array.from(bytes, (part) => part.toString(16).padStart(2, '0')).join('');
+      headers.set('x-client', value.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5'));
+    }
+    if (plan.body !== null) headers.set('content-type', 'application/json');
+    const response = await fetch(uri.href, {
+      method: plan.method, headers, credentials: 'same-origin', mode: 'same-origin', redirect: 'manual',
+      cache: 'no-store', referrerPolicy: 'no-referrer', signal: controller.signal,
+      body: plan.body === null ? undefined : JSON.stringify(plan.body),
+    });
+    if (response.status === 401 || response.type === 'opaqueredirect') {
+      return { login: true, error: '接口需要登录或当前账号无访问权限' };
+    }
+    if (response.status === 403) return { error: '当前登录账号无权访问此接口（HTTP 403）' };
+    if (!response.ok) return { error: '接口请求失败（HTTP ' + response.status + '）' };
+    if (!/^application\/(?:json|[\w.+-]+\+json)(?:\s*;|$)/i.test(response.headers.get('content-type') || '')) {
+      return { error: '接口未返回 JSON，请确认已登录且地址正确' };
+    }
+    if (!response.body) return { error: '接口返回为空' };
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let size = 0;
+    let raw = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 1024 * 1024) {
+        controller.abort();
+        return { error: '接口返回超过 1 MiB，请缩小查询范围' };
+      }
+      raw += decoder.decode(value, { stream: true });
+    }
+    raw += decoder.decode();
+    return { data: JSON.parse(raw) };
+  } catch {
+    return { error: controller.signal.aborted ? '接口请求超时' : '接口不可访问或 JSON 格式无效' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const sensitiveField = /password|passwd|secret|credential|authorization|cookie|token|session.?id|api.?key|csrf|signature|^sid$|^jwt$/i;
+const prototypeField = /^(?:__proto__|constructor|prototype)$/;
+
+function project(data, fields) {
+  const pick = {};
+  let remaining = 6000;
+  for (const pointer of fields) {
+    const path = pointer.slice(1).split('/').map((part) => part.replace(/~1/g, '/').replace(/~0/g, '~'));
+    let value = data;
+    for (const key of path) {
+      if (sensitiveField.test(key) || prototypeField.test(key) || value === null ||
+          typeof value !== 'object' || !Object.hasOwn(value, key)) {
+        value = undefined;
+        break;
+      }
+      value = value[key];
+    }
+    if (value === undefined) continue;
+    const result = JSON.stringify(value, (key, item) => sensitiveField.test(key) || prototypeField.test(key) ? undefined : item);
+    if (result.length > remaining) throw new Error('选中的返回字段过大，请缩小范围或先用脚本裁剪');
+    remaining -= result.length + pointer.length;
+    pick[pointer] = JSON.parse(result);
+  }
+  if (!Object.keys(pick).length) throw new Error('返回值没有匹配的字段，请检查 JSON 路径');
+  return JSON.stringify(pick);
+}
+
+function publicJSON(value) {
+  return JSON.parse(JSON.stringify(value, (key, item) => sensitiveField.test(key) || prototypeField.test(key) ? undefined : item));
+}
+
+function exampleFields(value, path = '', result = [], depth = 0) {
+  if (!value || typeof value !== 'object' || depth >= 5 || result.length >= 60) return result;
+  for (const [key, child] of Object.entries(value).slice(0, 30)) {
+    if (result.length >= 60 || sensitiveField.test(key) || prototypeField.test(key)) continue;
+    const pointer = path + '/' + key.replace(/~/g, '~0').replace(/\//g, '~1');
+    if (pointer.length > 160) continue;
+    result.push(pointer);
+    if (!Array.isArray(value) || key === '0') exampleFields(child, pointer, result, depth + 1);
+  }
+  return result;
+}
+
+if (typeof module !== 'undefined') module.exports = { requestJSON, project, publicJSON, exampleFields };

@@ -5,7 +5,7 @@ type Queue = { workspaces: Set<Workspace>; polling: boolean; cursor: number }
 const queues = new Map<string, Queue>()
 const heartbeatLimit = 150_000
 
-async function receiveJobs(scope: string, queue: Queue) {
+async function receiveJobs(key: string, scope: string, dataConnector: boolean, queue: Queue) {
   if (queue.polling) return
   queue.polling = true
   let failures = 0
@@ -21,7 +21,7 @@ async function receiveJobs(scope: string, queue: Queue) {
       const [first, ...others] = [...available.slice(start), ...available.slice(0, start)].slice(0, 50)
       queue.cursor += 50
       try {
-        const job = await browserApi.claim(first.clientId, undefined, others.map((workspace) => workspace.clientId), scope)
+        const job = await browserApi.claim(first.clientId, undefined, others.map((workspace) => workspace.clientId), scope, dataConnector)
         failures = 0
         if (!job) continue
         const workspace = [first, ...others].find((item) => item.clientId === job.client_id && queue.workspaces.has(item))
@@ -36,37 +36,41 @@ async function receiveJobs(scope: string, queue: Queue) {
     }
   } finally {
     queue.polling = false
-    if (!queue.workspaces.size) queues.delete(scope)
+    if (!queue.workspaces.size) queues.delete(key)
   }
 }
 
 type WorkerMessage =
-  | { type: 'register'; scope: string; clientId: string }
+  | { type: 'register'; scope: string; clientId: string; dataConnector: boolean }
   | { type: 'ready' | 'heartbeat' | 'unregister' }
 
 const worker = globalThis as unknown as { onconnect: (event: MessageEvent) => void }
 worker.onconnect = ({ ports: [port] }) => {
   let workspace: Workspace | undefined
+  let key: string | undefined
   let scope: string | undefined
+  let dataConnector = false
   port.onmessage = ({ data }: MessageEvent<WorkerMessage>) => {
     if (data.type === 'register') {
-      if (workspace && scope) queues.get(scope)?.workspaces.delete(workspace)
+      if (workspace && key) queues.get(key)?.workspaces.delete(workspace)
       scope = data.scope
-      const queue = queues.get(scope) ?? { workspaces: new Set(), polling: false, cursor: 0 }
+      dataConnector = data.dataConnector
+      key = (dataConnector ? "data:" : "browser:") + scope
+      const queue = queues.get(key) ?? { workspaces: new Set(), polling: false, cursor: 0 }
       if ([...queue.workspaces].some((entry) => entry.clientId === data.clientId && Date.now() - entry.seenAt <= heartbeatLimit)) {
         port.postMessage({ type: 'duplicate' })
         return
       }
       workspace = { port, clientId: data.clientId, seenAt: Date.now(), busy: false }
       queue.workspaces.add(workspace)
-      queues.set(scope, queue)
+      queues.set(key, queue)
       port.postMessage({ type: 'registered' })
-      void receiveJobs(scope, queue)
-    } else if (workspace && scope) {
-      const queue = queues.get(scope)
+      void receiveJobs(key, scope, dataConnector, queue)
+    } else if (workspace && key && scope) {
+      const queue = queues.get(key)
       if (data.type === 'unregister') {
         queue?.workspaces.delete(workspace)
-        if (queue && !queue.polling && !queue.workspaces.size) queues.delete(scope)
+        if (queue && !queue.polling && !queue.workspaces.size) queues.delete(key)
         workspace = undefined
         return
       }
@@ -77,7 +81,7 @@ worker.onconnect = ({ ports: [port] }) => {
       workspace.seenAt = Date.now()
       if (data.type === 'ready') {
         workspace.busy = false
-        void receiveJobs(scope, queue)
+        void receiveJobs(key, scope, dataConnector, queue)
       }
     }
   }

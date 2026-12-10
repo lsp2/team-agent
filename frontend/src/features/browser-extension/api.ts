@@ -17,6 +17,7 @@ export type BrowserConnection = { version: string; taskWindows?: boolean; verifi
 type BrowserTab = { id: number; title: string; origin: string }
 export type BrowserResult = {
   error?: string
+  text?: string
   name?: string
   tabs?: BrowserTab[]
   page?: BrowserTab & { text: string; viewport: { width: number; height: number } }
@@ -42,9 +43,9 @@ export const browserApi = {
   release: (signal?: AbortSignal) => request('', signal) as Promise<BrowserRelease>,
   publish: (upload_id: string, version: string, description: string) =>
     request('/releases', undefined, { upload_id, version, description }) as Promise<BrowserRelease>,
-  claim: (client_id: string, signal?: AbortSignal, other_client_ids?: string[], scope?: string) =>
+  claim: (client_id: string, signal?: AbortSignal, other_client_ids?: string[], scope?: string, data_connector = false) =>
     request('/jobs/claim?wait_seconds=' + (other_client_ids ? 12 : 18), signal, {
-      client_id, other_client_ids, scope: scope ? JSON.parse(scope) : undefined,
+      client_id, other_client_ids, data_connector, scope: scope ? JSON.parse(scope) : undefined,
     }) as Promise<BrowserJob | null>,
   finish: (job: string, client_id: string, result: BrowserResult, signal?: AbortSignal) =>
     request('/jobs/' + encodeURIComponent(job) + '/finish', signal, { client_id, result }),

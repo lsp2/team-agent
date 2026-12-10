@@ -94,13 +94,14 @@ export type SendInput = {
   model: string | null
   difficulty: RunDifficulty
   browser_client_id?: string
+  data_client_id?: string
   skill_ids: string[]
   upload_ids: string[]
   library_ids: string[]
   file_references: { turn_id: string; file_id: string }[]
   personal_file_ids: string[]
 }
-export type RetryInput = { request_id: string; retry_turn_id: string; continue_reply?: boolean; browser_client_id?: string }
+export type RetryInput = { request_id: string; retry_turn_id: string; continue_reply?: boolean; browser_client_id?: string; data_client_id?: string }
 type TurnEvent =
   | { type: 'start'; turn: Turn }
   | { type: 'snapshot'; turn: Turn }
@@ -177,7 +178,7 @@ export const chatApi = {
   async stream(id: string, input: SendInput | RetryInput, signal: AbortSignal, onEvent: (event: TurnEvent) => void) {
     const path = '/' + id + '/turns'
     const retry = 'retry_turn_id' in input ? input : undefined
-    const payload = retry ? { request_id: retry.request_id, browser_client_id: retry.browser_client_id, continue_reply: retry.continue_reply } : input
+    const payload = retry ? { request_id: retry.request_id, browser_client_id: retry.browser_client_id, data_client_id: retry.data_client_id, continue_reply: retry.continue_reply } : input
     const response = await request(retry ? path + '/' + encodeURIComponent(retry.retry_turn_id) + '/retry' : path, {
       method: 'POST', headers: jsonHeaders, body: JSON.stringify(payload), signal,
     })

@@ -20,6 +20,7 @@ from .chat import router as chat, shutdown_chat_tasks
 from .chat_queue import maintain_chat_queue
 from .collaboration import router as collaboration
 from .collaboration_worker import maintain_collaboration
+from .data_extension.releases import router as data_releases
 from .db import Database
 from .documents import router as document_routes
 from .expert_teams import Team as _ExpertTeam, router as expert_teams  # Register its table before create_all.
@@ -66,7 +67,7 @@ def module(module_id: str):
 
 @core.get("/connectors/local")
 def connectors():
-    return {"enabled": False, "providers": ["desktop", "browser-extension"], "capabilities": []}
+    return {"enabled": False, "providers": ["browser-extension", "data-extension"], "capabilities": []}
 
 
 @core.get("/integrations/status")
@@ -139,7 +140,7 @@ def create_app(config=None, transport=None):
     async def invalid(request, exc):
         return JSONResponse({"detail": "请求参数无效", "request_id": request.state.request_id}, status_code=422)
 
-    for router in (core, integrations, identity, user_directory, role_directory, document_routes, uploads, agents, expert_teams, skills, knowledge, platform, chat, approvals, browser_releases, browser_jobs, automation, collaboration, personal_files, evolution, overview):
+    for router in (core, integrations, identity, user_directory, role_directory, document_routes, uploads, agents, expert_teams, skills, knowledge, platform, chat, approvals, browser_releases, browser_jobs, data_releases, automation, collaboration, personal_files, evolution, overview):
         app.include_router(router, prefix="/api/v1")
     app.include_router(agent_knowledge, prefix="/api/v1")
     return app

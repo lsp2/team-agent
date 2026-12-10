@@ -1,5 +1,5 @@
 import { PersonalFilesPage } from '@/features/personal-files'
-import { useChatBrowser } from '@/features/browser-extension/use-chat-browser'
+import { useChatBrowser, useChatDataConnector } from '@/features/browser-extension/use-chat-browser'
 import { AutomationPage } from '@/features/automation'
 import { EvolutionPage } from '@/features/evolution'
 import { ApprovalsPage } from '@/features/approvals'
@@ -30,7 +30,7 @@ import { ResourceListPage } from '@/pages/resource-list'
 import { RolePermissionsPage } from '@/pages/role-permissions'
 import { UserDirectoryPage } from '@/pages/user-directory'
 import { WorkflowPage } from '@/pages/workflow'
-import { useConnectors, useModules, useOverview } from '@/state/queries'
+import { useModules, useOverview } from '@/state/queries'
 
 const ChatPage = lazy(() => import('@/pages/chat').then((module) => ({ default: module.ChatPage })))
 
@@ -78,8 +78,8 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
   const queryClient = useQueryClient()
   const modules = useModules()
   const overview = useOverview(scope, route === 'overview')
-  const connectors = useConnectors(route === 'connectors')
   const { clientId: browserClientId } = useChatBrowser(scope, hasPermission(session, 'agents.read'))
+  const { clientId: dataClientId } = useChatDataConnector(scope, hasPermission(session, 'agents.read'))
 
   useEffect(() => {
     window.scrollTo(0, 0)
@@ -161,7 +161,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     }
     if (route === 'chat') return can('agents.read')
       ? <Suspense fallback={<Skeleton className='h-40 w-full' />}>
-        <ChatPage key={scope} scope={scope} browserClientId={browserClientId} canUpload={can('uploads.write')} canReadFiles={can('uploads.read')}
+        <ChatPage key={scope} scope={scope} browserClientId={browserClientId} dataClientId={dataClientId} canUpload={can('uploads.write')} canReadFiles={can('uploads.read')}
           canFeedback={can('agents.write')} />
       </Suspense>
       : <Alert><AlertDescription>当前角色无法使用智能体对话</AlertDescription></Alert>
@@ -181,14 +181,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
       return <KnowledgePage scope={scope} canWrite={can('knowledge.write')} canShare={can('knowledge.share')}
         canUpload={can('uploads.write') && can('uploads.read')} />
     }
-    if (route === 'connectors') {
-      if (connectors.isPending) return <Skeleton className='h-48 w-full' aria-label='正在加载连接器' />
-      if (connectors.isError) return <Alert variant='destructive'>
-        <AlertTitle>无法加载连接器</AlertTitle>
-        <AlertDescription><Button size='sm' variant='outline' onClick={() => void connectors.refetch({ cancelRefetch: false })}>重新加载</Button></AlertDescription>
-      </Alert>
-      return <ConnectorsPage plugin={connectors.data} />
-    }
+    if (route === 'connectors') return <ConnectorsPage />
     if (route === 'users') {
       return can('identity.manage') ? <UserDirectoryPage session={session} sessionClient={sessionClient} />
         : <Alert><AlertDescription>当前角色无法访问用户管理</AlertDescription></Alert>

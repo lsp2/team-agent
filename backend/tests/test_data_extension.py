@@ -1,0 +1,201 @@
+from io import BytesIO
+import json
+from zipfile import ZipFile
+
+import pytest
+from pydantic import ValidationError
+
+from app.data_extension import releases
+from app.data_extension.config import Catalog
+from app.data_extension.releases import archive_catalog, package_catalog
+
+
+@pytest.fixture(autouse=True)
+def studio_assets(tmp_path, monkeypatch):
+    if not (releases.STUDIO / "extension-studio.html").is_file():
+        studio = tmp_path / "studio"
+        studio.mkdir()
+        (studio / "extension-studio.html").write_text("<!doctype html>")
+        monkeypatch.setattr(releases, "STUDIO", studio)
+    releases.package_revision.cache_clear()
+
+
+def sample(**tool):
+    return {
+        "platforms": [{"id": "sales", "name": "Sales", "login_url": "https://sales.example/login"}],
+        "tools": [{
+            "id": "find", "platform_id": "sales", "name": "Find", "description": "Find sales items",
+            "url": "https://sales.example/api/items", "parameters": ["q"], "fields": ["/items"],
+            "dynamic_headers": ["x-client"], **tool,
+        }],
+    }
+
+
+def test_package_contains_definitions_and_only_built_in_executable_assets():
+    catalog = Catalog.model_validate(sample(script="return { items: data.items.slice(0, 5) };"))
+    package = package_catalog(catalog, "1.0.3")
+    with ZipFile(BytesIO(package)) as files:
+        manifest = json.loads(files.read("manifest.json"))
+        assert manifest["version"] == "1.0.3"
+        assert manifest["minimum_chrome_version"] == "109"
+        assert "cookies" not in manifest["permissions"]
+        assert "host_permissions" not in manifest
+        assert manifest["background"]["service_worker"] in files.namelist()
+        assert "studio/extension-studio.html" in files.namelist()
+        assert b'studio/extension-studio.html' in files.read("popup.html")
+    assert archive_catalog(package, "1.0.3") == catalog
+
+
+@pytest.mark.parametrize("changes", [
+    {"headers": {"Authorization": "Bearer example"}},
+    {"headers": {"Cookie": "sid=example"}},
+    {"url": "https://other.example/api"},
+    {"url": "https://sales.example/api?access_token=example"},
+    {"method": "POST", "body": {"filters": {"password": "example"}}},
+    {"parameters": ["session_id"]},
+    {"fields": []},
+])
+def test_release_rejects_credentials_cross_origin_and_unbounded_results(changes):
+    with pytest.raises(ValidationError):
+        Catalog.model_validate(sample(**changes))
+
+
+def test_archive_rejects_replaced_executable():
+    catalog = Catalog.model_validate(sample())
+    package = package_catalog(catalog, "1.0.3")
+    from fastapi import HTTPException
+
+    output = BytesIO()
+    with ZipFile(BytesIO(package)) as original, ZipFile(output, "w") as changed:
+        for name in original.namelist():
+            changed.writestr(name, b"modified" if name == "background.js" else original.read(name))
+    with pytest.raises(HTTPException) as error:
+        archive_catalog(output.getvalue(), "1.0.3")
+    assert error.value.status_code == 422
+
+
+def unsigned_package(catalog, version):
+    source = package_catalog(catalog, version)
+    output = BytesIO()
+    with ZipFile(BytesIO(source)) as original, ZipFile(output, "w") as generated:
+        for name in original.namelist():
+            content = original.read(name)
+            if name == "tools.json":
+                body = json.loads(content)
+                body.pop("fingerprint")
+                content = json.dumps(body)
+            generated.writestr(name, content)
+    return output.getvalue()
+
+
+def test_publisher_can_upload_studio_package_and_download_published_catalog(tmp_path):
+    from dataclasses import replace
+
+    from fastapi import Request
+    from fastapi.testclient import TestClient
+
+    from app.identity import get_principal
+    from app.identity.models import Tenant
+    from test_platform_providers import make_client
+
+    app, _, engine = make_client(tmp_path)
+    app.include_router(releases.router, prefix="/api/v1")
+    app.state.config = None
+    principal = app.dependency_overrides[get_principal]
+
+    def publisher(request: Request):
+        actor = principal(request)
+        return replace(actor, permissions=actor.permissions | {"connectors.browser.publish", "uploads.write"}) if actor.user_id == "owner" else actor
+
+    app.dependency_overrides[get_principal] = publisher
+    with app.state.db.session() as db:
+        db.add(Tenant(id="tenant-a", name="A"))
+        db.commit()
+
+    root = "/api/v1/connectors/data-extension"
+    catalog = Catalog.model_validate(sample())
+    package = unsigned_package(catalog, "1.0.1")
+    try:
+        with TestClient(app) as client:
+            assert client.get(root).json()["version"] == "1.0.0"
+            endpoint = root + "/releases?version=1.0.1"
+            assert client.post(endpoint, content=package, headers={"x-test-user": "reader"}).status_code == 403
+            response = client.post(endpoint, content=package)
+            assert response.status_code == 201, response.text
+            assert response.json()["tool_count"] == 1
+            assert response.json()["next_version"] == "1.0.2"
+            assert client.get(root, headers={"x-test-user": "outsider"}).json()["version"] == "1.0.0"
+            content = client.get(root + "/download").content
+            assert archive_catalog(content, "1.0.1") == catalog
+            with ZipFile(BytesIO(content)) as archive:
+                assert json.loads(archive.read("tools.json"))["fingerprint"] == response.json()["fingerprint"]
+            items = client.get("/api/v1/agents/local-connectors").json()["items"]
+            assert items[-1]["id"] == "local.data" and items[-1]["tools"] == ["Find"]
+    finally:
+        engine.dispose()
+
+
+def test_data_job_is_claimed_only_by_matching_extension_and_rechecks_agent_binding(tmp_path):
+    from datetime import datetime, timezone
+    from uuid import uuid4
+
+    from fastapi.testclient import TestClient
+
+    from app.agents_domain.models import AgentRecord
+    from app.browser_extension import jobs as browser
+    from app.chat import ChatSession, ChatTurn
+    from app.data_extension.jobs import DataAction, configured_data_tools
+    from app.identity.models import Tenant
+    from test_platform_providers import make_client
+
+    app, _, engine = make_client(tmp_path)
+    app.include_router(browser.router, prefix="/api/v1")
+    for table in (ChatSession, ChatTurn, browser.BrowserJob):
+        table.__table__.create(engine)
+    client_id = str(uuid4())
+    session_id, turn_id = uuid4().hex, uuid4().hex
+    with app.state.db.session() as db:
+        db.add(Tenant(id="tenant-a", name="A"))
+        db.flush()
+        db.add(releases.DataRelease(tenant_id="tenant-a", patch=1, catalog=Catalog.model_validate(sample()).model_dump(mode="json"),
+                                    description="", published_at=datetime.now(timezone.utc)))
+        db.add(AgentRecord(id="agent", tenant_id="tenant-a", owner_id="owner", name="Agent", description="", visibility="private",
+                           runtime="user", tags=[], status="published", model={}, capabilities={"mcp": ["local.data"]}, profiles={}))
+        db.add(ChatSession(id=session_id, tenant_id="tenant-a", owner_id="owner", agent_id="agent", agent_name="Agent"))
+        db.add(ChatTurn(id=turn_id, conversation_id=session_id, request_id=str(uuid4()), text="test", model="fixture", max_steps=2,
+                        skills=[], attachments=[]))
+        db.flush()
+        tool = configured_data_tools(db, "tenant-a")["mcp_browserdata__find"]
+        assert set(tool.definition["function"]["parameters"]["properties"]) == {"q"}
+
+        class Owner:
+            tenant_id = "tenant-a"
+            user_id = "owner"
+
+        command = DataAction(catalog=tool.connector.fingerprint, tool_id=tool.name, arguments={"q": "A"})
+        first = browser.add_job(db, Owner, client_id, session_id, turn_id, command, "data")
+        db.commit()
+
+    root = "/api/v1/connectors/browser-extension/jobs"
+    claim = {"client_id": client_id, "data_connector": True}
+    result = {"client_id": client_id, "result": {"text": "{\"/items\":[]}", "name": "Find"}}
+    try:
+        with TestClient(app) as client:
+            assert client.post(root + "/claim", json={"client_id": client_id}).status_code == 204
+            assert client.post(root + "/claim", json=claim, headers={"x-test-user": "other"}).status_code == 204
+            assert client.post(root + "/claim", json=claim).json()["id"] == first
+            endpoint = root + "/" + first
+            assert client.post(endpoint + "/finish", json=result).status_code == 409
+            assert client.post(endpoint + "/authorize", json={"client_id": client_id}).json()["account"] == ["tenant-a", "owner"]
+            assert client.post(endpoint + "/finish", json=result).status_code == 204
+            with app.state.db.session() as db:
+                assert db.get(browser.BrowserJob, first).result["text"] == result["result"]["text"]
+                second = browser.add_job(db, Owner, client_id, session_id, turn_id, command, "data")
+                db.commit()
+            assert client.post(root + "/claim", json=claim).json()["id"] == second
+            with app.state.db.session() as db:
+                db.get(AgentRecord, "agent").capabilities = {"mcp": []}
+                db.commit()
+            assert client.post(f"{root}/{second}/authorize", json={"client_id": client_id}).status_code == 403
+    finally:
+        engine.dispose()

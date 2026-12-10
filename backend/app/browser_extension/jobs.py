@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 import anyio
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, ValidationError, model_validator
 from sqlalchemy import DateTime, Index, JSON, String, and_, delete, or_, select
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -200,6 +200,7 @@ class BrowserClient(BaseModel):
 class BrowserClaim(BrowserClient):
     other_client_ids: list[UUID] = Field(default_factory=list, max_length=49)
     scope: tuple[str, str] | None = None
+    data_connector: bool = False
 
 
 class BrowserTurnCheck(BaseModel):
@@ -207,16 +208,19 @@ class BrowserTurnCheck(BaseModel):
 
 
 class BrowserCompletion(BrowserClient):
-    result: BrowserResult
+    result: dict
 
 
-def usable_turn(db, principal, session_id, turn_id):
+def usable_turn(db, principal, session_id, turn_id, *, connector=None):
     from app.chat import ChatTurn, get_agent, owned_session
 
     conversation = owned_session(db, principal, session_id)
     agent = get_agent(db, principal, conversation.agent_id)
     turn = db.get(ChatTurn, turn_id)
-    if not browser_connector_enabled(agent.capabilities):
+    if connector:
+        if connector not in agent.capabilities.get("mcp", ()):
+            raise HTTPException(403, "当前智能体已停用此连接器")
+    elif not browser_connector_enabled(agent.capabilities):
         raise HTTPException(403, "当前智能体的浏览器工具已停用")
     if not turn or turn.conversation_id != session_id or turn.status != "running" or turn.stop_requested:
         raise HTTPException(409, "本轮对话已结束或停止")
@@ -285,7 +289,7 @@ async def claim(request: Request, payload: BrowserClaim,
     clients = tuple(dict.fromkeys(map(str, (payload.client_id, *payload.other_client_ids))))
     interval = 1.5
     while True:
-        job = await anyio.to_thread.run_sync(claim_job, workspaces, principal, clients, digest)
+        job = await anyio.to_thread.run_sync(claim_job, workspaces, principal, clients, digest, payload.data_connector)
         if job is not None:
             return job
         remaining = deadline - time.monotonic()
@@ -295,11 +299,12 @@ async def claim(request: Request, payload: BrowserClaim,
         interval = min(interval + 0.5, 3.0)
 
 
-def claim_job(workspaces, principal, clients, digest):
+def claim_job(workspaces, principal, clients, digest, data_connector=False):
     with workspaces.session() as db, db.begin():
         job = db.scalar(select(BrowserJob).where(
             BrowserJob.tenant_id == principal.tenant_id, BrowserJob.user_id == principal.user_id,
             BrowserJob.status == "queued", BrowserJob.expires_at > now(),
+            BrowserJob.kind.in_(("data",) if data_connector else ("chat", "automation")),
             or_(BrowserJob.client_id.in_(clients),
                 and_(BrowserJob.kind == "automation", BrowserJob.client_id == "")),
         ).order_by(BrowserJob.expires_at, BrowserJob.id).limit(1).with_for_update(skip_locked=True))
@@ -319,7 +324,7 @@ def claim_job(workspaces, principal, clients, digest):
                     return None
                 run.browser_client_id = client
             else:
-                usable_turn(db, principal, job.session_id, job.turn_id)
+                validate_chat_job(db, principal, job)
         except HTTPException as error:
             job.status, job.result = "done", {"error": error.detail}
             return None
@@ -338,9 +343,12 @@ def authorize_execution(request: Request, job_id: str, payload: BrowserClient, p
         if job.kind == "automation":
             usable_scheduled_run(db, principal, job.session_id, job.turn_id)
         else:
-            usable_turn(db, principal, job.session_id, job.turn_id)
+            validate_chat_job(db, principal, job)
         job.status = "executing"
-        return {**job.command, "turn_id": job.turn_id}
+        command = {**job.command, "turn_id": job.turn_id}
+        if job.kind == "data":
+            command["account"] = [principal.tenant_id, principal.user_id]
+        return command
 
 
 @router.post("/jobs/{job_id}/finish", status_code=204)
@@ -353,8 +361,34 @@ def finish(request: Request, job_id: str, payload: BrowserCompletion, principal:
             raise HTTPException(404, "浏览器操作已结束或不可用")
         if job.kind == "automation":
             usable_scheduled_run(db, principal, job.session_id, job.turn_id)
-        job.status, job.result = "done", payload.result.model_dump(exclude_none=True)
+        if job.kind == "data":
+            from app.data_extension.jobs import DataResult
+
+            try:
+                validate_chat_job(db, principal, job)
+            except HTTPException as error:
+                job.status, job.result = "done", {"error": error.detail}
+                return Response(status_code=204)
+            result_model = DataResult
+        else:
+            result_model = BrowserResult
+        try:
+            result = result_model.model_validate(payload.result)
+        except ValidationError:
+            raise HTTPException(422, "扩展返回结果格式不正确") from None
+        if job.kind == "data" and job.status != "executing" and not result.error:
+            raise HTTPException(409, "数据接口调用尚未授权执行")
+        job.status, job.result = "done", result.model_dump(exclude_none=True)
     return Response(status_code=204)
+
+
+def validate_chat_job(db, actor, job):
+    if job.kind == "data":
+        from app.data_extension.jobs import check_data_job
+
+        check_data_job(db, actor, job.session_id, job.turn_id, job.command)
+    else:
+        usable_turn(db, actor, job.session_id, job.turn_id)
 
 
 def enqueue(db, digest, client_id, session_id, turn_id, command):

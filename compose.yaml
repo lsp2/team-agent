@@ -2,7 +2,9 @@ name: agent-dev
 services:
   api:
     image: agent-dev-api:0.1.0
-    build: ./backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     restart: unless-stopped
     environment:
       <<: &backend-env

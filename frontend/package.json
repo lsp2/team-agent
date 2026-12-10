@@ -6,6 +6,7 @@
   "packageManager": "pnpm@10.28.2",
   "scripts": {
     "dev": "vite",
+    "build:data-extension": "vite build --config extension.vite.config.ts",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"
   },
@@ -36,10 +37,12 @@
     "@streamdown/code": "1.1.1",
     "@tanstack/react-query": "^5.108.4",
     "@xyflow/react": "^13.0.3",
+    "acorn": "8.16.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
     "emf-converter": "3.5.1",
+    "fflate": "0.8.2",
     "handsontable": "6.2.2",
     "lucide-react": "^0.469.0",
     "next-themes": "^0.4.6",

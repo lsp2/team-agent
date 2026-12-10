@@ -13,6 +13,16 @@ if [ ! -f node_modules/pm2/bin/pm2 ] || [ ! -f frontend/node_modules/vite/bin/vi
   exit 1
 fi
 
+# Build the extension configuration page into the files served by the API.
+for node_dir in "$HOME"/.nvm/versions/node/v2*/bin; do
+  if [ -x "$node_dir/node" ]; then
+    PATH="$node_dir:$PATH"
+    export PATH
+    break
+  fi
+done
+(cd frontend && node node_modules/vite/bin/vite.js build --config extension.vite.config.ts)
+
 docker compose up -d --wait --wait-timeout 90 postgres minio
 for app in agent-dev-api agent-dev-chat-worker agent-dev-web; do
   pid=$(sh scripts/pm2.sh pid "$app")

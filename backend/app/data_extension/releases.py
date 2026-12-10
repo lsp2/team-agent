@@ -1,0 +1,201 @@
+"""Versioned per-tenant data catalogs and Chrome extension ZIP distribution."""
+
+from datetime import datetime, timezone
+from functools import lru_cache
+from hashlib import sha256
+from io import BytesIO
+import json
+from pathlib import Path
+from zlib import error as DecompressionError
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, select
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.browser_extension.releases import PUBLISH_PERMISSION, database
+from app.db import Base
+from app.identity import Principal, require
+from app.identity.models import Tenant
+from .config import Catalog
+
+router = APIRouter(prefix="/connectors/data-extension", tags=["data extension"])
+ASSETS = Path(__file__).with_name("assets")
+STUDIO = Path(__file__).with_name("dist")
+MAX_ARCHIVE = 768 * 1024
+MAX_CATALOG = 512 * 1024
+BUILTIN = "1.0.0"
+VERSION = r"^1\.0\.(0|[1-9][0-9]{0,4})$"
+
+
+class DataRelease(Base):
+    __tablename__ = "data_extension_releases"
+
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("identity_tenants.id"), primary_key=True)
+    patch: Mapped[int] = mapped_column(Integer, primary_key=True)
+    catalog: Mapped[dict] = mapped_column(JSON)
+    description: Mapped[str] = mapped_column(String(2000))
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+def latest(db, tenant_id):
+    return db.scalar(select(DataRelease).where(DataRelease.tenant_id == tenant_id)
+                     .order_by(DataRelease.patch.desc()).limit(1))
+
+
+def release_version(row):
+    return f"1.0.{row.patch}" if row else BUILTIN
+
+
+def catalog_from(row):
+    return Catalog.model_validate(row.catalog) if row else Catalog()
+
+
+def fingerprint(catalog, version):
+    data = json.dumps(catalog.model_dump(mode="json"), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return sha256(f"{version}\n{package_revision()}\n{data}".encode()).hexdigest()
+
+
+def can_publish(principal):
+    return principal.allows(PUBLISH_PERMISSION) and principal.allows("uploads.write")
+
+
+def metadata(row, principal):
+    patch = row.patch if row else 0
+    catalog = catalog_from(row)
+    return {
+        "version": release_version(row), "next_version": f"1.0.{patch + 1}" if patch < 65535 else None,
+        "description": row.description if row else "", "published_at": row.published_at.isoformat() if row else None,
+        "can_publish": can_publish(principal), "tool_count": len(catalog.tools),
+        "fingerprint": fingerprint(catalog, release_version(row)),
+    }
+
+
+def package_files():
+    files = {file.name: file for file in ASSETS.iterdir() if file.is_file() and file.name != "manifest.json"}
+    if not (STUDIO / "extension-studio.html").is_file():
+        raise HTTPException(503, "数据接口扩展配置页尚未构建")
+    for file in STUDIO.rglob("*"):
+        if file.is_file():
+            files["studio/" + file.relative_to(STUDIO).as_posix()] = file
+    return dict(sorted(files.items()))
+
+
+@lru_cache(maxsize=1)
+def package_revision():
+    digest = sha256((ASSETS / "manifest.json").read_bytes())
+    for name, file in package_files().items():
+        digest.update(name.encode())
+        digest.update(sha256(file.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def manifest_for(version):
+    manifest = json.loads((ASSETS / "manifest.json").read_text())
+    manifest["version"] = version
+    return manifest
+
+
+def package_catalog(catalog, version):
+    files = package_files()
+    bundle = {"version": version, "fingerprint": fingerprint(catalog, version), **catalog.model_dump(mode="json")}
+    output = BytesIO()
+    with ZipFile(output, "w", ZIP_DEFLATED) as archive:
+        for name, file in files.items():
+            archive.write(file, name)
+        archive.writestr("manifest.json", json.dumps(manifest_for(version), ensure_ascii=False))
+        archive.writestr("package-files.json", json.dumps(list(files)))
+        archive.writestr("tools.json", json.dumps(bundle, ensure_ascii=False, separators=(",", ":")))
+    return output.getvalue()
+
+
+def archive_catalog(data, version):
+    files = package_files()
+    metadata = {"manifest.json", "package-files.json", "tools.json"}
+    try:
+        with ZipFile(BytesIO(data)) as archive:
+            entries = archive.infolist()
+            if (len(entries) != len(files) + len(metadata) or set(archive.namelist()) != set(files) | metadata
+                    or any(entry.flag_bits & 1 for entry in entries)):
+                raise ValueError
+            if any(archive.getinfo(name).file_size > MAX_CATALOG for name in metadata):
+                raise ValueError
+            if json.loads(archive.read("manifest.json")) != manifest_for(version):
+                raise ValueError
+            if json.loads(archive.read("package-files.json")) != list(files):
+                raise ValueError
+            for name, file in files.items():
+                if archive.getinfo(name).file_size != file.stat().st_size or archive.read(name) != file.read_bytes():
+                    raise ValueError
+            bundle = json.loads(archive.read("tools.json"))
+            if not isinstance(bundle, dict) or bundle.pop("version", None) != version:
+                raise ValueError
+            digest = bundle.pop("fingerprint", None)
+            catalog = Catalog.model_validate(bundle)
+            if digest is not None and digest != fingerprint(catalog, version):
+                raise ValueError
+            return catalog
+    except (BadZipFile, ValueError, RuntimeError, NotImplementedError, UnicodeError, RecursionError, DecompressionError):
+        raise HTTPException(422, "请使用已安装最新版扩展的工具配置重新打包，检查版本和工具定义") from None
+
+
+def download(data, version):
+    return Response(data, media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="team-agent-data-{version}.zip"',
+        "X-Content-Type-Options": "nosniff",
+    })
+
+
+@router.get("")
+def status(request: Request, actor: Principal = Depends(require())):
+    with database(request).session() as db:
+        return metadata(latest(db, actor.tenant_id), actor)
+
+
+@router.get("/download")
+def download_latest(request: Request, actor: Principal = Depends(require())):
+    with database(request).session() as db:
+        row = latest(db, actor.tenant_id)
+        version = release_version(row)
+        catalog = catalog_from(row)
+    return download(package_catalog(catalog, version), version)
+
+
+def require_publish(actor):
+    if not can_publish(actor):
+        raise HTTPException(403, "当前账号无权发布数据接口扩展")
+
+
+def expected_version(row, version):
+    patch = row.patch + 1 if row else 1
+    if patch > 65535 or version != f"1.0.{patch}":
+        raise HTTPException(409, "版本已变更或达到上限，请刷新后重新打包")
+    return patch
+
+
+def publish(request, data, version, description, actor):
+    catalog = archive_catalog(data, version)
+    with database(request).session() as db, db.begin():
+        db.scalar(select(Tenant.id).where(Tenant.id == actor.tenant_id).with_for_update())
+        current = latest(db, actor.tenant_id)
+        if current and release_version(current) == version and catalog_from(current) == catalog:
+            return metadata(current, actor)
+        row = DataRelease(tenant_id=actor.tenant_id, patch=expected_version(current, version),
+                          catalog=catalog.model_dump(mode="json"), description=description.strip(),
+                          published_at=datetime.now(timezone.utc))
+        db.add(row)
+        return metadata(row, actor)
+
+
+@router.post("/releases", status_code=201)
+async def upload_release(request: Request, version: str = Query(pattern=VERSION), description: str = Query("", max_length=2000),
+                         actor: Principal = Depends(require(PUBLISH_PERMISSION))):
+    from starlette.concurrency import run_in_threadpool
+
+    require_publish(actor)
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > MAX_ARCHIVE:
+            raise HTTPException(413, "数据接口扩展包不能超过 768 KiB")
+        data.extend(chunk)
+    return await run_in_threadpool(publish, request, data, version, description, actor)

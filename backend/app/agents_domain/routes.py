@@ -7,6 +7,8 @@ from sqlalchemy import and_, or_, select
 from app.identity import Principal, require
 from app.identity.creator_names import usernames_by_id
 from app.knowledge.models import Library
+from app.data_extension.config import CONNECTOR, CONNECTOR_NAME
+from app.data_extension.releases import catalog_from, latest
 from app.local_connectors import configured_connectors, connector_catalog
 from app.sharing import (
     DeleteMode, cancel_publication, check_delete_mode, lock_sharing, pending_for, pending_requests, permits,
@@ -155,7 +157,14 @@ def _bound_model(session, tenant_id, model):
 
 @router.get("/local-connectors")
 def agent_local_connectors(request: Request, principal: Reader):
-    return {"items": connector_catalog(configured_connectors(request, principal.tenant_id))}
+    items = connector_catalog(configured_connectors(request, principal.tenant_id))
+    with _db(request).session() as db:
+        tools = catalog_from(latest(db, principal.tenant_id)).tools
+    if tools:
+        items.append({"id": CONNECTOR, "name": CONNECTOR_NAME, "protocol": "mcp",
+                      "description": "通过当前浏览器已登录的平台查询业务数据。",
+                      "tools": [tool.name for tool in tools]})
+    return {"items": items}
 
 
 @router.get("/model-providers")

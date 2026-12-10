@@ -22,7 +22,7 @@ test('browser tasks own their windows and clean up independently', async () => {
   let onWindowRemoved
   let wallTime = Date.now()
   let deniedOrigin
-  const page = { origin: website, title: 'Docs', viewport: { width: 800, height: 600 }, text: '', targets: [] }
+  const page = { snapshot_id: '1'.repeat(32), origin: website, title: 'Docs', viewport: { width: 800, height: 600 }, text: '', targets: [] }
   const chrome = {
     runtime: {
       getManifest: () => ({ version: '1.0.6' }),
@@ -45,7 +45,11 @@ test('browser tasks own their windows and clean up independently', async () => {
     },
     permissions: { contains: async ({ origins }) => !origins.includes(deniedOrigin + '/*') },
     scripting: {
-      executeScript: async () => [{ result: page }],
+      executeScript: async ({ args }) => {
+      const mode = args?.[0]
+      return [{ result: mode === 'confirm' ? { hit: true } :
+        mode === 'prepare' || mode === 'arm' ? { x: 5, y: 5 } : page }]
+    },
       getRegisteredContentScripts: async () => [],
     },
     tabs: {
@@ -106,7 +110,9 @@ test('browser tasks own their windows and clean up independently', async () => {
   assert.equal(tabs.get(id).windowId, 20)
   assert.equal((await execute(first, 'open', { url: website + '/next' })).tabs[0].id, id)
   assert.equal(tabs.get(id).url, website + '/next')
-  assert.equal((await execute(first, 'click', { tab_id: id, x: 5, y: 5 })).page.id, id)
+  assert.match((await execute(first, 'click', { tab_id: id, x: 5, y: 5 })).error, /快照/)
+  const snapshot = (await execute(first, 'read', { tab_id: id })).page
+  assert.equal((await execute(first, 'click', { tab_id: id, snapshot_id: snapshot.snapshot_id, target_index: 1 })).page.id, id)
   assert.ok((await execute(first, 'read', { tab_id: 2 })).error)
   assert.ok((await execute(second, 'read', { tab_id: id })).error)
   const other = await execute(second, 'open', { url: website + '/' })

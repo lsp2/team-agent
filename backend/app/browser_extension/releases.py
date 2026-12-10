@@ -132,7 +132,7 @@ def metadata(row, principal):
     return {
         "version": version_of(row),
         "next_version": f"1.0.{patch + 1}" if patch < 65535 else None,
-        "description": row.description if row else "内置浏览器扩展",
+        "description": row.description if row else "",
         "published_at": row.published_at.isoformat() if row else None,
         "can_publish": principal.allows(PUBLISH_PERMISSION) and principal.allows("uploads.write"),
     }
