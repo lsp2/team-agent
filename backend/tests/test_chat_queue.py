@@ -9,7 +9,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from app.chat import ChatJob, ChatSession, ChatTurn, NewTurn, TurnFeed, conversation_context, generate_turn, now, reserve_turn, router
+from app.chat import ChatJob, ChatSession, ChatTurn, NewTurn, RetryTurn, TurnFeed, conversation_context, generate_turn, now, reserve_turn, router
 from app.chat_queue import claim_job, prepare_job, snapshot, stream_job
 from app.identity.http import principal_for_digest
 from app.identity.models import LoginSession, Role, Tenant, User
@@ -119,6 +119,35 @@ def test_waiting_turn_is_claimed_once_and_permission_is_rechecked(tmp_path):
             assert api.post(f"/api/v1/conversations/{session['id']}/stop").status_code == 204
             assert snapshot(app.state.db, cancelled["id"])["stopped_by_user"]
             assert claim_job(app.state.db) is None
+
+            with app.state.db.session() as db, db.begin():
+                previous = db.get(ChatTurn, cancelled["id"])
+                previous.answer = "已保存的部分答复"
+                previous.run_trace = [{"id": "operation", "kind": "tool", "title": "检查资料", "status": "completed"}]
+            resumed = reserve_turn(SimpleNamespace(app=app), actor, session["id"],
+                                   RetryTurn(request_id=uuid4(), continue_reply=True), retry_id=cancelled["id"],
+                                   enqueue=True, authorization_digest=digest)
+            job = claim_job(app.state.db)
+            assert job[0] == resumed["id"] and resumed["root_id"] == cancelled["id"] and resumed["id"] != cancelled["id"]
+            assert resumed["text"] == cancelled["text"] and resumed["answer"] == "已保存的部分答复"
+
+            async def resume():
+                def respond(request):
+                    messages = json.loads(request.content)["messages"]
+                    assert any("检查资料" in message["content"] and "已保存的部分答复" in message["content"]
+                               for message in messages)
+                    return httpx.Response(200, headers={"Content-Type": "text/event-stream"},
+                                          text='data: {"choices":[{"delta":{"content":"继续完成"}}]}\n\ndata: [DONE]\n\n')
+                async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as model_client:
+                    app.state.platform_http = model_client
+                    payload, reservation = prepare_job(app, *job)
+                    await generate_turn(app.state.db, app.state.store, payload, reservation, TurnFeed(), managed_lease=True)
+
+            asyncio.run(resume())
+            assert snapshot(app.state.db, resumed["id"])["answer"] == "已保存的部分答复\n\n继续完成"
+            transcript = api.get(f"/api/v1/conversations/{session['id']}").json()["turns"]
+            assert len([item for item in transcript if item["root_id"] == cancelled["id"]]) == 1
+            assert snapshot(app.state.db, cancelled["id"])["status"] == "interrupted"
 
             turn = enqueue()
             job = claim_job(app.state.db)

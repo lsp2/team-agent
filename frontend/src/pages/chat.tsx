@@ -446,6 +446,11 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canF
     void send({ request_id: createRequestId(), retry_turn_id: turn.id })
   }
 
+  function continueTurn(turn: Turn) {
+    if (!sessionId || busy || waiting || generating || !['failed', 'interrupted'].includes(turn.status)) return
+    void send({ request_id: createRequestId(), retry_turn_id: turn.id, continue_reply: true })
+  }
+
   async function stop() {
     if (!sessionId || !generating || stoppingSession === sessionId) return
     const id = sessionId
@@ -563,7 +568,7 @@ export function ChatPage({ scope, browserClientId, canUpload, canReadFiles, canF
           description={agent?.description || (agentList.isSuccess && !agents.length && !session ? '发布一个智能体后，即可在这里开始对话。' : undefined)}
           loading={Boolean(sessionId && history.isPending && !live)} loadingOlder={loadingOlder}
           canLoadOlder={Boolean(before)} onLoadOlder={() => void loadOlder()} retryDisabled={busy || waiting || generating || !sessionId}
-          onRetry={retryTurn} onFeedback={canFeedback ? submitFeedback : undefined} onPreview={showFile} onAnswer={answer} />
+          onRetry={retryTurn} onContinue={continueTurn} onFeedback={canFeedback ? submitFeedback : undefined} onPreview={showFile} onAnswer={answer} />
         <ChatComposer key={draftKey} options={agentOptions.data} draft={drafts.draft} onDraftChange={drafts.update}
           attachments={attachments} canReadFiles={canReadFiles} onOpenOptions={loadAgentOptions}
           disabled={!agent || history.isError || agentOptions.isLoadingError || progressUnavailable} busy={busy} waiting={waiting}

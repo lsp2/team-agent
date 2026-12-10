@@ -33,12 +33,13 @@ type Props = {
   retryDisabled: boolean
   onLoadOlder: () => void
   onRetry: (turn: Turn) => void
+  onContinue: (turn: Turn) => void
   onFeedback?: (turnId: string, rating: FeedbackRating, reason: string) => Promise<Feedback>
   onPreview: (turnId: string, file: ChatFile) => void
   onAnswer: (turnId: string, questionId: string, answer: QuestionAnswer) => Promise<void>
 }
 
-export function ChatTranscript({ turns, agentName, description, loading, loadingOlder, canLoadOlder, retryDisabled, onLoadOlder, onRetry, onFeedback, onPreview, onAnswer }: Props) {
+export function ChatTranscript({ turns, agentName, description, loading, loadingOlder, canLoadOlder, retryDisabled, onLoadOlder, onRetry, onContinue, onFeedback, onPreview, onAnswer }: Props) {
   return (
     <div className='min-h-0 flex-1'>
       {loading ? (
@@ -111,6 +112,9 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
                             onPreview={(file) => onPreview(turn.id, file)} />
                           {turn.status === 'running' && !turn.answer && !turn.trace?.some((step) => step.status === 'running') && <span role='status' className='text-muted-foreground'>{turn.queued ? '正在排队…' : '正在生成…'}</span>}
                           <TurnStatusAlert turn={turn} />
+                          {(turn.status === 'failed' || turn.status === 'interrupted') &&
+                            <Button size='sm' variant='outline' className='self-start' disabled={retryDisabled}
+                              onClick={() => onContinue(turn)}>继续执行</Button>}
                           {turn.status !== 'running' && <MessageFooter className='gap-1 px-0'>
                             {turn.answer.trim() && <CopyMessageAction text={turn.answer} label='复制回复' />}
                             {onFeedback && turn.status === 'completed' && turn.answer.trim() && (

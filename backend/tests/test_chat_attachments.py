@@ -307,3 +307,23 @@ def test_unlimited_allows_the_model_to_continue_past_200_tool_rounds(monkeypatch
     assert rounds == 206
     assert ("delta", "处理完毕。") in events
     assert not any(kind == "failure" for kind, _ in events)
+
+
+def test_final_timeout_returns_a_recoverable_message(monkeypatch):
+    import asyncio
+    from app import chat_runtime
+
+    async def model(*_args):
+        if False:
+            yield None
+        raise TimeoutError
+
+    async def collect():
+        return [event async for event in chat_runtime.run_agent(None, "model",
+            [{"role": "system", "content": "test"}], [], False,
+            remaining=lambda: 200, skill_names=["技能"])]
+
+    monkeypatch.setattr(chat_runtime, "model_deltas", model)
+    events = asyncio.run(collect())
+    assert any(kind == "delta" and "已保留本轮执行记录" in value for kind, value in events)
+    assert events[-1] == ("failure", "最终答复超时，可从已有进度继续执行。")

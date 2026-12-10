@@ -312,7 +312,7 @@ RUN_BUDGETS = {
     "complex": (30, 200, 20),
     "unlimited": (None, None, 0),
 }
-FINAL_RESPONSE_RESERVE = 30
+FINAL_RESPONSE_RESERVE = 60
 TIME_TO_FINALIZE = "剩余时间用于整理答复"
 TOOL_FORMAT_RECOVERY = "模型返回了无效的工具调用格式"
 
@@ -537,6 +537,12 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             if timed_out or not answer.strip():
                 if final_reason == TOOL_FORMAT_RECOVERY:
                     yield "failure", BLOCKED_TOOL_NOTE
+                elif final_reason == TIME_TO_FINALIZE:
+                    if not answer.strip():
+                        tools_done = "、".join(list(completed_tools)[-5:])
+                        progress = f"已记录完成的操作：{tools_done}。" if tools_done else "已保留本轮执行记录。"
+                        yield "delta", "\n\n" + progress + "最终结论尚未生成。"
+                    yield "failure", "最终答复超时，可从已有进度继续执行。"
                 else:
                     summary = "、".join(list(completed_tools)[-5:])
                     evidence = f"已完成的工具操作：{summary}。" if summary else "当前没有可确认的工具结果。"
