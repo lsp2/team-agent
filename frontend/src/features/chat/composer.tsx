@@ -283,7 +283,7 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, canRe
                     className='max-h-40 p-3 focus-visible:outline-none [field-sizing:content]'
                     readOnly={supplementing} disabled={disabled && !onSupplement}
                     aria-label='消息内容' aria-controls={open ? listId : undefined} aria-autocomplete='list'
-                    placeholder={onSupplement ? '补充本轮任务（文本）' : disabled ? '选择智能体后开始对话' : '发消息，/ 选择技能，@ 引用资料'}
+                    placeholder={disabled ? '选择智能体后开始对话' : '发消息，/ 选择技能，@ 引用资料'}
                     onChange={(event) => {
                       onDraftChange({ text: event.currentTarget.value })
                       setCaret(event.currentTarget.selectionStart)
