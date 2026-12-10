@@ -24,7 +24,8 @@ ASSETS = Path(__file__).with_name("assets")
 STUDIO = Path(__file__).with_name("dist")
 MAX_ARCHIVE = 768 * 1024
 MAX_CATALOG = 512 * 1024
-BUILTIN = "1.0.0"
+BUILTIN = json.loads((ASSETS / "manifest.json").read_text())["version"]
+BUILTIN_PATCH = int(BUILTIN.rsplit(".", 1)[1])
 VERSION = r"^1\.0\.(0|[1-9][0-9]{0,4})$"
 
 
@@ -43,8 +44,12 @@ def latest(db, tenant_id):
                      .order_by(DataRelease.patch.desc()).limit(1))
 
 
+def release_patch(row):
+    return max(row.patch, BUILTIN_PATCH) if row else BUILTIN_PATCH
+
+
 def release_version(row):
-    return f"1.0.{row.patch}" if row else BUILTIN
+    return f"1.0.{release_patch(row)}"
 
 
 def catalog_from(row):
@@ -61,7 +66,7 @@ def can_publish(principal):
 
 
 def metadata(row, principal):
-    patch = row.patch if row else 0
+    patch = release_patch(row)
     catalog = catalog_from(row)
     return {
         "version": release_version(row), "next_version": f"1.0.{patch + 1}" if patch < 65535 else None,
@@ -96,9 +101,11 @@ def manifest_for(version):
     return manifest
 
 
-def package_catalog(catalog, version):
+def package_catalog(catalog, version, *, starter=False):
     files = package_files()
     bundle = {"version": version, "fingerprint": fingerprint(catalog, version), **catalog.model_dump(mode="json")}
+    if starter:
+        bundle["starter"] = True
     output = BytesIO()
     with ZipFile(output, "w", ZIP_DEFLATED) as archive:
         for name, file in files.items():
@@ -131,6 +138,7 @@ def archive_catalog(data, version):
             if not isinstance(bundle, dict) or bundle.pop("version", None) != version:
                 raise ValueError
             digest = bundle.pop("fingerprint", None)
+            bundle.pop("starter", None)
             catalog = Catalog.model_validate(bundle)
             if digest is not None and digest != fingerprint(catalog, version):
                 raise ValueError
@@ -158,7 +166,7 @@ def download_latest(request: Request, actor: Principal = Depends(require())):
         row = latest(db, actor.tenant_id)
         version = release_version(row)
         catalog = catalog_from(row)
-    return download(package_catalog(catalog, version), version)
+    return download(package_catalog(catalog, version, starter=row is None), version)
 
 
 def require_publish(actor):
@@ -167,7 +175,7 @@ def require_publish(actor):
 
 
 def expected_version(row, version):
-    patch = row.patch + 1 if row else 1
+    patch = release_patch(row) + 1
     if patch > 65535 or version != f"1.0.{patch}":
         raise HTTPException(409, "版本已变更或达到上限，请刷新后重新打包")
     return patch
@@ -178,7 +186,7 @@ def publish(request, data, version, description, actor):
     with database(request).session() as db, db.begin():
         db.scalar(select(Tenant.id).where(Tenant.id == actor.tenant_id).with_for_update())
         current = latest(db, actor.tenant_id)
-        if current and release_version(current) == version and catalog_from(current) == catalog:
+        if current and f"1.0.{current.patch}" == version and catalog_from(current) == catalog:
             return metadata(current, actor)
         row = DataRelease(tenant_id=actor.tenant_id, patch=expected_version(current, version),
                           catalog=catalog.model_dump(mode="json"), description=description.strip(),

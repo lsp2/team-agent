@@ -114,19 +114,22 @@ def test_publisher_can_upload_studio_package_and_download_published_catalog(tmp_
 
     root = "/api/v1/connectors/data-extension"
     catalog = Catalog.model_validate(sample())
-    package = unsigned_package(catalog, "1.0.1")
+    first_version = f"1.0.{releases.BUILTIN_PATCH + 1}"
+    package = unsigned_package(catalog, first_version)
     try:
         with TestClient(app) as client:
-            assert client.get(root).json()["version"] == "1.0.0"
-            endpoint = root + "/releases?version=1.0.1"
+            assert client.get(root).json()["version"] == releases.BUILTIN
+            with ZipFile(BytesIO(client.get(root + "/download").content)) as archive:
+                assert json.loads(archive.read("tools.json"))["starter"] is True
+            endpoint = root + "/releases?version=" + first_version
             assert client.post(endpoint, content=package, headers={"x-test-user": "reader"}).status_code == 403
             response = client.post(endpoint, content=package)
             assert response.status_code == 201, response.text
             assert response.json()["tool_count"] == 1
-            assert response.json()["next_version"] == "1.0.2"
-            assert client.get(root, headers={"x-test-user": "outsider"}).json()["version"] == "1.0.0"
+            assert response.json()["next_version"] == f"1.0.{releases.BUILTIN_PATCH + 2}"
+            assert client.get(root, headers={"x-test-user": "outsider"}).json()["version"] == releases.BUILTIN
             content = client.get(root + "/download").content
-            assert archive_catalog(content, "1.0.1") == catalog
+            assert archive_catalog(content, first_version) == catalog
             with ZipFile(BytesIO(content)) as archive:
                 assert json.loads(archive.read("tools.json"))["fingerprint"] == response.json()["fingerprint"]
             items = client.get("/api/v1/agents/local-connectors").json()["items"]
@@ -215,3 +218,13 @@ def test_login_preserves_spa_route_and_accepts_a_same_origin_post_probe():
         Catalog.model_validate(data | {"platforms": [platform | {"login_url": "https://sales.example/#/auth/login?access_token=example"}]})
     with pytest.raises(ValidationError):
         Catalog.model_validate(data | {"platforms": [platform | {"probe": platform["probe"] | {"body": {"code2fa": "example"}}}]})
+
+
+def test_bundled_upgrade_keeps_existing_catalog_and_allocates_next_version():
+    from types import SimpleNamespace
+
+    existing = SimpleNamespace(patch=0, catalog=Catalog.model_validate(sample()).model_dump(mode="json"))
+    assert releases.release_version(None) == "1.0.1"
+    assert releases.release_version(existing) == "1.0.1"
+    assert releases.catalog_from(existing).tools[0].id == "find"
+    assert releases.expected_version(existing, "1.0.2") == 2

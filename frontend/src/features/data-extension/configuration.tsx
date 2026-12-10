@@ -328,14 +328,17 @@ function ToolForm({ platform, tool, onSave }: {
   )
 }
 
-export function DataExtensionConfiguration({ initial, version }: { initial: Catalog; version: string }) {
+export function DataExtensionConfiguration({ initial, version, starter }: { initial: Catalog; version: string; starter?: boolean }) {
   const draftKey = 'data-extension-draft:' + version
   const verificationKey = 'data-extension-platform-access'
-  const nextPatch = Number(version.split('.')[2]) + 1
+  const patch = Number(version.split('.')[2])
+  const nextPatch = patch + 1
   const nextVersion = nextPatch <= 65535 ? '1.0.' + nextPatch : null
   const [draft, setDraft] = useState<Catalog>(() => {
-    try { return JSON.parse(localStorage.getItem(draftKey) || 'null') as Catalog | null ?? initial }
-    catch { return initial }
+    try {
+      const previous = starter && patch > 0 ? localStorage.getItem('data-extension-draft:1.0.' + (patch - 1)) : null
+      return JSON.parse(localStorage.getItem(draftKey) ?? previous ?? 'null') as Catalog | null ?? initial
+    } catch { return initial }
   })
   const [platformAccess, setPlatformAccess] = useState<Record<string, PlatformAccess>>(() => {
     try { return JSON.parse(localStorage.getItem(verificationKey) || '{}') as Record<string, PlatformAccess> }

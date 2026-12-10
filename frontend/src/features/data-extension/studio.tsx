@@ -13,7 +13,7 @@ void installedCatalog().then((catalog) => {
         <h1 className='text-lg font-semibold'>数据接口工具配置</h1>
         <p className='text-sm text-muted-foreground'>当前版本 {catalog.version}。打包后可在工作台连接器页面上传发布。</p>
       </header>
-      <DataExtensionConfiguration initial={{ platforms: catalog.platforms, tools: catalog.tools }} version={catalog.version} />
+      <DataExtensionConfiguration initial={{ platforms: catalog.platforms, tools: catalog.tools }} version={catalog.version} starter={catalog.starter} />
     </main>,
   )
 }).catch(() => root.render(

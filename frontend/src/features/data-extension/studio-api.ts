@@ -11,7 +11,7 @@ async function load(path: string) {
   return response
 }
 
-export async function installedCatalog(): Promise<Catalog & { version: string }> {
+export async function installedCatalog(): Promise<Catalog & { version: string; starter?: boolean }> {
   return (await load('tools.json')).json()
 }
 

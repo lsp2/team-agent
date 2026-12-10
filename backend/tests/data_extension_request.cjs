@@ -47,3 +47,18 @@ test('login navigation preserves a hash route while HTTP requests reject fragmen
   assert.throws(() => httpURL(login));
   assert.throws(() => httpURL(login + '?access_token=example', true));
 });
+
+test('a POST login verification sends its JSON body in the current browser session', async (t) => {
+  global.location = new URL('https://sales.example/#/app');
+  t.mock.method(global, 'fetch', (url, options) => {
+    assert.equal(url, 'https://sales.example/api/account');
+    assert.equal(options.method, 'POST');
+    assert.equal(options.credentials, 'same-origin');
+    assert.equal(options.headers.get('content-type'), 'application/json');
+    assert.deepEqual(JSON.parse(options.body), { limit: 1 });
+    return Promise.resolve(new Response('{"active":true}', { headers: { 'content-type': 'application/json' } }));
+  });
+  const probe = { url: 'https://sales.example/api/account', method: 'POST', headers: {}, dynamic_headers: [], body: { limit: 1 } };
+  assert.deepEqual(await requestJSON(probe, location.origin), { data: { active: true } });
+  delete global.location;
+});
