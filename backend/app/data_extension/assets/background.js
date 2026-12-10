@@ -1,4 +1,4 @@
-importScripts('request.js');
+importScripts('request.js', 'platform-login.js');
 
 const configReady = fetch(chrome.runtime.getURL('tools.json')).then((response) => response.json());
 const setupPrefix = 'setup:';
@@ -8,11 +8,7 @@ const localAccount = ['extension', 'studio'];
 const activeCalls = new Set();
 const activeSetups = new Set();
 let creatingOffscreen;
-
-function permission(origin) {
-  const { protocol, hostname } = new URL(origin);
-  return { origins: [protocol + '//' + hostname + '/*'] };
-}
+let activeLoginBatch;
 
 async function workbench(sender) {
   const { workbench: origin } = await chrome.storage.local.get('workbench');
@@ -44,14 +40,6 @@ async function disconnected() {
   await chrome.storage.local.remove('workbench');
   await chrome.scripting.unregisterContentScripts({ ids: ['data-workbench'] }).catch(() => {});
   return {};
-}
-
-function consentKey(workbench, account, origin) {
-  if (!Array.isArray(account) || account.length !== 2 ||
-      account.some((part) => typeof part !== 'string' || !part || part.length > 64)) {
-    throw new Error('数据接口调用缺少工作台账号信息');
-  }
-  return 'consent:' + JSON.stringify([workbench, account, origin]);
 }
 
 async function newSetup(origin, account, platform, tool, transform = true, studioTab = null) {
@@ -91,20 +79,6 @@ async function lookupSetup(id) {
   return record;
 }
 
-async function platformTab(platform, open) {
-  const url = httpURL(platform.login_url, true);
-  const key = 'tab:' + url.origin;
-  const { [key]: tabId } = await chrome.storage.session.get(key);
-  const tab = tabId && await chrome.tabs.get(tabId).catch(() => null);
-  if (!open && tab && tab.url && new URL(tab.url).origin === url.origin && tab.status !== 'loading') return tab.id;
-  if (!open) return null;
-  const loginTab = tab && tab.url && new URL(tab.url).origin === url.origin
-    ? await chrome.tabs.update(tab.id, { active: true, url: url.href })
-    : await chrome.tabs.create({ url: url.href, active: true });
-  await chrome.storage.session.set({ [key]: loginTab.id });
-  return loginTab.id;
-}
-
 async function runRequest(platform, tool, arguments_, preview = false, transform = true) {
   const url = httpURL(tool.url);
   if (!['GET', 'POST'].includes(tool.method) || url.origin !== httpURL(platform.login_url, true).origin ||
@@ -113,7 +87,7 @@ async function runRequest(platform, tool, arguments_, preview = false, transform
     return { error: '工具定义无效' };
   }
   if (!await chrome.permissions.contains(permission(url.origin))) return { error: '请在 Chrome 中授予此平台站点访问权限' };
-  const tabId = await platformTab(platform, false);
+  const tabId = await platformTab(platform);
   if (!tabId) return { login: true, error: '请先在 Chrome 打开并登录目标平台' };
   for (const [key, value] of Object.entries(arguments_)) {
     if (!tool.parameters.includes(key) || sensitiveField.test(key) || typeof value !== 'string' || value.length > 500) {
@@ -121,10 +95,9 @@ async function runRequest(platform, tool, arguments_, preview = false, transform
     }
     url.searchParams.set(key, value);
   }
-  const [{ result }] = await chrome.scripting.executeScript({
-    target: { tabId }, world: 'ISOLATED', func: requestJSON,
-    args: [{ url: url.href, method: tool.method, headers: tool.headers, dynamic_headers: tool.dynamic_headers, body: tool.body }, url.origin],
-  });
+  const result = await fetchPlatformJSON(tabId, {
+    url: url.href, method: tool.method, headers: tool.headers, dynamic_headers: tool.dynamic_headers, body: tool.body,
+  }, url.origin);
   if (!result || result.error) return result || { error: '未收到接口结果' };
   const clean = publicJSON(result.data);
   const value = transform && tool.script ? await transformResult(clean, tool.script) : clean;
@@ -171,7 +144,7 @@ async function execute(workbenchOrigin, action) {
   activeCalls.add(origin);
   try {
     const result = await runRequest(platform, tool, action.arguments);
-    if (result.login) await platformTab(platform, true);
+    if (result.login) await openPlatformLogin(platform);
     delete result.login;
     return result;
   } finally {
@@ -184,8 +157,20 @@ async function dispatch(message, sender) {
   if (sender.url === chrome.runtime.getURL('popup.html')) {
     if (message.type === 'connect') return setupWorkBench(message.tabId, message.url);
     if (message.type === 'disconnect') return disconnected();
+    if (message.type === 'login-options' || message.type === 'login-all') {
+      const [{ workbench }, bundle] = await Promise.all([chrome.storage.local.get('workbench'), configReady]);
+      if (message.type === 'login-options') {
+        const platforms = publishedLoginPlatforms(bundle.platforms, workbench);
+        return { origins: loginPermissions(platforms), count: platforms.length };
+      }
+      if (!activeLoginBatch) {
+        activeLoginBatch = loginPublishedPlatforms(bundle.platforms, workbench, message.tabId)
+          .finally(() => { activeLoginBatch = undefined; });
+      }
+      return activeLoginBatch;
+    }
   }
-  if (sender.url === chrome.runtime.getURL(studio) && sender.tab && !sender.tab.incognito) {
+  if (sender.url?.split('#')[0] === chrome.runtime.getURL(studio) && sender.tab && !sender.tab.incognito) {
     if (message.type === 'studio-setup') {
       return newSetup('studio', localAccount, message.platform, message.tool, message.transform, sender.tab.id);
     }
@@ -212,11 +197,11 @@ async function dispatch(message, sender) {
           if (record.studioTab === null) {
             await chrome.storage.local.set({ [consentKey(record.workbench, record.account, origin)]: true });
           }
-          await platformTab(record.platform, true);
+          await openPlatformLogin(record.platform);
           result = { opened: true };
         } else {
           result = await runRequest(record.platform, record.tool, {}, true, record.transform);
-          if (result.login) await platformTab(record.platform, true);
+          if (result.login) await openPlatformLogin(record.platform);
         }
         await chrome.storage.session.set({ [setupPrefix + record.id]: { ...record, result } });
         return result;

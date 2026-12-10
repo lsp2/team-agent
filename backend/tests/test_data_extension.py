@@ -223,8 +223,8 @@ def test_login_preserves_spa_route_and_accepts_a_same_origin_post_probe():
 def test_bundled_upgrade_keeps_existing_catalog_and_allocates_next_version():
     from types import SimpleNamespace
 
-    existing = SimpleNamespace(patch=0, catalog=Catalog.model_validate(sample()).model_dump(mode="json"))
-    assert releases.release_version(None) == "1.0.1"
-    assert releases.release_version(existing) == "1.0.1"
+    existing = SimpleNamespace(patch=1, catalog=Catalog.model_validate(sample()).model_dump(mode="json"))
+    assert releases.release_version(None) == "1.0.2"
+    assert releases.release_version(existing) == "1.0.2"
     assert releases.catalog_from(existing).tools[0].id == "find"
-    assert releases.expected_version(existing, "1.0.2") == 2
+    assert releases.expected_version(existing, "1.0.3") == 3
