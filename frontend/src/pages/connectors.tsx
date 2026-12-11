@@ -36,7 +36,7 @@ export function ConnectorsPage() {
           description='使用 Chrome 的登录状态查询已发布的业务接口。'
           tip='将下载的 ZIP 拖入 Chrome 扩展管理页，再通过扩展菜单在当前页启用。'
           release={data.data} installedVersion={dataStatus.data?.version}
-          showPublishedDate={false} connecting={dataConnecting || (!dataStatus.data && dataStatus.isFetching)}
+          showPublishedDate={false} connecting={dataConnecting}
           updateRequired={!!dataStatus.data && (!dataStatus.data.fingerprint ||
             !!data.data && dataStatus.data.fingerprint !== data.data.fingerprint)}
           failed={data.isError}

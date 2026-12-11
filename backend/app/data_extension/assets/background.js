@@ -92,6 +92,46 @@ async function setupWorkBench(tabId, url) {
   }
 }
 
+const enableIntentKey = 'workbench-enable-intent';
+const enablingWorkbenches = new Map();
+
+function enableWorkbench(tabId, origin) {
+  const key = tabId + ':' + origin;
+  let enabling = enablingWorkbenches.get(key);
+  if (!enabling) {
+    enabling = setupWorkBench(tabId, origin).finally(() => enablingWorkbenches.delete(key));
+    enablingWorkbenches.set(key, enabling);
+  }
+  return enabling;
+}
+
+async function finishWorkbenchIntent(grant) {
+  const { [enableIntentKey]: intent } = await chrome.storage.session.get(enableIntentKey);
+  if (!intent) return;
+  if (intent.until <= Date.now()) {
+    await chrome.storage.session.remove(enableIntentKey);
+    return;
+  }
+  if (grant && !grant.origins?.includes(permission(intent.origin).origins[0])) return;
+  if (!await chrome.permissions.contains(permission(intent.origin))) return;
+  try {
+    return await enableWorkbench(intent.tabId, intent.origin);
+  } finally {
+    const current = (await chrome.storage.session.get(enableIntentKey))[enableIntentKey];
+    if (current?.until === intent.until && current?.tabId === intent.tabId && current?.origin === intent.origin) {
+      await chrome.storage.session.remove(enableIntentKey);
+    }
+  }
+}
+
+async function prepareWorkbenchEnable(tabId, url) {
+  const { origin } = httpURL(url);
+  if (!sameOriginTab(await chrome.tabs.get(tabId).catch(() => null), origin)) throw new Error('工作台页面已更改');
+  await chrome.storage.session.set({ [enableIntentKey]: { tabId, origin, until: Date.now() + 60_000 } });
+  // Handles the case where Chrome grants access before the intent reaches the worker.
+  return await finishWorkbenchIntent() ?? { pending: true };
+}
+
 async function popupWorkbenchStatus(tabId) {
   const { workbench: origin } = await chrome.storage.local.get('workbench');
   if (!origin || !Number.isInteger(tabId)) return { connected: false };
@@ -100,6 +140,7 @@ async function popupWorkbenchStatus(tabId) {
 
 async function disconnected() {
   await chrome.storage.local.remove('workbench');
+  await chrome.storage.session.remove(enableIntentKey);
   await chrome.scripting.unregisterContentScripts({ ids: [workbenchScriptId] }).catch(() => {});
   return {};
 }
@@ -216,7 +257,8 @@ async function connectStudioPlatform(platform, scope, windowId, credentials) {
 async function dispatch(message, sender) {
   if (sender.id !== chrome.runtime.id) return;
   if (sender.url === chrome.runtime.getURL('popup.html')) {
-    if (message.type === 'connect') return setupWorkBench(message.tabId, message.url);
+    if (message.type === 'prepare-enable') return prepareWorkbenchEnable(message.tabId, message.url);
+    if (message.type === 'connect') return await finishWorkbenchIntent() ?? enableWorkbench(message.tabId, httpURL(message.url).origin);
     if (message.type === 'popup-workbench-status') return popupWorkbenchStatus(message.tabId);
     if (message.type === 'disconnect') return disconnected();
     if (message.type === 'login-options' || message.type === 'login-all') {
@@ -272,4 +314,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (message?.type === 'transform-data') return;
   void dispatch(message, sender).then(respond, (error) => respond({ error: error.message || '数据接口扩展操作失败' }));
   return true;
+});
+
+chrome.permissions.onAdded?.addListener((grant) => {
+  void finishWorkbenchIntent(grant).catch(() => {});
 });

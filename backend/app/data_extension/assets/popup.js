@@ -30,9 +30,13 @@ connect.addEventListener('click', async () => {
   status.textContent = '';
   connect.disabled = true;
   try {
+    // Record intent before the native permissions dialog can close this popup.
+    const intent = chrome.runtime.sendMessage({ type: 'prepare-enable', url: address.origin, tabId: current.id }).catch(() => null);
     const allowed = await chrome.permissions.request({ origins: [address.protocol + '//' + address.hostname + '/*'] });
     if (!allowed) throw new Error('请允许工作台站点访问');
-    const result = await chrome.runtime.sendMessage({ type: 'connect', url: address.origin, tabId: current.id });
+    const prepared = await intent;
+    const result = prepared?.connected ? prepared :
+      await chrome.runtime.sendMessage({ type: 'connect', url: address.origin, tabId: current.id });
     if (!result?.connected) throw new Error(result?.error || '扩展未响应');
     showConnection(result);
   } catch (error) {

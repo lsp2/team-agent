@@ -313,11 +313,17 @@ test('interface login submits arbitrary configured fields and ignores unconfigur
   assert.equal(reply.status, 'connected');
 });
 
-test('one enable click pushes progress and the verified state into the current tab', async () => {
-  const { context } = fixture();
+test('first Chrome grant enables the current tab even after the popup closes', async () => {
+  const { context, own } = fixture();
   const chrome = context.chrome;
   const events = [];
   let bridge = false;
+  let allowed = false;
+  let onAdded;
+  let connected;
+  const finished = new Promise((resolve) => { connected = resolve; });
+  chrome.permissions = { contains: async () => allowed, onAdded: { addListener: (listener) => { onAdded = listener; } } };
+  chrome.storage.session.remove = async (key) => own.delete(key);
   chrome.runtime = { id: 'fixture', getURL: (path) => path, onMessage: { addListener() {} } };
   chrome.scripting.getRegisteredContentScripts = async () => [];
   chrome.scripting.registerContentScripts = async () => {};
@@ -328,12 +334,22 @@ test('one enable click pushes progress and the verified state into the current t
   chrome.scripting.executeScript = async ({ target, args, files }) => {
     assert.equal(target.tabId, 1);
     if (files) bridge = true;
-    else events.push(args[1]);
+    else {
+      events.push(args[1]);
+      if (args[1].connection?.version) connected();
+    }
   };
   context.importScripts = () => {};
   context.fetch = async () => ({ json: async () => ({}) });
   runInContext(readFileSync(require('node:path').join(__dirname, '../app/data_extension/assets/background.js'), 'utf8'), context);
-  assert.equal((await context.setupWorkBench(1, office)).connected, true);
+  assert.equal((await context.prepareWorkbenchEnable(1, office)).pending, true);
+  assert.deepEqual(events, []);
+  allowed = true;
+  onAdded({ origins: ['https://elsewhere.test/*'] });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(events, []);
+  onAdded({ origins: ['http://workbench.test/*'] });
+  await finished;
   assert.deepEqual(events.map((event) => event.type), ['connection-progress', 'connection-change']);
   assert.equal(events[1].connection.version, '1.0.11');
 });
