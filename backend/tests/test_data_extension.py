@@ -230,18 +230,18 @@ def test_bundled_upgrade_keeps_existing_catalog_and_allocates_next_version():
     from types import SimpleNamespace
 
     existing = SimpleNamespace(patch=1, catalog=Catalog.model_validate(sample()).model_dump(mode="json"))
-    assert releases.release_version(None) == "1.0.13"
-    assert releases.release_version(existing) == "1.0.13"
+    assert releases.release_version(None) == "1.0.14"
+    assert releases.release_version(existing) == "1.0.14"
     assert releases.catalog_from(existing).tools[0].id == "find"
-    assert releases.expected_version(existing, "1.0.14") == 14
+    assert releases.expected_version(existing, "1.0.15") == 15
     catalog = releases.catalog_from(existing)
     upgraded = package_catalog(catalog, releases.release_version(existing))
-    assert archive_catalog(upgraded, "1.0.13") == catalog
+    assert archive_catalog(upgraded, "1.0.14") == catalog
     with ZipFile(BytesIO(upgraded)) as archive:
         bundle = json.loads(archive.read("tools.json"))
         assert bundle["platforms"][0]["name"] == "Sales"
         assert bundle["tools"][0]["name"] == "Find"
-        assert bundle["fingerprint"] == releases.fingerprint(catalog, "1.0.13")
+        assert bundle["fingerprint"] == releases.fingerprint(catalog, "1.0.14")
 
 
 def test_tool_fields_accept_types_and_aliases_while_upgrading_legacy_definitions():

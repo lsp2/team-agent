@@ -201,7 +201,7 @@ test('successful login alone does not connect when the protected query rejects t
   });
   const result = await context.connectPlatform(apiPlatform, scope, 7, signIn);
   assert.equal(result.status, 'expired');
-  assert.match(result.error, /未达到/);
+  assert.match(result.error, /\/active 期望 布尔值 true，实际为 布尔值 false/);
   assert.equal(JSON.stringify([...own]).includes('issued-test-token'), false);
   assert.equal((await context.connectionStatus(apiPlatform, scope)).status, 'expired');
 });

@@ -148,7 +148,23 @@ async function waitForPlatformTab(tabId, origin) {
 async function verifyPlatformTab(tabId, rules, bearer) {
   const reply = await fetchPlatformJSON(tabId, rules.probe, rules.origin, bearer).catch(() => null);
   if (!reply || !Object.hasOwn(reply, 'data')) return reply || { error: '未收到验证接口结果' };
-  if (!matchesProbe(reply.data, rules.success)) return { error: '接口响应未达到配置的登录成功条件', login: true };
+  if (!matchesProbe(reply.data, rules.success)) {
+    const message = '接口响应未达到配置的登录成功条件';
+    if (!rules.success) return { error: message + '。请检查验证接口的业务状态。', login: true };
+    const { pointer, value } = rules.success;
+    const actual = readJSONPointer(reply.data, pointer);
+    const typeName = (item) => item === null ? 'null' : Array.isArray(item) ? '数组' :
+      ({ boolean: '布尔值', number: '数字', string: '字符串', object: '对象' })[typeof item];
+    const expected = typeName(value) + (typeof value === 'string' ? '' : ' ' + String(value));
+    let detail = '响应中没有 ' + pointer;
+    if (actual !== undefined) {
+      const type = typeName(actual);
+      const actualValue = typeof actual === 'number' || typeof actual === 'boolean' ? ' ' + String(actual) : '';
+      detail = pointer + ' 期望 ' + expected + '，实际为 ' + type + actualValue;
+      if (typeof actual === 'string' && typeof value === 'string') detail = pointer + ' 的字符串与期望值不同';
+    }
+    return { error: message + '。' + detail + '。', login: true };
+  }
   return { verified: Date.now() };
 }
 
