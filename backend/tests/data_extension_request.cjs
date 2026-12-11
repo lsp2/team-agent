@@ -107,3 +107,17 @@ test('HTTP success with a JSON authentication code is a failed request', async (
   assert.equal((await requestJSON(plan, location.origin)).data.code, 0);
   delete global.location;
 });
+
+test('explicit Bearer authorization is sent only to the configured origin', async (t) => {
+  global.location = new URL('https://sales.example/app');
+  const fetch = t.mock.method(global, 'fetch', async (_, options) => {
+    assert.equal(options.headers.get('authorization'), 'Bearer test-issued-token');
+    assert.equal(options.credentials, 'omit');
+    return Response.json({ active: true });
+  });
+  const plan = { url: 'https://sales.example/api/me', method: 'GET', dynamic_headers: [], headers: {}, body: null };
+  assert.deepEqual(await requestJSON(plan, location.origin, 'test-issued-token'), { data: { active: true } });
+  assert.ok((await requestJSON({ ...plan, url: 'https://other.example/api' }, location.origin, 'test-issued-token')).error);
+  assert.equal(fetch.mock.callCount(), 1);
+  delete global.location;
+});

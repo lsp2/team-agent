@@ -6,7 +6,41 @@ const { runtime, permissions } = (globalThis as unknown as { chrome: {
   runtime: ExtensionRuntime
   permissions: { request: (details: { origins: string[] }) => Promise<boolean> }
 } }).chrome
-export type StudioReply = { error?: string; login?: boolean; opened?: boolean; fields?: string[]; preview?: string }
+export type PlatformStatus = 'connected' | 'pending' | 'expired' | 'unchecked' | 'unconfigured'
+export type ConnectionStatus = { status: PlatformStatus; verified?: number }
+export type Credentials = { username: string; password: string; code: string }
+export type StudioReply = Partial<ConnectionStatus> & { error?: string; login?: boolean; opened?: boolean; fields?: string[]; preview?: string }
+
+async function grantPlatformAccess(...platforms: Platform[]) {
+  const origins = platforms.map((platform) => {
+    const url = new URL(platform.login_url)
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('请填写有效的平台登录页地址')
+    return url.protocol + '//' + url.hostname + '/*'
+  })
+  // Start permission requests directly from the initiating button click.
+  const allowed = await permissions.request({ origins: [...new Set(origins)] })
+  if (!allowed) throw new Error('请允许扩展访问目标平台')
+}
+
+export async function connectPlatformBatch(entries: { platform: Platform; credentials: Credentials }[]) {
+  await grantPlatformAccess(...entries.map(({ platform }) => platform))
+  const reply = await runtime.sendMessage({ type: 'studio-connect-batch', entries }) as { results?: Record<string, StudioReply>; error?: string } | undefined
+  if (!reply?.results) throw new Error(reply?.error || '数据接口扩展未响应')
+  return reply.results
+}
+
+export async function connectPlatform(platform: Platform, credentials?: Credentials) {
+  await grantPlatformAccess(platform)
+  const reply = await runtime.sendMessage({ type: 'studio-connect', platform, credentials }) as StudioReply | undefined
+  if (!reply) throw new Error('数据接口扩展未响应')
+  return reply
+}
+
+export async function platformStatuses(platforms: Platform[], verify = false) {
+  if (!platforms.length) return {}
+  const reply = await runtime.sendMessage({ type: 'studio-status', platforms, verify }) as { statuses?: Record<string, ConnectionStatus> } | undefined
+  return reply?.statuses ?? {}
+}
 
 async function load(path: string) {
   const response = await fetch(runtime.getURL(path))
@@ -38,12 +72,8 @@ export async function packExtension(catalog: Catalog, version: string) {
 }
 
 export async function runStudioRequest(platform: Platform, signal: AbortSignal, tool?: DataTool, transform?: boolean) {
-  const url = new URL(platform.login_url)
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('请填写有效的平台登录页地址')
-  // Chrome requires the permission request to run during the initiating button click.
-  const allowed = await permissions.request({ origins: [url.protocol + '//' + url.hostname + '/*'] })
+  await grantPlatformAccess(platform)
   if (signal.aborted) throw new DOMException('请求已取消', 'AbortError')
-  if (!allowed) throw new Error('请允许扩展访问目标平台')
   const result = await runtime.sendMessage({ type: 'studio-request', platform, tool, transform }) as StudioReply | undefined
   if (signal.aborted) throw new DOMException('请求已取消', 'AbortError')
   if (!result) throw new Error('数据接口扩展未响应')

@@ -84,12 +84,50 @@ class DataRequest(Definition):
         return self
 
 
+class APILogin(Definition):
+    url: HttpUrl
+    username_field: Parameter
+    password_field: Parameter
+    code_field: Parameter | None = None
+    token_pointer: Pointer | None = None
+    dynamic_headers: tuple[Literal["x-client"], ...] = Field(default=(), max_length=1)
+
+    @model_validator(mode="after")
+    def valid_login(self):
+        check_url(self.url)
+        fields = [self.username_field, self.password_field]
+        if self.code_field:
+            fields.append(self.code_field)
+        if len(set(fields)) != len(fields) or PROTOTYPE_NAMES.intersection(fields):
+            raise ValueError("登录字段名称无效或重复")
+        return self
+
+
+class ProbeSuccess(Definition):
+    pointer: Pointer
+    value: QueryScalar
+
+    @model_validator(mode="after")
+    def public_value(self):
+        if SECRET.search(self.pointer) or (isinstance(self.value, str) and len(self.value) > 200):
+            raise ValueError("请配置公开的验证结果字段和匹配值")
+        if type(self.value) is float and not isfinite(self.value):
+            raise ValueError("验证匹配值须为有效数字")
+        return self
+
+
+def same_endpoint(left, right):
+    return origin(left) == origin(right) and urlsplit(str(left)).path == urlsplit(str(right)).path
+
+
 class Platform(Definition):
     id: Identifier
     name: Label
     login_url: HttpUrl
     probe_url: HttpUrl | None = None
     probe: DataRequest | None = None
+    api_login: APILogin | None = None
+    probe_success: ProbeSuccess | None = None
 
     @model_validator(mode="after")
     def same_site(self):
@@ -99,6 +137,13 @@ class Platform(Definition):
         probe = self.probe.url if self.probe else self.probe_url
         if probe and origin(check_url(probe)) != origin(login):
             raise ValueError("登录验证地址须和登录页同源")
+        if self.probe_success and not probe:
+            raise ValueError("请配置验证接口")
+        if self.api_login:
+            if origin(self.api_login.url) != origin(login):
+                raise ValueError("登录接口须与登录页同源")
+            if not probe or not self.probe_success or same_endpoint(self.api_login.url, probe):
+                raise ValueError("接口登录须配置独立的验证接口和成功条件")
         return self
 
 
@@ -198,4 +243,6 @@ class Catalog(Definition):
             platform = platforms.get(tool.platform_id)
             if platform is None or origin(tool.url) != origin(platform.login_url):
                 raise ValueError("业务接口须匹配已配置的平台来源")
+            if any(other.api_login and same_endpoint(tool.url, other.api_login.url) for other in self.platforms):
+                raise ValueError("登录接口不能作为业务工具发布")
         return self

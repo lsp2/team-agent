@@ -1,19 +1,29 @@
-import { ArrowLeft, Download, Plus, Trash2 } from 'lucide-react'
+import { ArrowLeft, Download, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useRoute } from '@/lib/router'
-import type { Catalog, DataRequest, Platform } from './catalog'
-import { FetchImport, InlineFeedback, errorText, useSetup, type Feedback } from './editor-controls'
-import { packExtension } from './studio-api'
-import { formId, identifierPattern, newTool, toolDraftKey } from './tool-draft'
+import type { ApiLogin, Catalog, DataRequest, Platform, ProbeSuccess } from './catalog'
+import { FetchImport, InlineFeedback, errorText, type Feedback } from './editor-controls'
+import { packExtension, platformStatuses, type ConnectionStatus } from './studio-api'
+import { PlatformBatch } from './platform-batch'
+import { PlatformConnection } from './platform-connection'
+import { formId, identifierPattern, toolDraftKey } from './tool-draft'
 import { ToolForm } from './tool-form'
 
 const newPlatform: Platform = { id: '', name: '', login_url: '', probe_url: null }
+const defaultApi: ApiLogin = { url: '', username_field: 'username', password_field: 'password', code_field: null, token_pointer: null }
+const loginFieldPattern = '[A-Za-z][A-Za-z0-9_.\\-]{0,48}'
+const pointerPattern = /^(?:\/(?:[^/~\x00-\x1f]|~[01])*){1,12}$/
+const statusLabels = {
+  connected: '已连接', pending: '待连接', expired: '会话失效', unchecked: '待复验', unconfigured: '待配置验证',
+}
 const defaultProbe: DataRequest = { url: '', method: 'GET', headers: {}, dynamic_headers: [], body: null }
 
 function probeFor(platform: Platform) {
@@ -42,29 +52,43 @@ function ConfigurationDrawer({ title, description, toolEditor, onClose, children
 
 function PlatformForm({ platform, onSave }: { platform?: Platform; onSave: (value: Platform) => void }) {
   const [form, setForm] = useState(platform ?? newPlatform)
+  const [successPath, setSuccessPath] = useState(platform?.probe_success?.pointer ?? '')
+  const [successValue, setSuccessValue] = useState(platform?.probe_success ? JSON.stringify(platform.probe_success.value) : '')
   const [feedback, setFeedback] = useState<Feedback>()
-  const test = useSetup()
   const patch = (value: Partial<Platform>) => {
     setFeedback(undefined)
     setForm((previous) => ({ ...previous, ...value }))
   }
+  const api = form.api_login
   const probe = probeFor(form)
+  const needsRule = !platform || !!api
+  const patchApi = (value: Partial<ApiLogin>) => patch({ api_login: { ...(api ?? defaultApi), ...value } })
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    try { onSave(form) }
-    catch (error) { setFeedback({ error: true, message: errorText(error) }) }
-  }
-
-  function openLogin() {
-    setFeedback(undefined)
-    void test.run(form)
-  }
-
-  function verify(request: DataRequest) {
-    setFeedback(undefined)
-    void test.run(form, { ...newTool, ...request, id: 'probe', name: '登录验证', platform_id: form.id },
-      false, '登录验证接口请求成功。')
+    try {
+      let probeSuccess: ProbeSuccess | null = null
+      if (needsRule || successPath || successValue) {
+        if (!probe || successPath.length > 160 || !pointerPattern.test(successPath.trim())) throw new Error('请填写验证接口和有效的 JSON 路径')
+        let value: unknown
+        try { value = JSON.parse(successValue) }
+        catch { throw new Error('请输入 JSON 标量，例如 0、true 或带引号的字符串') }
+        if (typeof value !== 'boolean' && !(typeof value === 'number' && Number.isFinite(value)) &&
+            !(typeof value === 'string' && value.length <= 200)) throw new Error('验证期望值须为字符串、数字或布尔值')
+        if (typeof value !== 'number' && typeof value !== 'boolean' && typeof value !== 'string') return
+        probeSuccess = { pointer: successPath.trim(), value }
+      }
+      if (api) {
+        const fields = [api.username_field, api.password_field, ...(api.code_field ? [api.code_field] : [])]
+        if (new Set(fields).size !== fields.length || fields.some((field) => ['__proto__', 'prototype', 'constructor'].includes(field))) {
+          throw new Error('账号、密码和验证码字段名必须各不相同')
+        }
+        if (api.token_pointer !== null && (!pointerPattern.test(api.token_pointer) || api.token_pointer.length > 160)) {
+          throw new Error('请填写有效的 Bearer 令牌 JSON 路径')
+        }
+      }
+      onSave({ ...form, probe_success: probeSuccess })
+    } catch (error) { setFeedback({ error: true, message: errorText(error) }) }
   }
 
   return (
@@ -79,34 +103,72 @@ function PlatformForm({ platform, onSave }: { platform?: Platform; onSave: (valu
       </div>
       <Field><FieldLabel htmlFor='data-login-url'>登录页地址</FieldLabel>
         <Input id='data-login-url' type='url' required value={form.login_url}
-          onChange={(event) => { test.clear(); patch({ login_url: event.target.value }) }} /></Field>
-      <Field><FieldLabel htmlFor='data-probe-url'>登录验证接口</FieldLabel>
-        <Input id='data-probe-url' type='url' value={probe?.url ?? ''} onChange={(event) => {
-          test.clear()
-          patch({ probe_url: null, probe: event.target.value ? { ...(probe ?? defaultProbe), url: event.target.value } : null })
-        }} />
-        <FieldDescription>
-          {probe ? probe.method + ' · ' : ''}选填。可导入登录后才能访问的同源 GET 或 POST JSON 查询。
-        </FieldDescription>
+          onChange={(event) => patch({ login_url: event.target.value })} /></Field>
+      <Field>
+        <FieldLabel htmlFor='data-login-method'>登录方式</FieldLabel>
+        <Select value={api ? 'api' : 'browser'} onValueChange={(value) => patch({ api_login: value === 'api' ? defaultApi : null })}>
+          <SelectTrigger id='data-login-method'><SelectValue /></SelectTrigger>
+          <SelectContent><SelectItem value='browser'>网页登录（Cookie）</SelectItem><SelectItem value='api'>接口登录</SelectItem></SelectContent>
+        </Select>
+        <FieldDescription>接口登录适用于目标平台提供的 JSON 登录接口。各用户连接时输入自己的账号和密码。</FieldDescription>
       </Field>
+      {api && <>
+        <Field><FieldLabel htmlFor='data-api-url'>登录接口地址（POST JSON）</FieldLabel>
+          <Input id='data-api-url' type='url' required value={api.url} onChange={(event) => patchApi({ url: event.target.value })} />
+        </Field>
+        <div className='grid gap-4 sm:grid-cols-2'>
+          <Field><FieldLabel htmlFor='data-api-user'>账号字段名</FieldLabel>
+            <Input id='data-api-user' pattern={loginFieldPattern} required value={api.username_field}
+              onChange={(event) => patchApi({ username_field: event.target.value })} /></Field>
+          <Field><FieldLabel htmlFor='data-api-password'>密码字段名</FieldLabel>
+            <Input id='data-api-password' pattern={loginFieldPattern} required value={api.password_field}
+              onChange={(event) => patchApi({ password_field: event.target.value })} /></Field>
+          <Field><FieldLabel htmlFor='data-api-code'>验证码字段名</FieldLabel>
+            <Input id='data-api-code' pattern={loginFieldPattern} value={api.code_field ?? ''}
+              onChange={(event) => patchApi({ code_field: event.target.value || null })} />
+            <FieldDescription>登录接口支持直接提交一次性验证码时填写。</FieldDescription>
+          </Field>
+          <Field><FieldLabel htmlFor='data-api-session'>会话类型</FieldLabel>
+            <Select value={api.token_pointer !== null ? 'bearer' : 'cookie'}
+              onValueChange={(value) => patchApi({ token_pointer: value === 'bearer' ? '/access_token' : null })}>
+              <SelectTrigger id='data-api-session'><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value='cookie'>Cookie</SelectItem><SelectItem value='bearer'>Bearer</SelectItem></SelectContent>
+            </Select>
+          </Field>
+        </div>
+        {api.token_pointer !== null && <Field><FieldLabel htmlFor='data-token-pointer'>令牌 JSON 路径</FieldLabel>
+          <Input id='data-token-pointer' required maxLength={160} placeholder='/data/access_token' value={api.token_pointer}
+            onChange={(event) => patchApi({ token_pointer: event.target.value })} />
+          <FieldDescription>填写登录响应中令牌所在的位置。</FieldDescription>
+        </Field>}
+      </>}
+      <Field><FieldLabel htmlFor='data-probe-url'>验证接口地址</FieldLabel>
+        <Input id='data-probe-url' type='url' required={needsRule} value={probe?.url ?? ''} onChange={(event) =>
+          patch({ probe_url: null, probe: event.target.value ? { ...(probe ?? defaultProbe), url: event.target.value } : null })} />
+        <FieldDescription>{probe ? probe.method + ' · ' : ''}填写只有登录后才可访问的同源 JSON 查询。也可以从 Copy as fetch 导入。</FieldDescription>
+      </Field>
+      {(probe || needsRule) && <div className='grid gap-4 sm:grid-cols-2'>
+        <Field><FieldLabel htmlFor='data-probe-path'>验证结果路径</FieldLabel>
+          <Input id='data-probe-path' required={needsRule} maxLength={160} placeholder='/code' value={successPath}
+            onChange={(event) => setSuccessPath(event.target.value)} /></Field>
+        <Field><FieldLabel htmlFor='data-probe-value'>期望值</FieldLabel>
+          <Input id='data-probe-value' required={needsRule} maxLength={210} placeholder='0' value={successValue}
+            onChange={(event) => setSuccessValue(event.target.value)} />
+          <FieldDescription>例如 0、true 或 &quot;success&quot;。匹配时才显示已连接。</FieldDescription>
+        </Field>
+      </div>}
       <FetchImport onImport={(value) => {
         if (value.kind === 'sign-in') {
           if (form.login_url && new URL(form.login_url).origin !== value.origin) throw new Error('登录请求须与登录页同源')
-          return '已识别登录提交。点击「打开登录页」，在目标平台输入账号和验证码。登录验证接口可留空。'
+          patchApi(value.login)
+          return '已导入登录地址及字段名。请选择会话类型，并填写独立的验证接口。'
         }
         const { kind: _kind, dropped, ...request } = value
-        if (form.login_url && new URL(form.login_url).origin !== new URL(request.url).origin) throw new Error('登录验证接口须与登录页同源')
-        test.clear()
+        if (form.login_url && new URL(form.login_url).origin !== new URL(request.url).origin) throw new Error('验证接口须与登录页同源')
         patch({ probe_url: null, probe: request })
-        return dropped.length ? '已导入登录验证接口，已跳过凭据与浏览器专用请求字段。' : '已导入登录验证接口。'
+        return dropped.length ? '已导入验证接口，已跳过凭据与浏览器专用请求字段。' : '已导入验证接口。'
       }} />
-      <div className='flex flex-wrap gap-2'>
-        <Button variant='outline' type='button' disabled={!form.id || !form.login_url || test.testing} onClick={() => void openLogin()}>打开登录页</Button>
-        <Button variant='outline' type='button' disabled={!form.id || !form.login_url || !probe || test.testing}
-          onClick={() => { if (probe) void verify(probe) }}>验证登录</Button>
-      </div>
-      {test.testing && <p role='status' className='text-sm text-muted-foreground'>正在处理平台请求…</p>}
-      <InlineFeedback feedback={feedback ?? test.feedback} />
+      <InlineFeedback feedback={feedback} />
     </form>
   )
 }
@@ -141,6 +203,19 @@ export function DataExtensionConfiguration({ initial, version, starter }: { init
     catch { return undefined }
   })
   const editor = editing?.route === route ? editing : undefined
+  const [connecting, setConnecting] = useState<Platform>()
+  const [statuses, setStatuses] = useState<Record<string, ConnectionStatus>>({})
+  const [statusesLoaded, setStatusesLoaded] = useState(false)
+  const batchOpen = route === 'platforms/connect-all'
+  const [batchPlatforms, setBatchPlatforms] = useState<Platform[]>()
+  useEffect(() => {
+    if (!batchOpen) {
+      setBatchPlatforms(undefined)
+    } else if (statusesLoaded) {
+      setBatchPlatforms((current) => current ?? draft.platforms.filter((item) =>
+        item.api_login && statuses[item.id]?.status !== 'connected'))
+    }
+  }, [batchOpen, statusesLoaded, statuses, draft.platforms])
   const [saving, setSaving] = useState(false)
   const [feedback, setFeedback] = useState<Feedback>()
   function setEditing(value: Editor | undefined) {
@@ -154,6 +229,25 @@ export function DataExtensionConfiguration({ initial, version, starter }: { init
   useEffect(() => {
     if (editing && editing.route !== route) setEditing(undefined)
   }, [editing, route])
+
+  useEffect(() => {
+    let active = true
+    function refresh() {
+      void platformStatuses(draft.platforms).then((result) => { if (active) { setStatuses(result); setStatusesLoaded(true) } }, () => { if (active) setStatusesLoaded(true) })
+    }
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => { active = false; window.removeEventListener('focus', refresh) }
+  }, [draft.platforms])
+
+  const [refreshing, setRefreshing] = useState(false)
+  async function refreshConnections() {
+    if (refreshing) return
+    setRefreshing(true)
+    try { setStatuses(await platformStatuses(draft.platforms, true)) }
+    catch (error) { setFeedback({ error: true, message: errorText(error) }) }
+    finally { setRefreshing(false) }
+  }
 
   function saveDraft(next: Catalog) {
     try { localStorage.setItem(draftKey, JSON.stringify(next)) }
@@ -177,8 +271,20 @@ export function DataExtensionConfiguration({ initial, version, starter }: { init
         const url = new URL(probe.url)
         if (url.origin !== login.origin || url.hash || url.username || url.password) throw new Error()
       }
+      if (value.api_login) {
+        const api = new URL(value.api_login.url)
+        if (api.origin !== login.origin || api.hash || api.username || api.password || !probe || api.pathname === new URL(probe.url).pathname) {
+          throw new Error('登录接口和验证接口必须与目标平台同源，并且地址不同。')
+        }
+        if (draft.tools.some((tool) => {
+          const url = new URL(tool.url)
+          return url.origin === api.origin && url.pathname === api.pathname
+        })) throw new Error('此登录接口已被配置为业务工具，请先修改对应业务工具。')
+      }
       if (draft.tools.some((tool) => tool.platform_id === value.id && new URL(tool.url).origin !== login.origin)) throw new Error()
-    } catch { throw new Error('登录页须使用 HTTP(S)，验证和业务接口须与登录页同源。') }
+    } catch (error) {
+      throw new Error(error instanceof Error && error.message || '登录页须使用 HTTP(S)，登录、验证和业务接口须与登录页同源。')
+    }
     const platforms = editor?.id
       ? draft.platforms.map((item) => item.id === editor.id ? value : item)
       : [...draft.platforms, value]
@@ -213,6 +319,7 @@ export function DataExtensionConfiguration({ initial, version, starter }: { init
           </div>
         ) : <h2 className='font-medium'>平台接入</h2>}
         <div className='flex flex-wrap gap-2'>
+          {!openPlatform && <Button variant='outline' size='icon' disabled={refreshing} onClick={() => void refreshConnections()} aria-label='刷新连接状态' title='刷新连接状态'><RefreshCw /></Button>}
           <Button variant='outline' disabled={!nextVersion || saving} onClick={() => void pack()}>
             <Download />{saving ? '正在打包…' : '打包 ' + (nextVersion ?? '新版本')}
           </Button>
@@ -239,17 +346,19 @@ export function DataExtensionConfiguration({ initial, version, starter }: { init
         </Table>
       ) : (
         <Table>
-          <TableHeader><TableRow><TableHead>平台名称</TableHead><TableHead>登录地址</TableHead><TableHead>登录验证接口</TableHead><TableHead>工具数</TableHead><TableHead>操作</TableHead></TableRow></TableHeader>
+          <TableHeader><TableRow><TableHead>平台名称</TableHead><TableHead>登录地址</TableHead><TableHead>登录方式</TableHead><TableHead>连接状态</TableHead><TableHead>工具数</TableHead><TableHead>操作</TableHead></TableRow></TableHeader>
           <TableBody>
             {draft.platforms.map((item) => {
               const count = draft.tools.filter((tool) => tool.platform_id === item.id).length
-              const probe = probeFor(item)
+              const status = statuses[item.id]?.status ?? (probeFor(item) ? 'pending' : 'unconfigured')
               return <TableRow key={item.id}>
                 <TableCell>{item.name}</TableCell><TableCell className='max-w-md truncate' title={item.login_url}>{item.login_url}</TableCell>
-                <TableCell>{probe?.method ?? '—'}</TableCell>
+                <TableCell>{item.api_login ? (item.api_login.token_pointer ? '接口 · Bearer' : '接口 · Cookie') : '网页登录'}</TableCell>
+                <TableCell><Badge variant={status === 'connected' ? 'default' : 'outline'}>{statusLabels[status]}</Badge></TableCell>
                 <TableCell>{count}</TableCell>
                 <TableCell>
                   <div className='flex gap-2'>
+                    <Button size='sm' variant='outline' onClick={() => setConnecting(item)}>连接</Button>
                     <Button size='sm' variant='outline' onClick={() => setEditing({ route, id: item.id })}>配置</Button>
                     <Button asChild size='sm' variant='outline'><a href={'#platforms/' + item.id + '/tools'}>业务工具</a></Button>
                     <Button size='icon-sm' variant='destructive' aria-label={'移除 ' + item.name} disabled={count > 0}
@@ -258,13 +367,19 @@ export function DataExtensionConfiguration({ initial, version, starter }: { init
                 </TableCell>
               </TableRow>
             })}
-            {!draft.platforms.length && <TableRow><TableCell colSpan={5}>暂无结果</TableCell></TableRow>}
+            {!draft.platforms.length && <TableRow><TableCell colSpan={6}>暂无结果</TableCell></TableRow>}
           </TableBody>
         </Table>
       )}
+      {batchOpen && batchPlatforms && <PlatformBatch platforms={batchPlatforms}
+        onConnected={(updated) => setStatuses((current) => ({ ...current, ...updated }))}
+        onClose={() => { window.location.hash = 'platforms' }} />}
+      {connecting && <PlatformConnection platform={connecting} status={statuses[connecting.id]}
+        onStatus={(status) => setStatuses((current) => ({ ...current, [connecting.id]: status }))}
+        onClose={() => setConnecting(undefined)} />}
       {editor && <ConfigurationDrawer key={editor.id ?? route} toolEditor={!!openPlatform}
         title={openPlatform ? (editor.id ? '编辑业务工具' : '添加业务工具') : (editor.id ? '编辑平台' : '添加平台')}
-        description={openPlatform ? openPlatform.name + '的接口与返回字段' : '配置平台的登录页和可选的验证接口。'}
+        description={openPlatform ? openPlatform.name + '的接口与返回字段' : '配置登录方式和验证规则。保存后可在平台列表连接。'}
         onClose={() => setEditing(undefined)}>
         {openPlatform ? <ToolForm platform={openPlatform} tool={tools.find((item) => item.id === editor.id)}
           onSave={(value) => {

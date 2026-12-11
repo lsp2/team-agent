@@ -228,10 +228,10 @@ def test_bundled_upgrade_keeps_existing_catalog_and_allocates_next_version():
     from types import SimpleNamespace
 
     existing = SimpleNamespace(patch=1, catalog=Catalog.model_validate(sample()).model_dump(mode="json"))
-    assert releases.release_version(None) == "1.0.5"
-    assert releases.release_version(existing) == "1.0.5"
+    assert releases.release_version(None) == "1.0.6"
+    assert releases.release_version(existing) == "1.0.6"
     assert releases.catalog_from(existing).tools[0].id == "find"
-    assert releases.expected_version(existing, "1.0.6") == 6
+    assert releases.expected_version(existing, "1.0.7") == 7
 
 
 def test_tool_fields_accept_types_and_aliases_while_upgrading_legacy_definitions():
@@ -250,3 +250,28 @@ def test_tool_fields_accept_types_and_aliases_while_upgrading_legacy_definitions
     assert tool.fields[0].name == "条目"
     with pytest.raises(ValidationError):
         Catalog.model_validate(sample(parameters=[{"name": "limit", "type": "number", "default": True}]))
+
+
+def test_explicit_login_definition_contains_field_names_only():
+    definition = sample()
+    platform = definition["platforms"][0]
+    platform.update(
+        api_login={
+            "url": "https://sales.example/api/login", "username_field": "email",
+            "password_field": "password", "code_field": "otp", "token_pointer": "/access_token",
+        },
+        probe_url="https://sales.example/api/me",
+        probe_success={"pointer": "/active", "value": True},
+    )
+    catalog = Catalog.model_validate(definition)
+    assert catalog.platforms[0].api_login.username_field == "email"
+    assert archive_catalog(package_catalog(catalog, "1.0.6"), "1.0.6") == catalog
+    for changes in ({"password": "private"}, {"url": "https://other.example/login"}, {"url": "https://sales.example/api/me"}):
+        original = platform["api_login"]
+        platform["api_login"] = {**original, **changes}
+        with pytest.raises(ValidationError):
+            Catalog.model_validate(definition)
+        platform["api_login"] = original
+    definition["tools"][0]["url"] = "https://sales.example/api/login?alias=true"
+    with pytest.raises(ValidationError):
+        Catalog.model_validate(definition)

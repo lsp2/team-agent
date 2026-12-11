@@ -22,7 +22,7 @@ async function savedPlatforms() {
       if (earlier != null) saved = localStorage.getItem(prefix + earlier);
     }
     const platforms = JSON.parse(saved || 'null')?.platforms;
-    return Array.isArray(platforms) ? platforms.slice(0, 12).map(({ id, login_url }) => ({ id, login_url })) : [];
+    return Array.isArray(platforms) ? platforms.slice(0, 12).map(({ id, login_url, probe, probe_url, api_login, probe_success }) => ({ id, login_url, probe, probe_url, api_login, probe_success })) : [];
   } catch {
     return [];
   }
@@ -80,6 +80,13 @@ loginAll.addEventListener('click', async () => {
       type: 'login-all', tabId: current?.id, windowId: current?.windowId, drafts: loginOptions.drafts,
     });
     if (!result || result.error) throw new Error(result?.error || '扩展未响应');
+    if (result.interactive) {
+      const address = chrome.runtime.getURL('studio/extension-studio.html');
+      const tabs = await chrome.tabs.query({ currentWindow: true });
+      const existing = tabs.find((tab) => tab.url?.split('#')[0] === address);
+      if (existing) await chrome.tabs.update(existing.id, { active: true, url: address + '#platforms/connect-all' });
+      else await chrome.tabs.create({ url: address + '#platforms/connect-all' });
+    }
     const summary = ['已验证 ' + result.verified + ' 个', '待完成登录或确认 ' + result.pending + ' 个'];
     if (result.failed) summary.push('无法打开 ' + result.failed + ' 个');
     if (result.drafts) summary.push('已保存平台 ' + result.drafts + ' 个');

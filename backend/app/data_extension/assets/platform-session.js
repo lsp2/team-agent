@@ -1,0 +1,233 @@
+const activePlatformConnections = new Set();
+const credentialField = /^[A-Za-z][A-Za-z0-9_.-]{0,48}$/;
+const jsonPointer = /^(?:\/(?:[^/~\x00-\x1f]|~[01])*){1,12}$/;
+
+function probeForPlatform(platform) {
+  return platform.probe || (platform.probe_url && {
+    url: platform.probe_url, method: 'GET', body: null, headers: {}, dynamic_headers: [],
+  });
+}
+
+function endpointMatches(left, right) {
+  const a = httpURL(left);
+  const b = httpURL(right);
+  return a.origin === b.origin && a.pathname === b.pathname;
+}
+
+function connectionRules(platform) {
+  const origin = httpURL(platform.login_url, true).origin;
+  const probe = probeForPlatform(platform);
+  const api = platform.api_login;
+  const success = platform.probe_success;
+  const validPointer = (value) => typeof value === 'string' && value.length <= 160 && jsonPointer.test(value);
+  if (probe && (httpURL(probe.url).origin !== origin || !['GET', 'POST'].includes(probe.method) ||
+      !Array.isArray(probe.dynamic_headers) || probe.dynamic_headers.some((name) => name !== 'x-client') ||
+      Object.keys(probe.headers || {}).some((name) => !['accept', 'accept-language', 'content-type'].includes(name)) ||
+      containsCredentials(probe.body) || (probe.method === 'GET' && probe.body != null))) {
+    throw new Error('登录验证接口定义无效');
+  }
+  if (success && (!probe || !validPointer(success.pointer) || sensitiveField.test(success.pointer) ||
+      !['number', 'boolean', 'string'].includes(typeof success.value) ||
+      (typeof success.value === 'string' && success.value.length > 200))) {
+    throw new Error('请配置有效的验证返回路径和匹配值');
+  }
+  if (api) {
+    const fields = [api.username_field, api.password_field, ...(api.code_field ? [api.code_field] : [])];
+    if (!probe || !success || httpURL(api.url).origin !== origin || endpointMatches(api.url, probe.url) ||
+        new Set(fields).size !== fields.length || fields.some((field) => typeof field !== 'string' ||
+          !credentialField.test(field) || prototypeField.test(field)) ||
+        (api.token_pointer != null && !validPointer(api.token_pointer)) ||
+        (api.dynamic_headers || []).some((name) => name !== 'x-client')) {
+      throw new Error('登录接口和同源验证规则配置不完整');
+    }
+  }
+  return { origin, probe, api, success };
+}
+
+function readJSONPointer(value, pointer) {
+  for (const part of pointer.slice(1).split('/')) {
+    const key = part.replace(/~1/g, '/').replace(/~0/g, '~');
+    if (prototypeField.test(key) || value == null || typeof value !== 'object' || !Object.hasOwn(value, key)) return;
+    value = value[key];
+  }
+  return value;
+}
+
+function matchesProbe(data, expected) {
+  if (expected) return readJSONPointer(data, expected.pointer) === expected.value;
+  if (data === null || typeof data !== 'object' || data.success === false || data.ok === false) return false;
+  if (!Object.hasOwn(data, 'code')) return true;
+  return [0, 200, '0', '200', 'OK', 'SUCCESS'].includes(data.code);
+}
+
+function stableJSON(value) {
+  return JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item)
+    ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+    : item);
+}
+
+function platformDefinition(platform, rules = connectionRules(platform)) {
+  const { api, probe, success } = rules;
+  return {
+    id: platform.id,
+    login_url: httpURL(platform.login_url, true).href,
+    api: api ? {
+      url: httpURL(api.url).href, username: api.username_field, password: api.password_field,
+      code: api.code_field || null, token: api.token_pointer || null, dynamic: api.dynamic_headers || [],
+    } : null,
+    probe: probe ? {
+      ...probe, url: httpURL(probe.url).href, headers: probe.headers || {},
+      body: probe.body ?? null, dynamic_headers: probe.dynamic_headers || [],
+    } : null,
+    success: success || null,
+  };
+}
+
+async function sessionKey(platform, scope) {
+  const config = stableJSON([scope, platformDefinition(platform)]);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(config));
+  return 'connect:' + Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function studioScope(tabId) {
+  const { workbench } = await chrome.storage.local.get('workbench');
+  const account = await currentWorkbenchAccount(workbench, tabId);
+  return account ? [workbench, account] : null;
+}
+
+const cookieOwner = (origin) => 'cookie-owner:' + origin;
+const verificationAge = 300_000;
+
+async function connectedSession(platform, scope) {
+  const key = await sessionKey(platform, scope);
+  const { [key]: saved } = await chrome.storage.session.get(key);
+  if (platform.api_login && !platform.api_login.token_pointer && saved?.verified) {
+    const ownerKey = cookieOwner(httpURL(platform.login_url, true).origin);
+    const { [ownerKey]: owner } = await chrome.storage.session.get(ownerKey);
+    if (owner !== key) return { key };
+  }
+  return { key, saved };
+}
+
+async function connectionStatus(platform, scope) {
+  const { origin, probe } = connectionRules(platform);
+  if (!probe) return { status: 'unconfigured' };
+  if (!await chrome.permissions.contains(permission(origin))) return { status: 'pending' };
+  const { saved } = await connectedSession(platform, scope);
+  if (!saved?.verified) return saved?.disconnected ? { status: 'expired' } : { status: 'pending' };
+  return { status: Date.now() - saved.verified < verificationAge ? 'connected' : 'unchecked', verified: saved.verified };
+}
+
+async function waitForPlatformTab(tabId, origin) {
+  return new Promise((resolve) => {
+    const finish = (ready) => {
+      clearTimeout(timer);
+      chrome.tabs.onUpdated.removeListener(updated);
+      chrome.tabs.onRemoved.removeListener(removed);
+      resolve(ready);
+    };
+    const updated = (id, _change, tab) => {
+      if (id === tabId && tab.status === 'complete') finish(sameOriginTab(tab, origin));
+    };
+    const removed = (id) => { if (id === tabId) finish(false); };
+    const timer = setTimeout(() => finish(false), 6000);
+    chrome.tabs.onUpdated.addListener(updated);
+    chrome.tabs.onRemoved.addListener(removed);
+    chrome.tabs.get(tabId).then((tab) => updated(tabId, {}, tab), () => finish(false));
+  });
+}
+
+async function verifyPlatformTab(tabId, rules, bearer) {
+  const reply = await fetchPlatformJSON(tabId, rules.probe, rules.origin, bearer).catch(() => null);
+  if (!reply || !Object.hasOwn(reply, 'data')) return reply || { error: '未收到验证接口结果' };
+  if (!matchesProbe(reply.data, rules.success)) return { error: '接口响应未达到配置的登录成功条件', login: true };
+  return { verified: Date.now() };
+}
+
+async function refreshPlatformVerification(platform, scope, windowId) {
+  const { origin, probe } = connectionRules(platform);
+  if (!probe || activePlatformConnections.has(origin) || !await chrome.permissions.contains(permission(origin))) {
+    return connectionStatus(platform, scope);
+  }
+  const { key, saved } = await connectedSession(platform, scope);
+  if (platform.api_login && !saved?.verified) return connectionStatus(platform, scope);
+  const tabId = await platformRequestTab(platform, windowId);
+  if (!tabId) return { status: saved?.verified ? 'unchecked' : 'pending', verified: saved?.verified };
+  const result = await verifyPlatformTab(tabId, connectionRules(platform), saved?.bearer);
+  const current = (await chrome.storage.session.get(key))[key];
+  if (current?.verified !== saved?.verified || activePlatformConnections.has(origin)) return connectionStatus(platform, scope);
+  if (result.verified) {
+    await chrome.storage.session.set({ [key]: { ...saved, verified: result.verified } });
+    return { status: 'connected', verified: result.verified };
+  }
+  if (result.login || result.forbidden) {
+    await chrome.storage.session.set({ [key]: { disconnected: true } });
+    return { status: 'expired' };
+  }
+  return { status: saved?.verified ? 'unchecked' : 'pending', verified: saved?.verified };
+}
+
+async function connectPlatform(platform, scope, windowId, credentials) {
+  const rules = connectionRules(platform);
+  const { api, probe, origin } = rules;
+  if (!probe) return { status: 'unconfigured', error: '请先配置一个需要登录的验证接口' };
+  if (!await chrome.permissions.contains(permission(origin))) throw new Error('请允许扩展访问目标平台');
+  if (activePlatformConnections.has(origin)) return { error: '该平台正在连接，请稍后再试' };
+  activePlatformConnections.add(origin);
+  try {
+    const { key, saved } = await connectedSession(platform, scope);
+    let bearer = saved?.bearer;
+    if (api?.token_pointer && !credentials && !bearer) {
+      return { status: 'pending', error: '请在扩展中输入个人账号并连接' };
+    }
+    let tabId = await platformRequestTab(platform, windowId);
+    if (!tabId) {
+      const opened = await openPlatformLogin(platform, !api);
+      if (!api || !await waitForPlatformTab(opened, origin)) {
+        return { status: 'pending', opened: true, error: '请在目标网页完成登录，再回到扩展验证' };
+      }
+      tabId = opened;
+    }
+    if (api && credentials) {
+      const { username, password, code } = credentials;
+      if (typeof username !== 'string' || !username.trim() || username.length > 300 ||
+          typeof password !== 'string' || !password || password.length > 1024 ||
+          (api.code_field && (typeof code !== 'string' || code.length > 256))) {
+        throw new Error('请填写有效的账号、密码与所需的验证码');
+      }
+      const body = { [api.username_field]: username, [api.password_field]: password };
+      if (api.code_field) body[api.code_field] = code;
+      const login = await fetchPlatformJSON(tabId, {
+        url: api.url, method: 'POST', headers: {}, body, dynamic_headers: api.dynamic_headers || [],
+        cookieLogin: !api.token_pointer,
+      }, origin).catch(() => null);
+      if (!login || !Object.hasOwn(login, 'data') || (!api.token_pointer && login.data !== null && !matchesProbe(login.data))) {
+        return { status: 'pending', error: '登录接口未建立会话。请检查账号、验证码或目标平台的登录要求。' };
+      }
+      if (api.token_pointer) {
+        bearer = readJSONPointer(login.data, api.token_pointer);
+        if (typeof bearer !== 'string' || bearer.length > 8192 || !/^[A-Za-z0-9._~+\/-]+=*$/.test(bearer)) {
+          return { status: 'pending', error: '登录响应未返回可用的 Bearer，请检查登录步骤和令牌路径' };
+        }
+      }
+    }
+    const verified = await verifyPlatformTab(tabId, rules, bearer);
+    if (!verified.verified) {
+      if (verified.login || verified.forbidden || credentials) {
+        await chrome.storage.session.set({ [key]: { disconnected: true } });
+      }
+      if (!api && verified.login) {
+        await openPlatformLogin(platform);
+        return { status: 'pending', opened: true, error: '请在目标网页完成登录，再回到扩展验证。' };
+      }
+      return { status: verified.login || verified.forbidden || credentials ? 'expired' : 'pending', error: verified.error };
+    }
+    await chrome.storage.session.set({
+      [key]: { verified: verified.verified, ...(bearer ? { bearer } : {}) },
+      ...(api && !api.token_pointer ? { [cookieOwner(origin)]: key } : {}),
+    });
+    return { status: 'connected', verified: verified.verified };
+  } finally {
+    activePlatformConnections.delete(origin);
+  }
+}

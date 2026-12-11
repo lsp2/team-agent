@@ -1,5 +1,5 @@
 /* This function is serialized by chrome.scripting; it cannot use worker globals. */
-async function requestJSON(plan, expectedOrigin) {
+async function requestJSON(plan, expectedOrigin, bearer) {
   if (location.origin !== expectedOrigin) return { error: '登录页尚未返回目标平台，请完成登录后重试' };
   const uri = new URL(plan.url);
   if (uri.origin !== expectedOrigin || uri.username || uri.password || !['GET', 'POST'].includes(plan.method)) {
@@ -10,6 +10,7 @@ async function requestJSON(plan, expectedOrigin) {
   const timer = setTimeout(() => controller.abort(), 8500);
   try {
     const headers = new Headers(plan.headers);
+    if (bearer) headers.set('Authorization', 'Bearer ' + bearer);
     if (plan.dynamic_headers.includes('x-client')) {
       const bytes = crypto.getRandomValues(new Uint8Array(16));
       bytes[6] = (bytes[6] & 15) | 64;
@@ -19,14 +20,15 @@ async function requestJSON(plan, expectedOrigin) {
     }
     if (plan.body !== null) headers.set('content-type', 'application/json');
     const response = await fetch(uri.href, {
-      method: plan.method, headers, credentials: 'same-origin', mode: 'same-origin', redirect: 'manual',
+      method: plan.method, headers, credentials: bearer ? 'omit' : 'same-origin', mode: 'same-origin', redirect: 'manual',
       cache: 'no-store', referrerPolicy: 'no-referrer', signal: controller.signal,
       body: plan.body === null ? undefined : JSON.stringify(plan.body),
     });
+    if (plan.cookieLogin && response.status === 204) return { data: null };
     if (response.status === 401 || response.type === 'opaqueredirect') {
       return { login: true, error: '接口需要登录或当前账号无访问权限' };
     }
-    if (response.status === 403) return { error: '当前登录账号无权访问此接口（HTTP 403）' };
+    if (response.status === 403) return { forbidden: true, error: '当前登录账号无权访问此接口（HTTP 403）' };
     if (!response.ok) return { error: '接口请求失败（HTTP ' + response.status + '）' };
     if (!/^application\/(?:json|[\w.+-]+\+json)(?:\s*;|$)/i.test(response.headers.get('content-type') || '')) {
       return { error: '接口未返回 JSON，请确认已登录且地址正确' };
@@ -52,7 +54,7 @@ async function requestJSON(plan, expectedOrigin) {
       return { login: true, error: '目标接口未接受当前请求的会话凭据（业务码 401）。如果已登录，请检查接口是否需要 Authorization 请求头。' };
     }
     if (data?.code === 403 || data?.code === '403') {
-      return { error: '当前账号无权访问此接口（业务码 403）。' };
+      return { forbidden: true, error: '当前账号无权访问此接口（业务码 403）。' };
     }
     return { data };
   } catch {
@@ -134,8 +136,11 @@ function project(data, fields) {
   return JSON.stringify(pick);
 }
 
-function publicJSON(value) {
-  return JSON.parse(JSON.stringify(value, (key, item) => sensitiveField.test(key) || prototypeField.test(key) ? undefined : item));
+function publicJSON(value, bearer) {
+  return JSON.parse(JSON.stringify(value, (key, item) => {
+    if (sensitiveField.test(key) || prototypeField.test(key) || (bearer && key.includes(bearer))) return undefined;
+    return bearer && typeof item === 'string' ? item.split(bearer).join('[已隐藏]') : item;
+  }));
 }
 
 function exampleFields(value, path = '', result = [], depth = 0) {

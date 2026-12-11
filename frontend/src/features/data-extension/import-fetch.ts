@@ -1,5 +1,5 @@
 import { parse } from 'acorn'
-import type { DataRequest, QueryParameter } from './catalog'
+import type { ApiLogin, DataRequest, QueryParameter } from './catalog'
 
 const sensitive = /password|passwd|^passcode$|^totp$|code.?2fa|two.?factor|(^|_)otp($|_)|secret|credential|authorization|cookie|token|session.?id|api.?key|csrf|signature|^sid$|^jwt$/i
 const signInField = /password|passwd|^passcode$|code.?2fa|two.?factor|^otp$|^totp$/i
@@ -21,7 +21,7 @@ function hasSignInField(value: unknown): boolean {
   return Object.entries(value).some(([key, item]) => signInField.test(key) || hasSignInField(item))
 }
 
-type ImportedFetch = ({ kind: 'request'; dropped: string[] } & DataRequest) | { kind: 'sign-in'; origin: string }
+type ImportedFetch = ({ kind: 'request'; dropped: string[] } & DataRequest) | { kind: 'sign-in'; origin: string; login: Partial<ApiLogin> & Pick<ApiLogin, 'url' | 'dynamic_headers'> }
 
 export function importFetch(code: string): ImportedFetch {
   if (!code.trim() || code.length > 80_000) throw new Error('请粘贴有效的 Copy as fetch 文本')
@@ -64,7 +64,18 @@ export function importFetch(code: string): ImportedFetch {
   if (method === 'POST' && init.body != null) {
     if (typeof init.body !== 'string') throw new Error('POST 查询只接受 JSON 字符串正文')
     const original = object(JSON.parse(init.body))
-    if (hasSignInField(original)) return { kind: 'sign-in', origin: url.origin }
+    if (hasSignInField(original)) {
+      const fields = Object.keys(original)
+      const username = fields.find((key) => /^(?:user(?:_?name|_?id)?|account|email|login|phone)$/i.test(key))
+      const password = fields.find((key) => /password|passwd|^passcode$/i.test(key))
+      const code = fields.find((key) => /code.?2fa|two.?factor|^otp$|^totp$/i.test(key))
+      return { kind: 'sign-in', origin: url.origin, login: {
+        url: url.origin + url.pathname, dynamic_headers,
+        ...(username ? { username_field: username } : {}),
+        ...(password ? { password_field: password } : {}),
+        ...(code ? { code_field: code } : {}),
+      } }
+    }
     body = object(cleanBody(original))
     if (JSON.stringify(body) !== JSON.stringify(original)) dropped.add('正文中的敏感字段')
   }

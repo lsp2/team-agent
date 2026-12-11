@@ -56,10 +56,10 @@ async function openPlatformLogin(platform, active = true) {
   return id;
 }
 
-async function fetchPlatformJSON(tabId, plan, expectedOrigin) {
+async function fetchPlatformJSON(tabId, plan, expectedOrigin, bearer = null) {
   const [{ result } = {}] = await chrome.scripting.executeScript({
     target: { tabId }, world: 'ISOLATED', func: requestJSON,
-    args: [plan, expectedOrigin],
+    args: [plan, expectedOrigin, bearer],
   });
   return result;
 }
@@ -109,7 +109,7 @@ function loginTargets(platforms, drafts, workbench) {
     try { login = httpURL(draft.login_url, true); } catch { continue; }
     if (login.origin === workbench || seen.has(login.href)) continue;
     seen.add(login.href);
-    targets.push({ platform: { id: draft.id, login_url: login.href }, published: false });
+    targets.push({ platform: { ...draft, login_url: login.href }, published: false });
   }
   return targets;
 }
@@ -139,7 +139,15 @@ async function platformRequestTab(platform, windowId) {
   return tab?.id;
 }
 
-async function preparePlatformLogin({ platform, published }, windowId) {
+async function preparePlatformLogin({ platform, published }, windowId, scope) {
+  if (platform.api_login) {
+    const { origin } = connectionRules(platform);
+    if (!await chrome.permissions.contains(permission(origin))) return { status: 'failed', origin, published };
+    const { saved } = await connectedSession(platform, scope);
+    if (!saved?.verified) return { status: 'pending', origin, published, interactive: true };
+    const reply = await connectPlatform(platform, scope, windowId);
+    return { status: reply.status === 'connected' ? 'verified' : 'pending', origin, published, interactive: reply.status !== 'connected' };
+  }
   const login = httpURL(platform.login_url, true);
   const origin = login.origin;
   if (!await chrome.permissions.contains(permission(origin))) return { status: 'failed', origin, published };
@@ -151,7 +159,8 @@ async function preparePlatformLogin({ platform, published }, windowId) {
   let verified = false;
   if (candidate && probe && httpURL(probe.url).origin === origin) {
     const result = await fetchPlatformJSON(candidate.id, probe, origin).catch(() => null);
-    verified = !!result && Object.hasOwn(result, 'data');
+    verified = !!result && Object.hasOwn(result, 'data') &&
+      matchesProbe(result.data, platform.probe_success);
   }
   const known = candidate && (candidate.id === managed?.tab.id || candidate.url === login.href);
   if (candidate && (verified || !probe && (known || !published))) {
@@ -162,23 +171,27 @@ async function preparePlatformLogin({ platform, published }, windowId) {
   } else {
     await openPlatformLogin(platform, false);
   }
+  if (verified) {
+    const key = await sessionKey(platform, scope);
+    await chrome.storage.session.set({ [key]: { verified: Date.now() } });
+  }
   return { status: verified ? 'verified' : 'pending', origin, published };
 }
 
 async function loginPublishedPlatforms(platforms, workbench, currentTabId, drafts = [], windowId) {
   const targets = loginTargets(platforms, drafts, workbench);
   const published = targets.filter((target) => target.published).length;
-  const [account, outcomes] = await Promise.all([
-    published ? currentWorkbenchAccount(workbench, currentTabId) : null,
-    Promise.allSettled(targets.map((target) => preparePlatformLogin(target, windowId))),
-  ]);
+  const account = workbench ? await currentWorkbenchAccount(workbench, currentTabId) : null;
+  const scope = account ? [workbench, account] : null;
+  const outcomes = await Promise.allSettled(targets.map((target) => preparePlatformLogin(target, windowId, scope)));
   const counts = { verified: 0, pending: 0, failed: 0, connected: !!account, published, drafts: targets.length - published };
   const approvals = {};
   for (const outcome of outcomes) {
     if (outcome.status === 'rejected') { counts.failed++; continue; }
-    const { status, origin, published } = outcome.value;
+    const { status, origin, published, interactive } = outcome.value;
     counts[status]++;
-    if (account && published && status !== 'failed') approvals[consentKey(workbench, account, origin)] = true;
+    if (interactive) counts.interactive = (counts.interactive || 0) + 1;
+    if (account && published && status !== 'failed' && !interactive) approvals[consentKey(workbench, account, origin)] = true;
   }
   if (Object.keys(approvals).length) await chrome.storage.local.set(approvals);
   return counts;

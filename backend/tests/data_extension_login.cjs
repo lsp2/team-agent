@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
+const { webcrypto } = require('node:crypto');
 const { test } = require('node:test');
 const { createContext, runInContext } = require('node:vm');
 
@@ -10,7 +11,7 @@ const ready = {
 };
 const pending = { id: 'pending', login_url: 'https://pending.test/#/login' };
 
-function fixture({ signedIn = true, allowPending = true } = {}) {
+function fixture({ signedIn = true, allowPending = true, onRequest } = {}) {
   const own = new Map();
   const consent = new Map();
   const pages = new Map([
@@ -22,7 +23,7 @@ function fixture({ signedIn = true, allowPending = true } = {}) {
     permissions: { contains: async ({ origins }) => allowPending || !origins.includes('https://pending.test/*') },
     storage: {
       session: { get: async (key) => ({ [key]: own.get(key) }), set: async (values) => Object.entries(values).forEach(([key, value]) => own.set(key, value)) },
-      local: { set: async (values) => Object.entries(values).forEach(([key, value]) => consent.set(key, value)) },
+      local: { get: async (key) => ({ [key]: consent.get(key) }), set: async (values) => Object.entries(values).forEach(([key, value]) => consent.set(key, value)) },
     },
     tabs: {
       query: async () => [...pages.values()],
@@ -38,16 +39,17 @@ function fixture({ signedIn = true, allowPending = true } = {}) {
     },
     scripting: { executeScript: async ({ target, args }) => {
       if (target.tabId === 1) return [{ result: signedIn ? ['team', 'actor'] : null }];
+      if (onRequest) return [{ result: await onRequest(args) }];
       assert.equal(args[0].method, 'POST');
       assert.equal(args[0].url, ready.probe.url);
       return [{ result: { data: { signedIn: true } } }];
     } },
   };
-  const context = createContext({ chrome, URL, URLSearchParams });
-  for (const file of ['request.js', 'platform-login.js']) {
+  const context = createContext({ chrome, URL, URLSearchParams, crypto: webcrypto, TextEncoder });
+  for (const file of ['request.js', 'platform-login.js', 'platform-session.js']) {
     runInContext(readFileSync(require('node:path').join(__dirname, '../app/data_extension/assets', file), 'utf8'), context);
   }
-  return { context, consent, opened, pages };
+  return { context, consent, opened, pages, own };
 }
 
 test('batch login reuses an authenticated tab, opens other login pages and authorizes the current workbench account', async () => {
@@ -94,7 +96,7 @@ test('a direct Studio test reuses a ready platform tab without opening a confirm
     onMessage: { addListener: (value) => { listener = value; } },
   };
   context.importScripts = () => {};
-  context.fetch = async () => ({ json: async () => ({}) });
+  context.fetch = async () => ({ json: async () => ({ platforms: [], tools: [] }) });
   runInContext(readFileSync(require('node:path').join(__dirname, '../app/data_extension/assets/background.js'), 'utf8'), context);
   const sender = { id: 'fixture', url: 'chrome-extension://fixture/studio/extension-studio.html#platforms/ready/tools', tab: { id: 6 } };
   const request = await new Promise((resolve) => listener({
@@ -162,4 +164,120 @@ test('popup submits saved platform addresses from an earlier starter draft', asy
   assert.equal(sent.windowId, 7);
   assert.equal(sent.drafts[0].id, 'local');
   assert.match(status.textContent, /已保存平台 1 个/);
+});
+
+const apiPlatform = {
+  ...ready,
+  api_login: {
+    url: 'https://ready.test/api/login',
+    username_field: 'username', password_field: 'password', code_field: 'otp',
+    token_pointer: '/data/access_token',
+  },
+  probe_success: { pointer: '/active', value: true },
+};
+const scope = [office, ['team', 'actor']];
+const signIn = { username: 'alice', password: 'test-password', code: '321456' };
+
+test('the installed agent tool reuses a verified credential only for the authorizing workbench account', async () => {
+  const calls = [];
+  const { context, own, consent } = fixture({ onRequest: ([plan, origin, authorization]) => {
+    calls.push(plan.url);
+    assert.equal(origin, 'https://ready.test');
+    if (plan.url === apiPlatform.api_login.url) {
+      assert.equal(authorization, null);
+      assert.equal(plan.body.username, 'alice');
+      assert.equal(plan.body.password, 'test-password');
+      assert.equal(plan.body.otp, '321456');
+      return { data: { data: { access_token: 'issued-test-token' } } };
+    }
+    assert.equal(authorization, 'issued-test-token');
+    return { data: plan.url === apiPlatform.probe.url ? { active: true } : { item: 'sample', echo: 'issued-test-token' } };
+  } });
+  let listener;
+  const tool = {
+    ...apiPlatform.probe, url: 'https://ready.test/api/items', id: 'sample', name: 'Sample',
+    platform_id: apiPlatform.id, parameters: [], fields: ['/item', '/echo'], script: '',
+  };
+  context.chrome.runtime = {
+    id: 'fixture',
+    getURL: (path) => 'chrome-extension://fixture/' + path,
+    onMessage: { addListener: (value) => { listener = value; } },
+  };
+  context.importScripts = () => {};
+  context.fetch = async () => ({
+    json: async () => ({ fingerprint: 'release', platforms: [apiPlatform], tools: [tool] }),
+  });
+  consent.set('workbench', office);
+  runInContext(readFileSync(require('node:path').join(__dirname, '../app/data_extension/assets/background.js'), 'utf8'), context);
+  const studioSender = { id: 'fixture', url: 'chrome-extension://fixture/studio/extension-studio.html', tab: { id: 8 } };
+  const siteSender = { id: 'fixture', url: office + '/#chat', tab: { id: 1 }, frameId: 0 };
+  const send = (sender, message) => new Promise((resolve) => listener(message, sender, resolve));
+  const result = await send(studioSender, { type: 'studio-connect', platform: apiPlatform, credentials: signIn });
+  assert.equal(result.status, 'connected');
+  assert.equal(Object.hasOwn(result, 'bearer'), false);
+  assert.equal(JSON.stringify([...own]).includes('test-password'), false);
+  assert.equal(JSON.stringify([...consent]).includes('issued-test-token'), false);
+  const action = { action: 'data_call', catalog: 'release', account: scope[1], tool_id: 'sample', arguments: {} };
+  assert.deepEqual(JSON.parse((await send(siteSender, { type: 'execute', action })).text),
+    { '/item': 'sample', '/echo': '[已隐藏]' });
+  assert.deepEqual(calls, [apiPlatform.api_login.url, apiPlatform.probe.url, tool.url]);
+  assert.equal((await context.connectionStatus(apiPlatform, [office, ['team', 'other']])).status, 'pending');
+});
+
+test('successful login alone does not connect when the protected query rejects the session', async () => {
+  const { context, own } = fixture({
+    onRequest: ([plan]) => plan.url === apiPlatform.api_login.url
+      ? { data: { data: { access_token: 'issued-test-token' } } }
+      : { data: { active: false } },
+  });
+  const result = await context.connectPlatform(apiPlatform, scope, 7, signIn);
+  assert.equal(result.status, 'expired');
+  assert.match(result.error, /未达到/);
+  assert.equal(JSON.stringify([...own]).includes('issued-test-token'), false);
+  assert.equal((await context.connectionStatus(apiPlatform, scope)).status, 'expired');
+});
+
+test('batch reports platform accounts requiring interactive login without opening the target or granting access', async () => {
+  const { context, opened, consent } = fixture();
+  const result = await context.loginPublishedPlatforms([apiPlatform], office, 1);
+  assert.equal(result.pending, 1);
+  assert.equal(result.interactive, 1);
+  assert.deepEqual(opened, []);
+  assert.equal(consent.size, 0);
+});
+
+test('a batch signs in to separate platforms with independent accounts and credentials', async () => {
+  const otherOrigin = 'https://other.test';
+  const other = {
+    ...apiPlatform,
+    id: 'other',
+    login_url: otherOrigin + '/login',
+    api_login: { ...apiPlatform.api_login, url: otherOrigin + '/api/login' },
+    probe: { ...apiPlatform.probe, url: otherOrigin + '/api/me' },
+  };
+  const { context, pages, own } = fixture({ onRequest: ([plan, origin, bearer]) => {
+    const ready = origin === 'https://ready.test';
+    if (plan.url.endsWith('/api/login')) {
+      assert.equal(plan.body.username, ready ? 'alice' : 'bob');
+      assert.equal(plan.body.password, ready ? 'test-password' : 'other-password');
+      return { data: { data: { access_token: ready ? 'ready-token' : 'other-token' } } };
+    }
+    assert.equal(bearer, ready ? 'ready-token' : 'other-token');
+    return { data: { active: true } };
+  } });
+  pages.set(4, { id: 4, url: other.login_url, status: 'complete' });
+  context.chrome.runtime = { id: 'fixture', getURL: (path) => path, onMessage: { addListener() {} } };
+  context.importScripts = () => {};
+  context.fetch = async () => ({ json: async () => ({ platforms: [] }) });
+  runInContext(readFileSync(require('node:path').join(__dirname, '../app/data_extension/assets/background.js'), 'utf8'), context);
+
+  const { results } = await context.connectStudioBatch([
+    { platform: apiPlatform, credentials: signIn },
+    { platform: other, credentials: { username: 'bob', password: 'other-password', code: '' } },
+  ], scope, 7);
+  assert.equal(results.ready.status, 'connected');
+  assert.equal(results.other.status, 'connected');
+  assert.equal(JSON.stringify([...own]).includes('other-password'), false);
+  assert.equal((await context.connectedSession(apiPlatform, scope)).saved.bearer, 'ready-token');
+  assert.equal((await context.connectedSession(other, scope)).saved.bearer, 'other-token');
 });
