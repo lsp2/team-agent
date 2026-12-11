@@ -6,7 +6,7 @@ const { runtime, permissions } = (globalThis as unknown as { chrome: {
   runtime: ExtensionRuntime
   permissions: { request: (details: { origins: string[] }) => Promise<boolean> }
 } }).chrome
-export type PlatformStatus = 'connected' | 'pending' | 'expired' | 'unchecked' | 'unconfigured'
+export type PlatformStatus = 'connected' | 'pending' | 'expired' | 'unconfigured'
 export type ConnectionStatus = { status: PlatformStatus; verified?: number }
 export type Credentials = Record<string, string>
 export type StudioReply = Partial<ConnectionStatus> & { error?: string; login?: boolean; opened?: boolean; fields?: string[]; preview?: string }

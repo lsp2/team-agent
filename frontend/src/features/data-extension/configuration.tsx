@@ -26,7 +26,7 @@ const defaultApi: ApiLogin = { url: '', token_pointer: null, fields: [
 const loginFieldPattern = '[A-Za-z][A-Za-z0-9_.\\-]{0,48}'
 const pointerPattern = /^(?:\/(?:[^/~\x00-\x1f]|~[01])*){1,12}$/
 const statusLabels = {
-  connected: '已连接', pending: '待连接', expired: '会话失效', unchecked: '待复验', unconfigured: '待配置验证',
+  connected: '已连接', pending: '待连接', expired: '会话失效', unconfigured: '待配置验证',
 }
 const defaultProbe: DataRequest = { url: '', method: 'GET', headers: {}, dynamic_headers: [], body: null }
 

@@ -105,7 +105,6 @@ async function studioScope(tabId) {
 }
 
 const cookieOwner = (origin) => 'cookie-owner:' + origin;
-const verificationAge = 300_000;
 
 async function connectedSession(platform, scope) {
   const key = await sessionKey(platform, scope);
@@ -124,7 +123,7 @@ async function connectionStatus(platform, scope) {
   if (!await chrome.permissions.contains(permission(origin))) return { status: 'pending' };
   const { saved } = await connectedSession(platform, scope);
   if (!saved?.verified) return saved?.disconnected ? { status: 'expired' } : { status: 'pending' };
-  return { status: Date.now() - saved.verified < verificationAge ? 'connected' : 'unchecked', verified: saved.verified };
+  return { status: 'connected', verified: saved.verified };
 }
 
 async function waitForPlatformTab(tabId, origin) {
@@ -161,7 +160,7 @@ async function refreshPlatformVerification(platform, scope, windowId) {
   const { key, saved } = await connectedSession(platform, scope);
   if (platform.api_login && !saved?.verified) return connectionStatus(platform, scope);
   const tabId = await platformRequestTab(platform, windowId);
-  if (!tabId) return { status: saved?.verified ? 'unchecked' : 'pending', verified: saved?.verified };
+  if (!tabId) return { status: 'pending' };
   const result = await verifyPlatformTab(tabId, connectionRules(platform), saved?.bearer);
   const current = (await chrome.storage.session.get(key))[key];
   if (current?.verified !== saved?.verified || activePlatformConnections.has(origin)) return connectionStatus(platform, scope);
@@ -173,7 +172,7 @@ async function refreshPlatformVerification(platform, scope, windowId) {
     await chrome.storage.session.set({ [key]: { disconnected: true } });
     return { status: 'expired' };
   }
-  return { status: saved?.verified ? 'unchecked' : 'pending', verified: saved?.verified };
+  return { status: 'pending' };
 }
 
 async function connectPlatform(platform, scope, windowId, credentials) {

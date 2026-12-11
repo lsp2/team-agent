@@ -41,9 +41,10 @@
     if (message?.type !== 'data-bridge-status' || message.origin !== location.origin ||
         sender.id !== chrome.runtime.id) return;
     // Probe the service worker over the same route used by the workbench.
+    const revision = ++statusRevision;
     chrome.runtime.sendMessage({ type: 'status' }).then((status) => {
+      if (revision === statusRevision && typeof status?.version === 'string') announceConnection(status);
       respond(status);
-      if (typeof status?.version === 'string') announceConnection(status);
     }, () => respond(null));
     return true;
   });
@@ -52,10 +53,22 @@
     window.postMessage({ source: responseSource, type: 'connection-change', connection }, location.origin);
   }
 
+  let statusRevision = 0;
+  function refreshConnection() {
+    const revision = ++statusRevision;
+    void chrome.runtime.sendMessage({ type: 'status' }).then((status) => {
+      if (revision === statusRevision) announceConnection(typeof status?.version === 'string' ? status : null);
+    }, () => { if (revision === statusRevision) announceConnection(null); });
+  }
+
   chrome.storage?.onChanged.addListener((changes, area) => {
     const change = changes.workbench;
-    if (area === 'local' && change &&
-        (change.newValue === location.origin || change.oldValue === location.origin)) announceConnection();
+    if (area !== 'local' || !change) return;
+    if (change.newValue === location.origin) refreshConnection();
+    else if (change.oldValue === location.origin) {
+      statusRevision++;
+      announceConnection(null);
+    }
   });
-  announceConnection();
+  refreshConnection();
 })();

@@ -145,7 +145,7 @@ const signIn = { username: 'alice', password: 'test-password', otp: '321456' };
 
 test('the installed agent tool reuses a verified credential only for the authorizing workbench account', async () => {
   const calls = [];
-  const { context, own, consent } = fixture({ onRequest: ([plan, origin, authorization]) => {
+  const { context, own, consent, opened } = fixture({ onRequest: ([plan, origin, authorization]) => {
     calls.push(plan.url);
     assert.equal(origin, 'https://ready.test');
     if (plan.url === apiPlatform.api_login.url) {
@@ -187,6 +187,10 @@ test('the installed agent tool reuses a verified credential only for the authori
     { '/item': 'sample', '/echo': '[已隐藏]' });
   assert.deepEqual(calls, [apiPlatform.api_login.url, apiPlatform.probe.url, tool.url]);
   assert.equal((await context.connectionStatus(apiPlatform, [office, ['team', 'other']])).status, 'pending');
+  const unavailable = await send(siteSender, { type: 'execute', action: { ...action, account: ['team', 'other'] } });
+  assert.match(unavailable.error, /平台接入/);
+  assert.deepEqual(opened, []);
+
 });
 
 test('successful login alone does not connect when the protected query rejects the session', async () => {
@@ -240,8 +244,9 @@ test('a batch signs in to separate platforms with independent accounts and crede
     { platform: apiPlatform, credentials: signIn },
     { platform: other, credentials: { username: 'bob', password: 'other-password', otp: '' } },
   ], scope, 7);
-  assert.equal(results.ready.status, 'connected');
-  assert.equal(results.other.status, 'connected');
+  assert.equal(results.ready.status, 'pending');
+  assert.match(results.ready.error, /发布/);
+  assert.equal(results.other.status, 'pending');
   assert.equal(JSON.stringify([...own]).includes('other-password'), false);
   assert.equal((await context.connectedSession(apiPlatform, scope)).saved.bearer, 'ready-token');
   assert.equal((await context.connectedSession(other, scope)).saved.bearer, 'other-token');

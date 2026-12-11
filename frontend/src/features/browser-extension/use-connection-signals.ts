@@ -8,19 +8,22 @@ export function useConnectionSignals(queryKey: QueryKey, source: string, enabled
     function refresh() {
       void client.invalidateQueries({ queryKey, exact: true }, { cancelRefetch: false })
     }
+    let revision = 0
     function receive(event: MessageEvent) {
       if (event.source !== window || event.origin !== location.origin || event.data?.source !== source ||
           !['connection-change', 'connected'].includes(event.data?.type)) return
+      const current = ++revision
       const connection = event.data.connection
-      if (typeof connection?.version === 'string') {
-        void client.cancelQueries({ queryKey, exact: true }).then(() => client.setQueryData(queryKey, connection))
-        return
-      }
-      void client.cancelQueries({ queryKey, exact: true }).then(refresh)
+      void client.cancelQueries({ queryKey, exact: true }).then(() => {
+        if (current !== revision) return
+        if (connection === null || typeof connection?.version === 'string') client.setQueryData(queryKey, connection)
+        else refresh()
+      })
     }
     window.addEventListener('message', receive)
     window.addEventListener('focus', refresh)
     return () => {
+      revision++
       window.removeEventListener('message', receive)
       window.removeEventListener('focus', refresh)
     }

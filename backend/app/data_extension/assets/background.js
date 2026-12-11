@@ -1,11 +1,9 @@
 importScripts('request.js', 'platform-login.js', 'platform-session.js');
 
 const configReady = fetch(chrome.runtime.getURL('tools.json')).then((response) => response.json());
-const setupPrefix = 'setup:';
 const offscreen = 'offscreen.html';
 const studio = 'studio/extension-studio.html';
 const activeCalls = new Set();
-const activeSetups = new Set();
 let creatingOffscreen;
 let activeLoginBatch;
 
@@ -89,32 +87,6 @@ async function disconnected() {
   return {};
 }
 
-async function newSetup(workbench, account, platform) {
-  const login = httpURL(platform.login_url, true);
-  const key = setupPrefix + consentKey(workbench, account, login.origin);
-  const { [key]: previous } = await chrome.storage.session.get(key);
-  if (previous && previous.until > Date.now() && await chrome.tabs.get(previous.tabId).catch(() => null)) return;
-
-  const snapshot = await chrome.storage.session.get(null);
-  const entries = Object.entries(snapshot).filter(([key]) => key.startsWith(setupPrefix));
-  const stale = entries.filter(([, value]) => value.until <= Date.now()).map(([key]) => key);
-  if (stale.length) await chrome.storage.session.remove(stale);
-  if (entries.length - stale.length > 25) throw new Error('待确认的请求太多，请稍后重试');
-
-  const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (part) => part.toString(16).padStart(2, '0')).join('');
-  const until = Date.now() + 120_000;
-  await chrome.storage.session.set({ [setupPrefix + id]: { workbench, account, platform, until } });
-  const tab = await chrome.tabs.create({ url: chrome.runtime.getURL('setup.html') + '#' + id, active: true });
-  await chrome.storage.session.set({ [key]: { tabId: tab.id, until } });
-}
-
-async function lookupSetup(id) {
-  if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id)) throw new Error('配置请求无效');
-  const { [setupPrefix + id]: record } = await chrome.storage.session.get(setupPrefix + id);
-  if (!record || record.until <= Date.now()) throw new Error('操作已过期，请回到工作台重试');
-  return record;
-}
-
 async function runRequest(platform, tool, arguments_, { preview = false, transform = true, windowId, scope = null } = {}) {
   const url = httpURL(tool.url);
   if (!['GET', 'POST'].includes(tool.method) || url.origin !== httpURL(platform.login_url, true).origin ||
@@ -127,8 +99,8 @@ async function runRequest(platform, tool, arguments_, { preview = false, transfo
   if (loginEndpoints.some((endpoint) => endpointMatches(endpoint, url.href))) return { error: '登录接口不能作为业务工具执行' };
   if (!await chrome.permissions.contains(permission(url.origin))) return { error: '请在 Chrome 中授予此平台站点访问权限' };
   if (activePlatformConnections.has(url.origin)) return { error: '该平台正在连接，请稍后重试' };
-  const session = platform.api_login ? await connectedSession(platform, scope) : null;
-  if (session && !session.saved?.verified) return { error: '请先在数据接口扩展的「平台接入」中连接此平台' };
+  const session = await connectedSession(platform, scope);
+  if (platform.api_login && !session.saved?.verified) return { error: '请先在数据接口扩展的「平台接入」中连接此平台' };
   const bearer = session?.saved?.bearer;
   const tabId = await platformRequestTab(platform, windowId);
   if (!tabId) return { login: true, error: '请先在 Chrome 打开并登录目标平台' };
@@ -137,7 +109,7 @@ async function runRequest(platform, tool, arguments_, { preview = false, transfo
     url: url.href, method: tool.method, headers: tool.headers, dynamic_headers: tool.dynamic_headers, body: tool.body,
   }, url.origin, bearer);
   if (!result || result.error) {
-    if (session && result?.login) {
+    if (session.saved?.verified && result?.login) {
       const { [session.key]: current } = await chrome.storage.session.get(session.key);
       if (current?.verified === session.saved.verified && current?.bearer === bearer) {
         await chrome.storage.session.set({ [session.key]: { disconnected: true } });
@@ -181,22 +153,38 @@ async function execute(workbenchOrigin, action, windowId) {
   if (!platform) throw new Error('当前扩展没有此工具');
   const { origin } = httpURL(platform.login_url, true);
   if (origin === workbenchOrigin) throw new Error('数据工具不能访问工作台自身的接口');
-  const key = consentKey(workbenchOrigin, action.account, origin);
-  const { [key]: approved } = await chrome.storage.local.get(key);
-  if (!approved || !await chrome.permissions.contains(permission(origin))) {
-    await newSetup(workbenchOrigin, action.account, platform);
-    return { error: '请在打开的 Chrome 标签页授权并登录平台，再重新执行查询' };
+  const scope = [workbenchOrigin, action.account];
+  const { saved } = await connectedSession(platform, scope);
+  if (!await chrome.permissions.contains(permission(origin))) {
+    return { error: '请在数据接口扩展的「平台接入」中连接 ' + platform.name + '，并允许站点访问' };
+  }
+  if (!saved?.verified) {
+    const key = consentKey(workbenchOrigin, action.account, origin);
+    const { [key]: approved } = await chrome.storage.local.get(key);
+    if (platform.api_login || !approved || saved?.disconnected) {
+      return { error: '请在数据接口扩展的「平台接入」中连接 ' + platform.name + ' 后重试' };
+    }
   }
   if (activeCalls.has(origin)) return { error: '该平台正在处理另一项查询，请稍后重试' };
   activeCalls.add(origin);
   try {
-    const result = await runRequest(platform, tool, action.arguments, { windowId, scope: [workbenchOrigin, action.account] });
-    if (result.login) await openPlatformLogin(platform);
+    const result = await runRequest(platform, tool, action.arguments, { windowId, scope });
     delete result.login;
     return result;
   } finally {
     activeCalls.delete(origin);
   }
+}
+
+async function qualifyStudioConnection(platform, scope, result) {
+  if (result.status !== 'connected') return result;
+  const bundle = await configReady;
+  const installed = bundle.platforms?.find((item) => item.id === platform.id);
+  if (scope && bundle.fingerprint && installed &&
+      stableJSON(platformDefinition(platform)) === stableJSON(platformDefinition(installed))) return result;
+  return { status: 'pending', error: !scope
+    ? '无法连接：请先在已登录的工作台启用扩展，再回到这里连接。'
+    : '无法连接：请发布此平台配置并安装工作台提供的扩展包。' };
 }
 
 async function connectStudioPlatform(platform, scope, windowId, credentials) {
@@ -205,15 +193,7 @@ async function connectStudioPlatform(platform, scope, windowId, credentials) {
   const { workbench: connected } = await chrome.storage.local.get('workbench');
   if (connected === login.origin) throw new Error('数据工具不能连接工作台自身的接口');
   if (activeCalls.has(login.origin)) return { error: '该平台有查询正在执行，请稍后重试' };
-  const result = await connectPlatform(platform, scope, windowId, credentials);
-  if (result.status === 'connected' && scope) {
-    const installed = (await configReady).platforms.find((item) => item.id === platform.id);
-    if (installed && stableJSON(platformDefinition(platform)) === stableJSON(platformDefinition(installed))) {
-      const [workbenchOrigin, account] = scope;
-      await chrome.storage.local.set({ [consentKey(workbenchOrigin, account, login.origin)]: true });
-    }
-  }
-  return result;
+  return qualifyStudioConnection(platform, scope, await connectPlatform(platform, scope, windowId, credentials));
 }
 
 async function connectStudioBatch(entries, scope, windowId) {
@@ -259,9 +239,12 @@ async function dispatch(message, sender) {
     const scope = await studioScope(sender.tab.id);
     if (message.type === 'studio-status') {
       const statuses = await Promise.all(message.platforms.slice(0, 12).map(async (platform) => [
-        platform.id, await (message.verify
-          ? refreshPlatformVerification(platform, scope, sender.tab.windowId)
-          : connectionStatus(platform, scope)).catch(() => ({ status: 'unconfigured' })),
+        platform.id, await (async () => {
+          const result = await (message.verify
+            ? refreshPlatformVerification(platform, scope, sender.tab.windowId)
+            : connectionStatus(platform, scope));
+          return qualifyStudioConnection(platform, scope, result);
+        })().catch(() => ({ status: 'unconfigured' })),
       ]));
       return { statuses: Object.fromEntries(statuses) };
     }
@@ -278,27 +261,6 @@ async function dispatch(message, sender) {
     if (JSON.stringify(tool).length > 40_000) throw new Error('请求定义过长');
     if (containsCredentials(tool.body)) throw new Error('接口测试正文不能包含密码或验证码');
     return runRequest(platform, tool, {}, { preview: true, transform, windowId: sender.tab.windowId, scope });
-  }
-  if (sender.url?.split('#')[0] === chrome.runtime.getURL('setup.html')) {
-    const record = await lookupSetup(message.id);
-    const origin = httpURL(record.platform.login_url, true).origin;
-    if (message.type === 'read-setup') return { platform: record.platform, permission: permission(origin) };
-    if (message.type === 'confirm-setup') {
-      if (activeSetups.has(message.id)) throw new Error('该请求正在执行');
-      activeSetups.add(message.id);
-      try {
-        if (!await chrome.permissions.contains(permission(origin))) throw new Error('未允许此平台访问');
-        const { workbench: connected } = await chrome.storage.local.get('workbench');
-        if (connected !== record.workbench) throw new Error('工作台连接已变更');
-        await chrome.storage.local.set({ [consentKey(record.workbench, record.account, origin)]: true });
-        if (record.platform.api_login) await chrome.tabs.create({ url: chrome.runtime.getURL(studio) + '#platforms' });
-        else await openPlatformLogin(record.platform);
-        await chrome.storage.session.remove(setupPrefix + message.id);
-        return { opened: true };
-      } finally {
-        activeSetups.delete(message.id);
-      }
-    }
   }
   const workbenchOrigin = await workbench(sender);
   if (message.type === 'status') {
