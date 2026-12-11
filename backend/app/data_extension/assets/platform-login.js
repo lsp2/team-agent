@@ -57,6 +57,7 @@ async function openPlatformLogin(platform, active = true) {
 }
 
 async function fetchPlatformJSON(tabId, plan, expectedOrigin, bearer = null) {
+  if (tabId == null) return requestJSON(plan, expectedOrigin, bearer, true);
   const [{ result } = {}] = await chrome.scripting.executeScript({
     target: { tabId }, world: 'ISOLATED', func: requestJSON,
     args: [plan, expectedOrigin, bearer],

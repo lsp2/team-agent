@@ -121,3 +121,19 @@ test('explicit Bearer authorization is sent only to the configured origin', asyn
   assert.equal(fetch.mock.callCount(), 1);
   delete global.location;
 });
+
+test('tabless requests remain bound to the configured origin and omit ambient credentials', async (t) => {
+  global.location = new URL('chrome-extension://fixture/');
+  const requested = t.mock.method(global, 'fetch', async (url, options) => {
+    assert.equal(url, 'https://data.example/api/me');
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.redirect, 'manual');
+    assert.equal(options.headers.get('authorization'), 'Bearer scoped-token');
+    return Response.json({ allowed: true });
+  });
+  const plan = { url: 'https://data.example/api/me', method: 'GET', headers: {}, dynamic_headers: [], body: null };
+  assert.deepEqual(await requestJSON(plan, 'https://data.example', 'scoped-token', true), { data: { allowed: true } });
+  assert.ok((await requestJSON({ ...plan, url: 'https://other.example/api/me' }, 'https://data.example', 'scoped-token', true)).error);
+  assert.equal(requested.mock.callCount(), 1);
+  delete global.location;
+});

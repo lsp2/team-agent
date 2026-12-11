@@ -54,7 +54,7 @@ export function dataExtensionRequest<T>(type: 'status' | 'execute', payload?: ob
 }
 
 export function useDataConnection(enabled = true) {
-  useConnectionSignals(statusKey, 'team-agent-data-extension', enabled)
+  useConnectionSignals(statusKey, 'team-agent-data-extension', enabled, 'data-agent-data-extension')
   return useQuery({
     queryKey: statusKey, enabled, staleTime: 15_000,
     refetchInterval: (query) => query.state.data ? 8_000 : false,

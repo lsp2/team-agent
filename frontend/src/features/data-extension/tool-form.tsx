@@ -1,3 +1,4 @@
+import { endpointPath } from './platform-urls'
 import { ChevronDown, Plus, Trash2 } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
@@ -177,7 +178,7 @@ export function ToolForm({ platform, tool, onSave }: {
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    try { onSave(toolDefinition(draft, platform)) }
+    try { onSave(toolDefinition({ ...draft, url: endpointPath(draft.url) }, platform)) }
     catch (error) { setFeedback({ error: true, message: errorText(error) }); return }
     try { localStorage.removeItem(storageKey) }
     catch { /* The saved definition is already in the platform catalog. */ }
@@ -186,7 +187,7 @@ export function ToolForm({ platform, tool, onSave }: {
   function runTest(transform: boolean) {
     setFeedback(undefined)
     try {
-      const value = toolDefinition(draft, platform, true)
+      const value = toolDefinition({ ...draft, url: endpointPath(draft.url) }, platform, true)
       void test.run(platform, { ...value, id: value.id || 'preview', name: value.name || '接口测试',
         description: value.description || '测试业务接口' }, transform)
     } catch (error) {
@@ -238,7 +239,7 @@ export function ToolForm({ platform, tool, onSave }: {
         if (parameters.length > 12) throw new Error('最多支持 12 项查询参数，请先移除不需要的参数。')
         test.clear()
         change({
-          url: query.url, method: value.method, dynamic_headers: value.dynamic_headers,
+          url: endpointPath(query.url), method: value.method, dynamic_headers: value.dynamic_headers,
           headerText: JSON.stringify(value.headers, null, 2),
           bodyText: value.body ? JSON.stringify(value.body, null, 2) : '',
           parameters,
@@ -257,8 +258,8 @@ export function ToolForm({ platform, tool, onSave }: {
           </Select>
         </Field>
         <Field>
-          <FieldLabel htmlFor='data-tool-url'>接口地址</FieldLabel>
-          <Input id='data-tool-url' type='url' required maxLength={2048} value={draft.url} onChange={(event) => change({ url: event.target.value })} />
+          <FieldLabel htmlFor='data-tool-url'>接口路径</FieldLabel>
+          <Input id='data-tool-url' required maxLength={2048} placeholder='/api/items' value={endpointPath(draft.url)} onChange={(event) => change({ url: event.target.value })} />
         </Field>
       </div>
       <div className='grid gap-4 sm:grid-cols-2'>

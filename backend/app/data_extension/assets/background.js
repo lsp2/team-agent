@@ -54,7 +54,9 @@ async function verifyWorkbenchTab(tabId, origin) {
 
 /* Inject progress independently of the bridge already loaded in the tab. */
 function sendWorkbenchSignal(origin, signal) {
-  if (location.origin === origin) window.postMessage({ source: 'team-agent-data-extension', ...signal }, origin);
+  if (location.origin !== origin) return;
+  document.documentElement.setAttribute('data-agent-data-extension', JSON.stringify(signal));
+  window.postMessage({ source: 'team-agent-data-extension', ...signal }, origin);
 }
 
 function publishWorkbenchSignal(tabId, origin, signal) {
@@ -118,7 +120,7 @@ async function runRequest(platform, tool, arguments_, { preview = false, transfo
   if (platform.api_login && !session.saved?.verified) return { error: '请先在数据接口扩展的「平台接入」中连接此平台' };
   const bearer = session?.saved?.bearer;
   const tabId = await platformRequestTab(platform, windowId);
-  if (!tabId) return { login: true, error: '请先在 Chrome 打开并登录目标平台' };
+  if (!tabId && !bearer) return { login: true, error: '请先在 Chrome 打开并登录目标平台' };
   if (!applyQueryParameters(url, tool.parameters, arguments_)) return { error: '查询参数无效' };
   const result = await fetchPlatformJSON(tabId, {
     url: url.href, method: tool.method, headers: tool.headers, dynamic_headers: tool.dynamic_headers, body: tool.body,

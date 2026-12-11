@@ -1,6 +1,6 @@
 /* This function is serialized by chrome.scripting; it cannot use worker globals. */
-async function requestJSON(plan, expectedOrigin, bearer) {
-  if (location.origin !== expectedOrigin) return { error: '登录页尚未返回目标平台，请完成登录后重试' };
+async function requestJSON(plan, expectedOrigin, bearer, extensionFetch = false) {
+  if (extensionFetch ? location.protocol !== 'chrome-extension:' : location.origin !== expectedOrigin) return { error: '登录页尚未返回目标平台，请完成登录后重试' };
   const uri = new URL(plan.url);
   if (uri.origin !== expectedOrigin || uri.username || uri.password || !['GET', 'POST'].includes(plan.method)) {
     return { error: '目标地址与已授权的平台不一致' };
@@ -20,7 +20,7 @@ async function requestJSON(plan, expectedOrigin, bearer) {
     }
     if (plan.body !== null) headers.set('content-type', 'application/json');
     const response = await fetch(uri.href, {
-      method: plan.method, headers, credentials: bearer ? 'omit' : 'same-origin', mode: 'same-origin', redirect: 'manual',
+      method: plan.method, headers, credentials: bearer || extensionFetch ? 'omit' : 'same-origin', mode: extensionFetch ? 'cors' : 'same-origin', redirect: 'manual',
       cache: 'no-store', referrerPolicy: 'no-referrer', signal: controller.signal,
       body: plan.body === null ? undefined : JSON.stringify(plan.body),
     });

@@ -50,7 +50,9 @@
   });
 
   function announceConnection(connection) {
-    window.postMessage({ source: responseSource, type: 'connection-change', connection }, location.origin);
+    const signal = { type: 'connection-change', connection };
+    document.documentElement.setAttribute('data-agent-data-extension', JSON.stringify(signal));
+    window.postMessage({ source: responseSource, ...signal }, location.origin);
   }
 
   let statusRevision = 0;

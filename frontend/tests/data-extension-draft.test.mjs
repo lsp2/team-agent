@@ -42,3 +42,18 @@ test('tool addresses can be saved while the platform address is being edited', (
   assert.throws(() => toolDefinition(draft, platform, true), /同源/)
   assert.throws(() => toolDefinition({ ...draft, url: 'https://name:password@new.example/list' }, platform), /凭据/)
 })
+
+test('legacy paths rebase to the configured platform origin and preserve queries and hash login routes', async () => {
+  const source = await readFile(new URL('../src/features/data-extension/platform-urls.ts', import.meta.url), 'utf8')
+  const { code } = await transformWithEsbuild(source, 'platform-urls.ts', { format: 'cjs' })
+  const urlModule = { exports: {} }
+  new Function('module', 'exports', code)(urlModule, urlModule.exports)
+  const { platformURL, endpointPath } = urlModule.exports
+  assert.equal(platformURL('http://new.example:880', endpointPath('http://old.example:880/api/items?q=1')),
+    'http://new.example:880/api/items?q=1')
+  assert.equal(platformURL('http://new.example:880', '/#/auth/login', true), 'http://new.example:880/#/auth/login')
+  assert.throws(() => platformURL('http://new.example:880/api', '/items'), /Base URL/)
+  assert.throws(() => platformURL('http://new.example:880', '//other.example/items'), /路径/)
+  const draft = { ...initToolDraft('sales'), url: '/items?q=1', fields: [fieldRow('field', '/items')] }
+  assert.equal(toolDefinition(draft, platform).url, 'https://sales.example/items?q=1')
+})

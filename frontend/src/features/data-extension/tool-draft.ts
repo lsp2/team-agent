@@ -88,13 +88,15 @@ export function toolDefinition(draft: ToolDraft, platform: Platform, preview = f
     !['accept', 'accept-language', 'content-type'].includes(key) || typeof value !== 'string')) {
     throw new Error('固定请求头只接受 accept、accept-language 和 content-type')
   }
-  const address = new URL(draft.url)
+  const origin = new URL(platform.login_url).origin
+  if (draft.url.startsWith('//') || (draft.url.startsWith('/') && draft.url.includes('\\'))) throw new Error('接口路径须以单个 / 开头')
+  const address = new URL(draft.url.startsWith('/') ? origin + draft.url : draft.url)
   if (!['http:', 'https:'].includes(address.protocol) || address.hash || address.username || address.password ||
       [...address.searchParams.keys()].some((key) => reserved.test(key))) {
     throw new Error('接口地址须使用不含凭据或片段的 HTTP(S) 地址')
   }
 
-  if (preview && address.origin !== new URL(platform.login_url).origin) throw new Error('测试接口须与登录页同源')
+  if (preview && address.origin !== origin) throw new Error('测试接口须与登录页同源')
 
   const queries = parameters.map((parameter): QueryParameter => {
     const name = parameter.name.trim()
@@ -122,7 +124,7 @@ export function toolDefinition(draft: ToolDraft, platform: Platform, preview = f
     }
   }
   return {
-    ...details, headers: headers as DataTool['headers'], body: draft.method === 'POST' && bodyText.trim() ? readObject(bodyText, '请求正文') : null,
+    ...details, url: address.href, headers: headers as DataTool['headers'], body: draft.method === 'POST' && bodyText.trim() ? readObject(bodyText, '请求正文') : null,
     parameters: queries, fields: outputs,
   }
 }

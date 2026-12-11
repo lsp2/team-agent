@@ -340,3 +340,21 @@ test('one enable click pushes progress and the verified state into the current t
   assert.deepEqual(events.map((event) => event.type), ['connection-progress', 'connection-change']);
   assert.equal(events[1].connection.version, '1.0.11');
 });
+
+test('Bearer login and its protected verification can run without opening a site tab', async () => {
+  const { context, pages, opened } = fixture();
+  pages.delete(2);
+  const requests = [];
+  context.requestJSON = async (plan, origin, bearer, extensionFetch) => {
+    requests.push({ url: plan.url, origin, bearer, extensionFetch });
+    return plan.url === apiPlatform.api_login.url
+      ? { data: { data: { access_token: 'no-tab-token' } } }
+      : { data: { active: true } };
+  };
+  assert.equal((await context.connectPlatform(apiPlatform, scope, 7, signIn)).status, 'connected');
+  assert.deepEqual(opened, []);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].extensionFetch, true);
+  assert.equal(requests[1].bearer, 'no-tab-token');
+  assert.ok(requests.every(({ origin, url }) => new URL(url).origin === origin));
+});

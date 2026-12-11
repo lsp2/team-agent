@@ -160,7 +160,7 @@ async function refreshPlatformVerification(platform, scope, windowId) {
   const { key, saved } = await connectedSession(platform, scope);
   if (platform.api_login && !saved?.verified) return connectionStatus(platform, scope);
   const tabId = await platformRequestTab(platform, windowId);
-  if (!tabId) return { status: 'pending' };
+  if (!tabId && !saved?.bearer) return { status: 'pending' };
   const result = await verifyPlatformTab(tabId, connectionRules(platform), saved?.bearer);
   const current = (await chrome.storage.session.get(key))[key];
   if (current?.verified !== saved?.verified || activePlatformConnections.has(origin)) return connectionStatus(platform, scope);
@@ -189,10 +189,10 @@ async function connectPlatform(platform, scope, windowId, credentials) {
       return { status: 'pending', error: '请在扩展中输入个人账号并连接' };
     }
     let tabId = await platformRequestTab(platform, windowId);
-    if (!tabId) {
+    if (!tabId && !api?.token_pointer) {
       const opened = await openPlatformLogin(platform, !api);
       if (!api || !await waitForPlatformTab(opened, origin)) {
-        return { status: 'pending', opened: true, error: '请在目标网页完成登录，再回到扩展验证' };
+        return { status: 'pending', opened: true, error: api ? '目标站点的后台页面尚未就绪，请稍后重试。需要人工验证时可点打开登录页。' : '请在目标网页完成登录，再回到扩展验证' };
       }
       tabId = opened;
     }

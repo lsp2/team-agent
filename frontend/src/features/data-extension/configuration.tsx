@@ -1,3 +1,4 @@
+import { endpointPath, platformBase, platformURL } from './platform-urls'
 import { ArrowLeft, Download, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Badge } from '@/components/ui/badge'
@@ -55,7 +56,14 @@ function ConfigurationDrawer({ title, description, toolEditor, onClose, children
 }
 
 function PlatformForm({ platform, onSave }: { platform?: Platform; onSave: (value: Platform) => void }) {
-  const [form, setForm] = useState(platform ?? newPlatform)
+  const [baseURL, setBaseURL] = useState(() => platform?.login_url ? new URL(platform.login_url).origin : '')
+  const [form, setForm] = useState(() => {
+    if (!platform) return { ...newPlatform, login_url: '/' }
+    const probe = probeFor(platform)
+    return { ...platform, login_url: endpointPath(platform.login_url), probe_url: null,
+      probe: probe && { ...probe, url: endpointPath(probe.url) },
+      api_login: platform.api_login && { ...platform.api_login, url: endpointPath(platform.api_login.url) } }
+  })
   const [successPath, setSuccessPath] = useState(platform?.probe_success?.pointer ?? '')
   const [successValue, setSuccessValue] = useState(platform?.probe_success ? JSON.stringify(platform.probe_success.value) : '')
   const [feedback, setFeedback] = useState<Feedback>()
@@ -98,7 +106,14 @@ function PlatformForm({ platform, onSave }: { platform?: Platform; onSave: (valu
           throw new Error('请填写有效的 Bearer 令牌 JSON 路径')
         }
       }
-      onSave({ ...form, probe_success: probeSuccess })
+      const base = platformBase(baseURL.trim())
+      const loginURL = platformURL(base, form.login_url.trim(), true)
+      const finalProbe = probe && { ...probe, url: platformURL(base, probe.url.trim()) }
+      const finalAPI = api && { ...api, url: platformURL(base, api.url.trim()) }
+      if (finalAPI && finalProbe && new URL(finalAPI.url).pathname === new URL(finalProbe.url).pathname) {
+        throw new Error('请使用独立的验证接口')
+      }
+      onSave({ ...form, login_url: loginURL, probe: finalProbe, api_login: finalAPI, probe_success: probeSuccess })
     } catch (error) { setFeedback({ error: true, message: errorText(error) }) }
   }
 
@@ -112,8 +127,13 @@ function PlatformForm({ platform, onSave }: { platform?: Platform; onSave: (valu
             value={form.id} onChange={(event) => patch({ id: event.target.value })} />
           <FieldDescription>小写字母开头，可包含数字和下划线。</FieldDescription></Field>
       </div>
-      <Field><FieldLabel htmlFor='data-login-url'>登录页地址</FieldLabel>
-        <Input id='data-login-url' type='url' required value={form.login_url}
+      <Field><FieldLabel htmlFor='data-base-url'>Base URL</FieldLabel>
+        <Input id='data-base-url' type='url' required placeholder='http://192.168.1.61:880' value={baseURL}
+          onChange={(event) => setBaseURL(event.target.value)} />
+        <FieldDescription>只填写协议、主机和端口。修改后会更新此平台的全部关联地址。</FieldDescription>
+      </Field>
+      <Field><FieldLabel htmlFor='data-login-url'>登录页路径</FieldLabel>
+        <Input id='data-login-url' required value={form.login_url}
           onChange={(event) => patch({ login_url: event.target.value })} /></Field>
       <Field>
         <FieldLabel htmlFor='data-login-method'>登录方式</FieldLabel>
@@ -124,8 +144,8 @@ function PlatformForm({ platform, onSave }: { platform?: Platform; onSave: (valu
         <FieldDescription>接口登录适用于目标平台提供的 JSON 登录接口。各用户连接时填写本平台需要的登录字段。</FieldDescription>
       </Field>
       {api && <>
-        <Field><FieldLabel htmlFor='data-api-url'>登录接口地址（POST JSON）</FieldLabel>
-          <Input id='data-api-url' type='url' required value={api.url} onChange={(event) => patchApi({ url: event.target.value })} />
+        <Field><FieldLabel htmlFor='data-api-url'>登录接口路径（POST JSON）</FieldLabel>
+          <Input id='data-api-url' required value={api.url} onChange={(event) => patchApi({ url: event.target.value })} />
         </Field>
         <FieldSet>
           <FieldLegend>登录字段</FieldLegend>
@@ -165,8 +185,8 @@ function PlatformForm({ platform, onSave }: { platform?: Platform; onSave: (valu
           <FieldDescription>填写登录响应中令牌所在的位置。</FieldDescription>
         </Field>}
       </>}
-      <Field><FieldLabel htmlFor='data-probe-url'>验证接口地址</FieldLabel>
-        <Input id='data-probe-url' type='url' required={needsRule} value={probe?.url ?? ''} onChange={(event) =>
+      <Field><FieldLabel htmlFor='data-probe-url'>验证接口路径</FieldLabel>
+        <Input id='data-probe-url' required={needsRule} value={probe?.url ?? ''} onChange={(event) =>
           patch({ probe_url: null, probe: event.target.value ? { ...(probe ?? defaultProbe), url: event.target.value } : null })} />
         <FieldDescription>{probe ? probe.method + ' · ' : ''}填写只有登录后才可访问的同源 JSON 查询。也可以从 Copy as fetch 导入。</FieldDescription>
       </Field>
@@ -182,11 +202,13 @@ function PlatformForm({ platform, onSave }: { platform?: Platform; onSave: (valu
       </div>}
       <FetchImport onImport={(value) => {
         if (value.kind === 'sign-in') {
-          patchApi(value.login)
+          if (!baseURL) setBaseURL(value.origin)
+          patchApi({ ...value.login, url: endpointPath(value.login.url) })
           return '已导入登录地址及字段名。请选择会话类型，并填写独立的验证接口。'
         }
         const { kind: _kind, dropped, ...request } = value
-        patch({ probe_url: null, probe: request })
+        if (!baseURL) setBaseURL(new URL(request.url).origin)
+        patch({ probe_url: null, probe: { ...request, url: endpointPath(request.url) } })
         return dropped.length ? '已导入验证接口，已跳过凭据与浏览器专用请求字段。' : '已导入验证接口。'
       }} />
       <InlineFeedback feedback={feedback} />
@@ -298,7 +320,14 @@ export function DataExtensionConfiguration({ initial, version, starter }: { init
     const platforms = editor?.id
       ? draft.platforms.map((item) => item.id === editor.id ? value : item)
       : [...draft.platforms, value]
-    saveDraft({ ...draft, platforms })
+    const tools = draft.tools.map((tool) => tool.platform_id === value.id
+      ? { ...tool, url: platformURL(login.origin, endpointPath(tool.url)) }
+      : tool)
+    const previous = draft.platforms.find((item) => item.id === value.id)
+    const addressChanged = previous && new URL(previous.login_url).origin !== login.origin
+    if (saveDraft({ ...draft, platforms, tools }) && addressChanged) {
+      setFeedback({ message: '已更新平台和所属工具的地址。请打包并发布新版，再从工作台下载加载。' })
+    }
   }
 
   async function pack() {
