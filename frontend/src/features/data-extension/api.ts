@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useConnectionSignals } from '@/features/browser-extension/use-connection-signals'
 import type { BrowserRelease } from '@/features/browser-extension/api'
@@ -63,4 +64,29 @@ export function useDataConnection(enabled = true) {
       return { version: connection.version, fingerprint: typeof connection.fingerprint === 'string' ? connection.fingerprint : null }
     },
   })
+}
+
+export function useDataConnectionProgress() {
+  const [connecting, setConnecting] = useState(false)
+  useEffect(() => {
+    let timeout: number | undefined
+    function receive(event: MessageEvent) {
+      if (event.source !== window || event.origin !== location.origin || event.data?.source !== 'team-agent-data-extension') return
+      if (event.data.type === 'connection-progress') {
+        window.clearTimeout(timeout)
+        setConnecting(true)
+        timeout = window.setTimeout(() => setConnecting(false), 15_000)
+      } else if (event.data.type === 'connection-change' &&
+          (event.data.connection === null || typeof event.data.connection?.version === 'string')) {
+        window.clearTimeout(timeout)
+        setConnecting(false)
+      }
+    }
+    window.addEventListener('message', receive)
+    return () => {
+      window.clearTimeout(timeout)
+      window.removeEventListener('message', receive)
+    }
+  }, [])
+  return connecting
 }

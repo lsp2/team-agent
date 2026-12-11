@@ -315,3 +315,28 @@ test('interface login submits arbitrary configured fields and ignores unconfigur
   const reply = await context.connectPlatform(platform, scope, 7, { tenantCode: 'A', pin: '42', unexpected: 'ignored' });
   assert.equal(reply.status, 'connected');
 });
+
+test('one enable click pushes progress and the verified state into the current tab', async () => {
+  const { context } = fixture();
+  const chrome = context.chrome;
+  const events = [];
+  let bridge = false;
+  chrome.runtime = { id: 'fixture', getURL: (path) => path, onMessage: { addListener() {} } };
+  chrome.scripting.getRegisteredContentScripts = async () => [];
+  chrome.scripting.registerContentScripts = async () => {};
+  chrome.tabs.sendMessage = async () => {
+    if (!bridge) throw new Error('Bridge not installed yet');
+    return { version: '1.0.11', fingerprint: 'fixture' };
+  };
+  chrome.scripting.executeScript = async ({ target, args, files }) => {
+    assert.equal(target.tabId, 1);
+    if (files) bridge = true;
+    else events.push(args[1]);
+  };
+  context.importScripts = () => {};
+  context.fetch = async () => ({ json: async () => ({}) });
+  runInContext(readFileSync(require('node:path').join(__dirname, '../app/data_extension/assets/background.js'), 'utf8'), context);
+  assert.equal((await context.setupWorkBench(1, office)).connected, true);
+  assert.deepEqual(events.map((event) => event.type), ['connection-progress', 'connection-change']);
+  assert.equal(events[1].connection.version, '1.0.11');
+});

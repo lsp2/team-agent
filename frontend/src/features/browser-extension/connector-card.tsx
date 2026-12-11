@@ -9,7 +9,7 @@ import { BrowserReleaseDrawer } from './release-drawer'
 
 export function BrowserConnectorCard({
   name, icon: Icon, description, tip, release, installedVersion, updateRequired,
-  failed, downloadUrl, onPublished, uploadPackage, fileLimit,
+  failed, downloadUrl, onPublished, uploadPackage, fileLimit, showPublishedDate = true, connecting = false,
 }: {
   name: string
   icon: LucideIcon
@@ -19,6 +19,8 @@ export function BrowserConnectorCard({
   installedVersion?: string
   updateRequired: boolean
   failed: boolean
+  showPublishedDate?: boolean
+  connecting?: boolean
   downloadUrl: string
   onPublished: (release: BrowserRelease) => void
   uploadPackage?: (file: File, version: string, description: string, signal: AbortSignal) => Promise<BrowserRelease>
@@ -26,7 +28,7 @@ export function BrowserConnectorCard({
 }) {
   const [uploading, setUploading] = useState(false)
   const update = !!installedVersion && (updateRequired || !!release && installedVersion !== release.version)
-  const status = update ? '待更新' : installedVersion ? '已连接' : '未连接'
+  const status = connecting ? '连接中' : update ? '待更新' : installedVersion ? '已连接' : '未连接'
   return (
     <Card>
       <CardContent>
@@ -36,7 +38,7 @@ export function BrowserConnectorCard({
             <div className='min-w-0 space-y-1'>
               <div className='flex flex-wrap items-center gap-2'>
                 <CardTitle>{name}</CardTitle>
-                <Badge variant='outline'>{status}</Badge>
+                <Badge variant='outline' role='status'>{status}</Badge>
               </div>
               <CardDescription>{description}</CardDescription>
             </div>
@@ -45,7 +47,7 @@ export function BrowserConnectorCard({
             <div className='flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground'>
               <span>最新版本 {release?.version ?? '—'}</span>
               <span>当前版本 {installedVersion ?? '—'}</span>
-              {release?.published_at && <span>{formatTableDate(release.published_at)}</span>}
+              {showPublishedDate && release?.published_at && <span>{formatTableDate(release.published_at)}</span>}
             </div>
             {release?.description && <p className='whitespace-pre-wrap break-words'>{release.description}</p>}
             <p className='text-xs text-muted-foreground'>

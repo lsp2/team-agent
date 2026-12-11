@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { BrowserConnectorCard } from '@/features/browser-extension/connector-card'
 import { browserApi, downloadUrl, releaseKey } from '@/features/browser-extension/api'
 import { useBrowserStatus } from '@/features/browser-extension/use-browser-status'
-import { dataApi, dataDownloadUrl, dataKey, useDataConnection } from '@/features/data-extension/api'
+import { dataApi, dataDownloadUrl, dataKey, useDataConnection, useDataConnectionProgress } from '@/features/data-extension/api'
 
 export function ConnectorsPage() {
   const client = useQueryClient()
@@ -12,6 +12,7 @@ export function ConnectorsPage() {
   const browserStatus = useBrowserStatus()
   const data = useQuery({ queryKey: dataKey, queryFn: ({ signal }) => dataApi.release(signal) })
   const dataStatus = useDataConnection()
+  const dataConnecting = useDataConnectionProgress()
   const refreshing = browser.isFetching || data.isFetching
 
   return (
@@ -35,6 +36,7 @@ export function ConnectorsPage() {
           description='使用 Chrome 的登录状态查询已发布的业务接口。'
           tip='将下载的 ZIP 拖入 Chrome 扩展管理页，再通过扩展菜单在当前页启用。'
           release={data.data} installedVersion={dataStatus.data?.version}
+          showPublishedDate={false} connecting={dataConnecting || (!dataStatus.data && dataStatus.isFetching)}
           updateRequired={!!dataStatus.data && (!dataStatus.data.fingerprint ||
             !!data.data && dataStatus.data.fingerprint !== data.data.fingerprint)}
           failed={data.isError}

@@ -52,15 +52,29 @@ async function verifyWorkbenchTab(tabId, origin) {
     { connected: false, error: '当前标签页无法完成扩展握手，请刷新工作台后重试' };
 }
 
+/* Inject progress independently of the bridge already loaded in the tab. */
+function sendWorkbenchSignal(origin, signal) {
+  if (location.origin === origin) window.postMessage({ source: 'team-agent-data-extension', ...signal }, origin);
+}
+
+function publishWorkbenchSignal(tabId, origin, signal) {
+  return chrome.scripting.executeScript({
+    target: { tabId }, world: 'ISOLATED', func: sendWorkbenchSignal, args: [origin, signal],
+  }).catch(() => {});
+}
+
 async function setupWorkBench(tabId, url) {
   const { origin } = httpURL(url);
   if (!sameOriginTab(await chrome.tabs.get(tabId).catch(() => null), origin)) throw new Error('工作台页面已更改');
   if (!await chrome.permissions.contains(permission(origin))) throw new Error('请允许工作台站点访问');
+  await publishWorkbenchSignal(tabId, origin, { type: 'connection-progress' });
   const { workbench: previous } = await chrome.storage.local.get('workbench');
   if (previous !== origin) await chrome.storage.local.set({ workbench: origin });
   try {
     const result = await verifyWorkbenchTab(tabId, origin);
     if (!result.connected) throw new Error(result.error);
+    await publishWorkbenchSignal(tabId, origin, { type: 'connection-change',
+      connection: { version: result.version, fingerprint: result.fingerprint ?? null } });
     return result;
   } catch (error) {
     if (previous !== origin) {
@@ -71,6 +85,7 @@ async function setupWorkBench(tabId, url) {
         await disconnected();
       }
     }
+    await publishWorkbenchSignal(tabId, origin, { type: 'connection-change', connection: null });
     throw error;
   }
 }
