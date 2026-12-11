@@ -78,10 +78,35 @@ function containsCredentials(data) {
 }
 
 
+function applyQueryParameters(url, definitions, arguments_) {
+  if (!Array.isArray(definitions) || definitions.length > 12) return false;
+  const parameters = new Map(definitions.map((item) => {
+    const parameter = typeof item === 'string' ? { name: item, type: 'string' } : item;
+    return [parameter.name, parameter];
+  }));
+  if (Object.keys(arguments_).some((key) => !parameters.has(key))) return false;
+  for (const [key, parameter] of parameters) {
+    if (!/^[A-Za-z][A-Za-z0-9_.-]{0,48}$/.test(key) || sensitiveField.test(key) || prototypeField.test(key)) return false;
+    const present = Object.hasOwn(arguments_, key);
+    const value = present ? arguments_[key] : parameter.default;
+    if (parameter.required && (!present || value == null || value === '')) return false;
+    if (value == null) continue;
+    const checkType = parameter.type === 'integer' ? Number.isSafeInteger(value) : typeof value === parameter.type;
+    if (!checkType ||
+        (typeof value === 'string' && value.length > 500) ||
+        (typeof value === 'number' && (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value))))) return false;
+    url.searchParams.set(key, String(value));
+  }
+  return true;
+}
+
 function project(data, fields) {
-  const pick = {};
+  const pick = Object.create(null);
   let remaining = 6000;
-  for (const pointer of fields) {
+  for (const field of fields) {
+    const pointer = typeof field === 'string' ? field : field.pointer;
+    const name = typeof field === 'string' ? pointer : field.name || pointer;
+    if (sensitiveField.test(name) || prototypeField.test(name)) continue;
     const path = pointer.slice(1).split('/').map((part) => part.replace(/~1/g, '/').replace(/~0/g, '~'));
     let value = data;
     for (const key of path) {
@@ -95,8 +120,8 @@ function project(data, fields) {
     if (value === undefined) continue;
     const result = JSON.stringify(value, (key, item) => sensitiveField.test(key) || prototypeField.test(key) ? undefined : item);
     if (result.length > remaining) throw new Error('选中的返回字段过大，请缩小范围或先用脚本裁剪');
-    remaining -= result.length + pointer.length;
-    pick[pointer] = JSON.parse(result);
+    remaining -= result.length + name.length;
+    pick[name] = JSON.parse(result);
   }
   if (!Object.keys(pick).length) throw new Error('返回值没有匹配的字段，请检查 JSON 路径');
   return JSON.stringify(pick);
@@ -118,4 +143,4 @@ function exampleFields(value, path = '', result = [], depth = 0) {
   return result;
 }
 
-if (typeof module !== 'undefined') module.exports = { httpURL, requestJSON, project, publicJSON, exampleFields };
+if (typeof module !== 'undefined') module.exports = { httpURL, requestJSON, applyQueryParameters, project, publicJSON, exampleFields };

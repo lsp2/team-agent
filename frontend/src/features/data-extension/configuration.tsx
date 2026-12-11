@@ -1,114 +1,31 @@
-import { ArrowLeft, CircleAlert, Download, Info, Plus, Trash2 } from 'lucide-react'
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { ArrowLeft, Download, Plus, Trash2 } from 'lucide-react'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
-import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field'
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { Textarea } from '@/components/ui/textarea'
 import { useRoute } from '@/lib/router'
-import type { Catalog, DataRequest, DataTool, Platform } from './catalog'
-import { packExtension, waitForSetup } from './studio-api'
-import { importFetch } from './import-fetch'
+import type { Catalog, DataRequest, Platform } from './catalog'
+import { FetchImport, InlineFeedback, errorText, useSetup, type Feedback } from './editor-controls'
+import { packExtension } from './studio-api'
+import { formId, identifierPattern, newTool, toolDraftKey } from './tool-draft'
+import { ToolForm } from './tool-form'
 
-const formId = 'data-extension-editor'
-const identifierPattern = '[a-z][a-z0-9_]{0,27}'
 const newPlatform: Platform = { id: '', name: '', login_url: '', probe_url: null }
-const newTool: DataTool = {
-  id: '', platform_id: '', name: '', description: '', url: '', method: 'GET',
-  headers: {}, dynamic_headers: [], body: null, parameters: [], fields: [], script: '',
-}
-const dataFieldsPattern = /^(?:\/(?:[^/~\u0000-\u001f]|~[01])*){1,12}$/
-const dedupeLines = (value: string) => [...new Set(value.split('\n').map((line) => line.trim()).filter(Boolean))]
-const errorText = (error: unknown) => error instanceof Error ? error.message : '操作失败，请重试'
-
-type Feedback = { message: string; error?: boolean }
-
-function InlineFeedback({ feedback }: { feedback?: Feedback }) {
-  if (!feedback) return null
-  const Icon = feedback.error ? CircleAlert : Info
-  return (
-    <Alert variant={feedback.error ? 'destructive' : 'default'} role={feedback.error ? 'alert' : 'status'}>
-      <Icon aria-hidden='true' />
-      <AlertDescription>{feedback.message}</AlertDescription>
-    </Alert>
-  )
-}
-
-function FetchImport({ onImport }: { onImport: (value: ReturnType<typeof importFetch>) => string }) {
-  const [code, setCode] = useState('')
-  const [feedback, setFeedback] = useState<Feedback>()
-  function apply() {
-    try {
-      const result = importFetch(code)
-      setFeedback({ message: onImport(result) })
-      setCode('')
-    } catch (error) {
-      setFeedback({ error: true, message: error instanceof SyntaxError
-        ? '无法解析，请粘贴 Chrome DevTools 的 Copy as fetch 内容'
-        : errorText(error) })
-    }
-  }
-  return (
-    <Field data-invalid={feedback?.error || undefined}>
-      <FieldLabel htmlFor='data-fetch-import'>Copy as fetch</FieldLabel>
-      <Textarea id='data-fetch-import' value={code} aria-invalid={feedback?.error || undefined}
-        aria-describedby={feedback?.error ? 'data-fetch-error' : undefined}
-        onChange={(event) => { setCode(event.target.value); setFeedback(undefined) }}
-        autoComplete='off' spellCheck={false} maxLength={80_000} placeholder='粘贴 Chrome DevTools 复制的 fetch 请求' />
-      {feedback?.error ? <FieldError id='data-fetch-error'>{feedback.message}</FieldError> : <InlineFeedback feedback={feedback} />}
-      <div><Button type='button' variant='outline' disabled={!code.trim()} onClick={apply}>解析请求</Button></div>
-    </Field>
-  )
-}
-
-function useSetup() {
-  const pending = useRef<AbortController | undefined>(undefined)
-  const [testing, setTesting] = useState(false)
-  const [feedback, setFeedback] = useState<Feedback>()
-  const [result, setResult] = useState<{ fields?: string[]; preview?: string }>()
-  useEffect(() => () => pending.current?.abort(), [])
-  async function run(platform: Platform, tool?: DataTool, transform?: boolean, success?: string) {
-    if (pending.current) return
-    const controller = new AbortController()
-    pending.current = controller
-    setResult(undefined)
-    setFeedback(undefined)
-    setTesting(true)
-    try {
-      const reply = await waitForSetup(platform, controller.signal, tool, transform)
-      setResult(reply)
-      setFeedback({ message: success || (tool ? '接口测试通过。' : '请在打开的 Chrome 页面完成登录。') })
-    } catch (error) {
-      if (!controller.signal.aborted) setFeedback({ error: true, message: errorText(error) })
-    } finally {
-      if (!controller.signal.aborted) setTesting(false)
-      pending.current = undefined
-    }
-  }
-  function clear() {
-    setResult(undefined)
-    setFeedback(undefined)
-  }
-  return { run, testing, result, feedback, clear }
-}
-
 const defaultProbe: DataRequest = { url: '', method: 'GET', headers: {}, dynamic_headers: [], body: null }
 
 function probeFor(platform: Platform) {
   return platform.probe ?? (platform.probe_url ? { ...defaultProbe, url: platform.probe_url } : null)
 }
 
-function ConfigurationDrawer({ title, description, onClose, children }: {
-  title: string; description: string; onClose: () => void; children: ReactNode
+function ConfigurationDrawer({ title, description, toolEditor, onClose, children }: {
+  title: string; description: string; toolEditor: boolean; onClose: () => void; children: ReactNode
 }) {
   return (
     <Sheet open onOpenChange={(open) => { if (!open) onClose() }}>
-      <SheetContent side='right' className='gap-0 sm:max-w-lg'>
+      <SheetContent side='right' className={toolEditor ? 'gap-0 sm:max-w-2xl' : 'gap-0 sm:max-w-lg'}>
         <SheetHeader className='shrink-0 border-b pe-12'>
           <SheetTitle>{title}</SheetTitle>
           <SheetDescription>{description}</SheetDescription>
@@ -116,6 +33,7 @@ function ConfigurationDrawer({ title, description, onClose, children }: {
         <ScrollArea className='min-h-0 flex-1 px-2.5' viewportClassName='p-1.5'>{children}</ScrollArea>
         <SheetFooter className='shrink-0 flex-row justify-end border-t'>
           <Button type='button' variant='outline' onClick={onClose}>取消</Button>
+          {toolEditor && <Button type='reset' variant='outline' form={formId}>重置</Button>}
           <Button type='submit' form={formId}>保存</Button>
         </SheetFooter>
       </SheetContent>
@@ -194,132 +112,6 @@ function PlatformForm({ platform, onSave }: { platform?: Platform; onSave: (valu
   )
 }
 
-function ToolForm({ platform, tool, onSave }: {
-  platform: Platform; tool?: DataTool; onSave: (value: DataTool) => void
-}) {
-  const [form, setForm] = useState(tool ?? { ...newTool, platform_id: platform.id })
-  const [headers, setHeaders] = useState(JSON.stringify(form.headers, null, 2))
-  const [body, setBody] = useState(form.body ? JSON.stringify(form.body, null, 2) : '')
-  const [parameters, setParameters] = useState(form.parameters.join('\n'))
-  const [fields, setFields] = useState(form.fields.join('\n'))
-  const [feedback, setFeedback] = useState<Feedback>()
-  const test = useSetup()
-  const patch = (value: Partial<DataTool>) => setForm((previous) => ({ ...previous, ...value }))
-  const selectedFields = dedupeLines(fields)
-  const candidates = test.result?.fields ?? []
-
-  function readJSON(value: string, name: string): Record<string, unknown> {
-    if (!value.trim()) return {}
-    try {
-      const result: unknown = JSON.parse(value)
-      if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error()
-      return result as Record<string, unknown>
-    } catch { throw new Error(name + '应为 JSON 对象') }
-  }
-
-  function definition() {
-    const requestHeaders = readJSON(headers, '请求头')
-    if (Object.entries(requestHeaders).some(([key, value]) =>
-      !['accept', 'accept-language', 'content-type'].includes(key) || typeof value !== 'string')) {
-      throw new Error('固定请求头只接受 accept、accept-language 和 content-type')
-    }
-    if (new URL(form.url).origin !== new URL(platform.login_url).origin) throw new Error('业务接口地址必须与登录页同源')
-    return {
-      ...form, headers: requestHeaders as Record<string, string>,
-      body: form.method === 'POST' && body.trim() ? readJSON(body, '请求正文') : null,
-      parameters: dedupeLines(parameters), fields: selectedFields,
-    }
-  }
-
-  function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    try {
-      if (!selectedFields.length || selectedFields.some((field) => field.length > 160 || !dataFieldsPattern.test(field))) {
-        throw new Error('请选择有效的返回值字段，每行一个 JSON Pointer')
-      }
-      onSave(definition())
-    } catch (error) { setFeedback({ error: true, message: errorText(error) }) }
-  }
-
-  function runTest(transform: boolean) {
-    setFeedback(undefined)
-    try {
-      const value = definition()
-      void test.run(platform, { ...value, id: value.id || 'preview', name: value.name || '接口测试',
-        description: value.description || '测试业务接口' }, transform)
-    }
-    catch (error) { setFeedback({ error: true, message: errorText(error) }) }
-  }
-
-  return (
-    <form id={formId} className='grid gap-4' onSubmit={save}>
-      <div className='grid gap-4 sm:grid-cols-2'>
-        <Field><FieldLabel htmlFor='data-tool-name'>工具名称</FieldLabel>
-          <Input id='data-tool-name' required maxLength={120} value={form.name} onChange={(event) => patch({ name: event.target.value })} /></Field>
-        <Field><FieldLabel htmlFor='data-tool-id'>工具标识</FieldLabel>
-          <Input id='data-tool-id' required readOnly={!!tool} pattern={identifierPattern}
-            value={form.id} onChange={(event) => patch({ id: event.target.value })} /></Field>
-        <Field><FieldLabel htmlFor='data-tool-method'>请求方式</FieldLabel>
-          <Select value={form.method} onValueChange={(value) => patch({ method: value as DataTool['method'] })}>
-            <SelectTrigger id='data-tool-method'><SelectValue /></SelectTrigger>
-            <SelectContent><SelectItem value='GET'>GET</SelectItem><SelectItem value='POST'>POST（JSON 查询）</SelectItem></SelectContent>
-          </Select></Field>
-      </div>
-      <Field><FieldLabel htmlFor='data-tool-desc'>工具描述</FieldLabel>
-        <Textarea id='data-tool-desc' required maxLength={600} value={form.description} onChange={(event) => patch({ description: event.target.value })} /></Field>
-      <FetchImport onImport={(value) => {
-        if (value.kind === 'sign-in') throw new Error('这是平台的登录提交。请在「平台接入」中打开登录页。')
-        const { url, method, headers, dynamic_headers, body, dropped } = value
-        test.clear()
-        setFeedback(undefined)
-        patch({ url, method, dynamic_headers })
-        setHeaders(JSON.stringify(headers, null, 2))
-        setBody(body ? JSON.stringify(body, null, 2) : '')
-        return dropped.length ? '已导入请求，已跳过凭据与浏览器专用请求字段。' : '已导入请求。'
-      }} />
-      <Field><FieldLabel htmlFor='data-tool-url'>接口地址</FieldLabel>
-        <Input id='data-tool-url' type='url' required value={form.url} onChange={(event) => patch({ url: event.target.value })} /></Field>
-      <div className='grid gap-4 sm:grid-cols-2'>
-        <Field><FieldLabel htmlFor='data-tool-headers'>固定请求头</FieldLabel>
-          <Textarea id='data-tool-headers' className='font-mono' value={headers} spellCheck={false} onChange={(event) => setHeaders(event.target.value)} /></Field>
-        {form.method === 'POST' && <Field><FieldLabel htmlFor='data-tool-body'>JSON 查询正文</FieldLabel>
-          <Textarea id='data-tool-body' className='font-mono' value={body} spellCheck={false} onChange={(event) => setBody(event.target.value)} /></Field>}
-      </div>
-      <Field orientation='horizontal'>
-        <Checkbox id='data-generate-client' checked={form.dynamic_headers.includes('x-client')}
-          onCheckedChange={(checked) => patch({ dynamic_headers: checked ? ['x-client'] : [] })} />
-        <FieldLabel htmlFor='data-generate-client'>由浏览器为每次请求生成 x-client</FieldLabel>
-      </Field>
-      <Field><FieldLabel htmlFor='data-tool-parameters'>允许智能体传入的查询参数</FieldLabel>
-        <Textarea id='data-tool-parameters' value={parameters} onChange={(event) => setParameters(event.target.value)} placeholder='每行一个，例如 q' /></Field>
-      <Field><FieldLabel htmlFor='data-tool-script'>返回值处理脚本</FieldLabel>
-        <Textarea id='data-tool-script' className='font-mono' maxLength={8000} spellCheck={false} value={form.script}
-          onChange={(event) => patch({ script: event.target.value })} placeholder='return { items: data.items.slice(0, 10) };' />
-        <FieldDescription>选填。脚本收到 JSON 变量 data，须返回 JSON。</FieldDescription></Field>
-      <div className='flex flex-wrap gap-2'>
-        <Button type='button' variant='outline' disabled={!form.url || test.testing} onClick={() => runTest(false)}>测试接口</Button>
-        <Button type='button' variant='outline' disabled={!form.url || !form.script.trim() || test.testing} onClick={() => runTest(true)}>测试处理脚本</Button>
-      </div>
-      {test.testing && <p role='status' className='text-sm text-muted-foreground'>请在 Chrome 打开的页面确认测试请求。</p>}
-      {test.result?.preview && <ScrollArea viewportClassName='max-h-48'>
-        <pre className='whitespace-pre-wrap break-all text-sm'>{test.result.preview}</pre>
-      </ScrollArea>}
-      {candidates.length > 0 && <ScrollArea viewportClassName='max-h-48 p-1.5'>
-        <div className='grid gap-2'>
-          {candidates.map((field, index) => <Field key={field} orientation='horizontal'>
-            <Checkbox id={'data-output-' + index} checked={selectedFields.includes(field)}
-              onCheckedChange={(checked) => setFields((checked ? [...selectedFields, field] : selectedFields.filter((item) => item !== field)).join('\n'))} />
-            <FieldLabel htmlFor={'data-output-' + index}>{field}</FieldLabel>
-          </Field>)}
-        </div>
-      </ScrollArea>}
-      <Field><FieldLabel htmlFor='data-tool-fields'>返回给智能体的字段</FieldLabel>
-        <Textarea id='data-tool-fields' required value={fields} onChange={(event) => setFields(event.target.value)} placeholder='每行一个 JSON Pointer，例如 /items' /></Field>
-      <InlineFeedback feedback={feedback ?? test.feedback} />
-    </form>
-  )
-}
-
 export function DataExtensionConfiguration({ initial, version, starter }: { initial: Catalog; version: string; starter?: boolean }) {
   const draftPrefix = 'data-extension-draft:1.0.'
   const patch = Number(version.split('.')[2])
@@ -343,21 +135,37 @@ export function DataExtensionConfiguration({ initial, version, starter }: { init
   const platformId = /^platforms\/([a-z][a-z0-9_]{0,27})\/tools$/.exec(route)?.[1]
   const openPlatform = draft.platforms.find((platform) => platform.id === platformId)
   const tools = openPlatform ? draft.tools.filter((tool) => tool.platform_id === openPlatform.id) : []
-  const [editing, setEditing] = useState<{ route: string; id?: string }>()
+  type Editor = { route: string; id?: string }
+  const editorKey = 'data-extension-active-editor'
+  const [editing, selectEditor] = useState<Editor | undefined>(() => {
+    try { return JSON.parse(sessionStorage.getItem(editorKey) ?? 'null') as Editor | undefined }
+    catch { return undefined }
+  })
   const editor = editing?.route === route ? editing : undefined
   const [saving, setSaving] = useState(false)
   const [feedback, setFeedback] = useState<Feedback>()
-  useEffect(() => { setEditing(undefined) }, [route])
+  function setEditing(value: Editor | undefined) {
+    selectEditor(value)
+    try {
+      if (value) sessionStorage.setItem(editorKey, JSON.stringify(value))
+      else sessionStorage.removeItem(editorKey)
+    } catch { /* The tool draft is independent from drawer navigation. */ }
+  }
+
+  useEffect(() => {
+    if (editing && editing.route !== route) setEditing(undefined)
+  }, [editing, route])
 
   function saveDraft(next: Catalog) {
+    try { localStorage.setItem(draftKey, JSON.stringify(next)) }
+    catch {
+      setFeedback({ error: true, message: '浏览器无法保存配置，请检查扩展的存储空间。' })
+      return false
+    }
     setDraft(next)
     setFeedback(undefined)
-    try {
-      localStorage.setItem(draftKey, JSON.stringify(next))
-    } catch {
-      setFeedback({ error: true, message: '浏览器无法暂存草稿，请在关闭前打包。' })
-    }
     setEditing(undefined)
+    return true
   }
 
   function savePlatform(value: Platform) {
@@ -421,7 +229,11 @@ export function DataExtensionConfiguration({ initial, version, starter }: { init
               <TableCell>{item.name}</TableCell><TableCell className='max-w-md truncate'>{item.method} {item.url}</TableCell>
               <TableCell><div className='flex gap-2'><Button size='sm' variant='outline' onClick={() => setEditing({ route, id: item.id })}>配置</Button>
                 <Button size='icon-sm' variant='destructive' aria-label={'移除 ' + item.name}
-                  onClick={() => saveDraft({ ...draft, tools: draft.tools.filter((tool) => tool.id !== item.id) })}><Trash2 /></Button></div></TableCell>
+                  onClick={() => {
+                    if (saveDraft({ ...draft, tools: draft.tools.filter((tool) => tool.id !== item.id) })) {
+                      localStorage.removeItem(toolDraftKey(openPlatform.id, item.id))
+                    }
+                  }}><Trash2 /></Button></div></TableCell>
             </TableRow>)}
             {!tools.length && <TableRow><TableCell colSpan={3}>暂无结果</TableCell></TableRow>}
           </TableBody>
@@ -451,7 +263,7 @@ export function DataExtensionConfiguration({ initial, version, starter }: { init
           </TableBody>
         </Table>
       )}
-      {editor && <ConfigurationDrawer key={editor.id ?? route}
+      {editor && <ConfigurationDrawer key={editor.id ?? route} toolEditor={!!openPlatform}
         title={openPlatform ? (editor.id ? '编辑业务工具' : '添加业务工具') : (editor.id ? '编辑平台' : '添加平台')}
         description={openPlatform ? openPlatform.name + '的接口与返回字段' : '配置平台的登录页和可选的验证接口。'}
         onClose={() => setEditing(undefined)}>
@@ -459,7 +271,7 @@ export function DataExtensionConfiguration({ initial, version, starter }: { init
           onSave={(value) => {
             if (!editor.id && draft.tools.some((item) => item.id === value.id)) throw new Error('工具标识已存在')
             const next = editor.id ? draft.tools.map((item) => item.id === editor.id ? value : item) : [...draft.tools, value]
-            saveDraft({ ...draft, tools: next })
+            if (!saveDraft({ ...draft, tools: next })) throw new Error('无法保存配置，当前内容仍保留在抽屉中。')
           }} /> : <PlatformForm platform={draft.platforms.find((item) => item.id === editor.id)} onSave={savePlatform} />}
       </ConfigurationDrawer>}
     </section>

@@ -37,5 +37,14 @@
     void send().then(post, () => post({ error: '数据接口扩展未连接、无权执行或已断开，请检查任务状态' }));
   });
 
-  window.postMessage({ source: responseSource, type: 'connected' }, location.origin);
+  function announceConnection() {
+    window.postMessage({ source: responseSource, type: 'connection-change' }, location.origin);
+  }
+
+  chrome.storage?.onChanged.addListener((changes, area) => {
+    const change = changes.workbench;
+    if (area === 'local' && change &&
+        (change.newValue === location.origin || change.oldValue === location.origin)) announceConnection();
+  });
+  announceConnection();
 })();

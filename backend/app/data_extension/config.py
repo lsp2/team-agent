@@ -1,11 +1,12 @@
 """Stored, shareable definitions for browser-session data tools."""
 
 import json
+from math import isfinite
 import re
 from typing import Annotated, Literal
 from urllib.parse import parse_qsl, urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, JsonValue, StringConstraints, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, JsonValue, StrictBool, StrictFloat, StrictInt, StrictStr, StringConstraints, field_validator, model_validator
 
 CONNECTOR = "local.data"
 CONNECTOR_NAME = "数据接口扩展"
@@ -14,6 +15,8 @@ Parameter = Annotated[str, StringConstraints(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 Pointer = Annotated[str, StringConstraints(pattern=r"^(?:/(?:[^/~\x00-\x1f]|~[01])*){1,12}$", max_length=160)]
 SECRET = re.compile(r"password|passwd|^passcode$|^totp$|code.?2fa|two.?factor|(^|_)otp($|_)|secret|credential|authorization|cookie|token|session.?id|api.?key|csrf|signature|^sid$|^jwt$", re.I)
+PROTOTYPE_NAMES = frozenset({"__proto__", "prototype", "constructor"})
+QueryScalar = StrictStr | StrictInt | StrictFloat | StrictBool
 PUBLIC_HEADERS = frozenset({"accept", "accept-language", "content-type"})
 
 
@@ -99,21 +102,86 @@ class Platform(Definition):
         return self
 
 
+class QueryParameter(Definition):
+    name: Parameter
+    type: Literal["string", "integer", "number", "boolean"] = "string"
+    required: bool = False
+    description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=240)] = ""
+    default: QueryScalar | None = None
+
+    def accepts(self, value):
+        if self.type == "string":
+            return isinstance(value, str) and (not self.required or bool(value)) and len(value) <= 500
+        if self.type == "boolean":
+            return isinstance(value, bool)
+        if type(value) is int:
+            return abs(value) <= 2**53 - 1
+        if type(value) is not float or not isfinite(value):
+            return False
+        if value.is_integer():
+            return abs(value) <= 2**53 - 1
+        return self.type == "number"
+
+    @model_validator(mode="after")
+    def public_parameter(self):
+        if self.name in PROTOTYPE_NAMES or SECRET.search(self.name):
+            raise ValueError("查询参数不能包含凭据或保留字段")
+        if self.default is not None and not self.accepts(self.default):
+            raise ValueError("默认值必须与查询参数类型一致")
+        return self
+
+    def input_schema(self):
+        schema = {"type": self.type}
+        if self.type == "string":
+            schema["maxLength"] = 500
+            if self.required:
+                schema["minLength"] = 1
+        if self.description:
+            schema["description"] = self.description
+        if self.default is not None and not self.required:
+            schema["default"] = self.default
+        return schema
+
+
+class ReturnField(Definition):
+    pointer: Pointer
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)] | None = None
+
+    @model_validator(mode="after")
+    def public_result(self):
+        if SECRET.search(self.pointer) or (self.name and (self.name in PROTOTYPE_NAMES or SECRET.search(self.name))):
+            raise ValueError("返回字段不能包含凭据或保留名称")
+        return self
+
+    @property
+    def output_name(self):
+        return self.name or self.pointer
+
+
 class Tool(DataRequest):
     id: Identifier
     platform_id: Identifier
     name: Label
     description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)]
-    parameters: tuple[Parameter, ...] = Field(default=(), max_length=12)
-    fields: tuple[Pointer, ...] = Field(min_length=1, max_length=24)
+    parameters: tuple[QueryParameter, ...] = Field(default=(), max_length=12)
+    fields: tuple[ReturnField, ...] = Field(min_length=1, max_length=24)
     script: str = Field(default="", max_length=8000)
 
+    @field_validator("parameters", "fields", mode="before")
+    @classmethod
+    def accept_legacy_fields(cls, value, info):
+        if not isinstance(value, (list, tuple)):
+            return value
+        key = "name" if info.field_name == "parameters" else "pointer"
+        return [{key: item} if isinstance(item, str) else item for item in value]
+
     @model_validator(mode="after")
-    def public_fields(self):
-        if len(set(self.parameters)) != len(self.parameters) or any(SECRET.search(key) for key in self.parameters):
-            raise ValueError("输入字段不能重复或包含凭据")
-        if len(set(self.fields)) != len(self.fields) or any(SECRET.search(field) for field in self.fields):
-            raise ValueError("返回字段不能重复或包含凭据")
+    def unique_fields(self):
+        if len({parameter.name for parameter in self.parameters}) != len(self.parameters):
+            raise ValueError("查询参数名称不能重复")
+        if (len({field.pointer for field in self.fields}) != len(self.fields) or
+                len({field.output_name for field in self.fields}) != len(self.fields)):
+            raise ValueError("返回路径和输出名称不能重复")
         return self
 
 

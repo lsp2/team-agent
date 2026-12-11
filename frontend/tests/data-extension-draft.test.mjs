@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { test } from 'node:test'
+import { transformWithEsbuild } from 'vite'
+
+const source = await readFile(new URL('../src/features/data-extension/tool-draft.ts', import.meta.url), 'utf8')
+const { code } = await transformWithEsbuild(source, 'tool-draft.ts', { format: 'cjs' })
+const module = { exports: {} }
+new Function('module', 'exports', code)(module, module.exports)
+const { fieldRow, initToolDraft, queryRow, readToolDraft, toolDefinition, toolDraftKey } = module.exports
+const platform = { id: 'sales', login_url: 'https://sales.example/login' }
+
+test('unsaved forms round-trip by platform and tool and removing the draft restores saved values', () => {
+  const initial = initToolDraft('sales')
+  const key = toolDraftKey('sales')
+  const storage = new Map()
+  const local = { getItem: (name) => storage.get(name) ?? null }
+  const editing = { ...initial, name: '未完成', bodyText: '{', fields: [fieldRow('field', '/items')] }
+  storage.set(key, JSON.stringify(editing))
+  assert.deepEqual(readToolDraft(local, key, initial), editing)
+  assert.deepEqual(readToolDraft(local, toolDraftKey('other'), initToolDraft('other')), initToolDraft('other'))
+  storage.delete(key)
+  assert.equal(readToolDraft(local, key, initial), initial)
+})
+
+test('preview uses a typed test value without publishing it, and validates required parameters', () => {
+  const parameter = { ...queryRow('limit', { name: 'limit', type: 'integer', required: true, description: '条数' }), testValue: '0' }
+  const draft = { ...initToolDraft('sales'), url: 'https://sales.example/list', parameters: [parameter],
+    fields: [fieldRow('field', { pointer: '/items', name: '条目' })] }
+  const saved = toolDefinition(draft, platform)
+  assert.deepEqual(saved.parameters, [{ name: 'limit', type: 'integer', required: true, description: '条数', default: null }])
+  assert.deepEqual(saved.fields, [{ pointer: '/items', name: '条目' }])
+  const preview = toolDefinition(draft, platform, true)
+  assert.equal(preview.parameters[0].default, 0)
+  assert.equal(preview.parameters[0].required, false)
+  assert.throws(() => toolDefinition({ ...draft, parameters: [{ ...parameter, testValue: null }] }, platform, true), /必填参数/)
+})

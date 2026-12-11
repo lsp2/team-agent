@@ -160,7 +160,8 @@ def test_data_job_is_claimed_only_by_matching_extension_and_rechecks_agent_bindi
     with app.state.db.session() as db:
         db.add(Tenant(id="tenant-a", name="A"))
         db.flush()
-        db.add(releases.DataRelease(tenant_id="tenant-a", patch=1, catalog=Catalog.model_validate(sample()).model_dump(mode="json"),
+        catalog = Catalog.model_validate(sample(parameters=["q", {"name": "limit", "type": "integer", "required": True}]))
+        db.add(releases.DataRelease(tenant_id="tenant-a", patch=1, catalog=catalog.model_dump(mode="json"),
                                     description="", published_at=datetime.now(timezone.utc)))
         db.add(AgentRecord(id="agent", tenant_id="tenant-a", owner_id="owner", name="Agent", description="", visibility="private",
                            runtime="user", tags=[], status="published", model={}, capabilities={"mcp": ["local.data"]}, profiles={}))
@@ -169,13 +170,16 @@ def test_data_job_is_claimed_only_by_matching_extension_and_rechecks_agent_bindi
                         skills=[], attachments=[]))
         db.flush()
         tool = configured_data_tools(db, "tenant-a")["mcp_browserdata__find"]
-        assert set(tool.definition["function"]["parameters"]["properties"]) == {"q"}
+        schema = tool.definition["function"]["parameters"]
+        assert schema["properties"]["limit"] == {"type": "integer"}
+        assert schema["required"] == ["limit"]
+        assert schema["properties"]["q"]["type"] == "string"
 
         class Owner:
             tenant_id = "tenant-a"
             user_id = "owner"
 
-        command = DataAction(catalog=tool.connector.fingerprint, tool_id=tool.name, arguments={"q": "A"})
+        command = DataAction(catalog=tool.connector.fingerprint, tool_id=tool.name, arguments={"q": "A", "limit": 10})
         first = browser.add_job(db, Owner, client_id, session_id, turn_id, command, "data")
         db.commit()
 
@@ -224,7 +228,25 @@ def test_bundled_upgrade_keeps_existing_catalog_and_allocates_next_version():
     from types import SimpleNamespace
 
     existing = SimpleNamespace(patch=1, catalog=Catalog.model_validate(sample()).model_dump(mode="json"))
-    assert releases.release_version(None) == "1.0.2"
-    assert releases.release_version(existing) == "1.0.2"
+    assert releases.release_version(None) == "1.0.3"
+    assert releases.release_version(existing) == "1.0.3"
     assert releases.catalog_from(existing).tools[0].id == "find"
-    assert releases.expected_version(existing, "1.0.3") == 3
+    assert releases.expected_version(existing, "1.0.4") == 4
+
+
+def test_tool_fields_accept_types_and_aliases_while_upgrading_legacy_definitions():
+    legacy = Catalog.model_validate(sample()).tools[0]
+    assert legacy.parameters[0].name == "q"
+    assert legacy.parameters[0].type == "string"
+    assert legacy.fields[0].pointer == "/items"
+
+    tool = Catalog.model_validate(sample(
+        parameters=[{"name": "limit", "type": "number", "default": 10},
+                    {"name": "enabled", "type": "boolean", "default": False}],
+        fields=[{"pointer": "/data/items", "name": "条目"}],
+    )).tools[0]
+    assert tool.parameters[0].input_schema() == {"type": "number", "default": 10}
+    assert tool.parameters[1].accepts(False) and not tool.parameters[1].accepts("false")
+    assert tool.fields[0].name == "条目"
+    with pytest.raises(ValidationError):
+        Catalog.model_validate(sample(parameters=[{"name": "limit", "type": "number", "default": True}]))

@@ -62,3 +62,30 @@ test('a POST login verification sends its JSON body in the current browser sessi
   assert.deepEqual(await requestJSON(probe, location.origin), { data: { active: true } });
   delete global.location;
 });
+
+test('typed query inputs override defaults and preserve fixed URL parameters', () => {
+  const { applyQueryParameters } = require('../app/data_extension/assets/request.js');
+  const url = new URL('https://sales.example/list?sort=recent');
+  const parameters = [{ name: 'limit', type: 'number', default: 10 }, { name: 'active', type: 'boolean', default: true }, 'q'];
+  assert.equal(applyQueryParameters(url, parameters, { active: false, q: 'red' }), true);
+  assert.deepEqual([...url.searchParams], [['sort', 'recent'], ['limit', '10'], ['active', 'false'], ['q', 'red']]);
+  assert.equal(applyQueryParameters(url, parameters, { limit: '10' }), false);
+});
+
+test('selected return fields can be renamed independently and legacy pointers keep their output keys', () => {
+  const data = { users: [{ name: 'A' }], total: 1 };
+  assert.deepEqual(JSON.parse(project(data, [{ pointer: '/users/0/name', name: '姓名' }, '/total'])), {
+    姓名: 'A', '/total': 1,
+  });
+});
+
+test('required parameters need an explicit typed value and zero and false are valid', () => {
+  const { applyQueryParameters } = require('../app/data_extension/assets/request.js');
+  const url = new URL('https://sales.example/list');
+  const definitions = [{ name: 'limit', type: 'integer', required: true, default: 10 },
+    { name: 'active', type: 'boolean', required: true }];
+  assert.equal(applyQueryParameters(url, definitions, { active: false }), false);
+  assert.equal(applyQueryParameters(url, definitions, { limit: 1.5, active: true }), false);
+  assert.equal(applyQueryParameters(url, definitions, { limit: 0, active: false }), true);
+  assert.equal(url.search, '?limit=0&active=false');
+});

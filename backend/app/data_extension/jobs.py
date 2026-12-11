@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.browser_extension.jobs import add_job, await_browser_job, poll_result, usable_turn
 from app.identity.http import principal_for_digest
-from .config import CONNECTOR, CONNECTOR_NAME
+from .config import CONNECTOR, CONNECTOR_NAME, QueryParameter, QueryScalar
 from .releases import catalog_from, fingerprint, latest, release_version
 
 
@@ -26,7 +26,7 @@ class DataTool:
     connector: DataConnector
     name: str
     definition: dict
-    parameters: tuple[str, ...]
+    parameters: tuple[QueryParameter, ...]
 
 
 class DataAction(BaseModel):
@@ -34,7 +34,7 @@ class DataAction(BaseModel):
     action: Literal["data_call"] = "data_call"
     catalog: str = Field(pattern=r"^[0-9a-f]{64}$")
     tool_id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,27}$")
-    arguments: dict[str, str] = Field(max_length=12)
+    arguments: dict[str, QueryScalar] = Field(max_length=12)
 
 
 class DataResult(BaseModel):
@@ -50,6 +50,7 @@ def configured_data_tools(db: Session, tenant_id):
     connector = DataConnector(version, fingerprint(catalog, version))
     tools = {}
     for tool in catalog.tools:
+        required = [parameter.name for parameter in tool.parameters if parameter.required]
         name = f"mcp_browserdata__{tool.id}"
         definition = {"type": "function", "function": {
             "name": name,
@@ -57,8 +58,9 @@ def configured_data_tools(db: Session, tenant_id):
                            "如果提示登录，请让用户在打开的 Chrome 页面完成登录。",
             "parameters": {
                 "type": "object",
-                "properties": {key: {"type": "string", "maxLength": 500} for key in tool.parameters},
+                "properties": {parameter.name: parameter.input_schema() for parameter in tool.parameters},
                 "additionalProperties": False,
+                **({"required": required} if required else {}),
             },
         }}
         tools[name] = DataTool(connector, tool.id, definition, tool.parameters)
@@ -75,8 +77,11 @@ def check_data_job(db, actor, session_id, turn_id, command):
 async def call_data_tool(db, digest, client, session_id, turn_id, tool, arguments):
     if client is None:
         return {"error": "请安装数据接口扩展，并从 Chrome 工具栏连接工作台后重新执行"}
-    if any(key not in tool.parameters or not isinstance(value, str) or len(value) > 500
-           for key, value in arguments.items()):
+    parameters = {parameter.name: parameter for parameter in tool.parameters}
+    missing = [parameter.name for parameter in tool.parameters if parameter.required and parameter.name not in arguments]
+    if missing:
+        return {"error": "缺少必填查询参数 " + "、".join(missing)}
+    if any(key not in parameters or not parameters[key].accepts(value) for key, value in arguments.items()):
         return {"error": "数据工具的查询参数无效"}
     command = DataAction(catalog=tool.connector.fingerprint, tool_id=tool.name, arguments=arguments)
 

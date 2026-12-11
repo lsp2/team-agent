@@ -79,5 +79,15 @@
     void dispatch().catch((error) => post({ error: error.message || '浏览器任务授权失败' }));
   });
 
+  function announceConnection() {
+    window.postMessage({ source: 'team-agent-extension', type: 'connection-change' }, location.origin);
+  }
+
+  chrome.storage?.onChanged.addListener((changes, area) => {
+    const change = changes.workbench;
+    if (area === 'local' && change &&
+        (change.newValue === location.origin || change.oldValue === location.origin)) announceConnection();
+  });
+  announceConnection();
   void monitorWindows();
 })();

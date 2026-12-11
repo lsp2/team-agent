@@ -12,7 +12,7 @@ export function ConnectorsPage() {
   const browserStatus = useBrowserStatus()
   const data = useQuery({ queryKey: dataKey, queryFn: ({ signal }) => dataApi.release(signal) })
   const dataStatus = useDataConnection()
-  const refreshing = browser.isFetching || browserStatus.isFetching || data.isFetching || dataStatus.isFetching
+  const refreshing = browser.isFetching || data.isFetching
 
   return (
     <div className='space-y-3'>
@@ -28,7 +28,7 @@ export function ConnectorsPage() {
           tip='将下载的 ZIP 拖入 Chrome 扩展管理页，再连接工作台。'
           release={browser.data} installedVersion={browserStatus.data?.version}
           updateRequired={!!browserStatus.data && (!browserStatus.data.taskWindows || !browserStatus.data.verifiedJobs)}
-          checking={browserStatus.isPending} failed={browser.isError}
+          failed={browser.isError}
           downloadUrl={downloadUrl}
           onPublished={(next) => client.setQueryData(releaseKey, next)} />
         <BrowserConnectorCard name='数据接口扩展' icon={Database}
@@ -36,7 +36,7 @@ export function ConnectorsPage() {
           tip='将下载的 ZIP 拖入 Chrome 扩展管理页，再通过扩展菜单一键登录或打开工具配置。'
           release={data.data} installedVersion={dataStatus.data?.version}
           updateRequired={!!data.data && !!dataStatus.data && dataStatus.data.fingerprint !== data.data.fingerprint}
-          checking={dataStatus.isPending} failed={data.isError}
+          failed={data.isError}
           downloadUrl={dataDownloadUrl} uploadPackage={dataApi.publish} fileLimit={768 * 1024}
           onPublished={() => {
             void client.invalidateQueries({ queryKey: dataKey })

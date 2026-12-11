@@ -1,5 +1,5 @@
-import { useEffect } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
+import { useConnectionSignals } from '@/features/browser-extension/use-connection-signals'
 import type { BrowserRelease } from '@/features/browser-extension/api'
 import { createRequestId } from '@/features/uploads/upload-api'
 
@@ -46,27 +46,17 @@ export function dataExtensionRequest<T>(type: 'status' | 'execute', payload?: ob
     const timer = window.setTimeout(() => {
       dispose()
       reject(new Error('数据接口扩展未连接或响应超时'))
-    }, type === 'execute' ? 17_000 : 4_500)
+    }, type === 'execute' ? 17_000 : 2_000)
     window.addEventListener('message', onMessage)
     window.postMessage({ source: 'team-agent-data-web', id, type, payload }, origin)
   })
 }
 
 export function useDataConnection(enabled = true) {
-  const client = useQueryClient()
-  useEffect(() => {
-    if (!enabled) return
-    function connected(event: MessageEvent) {
-      if (event.source === window && event.origin === location.origin &&
-          event.data?.source === 'team-agent-data-extension' && event.data?.type === 'connected') {
-        void client.invalidateQueries({ queryKey: statusKey }, { cancelRefetch: false })
-      }
-    }
-    window.addEventListener('message', connected)
-    return () => window.removeEventListener('message', connected)
-  }, [client, enabled])
+  useConnectionSignals(statusKey, 'team-agent-data-extension', enabled)
   return useQuery({
     queryKey: statusKey, enabled, staleTime: 15_000,
+    refetchInterval: (query) => query.state.data ? 8_000 : false,
     queryFn: async () => {
       const connection = await dataExtensionRequest<DataConnection>('status').catch(() => null)
       return connection && typeof connection.fingerprint === 'string' ? connection : null

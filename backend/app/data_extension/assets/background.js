@@ -89,12 +89,7 @@ async function runRequest(platform, tool, arguments_, preview = false, transform
   if (!await chrome.permissions.contains(permission(url.origin))) return { error: '请在 Chrome 中授予此平台站点访问权限' };
   const tabId = await platformTab(platform);
   if (!tabId) return { login: true, error: '请先在 Chrome 打开并登录目标平台' };
-  for (const [key, value] of Object.entries(arguments_)) {
-    if (!tool.parameters.includes(key) || sensitiveField.test(key) || typeof value !== 'string' || value.length > 500) {
-      return { error: '查询参数无效' };
-    }
-    url.searchParams.set(key, value);
-  }
+  if (!applyQueryParameters(url, tool.parameters, arguments_)) return { error: '查询参数无效' };
   const result = await fetchPlatformJSON(tabId, {
     url: url.href, method: tool.method, headers: tool.headers, dynamic_headers: tool.dynamic_headers, body: tool.body,
   }, url.origin);

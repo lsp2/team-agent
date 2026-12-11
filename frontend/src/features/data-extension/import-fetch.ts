@@ -1,5 +1,5 @@
 import { parse } from 'acorn'
-import type { DataRequest } from './catalog'
+import type { DataRequest, QueryParameter } from './catalog'
 
 const sensitive = /password|passwd|^passcode$|^totp$|code.?2fa|two.?factor|(^|_)otp($|_)|secret|credential|authorization|cookie|token|session.?id|api.?key|csrf|signature|^sid$|^jwt$/i
 const signInField = /password|passwd|^passcode$|code.?2fa|two.?factor|^otp$|^totp$/i
@@ -69,4 +69,19 @@ export function importFetch(code: string): ImportedFetch {
     if (JSON.stringify(body) !== JSON.stringify(original)) dropped.add('正文中的敏感字段')
   }
   return { kind: 'request', url: url.href, method, headers, dynamic_headers, body, dropped: [...dropped] }
+}
+
+
+export function extractQueryParameters(address: string) {
+  const url = new URL(address)
+  const parameters: QueryParameter[] = []
+  for (const key of new Set(url.searchParams.keys())) {
+    const values = url.searchParams.getAll(key)
+    if (parameters.length === 12 || values.length !== 1 || values[0].length > 500 ||
+        !/^[A-Za-z][A-Za-z0-9_.-]{0,48}$/.test(key) || sensitive.test(key) ||
+        ['__proto__', 'prototype', 'constructor'].includes(key)) continue
+    parameters.push({ name: key, type: 'string', default: values[0] })
+    url.searchParams.delete(key)
+  }
+  return { url: url.href, parameters }
 }

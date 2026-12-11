@@ -69,7 +69,7 @@ export async function extensionRequest<T>(type: 'status' | 'execute', action?: o
     const timeout = window.setTimeout(() => {
       finish()
       reject(new Error('浏览器扩展未连接或响应超时'))
-    }, type === 'status' ? 850 : 17_000)
+    }, type === 'status' ? 2_000 : 17_000)
     window.addEventListener('message', receive)
     window.postMessage({ source: 'team-agent-web', id, type, action }, origin)
   })

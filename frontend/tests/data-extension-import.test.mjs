@@ -29,3 +29,17 @@ test('an ordinary POST remains available as a JSON request', () => {
   assert.equal(result.method, 'POST')
   assert.deepEqual(result.body, { limit: 1 })
 })
+
+test('Fetch URL parameters become editable items with their original values', () => {
+  const code = 'fetch("https://sales.example/items?q=red+fox&page=02&empty=&tags=a&tags=b&token=dropped")';
+  const imported = importFetch(code);
+  assert.equal(imported.kind, 'request');
+  const { extractQueryParameters } = module.exports;
+  const result = extractQueryParameters(imported.url);
+  assert.deepEqual(result.parameters, [
+    { name: 'q', type: 'string', default: 'red fox' },
+    { name: 'page', type: 'string', default: '02' },
+    { name: 'empty', type: 'string', default: '' },
+  ]);
+  assert.equal(result.url, 'https://sales.example/items?tags=a&tags=b');
+});

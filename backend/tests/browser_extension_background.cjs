@@ -159,7 +159,8 @@ test('the workbench bridge forwards terminal turn state to the extension', async
   let checked
   const result = new Promise((resolve) => { checked = resolve })
   runInContext(source, createContext({
-    window: { addEventListener: () => {} },
+    window: { addEventListener: () => {}, postMessage: () => {} },
+    location: { origin: 'http://workbench.test:5173' },
     chrome: { runtime: {
       sendMessage: async (message) => {
         messages.push(message)
@@ -182,4 +183,25 @@ test('the workbench bridge forwards terminal turn state to the extension', async
   assert.equal(turnIds.join(','), id)
   assert.equal(active.length, 0)
   assert.equal(messages.at(-1).type, 'sync-windows')
+})
+
+test('both connection bridges notify the same-origin page on connect and disconnect', async () => {
+  const origin = 'http://workbench.test:5173'
+  for (const [directory, source] of [['browser_extension', 'team-agent-extension'], ['data_extension', 'team-agent-data-extension']]) {
+    const messages = []
+    let storageChanged
+    runInContext(readFileSync(require('node:path').join(__dirname, '../app', directory, 'assets/bridge.js'), 'utf8'), createContext({
+      window: { addEventListener: () => {}, postMessage: (message, target) => { assert.equal(target, origin); messages.push(message) } },
+      location: { origin },
+      chrome: {
+        runtime: { sendMessage: async () => ({ turn_ids: [] }) },
+        storage: { onChanged: { addListener: (listener) => { storageChanged = listener } } },
+      },
+    }))
+    storageChanged({ workbench: { oldValue: origin } }, 'local')
+    storageChanged({ workbench: { newValue: origin } }, 'local')
+    storageChanged({ unrelated: { newValue: origin } }, 'local')
+    assert.equal(messages.length, 3)
+    assert.ok(messages.every((message) => message.source === source && message.type === 'connection-change'))
+  }
 })
