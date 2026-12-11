@@ -45,10 +45,14 @@ function fixture({ signedIn = true, allowPending = true, onRequest } = {}) {
       return [{ result: { data: { signedIn: true } } }];
     } },
   };
-  const context = createContext({ chrome, URL, URLSearchParams, crypto: webcrypto, TextEncoder });
-  for (const file of ['request.js', 'platform-login.js', 'platform-session.js']) {
+  const context = createContext({ chrome, URL, URLSearchParams, crypto: webcrypto, TextEncoder, TextDecoder, atob });
+  for (const file of ['request.js', 'platform-login.js', 'remembered-session.js', 'platform-session.js']) {
     runInContext(readFileSync(require('node:path').join(__dirname, '../app/data_extension/assets', file), 'utf8'), context);
   }
+  if (onRequest) context.requestJSON = (plan, expectedOrigin, bearer, extensionFetch) => {
+    assert.equal(extensionFetch, true);
+    return onRequest([plan, expectedOrigin, bearer]);
+  };
   return { context, consent, opened, pages, own };
 }
 
@@ -402,4 +406,65 @@ test('private edits run in their own browser account without publishing the exte
   const action = { action: 'data_call', catalog: catalog.revision, account: scope[1], tool_id: tool.id, arguments: { active: false } };
   assert.deepEqual(JSON.parse((await context.dispatch({ type: 'execute', action }, page)).text), { '/items': ['private'] });
   await assert.rejects(context.dispatch({ type: 'execute', action: { ...action, account: ['team', 'other'] } }, page), /版本已变更/);
+});
+
+test('remembered login fields are encrypted and used to obtain a new Bearer after the browser restarts', async () => {
+  const loginBodies = [];
+  const { context, own } = fixture({ onRequest: ([plan, _origin, bearer]) => {
+    if (plan.url === apiPlatform.api_login.url) {
+      loginBodies.push(JSON.parse(JSON.stringify(plan.body)));
+      return { data: { data: { access_token: 'fixture-token-' + loginBodies.length } } };
+    }
+    assert.equal(bearer, 'fixture-token-' + loginBodies.length);
+    return { data: { active: true } };
+  } });
+  const disk = new Map();
+  context.indexedDB = {};
+  context.sessionStorageRequest = async (_mode, operation) => operation({
+    get: (key) => disk.get(key), put: (value, key) => disk.set(key, value), delete: (key) => disk.delete(key),
+  });
+  const initial = await context.connectPlatform(apiPlatform, scope, 7, signIn, true);
+  assert.equal(initial.remembered, true);
+  const key = await context.rememberedLoginKey(apiPlatform, scope);
+  assert.ok(disk.get(key).ciphertext.byteLength > 0);
+  assert.equal(disk.get('key').extractable, false);
+  assert.equal(JSON.stringify([...disk]).includes('test-password'), false);
+  assert.deepEqual(JSON.parse(JSON.stringify(await context.recallLogin(key))), { username: 'alice', password: 'test-password' });
+  assert.equal((await context.connectionStatus(apiPlatform, [office, ['team', 'someone-else']])).remembered, false);
+  own.clear();
+  assert.equal((await context.connectionStatus(apiPlatform, scope)).remembered, true);
+  const reused = await context.connectPlatform(apiPlatform, scope, 7);
+  assert.equal(reused.status, 'connected');
+  assert.equal(loginBodies.length, 2);
+  assert.deepEqual(loginBodies[1], { username: 'alice', password: 'test-password', otp: '' });
+  assert.equal((await context.connectedSession(apiPlatform, scope)).saved.bearer, 'fixture-token-2');
+});
+
+test('remembered login prompts only for the fresh required one-time field', async () => {
+  const platform = { ...apiPlatform, api_login: {
+    url: apiPlatform.api_login.url, token_pointer: apiPlatform.api_login.token_pointer,
+    fields: [{ name: 'username', required: true }, { name: 'password', required: true },
+      { name: 'challenge', required: true, one_time: true }],
+  } };
+  const loginBodies = [];
+  const { context, own } = fixture({ onRequest: ([plan]) => {
+    if (plan.url === platform.api_login.url) {
+      loginBodies.push(JSON.parse(JSON.stringify(plan.body)));
+      return { data: { data: { access_token: 'fixture-token' } } };
+    }
+    return { data: { active: true } };
+  } });
+  const disk = new Map();
+  context.indexedDB = {};
+  context.sessionStorageRequest = async (_mode, operation) => operation({
+    get: (key) => disk.get(key), put: (value, key) => disk.set(key, value), delete: (key) => disk.delete(key),
+  });
+  const initial = { username: 'alice', password: 'test-password', challenge: 'one' };
+  assert.equal((await context.connectPlatform(platform, scope, 7, initial, true)).status, 'connected');
+  own.clear();
+  const retry = await context.connectPlatform(platform, scope, 7);
+  assert.equal(retry.needsOneTime, true);
+  assert.equal(loginBodies.length, 1);
+  assert.equal((await context.connectPlatform(platform, scope, 7, { challenge: 'two' }, true)).status, 'connected');
+  assert.deepEqual(loginBodies[1], { ...initial, challenge: 'two' });
 });

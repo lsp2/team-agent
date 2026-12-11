@@ -13,7 +13,7 @@ import { useRoute } from '@/lib/router'
 import { loginFields, type ApiLogin, type Catalog, type DataRequest, type Platform, type ProbeSuccess } from './catalog'
 import { Checkbox } from '@/components/ui/checkbox'
 import { FetchImport, InlineFeedback, errorText, type Feedback } from './editor-controls'
-import { packExtension, platformStatuses, syncPrivateCatalog, type ConnectionStatus } from './studio-api'
+import { connectPlatform, forgetPlatformLogin, packExtension, platformStatuses, syncPrivateCatalog, type ConnectionStatus, type StudioReply } from './studio-api'
 import { PlatformConnection } from './platform-connection'
 import { formId, identifierPattern, toolDraftKey } from './tool-draft'
 import { ToolForm } from './tool-form'
@@ -166,11 +166,19 @@ function PlatformForm({ platform, onSave }: { platform?: Platform; onSave: (valu
               <Field orientation='horizontal'><Checkbox id={'login-required-' + index} checked={field.required}
                 onCheckedChange={(checked) => updateField(index, { required: checked === true })} />
                 <FieldLabel htmlFor={'login-required-' + index}>必填</FieldLabel></Field>
+              <Field orientation='horizontal'><Checkbox id={'login-once-' + index} checked={!!field.one_time}
+                onCheckedChange={(checked) => updateField(index, { one_time: checked === true })} />
+                <FieldLabel htmlFor={'login-once-' + index}>一次性值</FieldLabel></Field>
             </div>
           </div>)}
           <div><Button type='button' variant='outline' size='sm' disabled={fields.length >= 16}
             onClick={() => patchApi({ fields: [...fields, { name: '', label: '', secret: false, required: true }] })}><Plus />添加字段</Button></div>
         </FieldSet>
+        {platform && <div><Button type='button' variant='outline' size='sm' onClick={() => {
+          void forgetPlatformLogin(platform)
+            .then(() => setFeedback({ message: '已清除本机保存的登录信息。' }),
+              (error) => setFeedback({ message: errorText(error), error: true }))
+        }}>清除本机登录信息</Button></div>}
           <Field><FieldLabel htmlFor='data-api-session'>会话类型</FieldLabel>
             <Select value={api.token_pointer !== null ? 'bearer' : 'cookie'}
               onValueChange={(value) => patchApi({ token_pointer: value === 'bearer' ? '/access_token' : null })}>
@@ -256,7 +264,8 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
     catch { return undefined }
   })
   const editor = editing?.route === route ? editing : undefined
-  const [connecting, setConnecting] = useState<Platform>()
+  const [connecting, setConnecting] = useState<{ platform: Platform; reply?: StudioReply }>()
+  const [connectingId, setConnectingId] = useState<string>()
   const [statuses, setStatuses] = useState<Record<string, ConnectionStatus>>({})
   const [saving, setSaving] = useState(false)
   const [feedback, setFeedback] = useState<Feedback>()
@@ -289,6 +298,27 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
     try { setStatuses(await platformStatuses(draft.platforms, true)) }
     catch (error) { setFeedback({ error: true, message: errorText(error) }) }
     finally { setRefreshing(false) }
+  }
+
+  async function startConnection(platform: Platform) {
+    if (connectingId) return
+    if (!statuses[platform.id]?.remembered) {
+      setConnecting({ platform })
+      return
+    }
+    setConnectingId(platform.id)
+    try {
+      const reply = await connectPlatform(platform, undefined, draft !== initial ? draft : undefined)
+      if (reply.status) {
+        const { status, verified, remembered } = reply
+        setStatuses((current) => ({ ...current, [platform.id]: { status, verified, remembered } }))
+      }
+      if (reply.status !== 'connected') setConnecting({ platform, reply })
+    } catch (error) {
+      setConnecting({ platform, reply: { error: errorText(error) } })
+    } finally {
+      setConnectingId(undefined)
+    }
   }
 
   function saveDraft(next: Catalog) {
@@ -397,7 +427,7 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
                 <TableCell>{count}</TableCell>
                 <TableCell>
                   <div className='flex gap-2'>
-                    <Button size='sm' variant='outline' onClick={() => setConnecting(item)}>连接</Button>
+                    <Button size='sm' variant='outline' disabled={!!connectingId} onClick={() => void startConnection(item)}>{connectingId === item.id ? '连接中…' : '连接'}</Button>
                     <Button size='sm' variant='outline' onClick={() => setEditing({ route, id: item.id })}>配置</Button>
                     <Button asChild size='sm' variant='outline'><a href={'#platforms/' + item.id + '/tools'}>业务工具</a></Button>
                     <Button size='icon-sm' variant='destructive' aria-label={'移除 ' + item.name} disabled={count > 0}
@@ -410,8 +440,8 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
           </TableBody>
         </Table>
       )}
-      {connecting && <PlatformConnection platform={connecting} status={statuses[connecting.id]} catalog={draft !== initial ? draft : undefined}
-        onStatus={(status) => setStatuses((current) => ({ ...current, [connecting.id]: status }))}
+      {connecting && <PlatformConnection platform={connecting.platform} status={statuses[connecting.platform.id]} initialReply={connecting.reply} catalog={draft !== initial ? draft : undefined}
+        onStatus={(status) => setStatuses((current) => ({ ...current, [connecting.platform.id]: status }))}
         onClose={() => setConnecting(undefined)} />}
       {editor && <ConfigurationDrawer key={editor.id ?? route} toolEditor={!!openPlatform}
         title={openPlatform ? (editor.id ? '编辑业务工具' : '添加业务工具') : (editor.id ? '编辑平台' : '添加平台')}

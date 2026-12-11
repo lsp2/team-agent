@@ -1,4 +1,4 @@
-importScripts('request.js', 'platform-login.js', 'platform-session.js');
+importScripts('request.js', 'platform-login.js', 'remembered-session.js', 'platform-session.js');
 
 const configReady = fetch(chrome.runtime.getURL('tools.json')).then((response) => response.json());
 const offscreen = 'offscreen.html';
@@ -180,7 +180,14 @@ async function savePrivateCatalog(scope, catalog) {
   const digest = await crypto.subtle.digest('SHA-256', encoded);
   const fingerprint = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
   const key = privateCatalogKey(scope);
+  const baseline = await privateCatalog(scope) ?? await configReady;
   await chrome.storage.local.set({ [key]: { platforms: catalog.platforms, tools: catalog.tools, fingerprint } });
+  await Promise.all((baseline.platforms || []).filter((platform) => platform.api_login).map(async (previous) => {
+    const replacement = catalog.platforms.find((platform) => platform.id === previous.id);
+    const oldKey = await rememberedLoginKey(previous, scope);
+    const newKey = replacement ? await rememberedLoginKey(replacement, scope) : null;
+    if (oldKey !== newKey) await forgetLogin(oldKey).catch(() => {});
+  }));
   return { saved: true };
 }
 
@@ -210,7 +217,7 @@ async function runRequest(platform, tool, arguments_, { preview = false, transfo
   const session = await connectedSession(platform, scope);
   if (platform.api_login && !session.saved?.verified) return { error: '请先在数据接口扩展的「平台接入」中连接此平台' };
   const bearer = session?.saved?.bearer;
-  const tabId = await platformRequestTab(platform, windowId);
+  const tabId = bearer ? undefined : await platformRequestTab(platform, windowId);
   if (!tabId && !bearer) return { login: true, error: '请先在 Chrome 打开并登录目标平台' };
   if (containsCredentials(tool.body)) return { error: '固定正文不能包含凭据' };
   const request = applyRequestParameters(url, tool.parameters, arguments_, tool.method, tool.body);
@@ -222,9 +229,9 @@ async function runRequest(platform, tool, arguments_, { preview = false, transfo
     if (session.saved?.verified && result?.login) {
       const { [session.key]: current } = await chrome.storage.session.get(session.key);
       if (current?.verified === session.saved.verified && current?.bearer === bearer) {
-        await chrome.storage.session.set({ [session.key]: { disconnected: true } });
+        await clearPlatformSession(session.key);
       }
-      return { error: '平台会话已失效，请在数据接口扩展中重新连接' };
+      return { error: result.error + '。请在数据接口扩展中重新连接。' };
     }
     return result || { error: '未收到接口结果' };
   }
@@ -296,13 +303,13 @@ function qualifyStudioConnection(scope, result) {
   return result;
 }
 
-async function connectStudioPlatform(platform, scope, windowId, credentials) {
+async function connectStudioPlatform(platform, scope, windowId, credentials, remember) {
   const login = httpURL(platform.login_url, true);
   if (typeof platform.id !== 'string' || !/^[a-z][a-z0-9_]{0,27}$/.test(platform.id)) throw new Error('平台标识无效');
   const { workbench: connected } = await chrome.storage.local.get('workbench');
   if (connected === login.origin) throw new Error('数据工具不能连接工作台自身的接口');
   if (activeCalls.has(login.origin)) return { error: '该平台有查询正在执行，请稍后重试' };
-  return qualifyStudioConnection(scope, await connectPlatform(platform, scope, windowId, credentials));
+  return qualifyStudioConnection(scope, await connectPlatform(platform, scope, windowId, credentials, remember));
 }
 
 async function dispatch(message, sender) {
@@ -326,7 +333,7 @@ async function dispatch(message, sender) {
     }
   }
   if (sender.url?.split('#')[0] === chrome.runtime.getURL(studio) && sender.tab && !sender.tab.incognito &&
-      ['studio-request', 'studio-connect', 'studio-status', 'studio-save-catalog', 'studio-load-catalog'].includes(message.type)) {
+      ['studio-request', 'studio-connect', 'studio-status', 'studio-forget-login', 'studio-save-catalog', 'studio-load-catalog'].includes(message.type)) {
     const scope = await studioScope(sender.tab.id);
     if (message.type === 'studio-load-catalog') {
       const saved = await privateCatalog(scope);
@@ -334,6 +341,11 @@ async function dispatch(message, sender) {
         catalog: saved ? { platforms: saved.platforms, tools: saved.tools } : null };
     }
     if (message.type === 'studio-save-catalog') return savePrivateCatalog(scope, message.catalog);
+    if (message.type === 'studio-forget-login') {
+      if (!scope) throw new Error('请先启用当前工作台');
+      await forgetLogin(await rememberedLoginKey(message.platform, scope));
+      return { cleared: true };
+    }
     if (message.type === 'studio-status') {
       const statuses = await Promise.all(message.platforms.slice(0, 12).map(async (platform) => [
         platform.id, await (async () => {
@@ -351,7 +363,7 @@ async function dispatch(message, sender) {
     if (!await chrome.permissions.contains(permission(login.origin))) throw new Error('请允许扩展访问目标平台');
     if (message.type === 'studio-connect') {
       if (message.catalog) await savePrivateCatalog(scope, message.catalog);
-      return connectStudioPlatform(platform, scope, sender.tab.windowId, message.credentials);
+      return connectStudioPlatform(platform, scope, sender.tab.windowId, message.credentials, message.remember);
     }
     if (!tool) {
       await openPlatformLogin(platform);

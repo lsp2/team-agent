@@ -25,7 +25,10 @@ async function requestJSON(plan, expectedOrigin, bearer, extensionFetch = false)
       body: plan.body === null ? undefined : JSON.stringify(plan.body),
     });
     if (plan.cookieLogin && response.status === 204) return { data: null };
-    if (response.status === 401 || response.type === 'opaqueredirect') {
+    if (response.type === 'opaqueredirect') {
+      return { login: true, error: '接口返回了重定向，请填写最终接口地址并检查会话是否仍有效' };
+    }
+    if (response.status === 401) {
       return { login: true, error: '接口需要登录或当前账号无访问权限' };
     }
     if (response.status === 403) return { forbidden: true, error: '当前登录账号无权访问此接口（HTTP 403）' };
@@ -49,7 +52,9 @@ async function requestJSON(plan, expectedOrigin, bearer, extensionFetch = false)
       raw += decoder.decode(value, { stream: true });
     }
     raw += decoder.decode();
-    const data = JSON.parse(raw);
+    let data;
+    try { data = JSON.parse(raw); }
+    catch { return { error: '接口已响应，但返回正文不是有效 JSON' }; }
     if (data?.code === 401 || data?.code === '401') {
       return { login: true, error: '目标接口未接受当前请求的会话凭据（业务码 401）。如果已登录，请检查接口是否需要 Authorization 请求头。' };
     }
@@ -58,7 +63,7 @@ async function requestJSON(plan, expectedOrigin, bearer, extensionFetch = false)
     }
     return { data };
   } catch {
-    return { error: controller.signal.aborted ? '接口请求超时' : '接口不可访问或 JSON 格式无效' };
+    return { error: controller.signal.aborted ? '接口请求超时' : '未能读取接口响应，请检查目标地址、端口和浏览器站点访问权限' };
   } finally {
     clearTimeout(timer);
   }

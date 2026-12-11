@@ -15,11 +15,22 @@ function endpointMatches(left, right) {
 }
 
 function loginFields(api) {
-  return api.fields ?? [
+  const fields = api.fields ?? [
     { name: api.username_field, required: true },
     { name: api.password_field, required: true },
-    ...(api.code_field ? [{ name: api.code_field, required: false }] : []),
+    ...(api.code_field ? [{ name: api.code_field, required: false, one_time: true }] : []),
   ];
+  return fields.map((field) => ({ ...field, one_time: field.one_time === true ||
+    /(?:^|[_-])(?:otp|totp|mfa)(?:$|[_-])|code.?2fa|captcha|verification.?code|one.?time/i.test(field.name) }));
+}
+
+async function rememberedLoginKey(platform, scope) {
+  if (!scope || !platform.api_login) return null;
+  const api = platform.api_login;
+  const signature = stableJSON([scope, platform.id, httpURL(api.url).href,
+    loginFields(api).map(({ name, required, one_time }) => ({ name, required, one_time }))]);
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(signature));
+  return 'login:' + Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 function connectionRules(platform) {
@@ -122,8 +133,9 @@ async function connectionStatus(platform, scope) {
   if (!probe) return { status: 'unconfigured' };
   if (!await chrome.permissions.contains(permission(origin))) return { status: 'pending' };
   const { saved } = await connectedSession(platform, scope);
-  if (!saved?.verified) return saved?.disconnected ? { status: 'expired' } : { status: 'pending' };
-  return { status: 'connected', verified: saved.verified };
+  const remembered = await hasRememberedLogin(await rememberedLoginKey(platform, scope)).catch(() => false);
+  if (!saved?.verified) return { status: saved?.disconnected ? 'expired' : 'pending', remembered };
+  return { status: 'connected', verified: saved.verified, remembered };
 }
 
 async function waitForPlatformTab(tabId, origin) {
@@ -168,6 +180,10 @@ async function verifyPlatformTab(tabId, rules, bearer) {
   return { verified: Date.now() };
 }
 
+async function clearPlatformSession(key) {
+  await chrome.storage.session.set({ [key]: { disconnected: true } });
+}
+
 async function refreshPlatformVerification(platform, scope, windowId) {
   const { origin, probe } = connectionRules(platform);
   if (!probe || activePlatformConnections.has(origin) || !await chrome.permissions.contains(permission(origin))) {
@@ -175,23 +191,23 @@ async function refreshPlatformVerification(platform, scope, windowId) {
   }
   const { key, saved } = await connectedSession(platform, scope);
   if (platform.api_login && !saved?.verified) return connectionStatus(platform, scope);
-  const tabId = await platformRequestTab(platform, windowId);
+  const tabId = saved?.bearer ? undefined : await platformRequestTab(platform, windowId);
   if (!tabId && !saved?.bearer) return { status: 'pending' };
   const result = await verifyPlatformTab(tabId, connectionRules(platform), saved?.bearer);
   const current = (await chrome.storage.session.get(key))[key];
   if (current?.verified !== saved?.verified || activePlatformConnections.has(origin)) return connectionStatus(platform, scope);
   if (result.verified) {
     await chrome.storage.session.set({ [key]: { ...saved, verified: result.verified } });
-    return { status: 'connected', verified: result.verified };
+    return { status: 'connected', verified: result.verified, remembered: await hasRememberedLogin(await rememberedLoginKey(platform, scope)).catch(() => false) };
   }
   if (result.login || result.forbidden) {
-    await chrome.storage.session.set({ [key]: { disconnected: true } });
+    await clearPlatformSession(key);
     return { status: 'expired' };
   }
   return { status: 'pending' };
 }
 
-async function connectPlatform(platform, scope, windowId, credentials) {
+async function connectPlatform(platform, scope, windowId, credentials, remember) {
   const rules = connectionRules(platform);
   const { api, probe, origin } = rules;
   if (!probe) return { status: 'unconfigured', error: '请先配置一个需要登录的验证接口' };
@@ -200,56 +216,82 @@ async function connectPlatform(platform, scope, windowId, credentials) {
   activePlatformConnections.add(origin);
   try {
     const { key, saved } = await connectedSession(platform, scope);
+    const rememberKey = await rememberedLoginKey(platform, scope);
+    const stored = api && await recallLogin(rememberKey).catch(() => null);
     let bearer = saved?.bearer;
-    if (api?.token_pointer && !credentials && !bearer) {
-      return { status: 'pending', error: '请在扩展中输入个人账号并连接' };
-    }
-    let tabId = await platformRequestTab(platform, windowId);
+    let tabId = api?.token_pointer ? undefined : await platformRequestTab(platform, windowId);
     if (!tabId && !api?.token_pointer) {
       const opened = await openPlatformLogin(platform, !api);
       if (!api || !await waitForPlatformTab(opened, origin)) {
-        return { status: 'pending', opened: true, error: api ? '目标站点的后台页面尚未就绪，请稍后重试。需要人工验证时可点打开登录页。' : '请在目标网页完成登录，再回到扩展验证' };
+        return { status: 'pending', opened: true, remembered: !!stored,
+          error: api ? '目标站点的后台页面尚未就绪，请稍后重试。需要人工验证时可点打开登录页。' : '请在目标网页完成登录，再回到扩展验证' };
       }
       tabId = opened;
     }
-    if (api && credentials) {
-      const body = Object.fromEntries(loginFields(api).map(({ name, required }) => {
-        const value = Object.hasOwn(credentials, name) ? credentials[name] : '';
-        if (typeof value !== 'string' || value.length > 1024 || (required && !value.trim())) {
-          throw new Error('请填写有效的登录字段');
-        }
+
+    let checked;
+    let loginInput;
+    if (!credentials && (!api?.token_pointer || bearer)) checked = await verifyPlatformTab(tabId, rules, bearer);
+    // Only retry at the user's explicit connection action, and never on HTTP 403 or network errors.
+    if (api && (credentials || (!checked?.verified && (!checked || checked.login) && stored))) {
+      const fields = loginFields(api);
+      loginInput = { ...(stored || {}), ...(credentials || {}) };
+      const missing = fields.filter(({ name, required }) => required && !String(loginInput[name] ?? '').trim());
+      if (missing.some(({ one_time }) => one_time)) {
+        await clearPlatformSession(key);
+        return { status: 'pending', remembered: !!stored, needsOneTime: !!stored,
+          error: '请填写本次登录所需的一次性验证码。' };
+      }
+      const body = Object.fromEntries(fields.map(({ name }) => {
+        const value = Object.hasOwn(loginInput, name) ? loginInput[name] : '';
+        if (typeof value !== 'string' || value.length > 1024) throw new Error('请填写有效的登录字段');
         return [name, value];
       }));
+      if (missing.length) return { status: 'pending', remembered: !!stored, error: '请填写必填登录字段' };
       const login = await fetchPlatformJSON(tabId, {
         url: api.url, method: 'POST', headers: {}, body, dynamic_headers: api.dynamic_headers || [],
         cookieLogin: !api.token_pointer,
       }, origin).catch(() => null);
       if (!login || !Object.hasOwn(login, 'data') || (!api.token_pointer && login.data !== null && !matchesProbe(login.data))) {
-        return { status: 'pending', error: '登录接口未建立会话。请检查账号、验证码或目标平台的登录要求。' };
+        if (checked?.login) await clearPlatformSession(key);
+        return { status: 'pending', remembered: !!stored,
+          error: login?.error || '登录接口未建立会话，请检查登录字段并重试。' };
       }
       if (api.token_pointer) {
         bearer = readJSONPointer(login.data, api.token_pointer);
         if (typeof bearer !== 'string' || bearer.length > 8192 || !/^[A-Za-z0-9._~+\/-]+=*$/.test(bearer)) {
-          return { status: 'pending', error: '登录响应未返回可用的 Bearer，请检查登录步骤和令牌路径' };
+          return { status: 'pending', remembered: !!stored, error: '登录响应未返回可用的 Bearer，请检查令牌路径' };
         }
       }
+      loginInput = body;
+      checked = await verifyPlatformTab(tabId, rules, bearer);
     }
-    const verified = await verifyPlatformTab(tabId, rules, bearer);
-    if (!verified.verified) {
-      if (verified.login || verified.forbidden || credentials) {
-        await chrome.storage.session.set({ [key]: { disconnected: true } });
-      }
-      if (!api && verified.login) {
+    if (!checked?.verified) {
+      if (checked?.login || checked?.forbidden) await clearPlatformSession(key);
+      if (!api && checked?.login) {
         await openPlatformLogin(platform);
         return { status: 'pending', opened: true, error: '请在目标网页完成登录，再回到扩展验证。' };
       }
-      return { status: verified.login || verified.forbidden || credentials ? 'expired' : 'pending', error: verified.error };
+      return { status: checked?.login || checked?.forbidden ? 'expired' : 'pending', remembered: !!stored,
+        error: checked?.error || '请在扩展中输入个人账号并连接' };
     }
+    const verified = checked.verified;
     await chrome.storage.session.set({
-      [key]: { verified: verified.verified, ...(bearer ? { bearer } : {}) },
+      [key]: { verified, ...(bearer ? { bearer } : {}) },
       ...(api && !api.token_pointer ? { [cookieOwner(origin)]: key } : {}),
     });
-    return { status: 'connected', verified: verified.verified };
+    let remembered = !!stored;
+    let notice;
+    if (rememberKey && credentials && remember === false) {
+      try { await forgetLogin(rememberKey); remembered = false; }
+      catch { notice = '浏览器未能移除保存的登录信息。'; }
+    } else if (rememberKey && loginInput && credentials && remember === true) {
+      const fields = Object.fromEntries(loginFields(api).filter(({ one_time }) => !one_time)
+        .map(({ name }) => [name, loginInput[name]]));
+      try { await rememberLogin(rememberKey, fields); remembered = true; }
+      catch { notice = '已连接，但浏览器未能保存登录信息。'; }
+    }
+    return { status: 'connected', verified, remembered, ...(notice ? { notice } : {}) };
   } finally {
     activePlatformConnections.delete(origin);
   }

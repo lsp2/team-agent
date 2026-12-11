@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "数据接口扩展",
   "description": "通过 Chrome 已登录的站点获取智能体所需的业务数据。",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAs8aeiCgeecnHR8U195m7+evjBeOQcsmKYy5+rkRcRqx5Y4v36u30gVZAxBf2S/om8kkmIWSzFFjb5Y7XYiASeBDJD7fUyGvOY0rHpvDCZdVBYN6QsojRPH+RFiiZXi9/j1tIzx7jntoQAnsyrHjkAGBH5ChEtkYmBJt+9ggVhMYx77P0aVN2b5f16P99ZuTRIIQN7D4wlf3N13VzCEF8J3T4Jydn0ybmMWs0nVtL3ZIOrnF//bUR6n2e6MEII6y19EdZw8fomOubBxX8gv5ox+qPxABFaQW0t6mbracuxlGcVmtN+VjXrgBJZU8YIH0Z2w1cx/zEaBRm4xRwvOJYJQIDAQAB",
   "minimum_chrome_version": "109",
   "incognito": "not_allowed",

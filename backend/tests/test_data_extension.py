@@ -114,7 +114,7 @@ def test_publisher_can_upload_studio_package_and_download_published_catalog(tmp_
 
     root = "/api/v1/connectors/data-extension"
     catalog = Catalog.model_validate(sample())
-    first_version = "1.1.1"
+    first_version = "1.1.2"
     package = unsigned_package(catalog, first_version)
     try:
         with TestClient(app) as client:
@@ -126,7 +126,7 @@ def test_publisher_can_upload_studio_package_and_download_published_catalog(tmp_
             response = client.post(endpoint, content=package)
             assert response.status_code == 201, response.text
             assert response.json()["tool_count"] == 1
-            assert response.json()["next_version"] == "1.1.2"
+            assert response.json()["next_version"] == "1.1.3"
             assert client.get(root, headers={"x-test-user": "outsider"}).json()["version"] == releases.BUILTIN
             content = client.get(root + "/download").content
             assert archive_catalog(content, first_version) == catalog
@@ -249,18 +249,18 @@ def test_bundled_upgrade_keeps_existing_catalog_and_allocates_next_version():
     from types import SimpleNamespace
 
     existing = SimpleNamespace(patch=1, catalog=Catalog.model_validate(sample()).model_dump(mode="json"))
-    assert releases.release_version(None) == "1.1.0"
-    assert releases.release_version(existing) == "1.1.0"
+    assert releases.release_version(None) == "1.1.1"
+    assert releases.release_version(existing) == "1.1.1"
     assert releases.catalog_from(existing).tools[0].id == "find"
-    assert releases.expected_version(existing, "1.1.1") == releases.BUILTIN_PATCH + 1
+    assert releases.expected_version(existing, "1.1.2") == releases.BUILTIN_PATCH + 1
     catalog = releases.catalog_from(existing)
     upgraded = package_catalog(catalog, releases.release_version(existing))
-    assert archive_catalog(upgraded, "1.1.0") == catalog
+    assert archive_catalog(upgraded, "1.1.1") == catalog
     with ZipFile(BytesIO(upgraded)) as archive:
         bundle = json.loads(archive.read("tools.json"))
         assert bundle["platforms"][0]["name"] == "Sales"
         assert bundle["tools"][0]["name"] == "Find"
-        assert bundle["fingerprint"] == releases.fingerprint(catalog, "1.1.0")
+        assert bundle["fingerprint"] == releases.fingerprint(catalog, "1.1.1")
 
 
 def test_tool_fields_accept_types_and_aliases_while_upgrading_legacy_definitions():

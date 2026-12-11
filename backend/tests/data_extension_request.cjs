@@ -156,3 +156,13 @@ test('POST binds typed values into the JSON template and keeps URL parameters se
     { name: 'it', type: 'string', body_pointer: '/__proto__/bad' },
   ], { it: 'x' }, 'POST', {}), null);
 });
+
+test('network rejection and malformed JSON responses have separate diagnostics', async (t) => {
+  global.location = new URL('chrome-extension://fixture/');
+  const responses = t.mock.method(global, 'fetch', async () => { throw new TypeError('Failed to fetch'); });
+  const plan = { url: 'https://sales.example/api', method: 'GET', headers: {}, dynamic_headers: [], body: null };
+  assert.match((await requestJSON(plan, 'https://sales.example', 'fixture-token', true)).error, /未能读取接口响应/);
+  responses.mock.mockImplementation(async () => new Response('{"broken', { headers: { 'content-type': 'application/json' } }));
+  assert.match((await requestJSON(plan, 'https://sales.example', 'fixture-token', true)).error, /正文不是有效 JSON/);
+  delete global.location;
+});

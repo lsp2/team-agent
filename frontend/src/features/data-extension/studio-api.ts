@@ -7,9 +7,9 @@ const { runtime, permissions } = (globalThis as unknown as { chrome: {
   permissions: { request: (details: { origins: string[] }) => Promise<boolean> }
 } }).chrome
 export type PlatformStatus = 'connected' | 'pending' | 'expired' | 'unconfigured'
-export type ConnectionStatus = { status: PlatformStatus; verified?: number }
+export type ConnectionStatus = { status: PlatformStatus; verified?: number; remembered?: boolean }
 export type Credentials = Record<string, string>
-export type StudioReply = Partial<ConnectionStatus> & { error?: string; login?: boolean; opened?: boolean; fields?: string[]; preview?: string }
+export type StudioReply = Partial<ConnectionStatus> & { error?: string; notice?: string; needsOneTime?: boolean; login?: boolean; opened?: boolean; fields?: string[]; preview?: string }
 
 async function grantPlatformAccess(...platforms: Platform[]) {
   const origins = platforms.map((platform) => {
@@ -27,11 +27,16 @@ export async function syncPrivateCatalog(catalog: Catalog) {
   if (!reply || reply.error) throw new Error(reply?.error ?? '扩展未响应')
 }
 
-export async function connectPlatform(platform: Platform, credentials?: Credentials, catalog?: Catalog) {
+export async function connectPlatform(platform: Platform, credentials?: Credentials, catalog?: Catalog, remember?: boolean) {
   await grantPlatformAccess(platform)
-  const reply = await runtime.sendMessage({ type: 'studio-connect', platform, credentials, catalog }) as StudioReply | undefined
+  const reply = await runtime.sendMessage({ type: 'studio-connect', platform, credentials, catalog, remember }) as StudioReply | undefined
   if (!reply) throw new Error('数据接口扩展未响应')
   return reply
+}
+
+export async function forgetPlatformLogin(platform: Platform) {
+  const reply = await runtime.sendMessage({ type: 'studio-forget-login', platform }) as { error?: string } | undefined
+  if (!reply || reply.error) throw new Error(reply?.error ?? '扩展未响应')
 }
 
 export async function platformStatuses(platforms: Platform[], verify = false) {

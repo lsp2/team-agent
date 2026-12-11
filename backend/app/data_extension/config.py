@@ -89,6 +89,7 @@ class LoginField(Definition):
     label: Label
     secret: bool = False
     required: bool = True
+    one_time: bool = False
 
 
 class APILogin(Definition):
