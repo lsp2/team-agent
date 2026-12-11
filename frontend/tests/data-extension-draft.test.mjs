@@ -35,3 +35,10 @@ test('preview uses a typed test value without publishing it, and validates requi
   assert.equal(preview.parameters[0].required, false)
   assert.throws(() => toolDefinition({ ...draft, parameters: [{ ...parameter, testValue: null }] }, platform, true), /必填参数/)
 })
+
+test('tool addresses can be saved while the platform address is being edited', () => {
+  const draft = { ...initToolDraft('sales'), url: 'https://new.example/list', fields: [fieldRow('field', '/items')] }
+  assert.equal(toolDefinition(draft, platform).url, draft.url)
+  assert.throws(() => toolDefinition(draft, platform, true), /同源/)
+  assert.throws(() => toolDefinition({ ...draft, url: 'https://name:password@new.example/list' }, platform), /凭据/)
+})

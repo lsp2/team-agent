@@ -182,12 +182,10 @@ function PlatformForm({ platform, onSave }: { platform?: Platform; onSave: (valu
       </div>}
       <FetchImport onImport={(value) => {
         if (value.kind === 'sign-in') {
-          if (form.login_url && new URL(form.login_url).origin !== value.origin) throw new Error('登录请求须与登录页同源')
           patchApi(value.login)
           return '已导入登录地址及字段名。请选择会话类型，并填写独立的验证接口。'
         }
         const { kind: _kind, dropped, ...request } = value
-        if (form.login_url && new URL(form.login_url).origin !== new URL(request.url).origin) throw new Error('验证接口须与登录页同源')
         patch({ probe_url: null, probe: request })
         return dropped.length ? '已导入验证接口，已跳过凭据与浏览器专用请求字段。' : '已导入验证接口。'
       }} />
@@ -286,27 +284,16 @@ export function DataExtensionConfiguration({ initial, version, starter }: { init
 
   function savePlatform(value: Platform) {
     if (!editor?.id && draft.platforms.some((item) => item.id === value.id)) throw new Error('平台标识已存在')
-    try {
-      const login = new URL(value.login_url)
-      if (!['http:', 'https:'].includes(login.protocol) || login.username || login.password) throw new Error()
-      const probe = probeFor(value)
-      if (probe) {
-        const url = new URL(probe.url)
-        if (url.origin !== login.origin || url.hash || url.username || url.password) throw new Error()
+    const login = new URL(value.login_url)
+    if (!['http:', 'https:'].includes(login.protocol) || login.username || login.password) {
+      throw new Error('登录页须使用不含凭据的 HTTP(S) 地址')
+    }
+    for (const address of [probeFor(value)?.url, value.api_login?.url]) {
+      if (!address) continue
+      const url = new URL(address)
+      if (!['http:', 'https:'].includes(url.protocol) || url.hash || url.username || url.password) {
+        throw new Error('接口地址须使用不含凭据或片段的 HTTP(S) 地址')
       }
-      if (value.api_login) {
-        const api = new URL(value.api_login.url)
-        if (api.origin !== login.origin || api.hash || api.username || api.password || !probe || api.pathname === new URL(probe.url).pathname) {
-          throw new Error('登录接口和验证接口必须与目标平台同源，并且地址不同。')
-        }
-        if (draft.tools.some((tool) => {
-          const url = new URL(tool.url)
-          return url.origin === api.origin && url.pathname === api.pathname
-        })) throw new Error('此登录接口已被配置为业务工具，请先修改对应业务工具。')
-      }
-      if (draft.tools.some((tool) => tool.platform_id === value.id && new URL(tool.url).origin !== login.origin)) throw new Error()
-    } catch (error) {
-      throw new Error(error instanceof Error && error.message || '登录页须使用 HTTP(S)，登录、验证和业务接口须与登录页同源。')
     }
     const platforms = editor?.id
       ? draft.platforms.map((item) => item.id === editor.id ? value : item)

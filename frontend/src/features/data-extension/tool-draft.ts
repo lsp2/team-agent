@@ -89,10 +89,12 @@ export function toolDefinition(draft: ToolDraft, platform: Platform, preview = f
     throw new Error('固定请求头只接受 accept、accept-language 和 content-type')
   }
   const address = new URL(draft.url)
-  if (address.origin !== new URL(platform.login_url).origin || address.hash || address.username || address.password ||
+  if (!['http:', 'https:'].includes(address.protocol) || address.hash || address.username || address.password ||
       [...address.searchParams.keys()].some((key) => reserved.test(key))) {
-    throw new Error('接口地址须与登录页同源，且不能包含凭据或片段')
+    throw new Error('接口地址须使用不含凭据或片段的 HTTP(S) 地址')
   }
+
+  if (preview && address.origin !== new URL(platform.login_url).origin) throw new Error('测试接口须与登录页同源')
 
   const queries = parameters.map((parameter): QueryParameter => {
     const name = parameter.name.trim()
