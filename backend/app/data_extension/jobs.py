@@ -79,7 +79,7 @@ def check_data_job(db, actor, session_id, turn_id, command):
 
 async def call_data_tool(db, digest, client, session_id, turn_id, tool, arguments):
     if client is None:
-        return {"error": "请安装数据接口扩展，并从 Chrome 工具栏连接工作台后重新执行"}
+        return {"error": "当前工作台标签页未识别到数据接口扩展。请打开扩展菜单连接当前工作台，确认连接器卡片状态后重试"}
     parameters = {parameter.name: parameter for parameter in tool.parameters}
     missing = [parameter.name for parameter in tool.parameters if parameter.required and parameter.name not in arguments]
     if missing:

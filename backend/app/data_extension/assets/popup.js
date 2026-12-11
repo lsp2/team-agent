@@ -28,15 +28,28 @@ async function savedPlatforms() {
   }
 }
 
-chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
+function showConnection(result) {
+  if (result?.connected) {
+    status.textContent = result.fingerprint ? '已连接当前工作台。' : '已连接当前工作台，请安装工作台发布的版本以使用业务工具。';
+  } else {
+    status.textContent = result?.error || '当前工作台未连接。';
+  }
+}
+
+chrome.tabs.query({ active: true, currentWindow: true }).then(async ([tab]) => {
   current = tab;
   address = tab?.url && new URL(tab.url);
-  connect.disabled = !address || !['http:', 'https:'].includes(address.protocol) || tab.incognito;
-}).catch(() => { status.textContent = '无法读取当前标签页'; });
-
-chrome.storage.local.get('workbench').then(({ workbench }) => {
-  if (workbench) status.textContent = '工作台已连接。';
-}).catch(() => {});
+  const supported = address && ['http:', 'https:'].includes(address.protocol) && !tab.incognito;
+  if (!supported) {
+    status.textContent = '请先打开工作台标签页。';
+    return;
+  }
+  try {
+    showConnection(await chrome.runtime.sendMessage({ type: 'popup-workbench-status', tabId: tab.id }));
+  } finally {
+    connect.disabled = false;
+  }
+}).catch(() => { status.textContent = '无法检查当前标签页的连接。'; });
 
 connect.addEventListener('click', async () => {
   status.textContent = '';
@@ -46,7 +59,7 @@ connect.addEventListener('click', async () => {
     if (!allowed) throw new Error('请允许工作台站点访问');
     const result = await chrome.runtime.sendMessage({ type: 'connect', url: address.origin, tabId: current.id });
     if (!result?.connected) throw new Error(result?.error || '扩展未响应');
-    status.textContent = '工作台已连接。';
+    showConnection(result);
     await refreshLoginOptions();
   } catch (error) {
     status.textContent = error.message;

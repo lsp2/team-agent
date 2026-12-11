@@ -23,7 +23,8 @@ async function executeJob(job: BrowserJob, clientId: string, signal: AbortSignal
   const result = verified
     ? await (dataConnector ? dataExtensionRequest<BrowserResult> : extensionRequest<BrowserResult>)('execute', { job_id: job.id, client_id: clientId })
       .catch((error: Error): BrowserResult => ({ error: error.message }))
-    : { error: '请从连接器下载新版浏览器扩展并重新加载后再操作' }
+    : { error: dataConnector ? '数据接口扩展已连接。请从工作台下载最新版、在 Chrome 重新加载后再执行。'
+      : '请从连接器下载新版浏览器扩展并重新加载后再操作' }
   await browserApi.finish(job.id, clientId, result)
 }
 
@@ -34,7 +35,7 @@ export function useChatBrowser(scope: string, active: boolean) {
 
 export function useChatDataConnector(scope: string, active: boolean) {
   const status = useDataConnection(active)
-  return useBrowserBridge(scope, active && !!status.data, true, true)
+  return useBrowserBridge(scope, active && !!status.data, !!status.data?.fingerprint, true)
 }
 
 function useBrowserBridge(scope: string, active: boolean, verified: boolean, dataConnector: boolean) {

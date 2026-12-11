@@ -281,3 +281,51 @@ test('a batch signs in to separate platforms with independent accounts and crede
   assert.equal((await context.connectedSession(apiPlatform, scope)).saved.bearer, 'ready-token');
   assert.equal((await context.connectedSession(other, scope)).saved.bearer, 'other-token');
 });
+
+test('popup status repairs a missing bridge only on the saved workbench origin', async () => {
+  const { context, pages, consent } = fixture();
+  consent.set('workbench', office);
+  pages.set(3, { id: 3, url: 'http://workbench.test:5174/#chat' });
+  const installed = new Set();
+  const injected = [];
+  const chrome = context.chrome;
+  chrome.runtime = { id: 'fixture', getURL: (path) => 'chrome-extension://fixture/' + path, onMessage: { addListener() {} } };
+  chrome.tabs.sendMessage = async (id, message, options) => {
+    assert.equal(message.type, 'data-bridge-status');
+    assert.equal(options.frameId, 0);
+    if (!installed.has(id)) throw new Error('No receiving end');
+    return { version: '1.0.7', fingerprint: 'release' };
+  };
+  chrome.scripting.getRegisteredContentScripts = async () => [];
+  chrome.scripting.registerContentScripts = async () => {};
+  chrome.scripting.executeScript = async ({ target }) => {
+    installed.add(target.tabId);
+    injected.push(target.tabId);
+  };
+  context.importScripts = () => {};
+  context.fetch = async () => ({ json: async () => ({}) });
+  runInContext(readFileSync(require('node:path').join(__dirname, '../app/data_extension/assets/background.js'), 'utf8'), context);
+  const popup = { id: 'fixture', url: chrome.runtime.getURL('popup.html') };
+  const mismatched = await context.dispatch({ type: 'popup-workbench-status', tabId: 3 }, popup);
+  assert.equal(mismatched.connected, false);
+  const repaired = await context.dispatch({ type: 'popup-workbench-status', tabId: 1 }, popup);
+  assert.equal(repaired.connected, true);
+  assert.deepEqual(injected, [1]);
+  await context.dispatch({ type: 'popup-workbench-status', tabId: 1 }, popup);
+  assert.deepEqual(injected, [1]);
+});
+
+test('a locally packed catalog reports a working bridge without a published fingerprint', async () => {
+  const { context, consent } = fixture();
+  consent.set('workbench', office);
+  const chrome = context.chrome;
+  chrome.runtime = { id: 'fixture', getURL: (path) => 'chrome-extension://fixture/' + path, onMessage: { addListener() {} } };
+  context.importScripts = () => {};
+  context.fetch = async () => ({ json: async () => ({ version: '1.0.7', platforms: [], tools: [] }) });
+  runInContext(readFileSync(require('node:path').join(__dirname, '../app/data_extension/assets/background.js'), 'utf8'), context);
+  const status = await context.dispatch({ type: 'status' }, {
+    id: 'fixture', url: office + '/#chat', tab: { id: 1 }, frameId: 0,
+  });
+  assert.equal(status.version, '1.0.7');
+  assert.equal(status.fingerprint, null);
+});

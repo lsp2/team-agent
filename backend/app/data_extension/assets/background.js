@@ -17,27 +17,75 @@ async function workbench(sender) {
   return origin;
 }
 
-async function setupWorkBench(tabId, url) {
-  const { origin } = httpURL(url);
-  const app = await chrome.tabs.get(tabId);
-  if (app.incognito || new URL(app.url).origin !== origin) throw new Error('工作台页面已更改');
-  if (!await chrome.permissions.contains(permission(origin))) throw new Error('请允许工作台站点访问');
-  await chrome.storage.local.set({ workbench: origin });
-  await chrome.scripting.executeScript({ target: { tabId }, files: ['bridge.js'] });
-  await registerWorkbench(origin);
-  return { connected: true };
-}
+const workbenchScriptId = 'data-workbench';
 
 async function registerWorkbench(origin) {
-  await chrome.scripting.unregisterContentScripts({ ids: ['data-workbench'] }).catch(() => {});
-  await chrome.scripting.registerContentScripts([{
-    id: 'data-workbench', matches: permission(origin).origins, js: ['bridge.js'], runAt: 'document_idle',
-  }]);
+  const matches = permission(origin).origins;
+  const [current] = await chrome.scripting.getRegisteredContentScripts({ ids: [workbenchScriptId] });
+  if (current?.matches?.length === 1 && current.matches[0] === matches[0]) return;
+  const script = { id: workbenchScriptId, matches, js: ['bridge.js'], runAt: 'document_idle', persistAcrossSessions: true };
+  if (current) await chrome.scripting.updateContentScripts([script]);
+  else await chrome.scripting.registerContentScripts([script]);
+}
+
+async function probeWorkbenchBridge(tabId, origin) {
+  const response = await chrome.tabs.sendMessage(tabId, { type: 'data-bridge-status', origin }, { frameId: 0 })
+    .catch(() => null);
+  return typeof response?.version === 'string' ? response : null;
+}
+
+async function verifyWorkbenchTab(tabId, origin) {
+  if (!sameOriginTab(await chrome.tabs.get(tabId).catch(() => null), origin)) {
+    return { connected: false, error: '当前标签页未连接到此工作台' };
+  }
+  if (!await chrome.permissions.contains(permission(origin))) {
+    return { connected: false, error: '请在 Chrome 中允许扩展访问当前工作台' };
+  }
+  await registerWorkbench(origin);
+  let status = await probeWorkbenchBridge(tabId, origin);
+  if (!status) {
+    if (!sameOriginTab(await chrome.tabs.get(tabId).catch(() => null), origin)) {
+      return { connected: false, error: '工作台页面已更改' };
+    }
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['bridge.js'] });
+    status = await probeWorkbenchBridge(tabId, origin);
+  }
+  return status ? { connected: true, ...status } :
+    { connected: false, error: '当前标签页无法完成扩展握手，请刷新工作台后重试' };
+}
+
+async function setupWorkBench(tabId, url) {
+  const { origin } = httpURL(url);
+  if (!sameOriginTab(await chrome.tabs.get(tabId).catch(() => null), origin)) throw new Error('工作台页面已更改');
+  if (!await chrome.permissions.contains(permission(origin))) throw new Error('请允许工作台站点访问');
+  const { workbench: previous } = await chrome.storage.local.get('workbench');
+  if (previous !== origin) await chrome.storage.local.set({ workbench: origin });
+  try {
+    const result = await verifyWorkbenchTab(tabId, origin);
+    if (!result.connected) throw new Error(result.error);
+    return result;
+  } catch (error) {
+    if (previous !== origin) {
+      if (previous) {
+        await chrome.storage.local.set({ workbench: previous });
+        await registerWorkbench(previous).catch(() => {});
+      } else {
+        await disconnected();
+      }
+    }
+    throw error;
+  }
+}
+
+async function popupWorkbenchStatus(tabId) {
+  const { workbench: origin } = await chrome.storage.local.get('workbench');
+  if (!origin || !Number.isInteger(tabId)) return { connected: false };
+  return verifyWorkbenchTab(tabId, origin);
 }
 
 async function disconnected() {
   await chrome.storage.local.remove('workbench');
-  await chrome.scripting.unregisterContentScripts({ ids: ['data-workbench'] }).catch(() => {});
+  await chrome.scripting.unregisterContentScripts({ ids: [workbenchScriptId] }).catch(() => {});
   return {};
 }
 
@@ -191,6 +239,7 @@ async function dispatch(message, sender) {
   if (sender.id !== chrome.runtime.id) return;
   if (sender.url === chrome.runtime.getURL('popup.html')) {
     if (message.type === 'connect') return setupWorkBench(message.tabId, message.url);
+    if (message.type === 'popup-workbench-status') return popupWorkbenchStatus(message.tabId);
     if (message.type === 'disconnect') return disconnected();
     if (message.type === 'login-options' || message.type === 'login-all') {
       const [{ workbench }, bundle] = await Promise.all([chrome.storage.local.get('workbench'), configReady]);
@@ -254,7 +303,7 @@ async function dispatch(message, sender) {
   const workbenchOrigin = await workbench(sender);
   if (message.type === 'status') {
     const bundle = await configReady;
-    return { version: bundle.version, fingerprint: bundle.fingerprint };
+    return { version: bundle.version, fingerprint: bundle.fingerprint ?? null };
   }
   if (message.type === 'execute') return execute(workbenchOrigin, message.action, sender.tab.windowId);
 

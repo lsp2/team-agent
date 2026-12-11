@@ -1,6 +1,6 @@
 (() => {
-  if (window.__teamAgentDataBridge) return;
-  window.__teamAgentDataBridge = true;
+  if (window.__teamAgentDataBridgeReady) return;
+  window.__teamAgentDataBridgeReady = true;
   const source = 'team-agent-data-web';
   const responseSource = 'team-agent-data-extension';
 
@@ -35,6 +35,17 @@
     };
     const post = (result) => window.postMessage({ source: responseSource, id: data.id, result }, location.origin);
     void send().then(post, () => post({ error: '数据接口扩展未连接、无权执行或已断开，请检查任务状态' }));
+  });
+
+  chrome.runtime.onMessage.addListener((message, sender, respond) => {
+    if (message?.type !== 'data-bridge-status' || message.origin !== location.origin ||
+        sender.id !== chrome.runtime.id) return;
+    // Probe the service worker over the same route used by the workbench.
+    chrome.runtime.sendMessage({ type: 'status' }).then((status) => {
+      respond(status);
+      if (typeof status?.version === 'string') announceConnection();
+    }, () => respond(null));
+    return true;
   });
 
   function announceConnection() {

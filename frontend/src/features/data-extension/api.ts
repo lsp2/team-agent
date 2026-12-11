@@ -9,7 +9,7 @@ const base = '/api/v1/connectors/data-extension'
 export const dataDownloadUrl = base + '/download'
 
 export type DataRelease = BrowserRelease & { tool_count: number; fingerprint: string }
-export type DataConnection = { version: string; fingerprint: string }
+export type DataConnection = { version: string; fingerprint: string | null }
 
 async function request(path: string, options?: RequestInit) {
   const response = await fetch(base + path, { credentials: 'same-origin', ...options })
@@ -59,7 +59,8 @@ export function useDataConnection(enabled = true) {
     refetchInterval: (query) => query.state.data ? 8_000 : false,
     queryFn: async () => {
       const connection = await dataExtensionRequest<DataConnection>('status').catch(() => null)
-      return connection && typeof connection.fingerprint === 'string' ? connection : null
+      if (typeof connection?.version !== 'string') return null
+      return { version: connection.version, fingerprint: typeof connection.fingerprint === 'string' ? connection.fingerprint : null }
     },
   })
 }
