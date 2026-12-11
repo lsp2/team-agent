@@ -213,25 +213,6 @@ async function connectStudioPlatform(platform, scope, windowId, credentials) {
   return qualifyStudioConnection(platform, scope, await connectPlatform(platform, scope, windowId, credentials));
 }
 
-async function connectStudioBatch(entries, scope, windowId) {
-  if (!Array.isArray(entries) || !entries.length || entries.length > 12) throw new Error('请先选择要连接的平台');
-  const queues = new Map();
-  for (const entry of entries) {
-    const origin = httpURL(entry.platform.login_url, true).origin;
-    if (!queues.has(origin)) queues.set(origin, []);
-    queues.get(origin).push(entry);
-  }
-  const groups = await Promise.all([...queues.values()].map(async (group) => {
-    const results = [];
-    for (const { platform, credentials } of group) {
-      try { results.push([platform.id, await connectStudioPlatform(platform, scope, windowId, credentials)]); }
-      catch (error) { results.push([platform.id, { error: error.message || '连接失败' }]); }
-    }
-    return results;
-  }));
-  return { results: Object.fromEntries(groups.flat()) };
-}
-
 async function dispatch(message, sender) {
   if (sender.id !== chrome.runtime.id) return;
   if (sender.url === chrome.runtime.getURL('popup.html')) {
@@ -252,7 +233,7 @@ async function dispatch(message, sender) {
     }
   }
   if (sender.url?.split('#')[0] === chrome.runtime.getURL(studio) && sender.tab && !sender.tab.incognito &&
-      ['studio-request', 'studio-connect', 'studio-connect-batch', 'studio-status'].includes(message.type)) {
+      ['studio-request', 'studio-connect', 'studio-status'].includes(message.type)) {
     const scope = await studioScope(sender.tab.id);
     if (message.type === 'studio-status') {
       const statuses = await Promise.all(message.platforms.slice(0, 12).map(async (platform) => [
@@ -265,7 +246,6 @@ async function dispatch(message, sender) {
       ]));
       return { statuses: Object.fromEntries(statuses) };
     }
-    if (message.type === 'studio-connect-batch') return connectStudioBatch(message.entries, scope, sender.tab.windowId);
     const { platform, tool, transform } = message;
     const login = httpURL(platform.login_url, true);
     if (typeof platform.id !== 'string' || !/^[a-z][a-z0-9_]{0,27}$/.test(platform.id)) throw new Error('平台标识无效');

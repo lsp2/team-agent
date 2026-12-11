@@ -22,13 +22,6 @@ async function grantPlatformAccess(...platforms: Platform[]) {
   if (!allowed) throw new Error('请允许扩展访问目标平台')
 }
 
-export async function connectPlatformBatch(entries: { platform: Platform; credentials: Credentials }[]) {
-  await grantPlatformAccess(...entries.map(({ platform }) => platform))
-  const reply = await runtime.sendMessage({ type: 'studio-connect-batch', entries }) as { results?: Record<string, StudioReply>; error?: string } | undefined
-  if (!reply?.results) throw new Error(reply?.error || '数据接口扩展未响应')
-  return reply.results
-}
-
 export async function connectPlatform(platform: Platform, credentials?: Credentials) {
   await grantPlatformAccess(platform)
   const reply = await runtime.sendMessage({ type: 'studio-connect', platform, credentials }) as StudioReply | undefined

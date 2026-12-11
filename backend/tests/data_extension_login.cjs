@@ -215,7 +215,7 @@ test('batch reports platform accounts requiring interactive login without openin
   assert.equal(consent.size, 0);
 });
 
-test('a batch signs in to separate platforms with independent accounts and credentials', async () => {
+test('separately connected platforms use independent accounts and credentials', async () => {
   const otherOrigin = 'https://other.test';
   const other = {
     ...apiPlatform,
@@ -240,13 +240,10 @@ test('a batch signs in to separate platforms with independent accounts and crede
   context.fetch = async () => ({ json: async () => ({ platforms: [] }) });
   runInContext(readFileSync(require('node:path').join(__dirname, '../app/data_extension/assets/background.js'), 'utf8'), context);
 
-  const { results } = await context.connectStudioBatch([
-    { platform: apiPlatform, credentials: signIn },
-    { platform: other, credentials: { username: 'bob', password: 'other-password', otp: '' } },
-  ], scope, 7);
-  assert.equal(results.ready.status, 'pending');
-  assert.match(results.ready.error, /发布/);
-  assert.equal(results.other.status, 'pending');
+  const first = await context.connectPlatform(apiPlatform, scope, 7, signIn);
+  const second = await context.connectPlatform(other, scope, 7, { username: 'bob', password: 'other-password', otp: '' });
+  assert.equal(first.status, 'connected');
+  assert.equal(second.status, 'connected');
   assert.equal(JSON.stringify([...own]).includes('other-password'), false);
   assert.equal((await context.connectedSession(apiPlatform, scope)).saved.bearer, 'ready-token');
   assert.equal((await context.connectedSession(other, scope)).saved.bearer, 'other-token');

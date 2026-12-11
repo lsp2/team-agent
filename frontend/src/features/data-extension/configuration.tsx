@@ -14,7 +14,6 @@ import { loginFields, type ApiLogin, type Catalog, type DataRequest, type Platfo
 import { Checkbox } from '@/components/ui/checkbox'
 import { FetchImport, InlineFeedback, errorText, type Feedback } from './editor-controls'
 import { packExtension, platformStatuses, type ConnectionStatus } from './studio-api'
-import { PlatformBatch } from './platform-batch'
 import { PlatformConnection } from './platform-connection'
 import { formId, identifierPattern, toolDraftKey } from './tool-draft'
 import { ToolForm } from './tool-form'
@@ -248,17 +247,6 @@ export function DataExtensionConfiguration({ initial, version, starter }: { init
   const editor = editing?.route === route ? editing : undefined
   const [connecting, setConnecting] = useState<Platform>()
   const [statuses, setStatuses] = useState<Record<string, ConnectionStatus>>({})
-  const [statusesLoaded, setStatusesLoaded] = useState(false)
-  const batchOpen = route === 'platforms/connect-all'
-  const [batchPlatforms, setBatchPlatforms] = useState<Platform[]>()
-  useEffect(() => {
-    if (!batchOpen) {
-      setBatchPlatforms(undefined)
-    } else if (statusesLoaded) {
-      setBatchPlatforms((current) => current ?? draft.platforms.filter((item) =>
-        item.api_login && statuses[item.id]?.status !== 'connected'))
-    }
-  }, [batchOpen, statusesLoaded, statuses, draft.platforms])
   const [saving, setSaving] = useState(false)
   const [feedback, setFeedback] = useState<Feedback>()
   function setEditing(value: Editor | undefined) {
@@ -276,7 +264,7 @@ export function DataExtensionConfiguration({ initial, version, starter }: { init
   useEffect(() => {
     let active = true
     function refresh() {
-      void platformStatuses(draft.platforms).then((result) => { if (active) { setStatuses(result); setStatusesLoaded(true) } }, () => { if (active) setStatusesLoaded(true) })
+      void platformStatuses(draft.platforms).then((result) => { if (active) setStatuses(result) }, () => {})
     }
     refresh()
     window.addEventListener('focus', refresh)
@@ -358,7 +346,6 @@ export function DataExtensionConfiguration({ initial, version, starter }: { init
           </div>
         ) : <h2 className='font-medium'>平台接入</h2>}
         <div className='flex flex-wrap gap-2'>
-          {!openPlatform && draft.platforms.some((item) => item.api_login) && <Button asChild variant='outline'><a href='#platforms/connect-all'>批量连接</a></Button>}
           {!openPlatform && <Button variant='outline' size='icon' disabled={refreshing} onClick={() => void refreshConnections()} aria-label='刷新连接状态' title='刷新连接状态'><RefreshCw /></Button>}
           <Button variant='outline' disabled={!nextVersion || saving} onClick={() => void pack()}>
             <Download />{saving ? '正在打包…' : '打包 ' + (nextVersion ?? '新版本')}
@@ -411,9 +398,6 @@ export function DataExtensionConfiguration({ initial, version, starter }: { init
           </TableBody>
         </Table>
       )}
-      {batchOpen && batchPlatforms && <PlatformBatch platforms={batchPlatforms}
-        onConnected={(updated) => setStatuses((current) => ({ ...current, ...updated }))}
-        onClose={() => { window.location.hash = 'platforms' }} />}
       {connecting && <PlatformConnection platform={connecting} status={statuses[connecting.id]}
         onStatus={(status) => setStatuses((current) => ({ ...current, [connecting.id]: status }))}
         onClose={() => setConnecting(undefined)} />}
