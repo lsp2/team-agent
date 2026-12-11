@@ -3,14 +3,15 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { FieldDescription } from '@/components/ui/field'
 import { LoginInputs, readLoginInputs } from './login-inputs'
-import type { Platform } from './catalog'
+import type { Catalog, Platform } from './catalog'
 import { errorText, InlineFeedback, type Feedback } from './editor-controls'
 import { connectPlatform, runStudioRequest, type ConnectionStatus } from './studio-api'
 
 const loginForm = 'platform-connection-form'
 
-export function PlatformConnection({ platform, status, onStatus, onClose }: {
+export function PlatformConnection({ platform, status, onStatus, onClose, catalog }: {
   platform: Platform
+  catalog?: Catalog
   status?: ConnectionStatus
   onStatus: (value: ConnectionStatus) => void
   onClose: () => void
@@ -27,7 +28,7 @@ export function PlatformConnection({ platform, status, onStatus, onClose }: {
     setBusy(true)
     setFeedback(undefined)
     try {
-      const reply = await connectPlatform(platform, credentials)
+      const reply = await connectPlatform(platform, credentials, catalog)
       if (reply.status) onStatus({ status: reply.status, verified: reply.verified })
       if (reply.status === 'connected') onClose()
       else setFeedback({ error: !reply.opened, message: reply.error ?? '平台连接未完成' })

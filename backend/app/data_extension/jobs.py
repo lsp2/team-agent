@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.browser_extension.jobs import add_job, await_browser_job, poll_result, usable_turn
 from app.identity.http import principal_for_digest
-from .config import CONNECTOR, CONNECTOR_NAME, QueryParameter, QueryScalar
+from .config import CONNECTOR, CONNECTOR_NAME, Identifier, QueryParameter, QueryScalar
 from .releases import catalog_from, fingerprint, latest, release_version
 
 
@@ -37,6 +37,20 @@ class DataAction(BaseModel):
     arguments: dict[str, QueryScalar] = Field(max_length=12)
 
 
+class PrivateDataTool(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    id: Identifier
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(min_length=1, max_length=600)
+    parameters: tuple[QueryParameter, ...] = Field(default=(), max_length=12)
+
+
+class PrivateDataCatalog(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    tools: tuple[PrivateDataTool, ...] = Field(max_length=32)
+
+
 class DataResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
     error: str | None = Field(None, max_length=500)
@@ -44,21 +58,26 @@ class DataResult(BaseModel):
     text: str | None = Field(None, max_length=8000)
 
 
-def configured_data_tools(db: Session, tenant_id):
-    row = latest(db, tenant_id)
-    catalog = catalog_from(row)
-    if not catalog.tools:
-        return {}
-    version = release_version(row)
-    connector = DataConnector(version, fingerprint(catalog, version))
+def configured_data_tools(db: Session, tenant_id, private_catalog: PrivateDataCatalog | None = None):
+    if private_catalog is not None:
+        entries = private_catalog.tools
+        connector = DataConnector("local", private_catalog.revision)
+    else:
+        row = latest(db, tenant_id)
+        catalog = catalog_from(row)
+        if not catalog.tools:
+            return {}
+        version = release_version(row)
+        connector = DataConnector(version, fingerprint(catalog, version))
+        entries = catalog.tools
     tools = {}
-    for tool in catalog.tools:
+    for tool in entries:
         required = [parameter.name for parameter in tool.parameters if parameter.required]
         name = f"mcp_browserdata__{tool.id}"
         definition = {"type": "function", "function": {
             "name": name,
             "description": f"{tool.name}：{tool.description}。仅在用户要求查询该业务数据时调用。"
-                           "如果提示登录，请让用户在打开的 Chrome 页面完成登录。",
+                           "如果提示未连接，请让用户在数据接口扩展中连接平台。",
             "parameters": {
                 "type": "object",
                 "properties": {parameter.name: parameter.input_schema() for parameter in tool.parameters},
@@ -70,8 +89,15 @@ def configured_data_tools(db: Session, tenant_id):
     return tools
 
 
-def check_data_job(db, actor, session_id, turn_id, command):
-    usable_turn(db, actor, session_id, turn_id, connector=CONNECTOR)
+def check_data_job(db, actor, session_id, turn_id, command, client_id=None):
+    turn = usable_turn(db, actor, session_id, turn_id, connector=CONNECTOR)
+    inputs = turn.run_input or {}
+    if local := inputs.get("private_data_catalog"):
+        catalog = PrivateDataCatalog.model_validate(local)
+        if (client_id == inputs.get("data_client_id") and command["catalog"] == catalog.revision
+                and any(tool.id == command["tool_id"] for tool in catalog.tools)):
+            return
+        raise HTTPException(409, "本机工具配置或浏览器连接已变更，请重新发送消息")
     row = latest(db, actor.tenant_id)
     if command["catalog"] != fingerprint(catalog_from(row), release_version(row)):
         raise HTTPException(409, "数据接口版本已更新，请安装最新版后重新执行")
@@ -93,7 +119,7 @@ async def call_data_tool(db, digest, client, session_id, turn_id, tool, argument
             actor = principal_for_digest(session, digest)
             if not actor.allows("agents.read"):
                 raise HTTPException(403, "当前账号无权使用智能体对话")
-            check_data_job(session, actor, session_id, turn_id, command.model_dump())
+            check_data_job(session, actor, session_id, turn_id, command.model_dump(), str(client))
             return add_job(session, actor, str(client), session_id, turn_id, command, "data")
 
     return await await_browser_job(

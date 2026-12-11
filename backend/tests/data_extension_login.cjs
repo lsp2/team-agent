@@ -371,3 +371,29 @@ test('Bearer login and its protected verification can run without opening a site
   assert.equal(requests[1].bearer, 'no-tab-token');
   assert.ok(requests.every(({ origin, url }) => new URL(url).origin === origin));
 });
+
+test('private edits run in their own browser account without publishing the extension', async () => {
+  const tool = {
+    ...ready.probe, url: 'https://ready.test/api/private-items', id: 'private_items', name: '本机查询',
+    description: '测试本机工具', platform_id: ready.id, parameters: [], fields: ['/items'], script: '',
+  };
+  const { context, consent } = fixture({ onRequest: ([plan]) =>
+    ({ data: plan.url === ready.probe.url ? { active: true } : { items: ['private'] } }) });
+  context.chrome.runtime = { id: 'fixture', getURL: (path) => 'chrome-extension://fixture/' + path, onMessage: { addListener() {} } };
+  context.importScripts = () => {};
+  context.fetch = async () => ({ json: async () => ({ fingerprint: 'published', platforms: [], tools: [] }) });
+  consent.set('workbench', office);
+  runInContext(readFileSync(require('node:path').join(__dirname, '../app/data_extension/assets/background.js'), 'utf8'), context);
+  const studio = { id: 'fixture', url: 'chrome-extension://fixture/studio/extension-studio.html', tab: { id: 8 } };
+  const page = { id: 'fixture', url: office + '/#chat', tab: { id: 1 }, frameId: 0 };
+  assert.equal((await context.dispatch({ type: 'studio-connect', platform: ready,
+    catalog: { platforms: [ready], tools: [tool] } }, studio)).status, 'connected');
+  const { catalog } = await context.dispatch({ type: 'catalog' }, page);
+  assert.match(catalog.revision, /^[0-9a-f]{64}$/);
+  assert.equal(catalog.tools[0].id, tool.id);
+  assert.equal(Object.hasOwn(catalog.tools[0], 'url'), false);
+  assert.equal(Object.hasOwn(catalog.tools[0], 'script'), false);
+  const action = { action: 'data_call', catalog: catalog.revision, account: scope[1], tool_id: tool.id, arguments: {} };
+  assert.deepEqual(JSON.parse((await context.dispatch({ type: 'execute', action }, page)).text), { '/items': ['private'] });
+  await assert.rejects(context.dispatch({ type: 'execute', action: { ...action, account: ['team', 'other'] } }, page), /版本已变更/);
+});

@@ -26,11 +26,11 @@
     const data = event.data;
     if (event.source !== window || event.origin !== location.origin ||
         data?.source !== source || typeof data.id !== 'string' ||
-        !['status', 'execute'].includes(data.type)) return;
+        !['status', 'execute', 'catalog'].includes(data.type)) return;
     const send = async () => {
       const payload = data.type === 'execute'
         ? { type: 'execute', action: await authorize(data.payload) }
-        : { type: 'status' };
+        : { type: data.type };
       return chrome.runtime.sendMessage(payload);
     };
     const post = (result) => window.postMessage({ source: responseSource, id: data.id, result }, location.origin);

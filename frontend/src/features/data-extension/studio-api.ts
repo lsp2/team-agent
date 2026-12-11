@@ -22,9 +22,14 @@ async function grantPlatformAccess(...platforms: Platform[]) {
   if (!allowed) throw new Error('请允许扩展访问目标平台')
 }
 
-export async function connectPlatform(platform: Platform, credentials?: Credentials) {
+export async function syncPrivateCatalog(catalog: Catalog) {
+  const reply = await runtime.sendMessage({ type: 'studio-save-catalog', catalog }) as { error?: string } | undefined
+  if (!reply || reply.error) throw new Error(reply?.error ?? '扩展未响应')
+}
+
+export async function connectPlatform(platform: Platform, credentials?: Credentials, catalog?: Catalog) {
   await grantPlatformAccess(platform)
-  const reply = await runtime.sendMessage({ type: 'studio-connect', platform, credentials }) as StudioReply | undefined
+  const reply = await runtime.sendMessage({ type: 'studio-connect', platform, credentials, catalog }) as StudioReply | undefined
   if (!reply) throw new Error('数据接口扩展未响应')
   return reply
 }
@@ -39,6 +44,10 @@ async function load(path: string) {
   const response = await fetch(runtime.getURL(path))
   if (!response.ok) throw new Error('扩展包缺少 ' + path)
   return response
+}
+
+export async function loadPrivateCatalog() {
+  return await runtime.sendMessage({ type: 'studio-load-catalog' }) as { catalog?: Catalog | null; scopeKey?: string | null } | undefined
 }
 
 export async function installedCatalog(): Promise<Catalog & { version: string; starter?: boolean }> {

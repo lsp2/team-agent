@@ -149,7 +149,7 @@ def test_data_job_is_claimed_only_by_matching_extension_and_rechecks_agent_bindi
     from app.agents_domain.models import AgentRecord
     from app.browser_extension import jobs as browser
     from app.chat import ChatSession, ChatTurn
-    from app.data_extension.jobs import DataAction, configured_data_tools
+    from app.data_extension.jobs import DataAction, PrivateDataCatalog, check_data_job, configured_data_tools
     from app.identity.models import Tenant
     from test_platform_providers import make_client
 
@@ -197,6 +197,25 @@ def test_data_job_is_claimed_only_by_matching_extension_and_rechecks_agent_bindi
             assert client.post(endpoint + "/finish", json=result).status_code == 409
             assert client.post(endpoint + "/authorize", json={"client_id": client_id}).json()["account"] == ["tenant-a", "owner"]
             assert client.post(endpoint + "/finish", json=result).status_code == 204
+            local = PrivateDataCatalog.model_validate({
+                "revision": "a" * 64,
+                "tools": [{"id": "local", "name": "Local", "description": "Local fixture"}],
+            })
+            with app.state.db.session() as db:
+                turn = db.get(ChatTurn, turn_id)
+                turn.run_input = {"private_data_catalog": local.model_dump(mode="json"), "data_client_id": client_id}
+                private_tools = configured_data_tools(db, "tenant-a", local)
+                local_action = DataAction(catalog=local.revision, tool_id=private_tools["mcp_browserdata__local"].name, arguments={})
+                local_job = browser.add_job(db, Owner, client_id, session_id, turn_id, local_action, "data")
+                db.commit()
+            assert client.post(root + "/claim", json=claim).json()["id"] == local_job
+            assert client.post(f"{root}/{local_job}/authorize", json={"client_id": client_id}).status_code == 200
+            with app.state.db.session() as db:
+                actor = type("Actor", (), {"tenant_id": "tenant-a", "user_id": "owner", "allows": lambda *_: True})()
+                with pytest.raises(releases.HTTPException, match="本机工具配置或浏览器连接已变更"):
+                    check_data_job(db, actor, session_id, turn_id, local_action.model_dump(), str(uuid4()))
+                db.get(ChatTurn, turn_id).run_input = None
+                db.commit()
             with app.state.db.session() as db:
                 assert db.get(browser.BrowserJob, first).result["text"] == result["result"]["text"]
                 second = browser.add_job(db, Owner, client_id, session_id, turn_id, command, "data")
@@ -230,18 +249,18 @@ def test_bundled_upgrade_keeps_existing_catalog_and_allocates_next_version():
     from types import SimpleNamespace
 
     existing = SimpleNamespace(patch=1, catalog=Catalog.model_validate(sample()).model_dump(mode="json"))
-    assert releases.release_version(None) == "1.0.15"
-    assert releases.release_version(existing) == "1.0.15"
+    assert releases.release_version(None) == "1.0.16"
+    assert releases.release_version(existing) == "1.0.16"
     assert releases.catalog_from(existing).tools[0].id == "find"
-    assert releases.expected_version(existing, "1.0.16") == 16
+    assert releases.expected_version(existing, "1.0.17") == 17
     catalog = releases.catalog_from(existing)
     upgraded = package_catalog(catalog, releases.release_version(existing))
-    assert archive_catalog(upgraded, "1.0.15") == catalog
+    assert archive_catalog(upgraded, "1.0.16") == catalog
     with ZipFile(BytesIO(upgraded)) as archive:
         bundle = json.loads(archive.read("tools.json"))
         assert bundle["platforms"][0]["name"] == "Sales"
         assert bundle["tools"][0]["name"] == "Find"
-        assert bundle["fingerprint"] == releases.fingerprint(catalog, "1.0.15")
+        assert bundle["fingerprint"] == releases.fingerprint(catalog, "1.0.16")
 
 
 def test_tool_fields_accept_types_and_aliases_while_upgrading_legacy_definitions():

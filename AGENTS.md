@@ -1,5 +1,7 @@
 # Repository guidance
 
+- Before designing a change, identify the user’s intended outcome and how the operation fits into their workflow. Preserve the distinctions the user relies on. Resolve material ambiguities before designing the interaction.
+
 - Update the top [未发布] section of CHANGELOG.md for every project change. Keep entries concise and record the actual change and verification scope; preserve released version sections.
 - Do not commit .reference/, local secrets, generated artifacts, or large built binaries.
 - **Highest-priority UI requirement:** Use official shadcn/ui components and their default visual styles. Use official shadcn AI Elements for agent and chat UI. Reuse verified registry source already in the project or install the component from the official registry.

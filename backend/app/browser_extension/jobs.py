@@ -225,6 +225,8 @@ def usable_turn(db, principal, session_id, turn_id, *, connector=None):
     if not turn or turn.conversation_id != session_id or turn.status != "running" or turn.stop_requested:
         raise HTTPException(409, "本轮对话已结束或停止")
 
+    return turn
+
 
 def usable_scheduled_run(db, principal, task_id, run_id, *, lock=False):
     from app.automation.tasks import AutomationRun, AutomationTask
@@ -386,7 +388,7 @@ def validate_chat_job(db, actor, job):
     if job.kind == "data":
         from app.data_extension.jobs import check_data_job
 
-        check_data_job(db, actor, job.session_id, job.turn_id, job.command)
+        check_data_job(db, actor, job.session_id, job.turn_id, job.command, job.client_id)
     else:
         usable_turn(db, actor, job.session_id, job.turn_id)
 

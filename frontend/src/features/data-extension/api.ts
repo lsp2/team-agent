@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, type QueryClient } from '@tanstack/react-query'
 import { useConnectionSignals } from '@/features/browser-extension/use-connection-signals'
+import type { QueryParameter } from './catalog'
 import type { BrowserRelease } from '@/features/browser-extension/api'
 import { createRequestId } from '@/features/uploads/upload-api'
 
@@ -10,7 +11,18 @@ const base = '/api/v1/connectors/data-extension'
 export const dataDownloadUrl = base + '/download'
 
 export type DataRelease = BrowserRelease & { tool_count: number; fingerprint: string }
-export type DataConnection = { version: string; fingerprint: string | null }
+export type DataConnection = { version: string; fingerprint: string | null; privateCatalog?: boolean }
+export type PrivateDataCatalog = {
+  revision: string
+  tools: { id: string; name: string; description: string; parameters: QueryParameter[] }[]
+}
+
+export async function readPrivateDataCatalog(client: QueryClient) {
+  if (!client.getQueryData<DataConnection>(statusKey)?.privateCatalog) return
+  const result = await dataExtensionRequest<{ catalog?: PrivateDataCatalog | null; error?: string }>('catalog')
+  if (result.error) throw new Error(result.error)
+  return result.catalog ?? undefined
+}
 
 async function request(path: string, options?: RequestInit) {
   const response = await fetch(base + path, { credentials: 'same-origin', ...options })
@@ -29,7 +41,7 @@ export const dataApi = {
     })).json() as Promise<DataRelease>,
 }
 
-export function dataExtensionRequest<T>(type: 'status' | 'execute', payload?: object): Promise<T> {
+export function dataExtensionRequest<T>(type: 'status' | 'execute' | 'catalog', payload?: object): Promise<T> {
   const id = createRequestId()
   return new Promise((resolve, reject) => {
     const origin = location.origin
@@ -47,7 +59,7 @@ export function dataExtensionRequest<T>(type: 'status' | 'execute', payload?: ob
     const timer = window.setTimeout(() => {
       dispose()
       reject(new Error('数据接口扩展未连接或响应超时'))
-    }, type === 'execute' ? 17_000 : 2_000)
+    }, type === 'execute' ? 17_000 : type === 'catalog' ? 4_000 : 2_000)
     window.addEventListener('message', onMessage)
     window.postMessage({ source: 'team-agent-data-web', id, type, payload }, origin)
   })
@@ -61,7 +73,8 @@ export function useDataConnection(enabled = true) {
     queryFn: async () => {
       const connection = await dataExtensionRequest<DataConnection>('status').catch(() => null)
       if (typeof connection?.version !== 'string') return null
-      return { version: connection.version, fingerprint: typeof connection.fingerprint === 'string' ? connection.fingerprint : null }
+      return { version: connection.version, fingerprint: typeof connection.fingerprint === 'string' ? connection.fingerprint : null,
+        ...(connection.privateCatalog === true ? { privateCatalog: true } : {}) }
     },
   })
 }

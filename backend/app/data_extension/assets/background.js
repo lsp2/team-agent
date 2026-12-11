@@ -76,7 +76,7 @@ async function setupWorkBench(tabId, url) {
     const result = await verifyWorkbenchTab(tabId, origin);
     if (!result.connected) throw new Error(result.error);
     await publishWorkbenchSignal(tabId, origin, { type: 'connection-change',
-      connection: { version: result.version, fingerprint: result.fingerprint ?? null } });
+      connection: { version: result.version, fingerprint: result.fingerprint ?? null, privateCatalog: !!result.privateCatalog } });
     return result;
   } catch (error) {
     if (previous !== origin) {
@@ -145,7 +145,57 @@ async function disconnected() {
   return {};
 }
 
-async function runRequest(platform, tool, arguments_, { preview = false, transform = true, windowId, scope = null } = {}) {
+const privateCatalogKey = (scope) => 'private-data-catalog:' + JSON.stringify(scope);
+
+async function privateCatalog(scope) {
+  if (!scope) return null;
+  const key = privateCatalogKey(scope);
+  return (await chrome.storage.local.get(key))[key] ?? null;
+}
+
+async function savePrivateCatalog(scope, catalog) {
+  if (!scope) return { pending: true };
+  if (!Array.isArray(catalog?.platforms) || catalog.platforms.length > 12 ||
+      !Array.isArray(catalog.tools) || catalog.tools.length > 32) throw new Error('平台或工具定义无效');
+  const encoded = new TextEncoder().encode(stableJSON([scope, catalog]));
+  if (encoded.byteLength > 512 * 1024) throw new Error('工具配置超过 512 KiB');
+  const validId = (value) => typeof value === 'string' && /^[a-z][a-z0-9_]{0,27}$/.test(value);
+  const platforms = new Map();
+  for (const platform of catalog.platforms) {
+    if (!validId(platform.id) || platforms.has(platform.id)) throw new Error('平台标识无效或重复');
+    const rules = connectionRules(platform);
+    if (rules.origin === scope[0]) throw new Error('数据工具不能访问工作台自身的接口');
+    platforms.set(platform.id, rules.origin);
+  }
+  const ids = new Set();
+  for (const tool of catalog.tools) {
+    const url = httpURL(tool.url);
+    if (!validId(tool.id) || ids.has(tool.id) || !['GET', 'POST'].includes(tool.method) ||
+        platforms.get(tool.platform_id) !== url.origin || containsCredentials(tool.body) ||
+        catalog.platforms.some((platform) => platform.api_login && endpointMatches(platform.api_login.url, url.href))) {
+      throw new Error('请检查业务工具的地址、标识和请求正文');
+    }
+    ids.add(tool.id);
+  }
+  const digest = await crypto.subtle.digest('SHA-256', encoded);
+  const fingerprint = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  const key = privateCatalogKey(scope);
+  await chrome.storage.local.set({ [key]: { platforms: catalog.platforms, tools: catalog.tools, fingerprint } });
+  return { saved: true };
+}
+
+function privateToolContract(bundle) {
+  if (!bundle) return null;
+  return {
+    revision: bundle.fingerprint,
+    tools: bundle.tools.map(({ id, name, description, parameters }) => ({
+      id, name, description,
+      parameters: parameters.map((parameter) => typeof parameter === 'string' ? { name: parameter } : parameter),
+    })),
+  };
+}
+
+async function runRequest(platform, tool, arguments_, { preview = false, transform = true, windowId, scope = null, catalog = null } = {}) {
   const url = httpURL(tool.url);
   if (!['GET', 'POST'].includes(tool.method) || url.origin !== httpURL(platform.login_url, true).origin ||
       !Array.isArray(tool.dynamic_headers) || tool.dynamic_headers.some((name) => name !== 'x-client') ||
@@ -153,7 +203,7 @@ async function runRequest(platform, tool, arguments_, { preview = false, transfo
     return { error: '工具定义无效' };
   }
   const bundle = await configReady;
-  const loginEndpoints = [platform, ...(bundle.platforms || [])].map((item) => item.api_login?.url).filter(Boolean);
+  const loginEndpoints = [platform, ...(bundle.platforms || []), ...(catalog?.platforms || [])].map((item) => item.api_login?.url).filter(Boolean);
   if (loginEndpoints.some((endpoint) => endpointMatches(endpoint, url.href))) return { error: '登录接口不能作为业务工具执行' };
   if (!await chrome.permissions.contains(permission(url.origin))) return { error: '请在 Chrome 中授予此平台站点访问权限' };
   if (activePlatformConnections.has(url.origin)) return { error: '该平台正在连接，请稍后重试' };
@@ -202,16 +252,20 @@ async function transformResult(data, script) {
 }
 
 async function execute(workbenchOrigin, action, windowId) {
-  const bundle = await configReady;
-  if (action?.action !== 'data_call' || action.catalog !== bundle.fingerprint) {
-    throw new Error('数据工具版本已变更，请安装工作台发布的最新版');
+  if (action?.action !== 'data_call') return { error: '数据工具任务无效' };
+  const scope = [workbenchOrigin, action.account];
+  // Reuse the same tenant/user scope used to verify a platform session.
+  consentKey(workbenchOrigin, action.account, workbenchOrigin);
+  const local = await privateCatalog(scope);
+  const bundle = local ?? await configReady;
+  if (action.catalog !== bundle.fingerprint) {
+    throw new Error(local ? '本机工具配置已变更，请重新发送消息' : '数据工具版本已变更，请安装工作台发布的最新版');
   }
   const tool = bundle.tools.find((item) => item.id === action.tool_id);
   const platform = tool && bundle.platforms.find((item) => item.id === tool.platform_id);
   if (!platform) throw new Error('当前扩展没有此工具');
   const { origin } = httpURL(platform.login_url, true);
   if (origin === workbenchOrigin) throw new Error('数据工具不能访问工作台自身的接口');
-  const scope = [workbenchOrigin, action.account];
   const { saved } = await connectedSession(platform, scope);
   if (!await chrome.permissions.contains(permission(origin))) {
     return { error: '请在数据接口扩展的「平台接入」中连接 ' + platform.name + '，并允许站点访问' };
@@ -226,7 +280,7 @@ async function execute(workbenchOrigin, action, windowId) {
   if (activeCalls.has(origin)) return { error: '该平台正在处理另一项查询，请稍后重试' };
   activeCalls.add(origin);
   try {
-    const result = await runRequest(platform, tool, action.arguments, { windowId, scope });
+    const result = await runRequest(platform, tool, action.arguments, { windowId, scope, catalog: bundle });
     delete result.login;
     return result;
   } finally {
@@ -234,15 +288,10 @@ async function execute(workbenchOrigin, action, windowId) {
   }
 }
 
-async function qualifyStudioConnection(platform, scope, result) {
+function qualifyStudioConnection(scope, result) {
   if (result.status !== 'connected') return result;
-  const bundle = await configReady;
-  const installed = bundle.platforms?.find((item) => item.id === platform.id);
-  if (scope && bundle.fingerprint && installed &&
-      stableJSON(platformDefinition(platform)) === stableJSON(platformDefinition(installed))) return result;
-  return { status: 'pending', error: !scope
-    ? '无法连接：请先在已登录的工作台启用扩展，再回到这里连接。'
-    : '无法连接：请发布此平台配置并安装工作台提供的扩展包。' };
+  if (!scope) return { status: 'pending', error: '请先在已登录的工作台启用扩展，再回到这里连接。' };
+  return result;
 }
 
 async function connectStudioPlatform(platform, scope, windowId, credentials) {
@@ -251,7 +300,7 @@ async function connectStudioPlatform(platform, scope, windowId, credentials) {
   const { workbench: connected } = await chrome.storage.local.get('workbench');
   if (connected === login.origin) throw new Error('数据工具不能连接工作台自身的接口');
   if (activeCalls.has(login.origin)) return { error: '该平台有查询正在执行，请稍后重试' };
-  return qualifyStudioConnection(platform, scope, await connectPlatform(platform, scope, windowId, credentials));
+  return qualifyStudioConnection(scope, await connectPlatform(platform, scope, windowId, credentials));
 }
 
 async function dispatch(message, sender) {
@@ -275,15 +324,21 @@ async function dispatch(message, sender) {
     }
   }
   if (sender.url?.split('#')[0] === chrome.runtime.getURL(studio) && sender.tab && !sender.tab.incognito &&
-      ['studio-request', 'studio-connect', 'studio-status'].includes(message.type)) {
+      ['studio-request', 'studio-connect', 'studio-status', 'studio-save-catalog', 'studio-load-catalog'].includes(message.type)) {
     const scope = await studioScope(sender.tab.id);
+    if (message.type === 'studio-load-catalog') {
+      const saved = await privateCatalog(scope);
+      return { scopeKey: scope ? JSON.stringify(scope) : null,
+        catalog: saved ? { platforms: saved.platforms, tools: saved.tools } : null };
+    }
+    if (message.type === 'studio-save-catalog') return savePrivateCatalog(scope, message.catalog);
     if (message.type === 'studio-status') {
       const statuses = await Promise.all(message.platforms.slice(0, 12).map(async (platform) => [
         platform.id, await (async () => {
           const result = await (message.verify
             ? refreshPlatformVerification(platform, scope, sender.tab.windowId)
             : connectionStatus(platform, scope));
-          return qualifyStudioConnection(platform, scope, result);
+          return qualifyStudioConnection(scope, result);
         })().catch(() => ({ status: 'unconfigured' })),
       ]));
       return { statuses: Object.fromEntries(statuses) };
@@ -292,7 +347,10 @@ async function dispatch(message, sender) {
     const login = httpURL(platform.login_url, true);
     if (typeof platform.id !== 'string' || !/^[a-z][a-z0-9_]{0,27}$/.test(platform.id)) throw new Error('平台标识无效');
     if (!await chrome.permissions.contains(permission(login.origin))) throw new Error('请允许扩展访问目标平台');
-    if (message.type === 'studio-connect') return connectStudioPlatform(platform, scope, sender.tab.windowId, message.credentials);
+    if (message.type === 'studio-connect') {
+      if (message.catalog) await savePrivateCatalog(scope, message.catalog);
+      return connectStudioPlatform(platform, scope, sender.tab.windowId, message.credentials);
+    }
     if (!tool) {
       await openPlatformLogin(platform);
       return { opened: true };
@@ -304,7 +362,11 @@ async function dispatch(message, sender) {
   const workbenchOrigin = await workbench(sender);
   if (message.type === 'status') {
     const bundle = await configReady;
-    return { version: bundle.version, fingerprint: bundle.fingerprint ?? null };
+    return { version: bundle.version, fingerprint: bundle.fingerprint ?? null, privateCatalog: true };
+  }
+  if (message.type === 'catalog') {
+    const account = await currentWorkbenchAccount(workbenchOrigin, sender.tab.id);
+    return { catalog: account ? privateToolContract(await privateCatalog([workbenchOrigin, account])) : null };
   }
   if (message.type === 'execute') return execute(workbenchOrigin, message.action, sender.tab.windowId);
 

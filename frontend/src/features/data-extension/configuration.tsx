@@ -13,7 +13,7 @@ import { useRoute } from '@/lib/router'
 import { loginFields, type ApiLogin, type Catalog, type DataRequest, type Platform, type ProbeSuccess } from './catalog'
 import { Checkbox } from '@/components/ui/checkbox'
 import { FetchImport, InlineFeedback, errorText, type Feedback } from './editor-controls'
-import { packExtension, platformStatuses, type ConnectionStatus } from './studio-api'
+import { packExtension, platformStatuses, syncPrivateCatalog, type ConnectionStatus } from './studio-api'
 import { PlatformConnection } from './platform-connection'
 import { formId, identifierPattern, toolDraftKey } from './tool-draft'
 import { ToolForm } from './tool-form'
@@ -215,23 +215,33 @@ function PlatformForm({ platform, onSave }: { platform?: Platform; onSave: (valu
   )
 }
 
-export function DataExtensionConfiguration({ initial, version, starter }: { initial: Catalog; version: string; starter?: boolean }) {
-  const draftPrefix = 'data-extension-draft:1.0.'
+export function DataExtensionConfiguration({ initial, local, scopeKey, version }: { initial: Catalog; local?: Catalog; scopeKey?: string; version: string; starter?: boolean }) {
+  const legacyPrefix = 'data-extension-draft:1.0.'
+  const draftPrefix = 'data-extension-draft:' + (scopeKey ?? 'unbound') + ':1.0.'
   const patch = Number(version.split('.')[2])
   const draftKey = draftPrefix + patch
   const nextVersion = patch < 65535 ? '1.0.' + (patch + 1) : null
   const [draft, setDraft] = useState<Catalog>(() => {
     try {
       const saved = localStorage.getItem(draftKey)
+      if (local) return local
       if (saved) return JSON.parse(saved) as Catalog
-      if (!starter) return initial
+      const ownerKey = 'data-extension-legacy-owner'
+      const legacyOwner = localStorage.getItem(ownerKey)
+      if (!scopeKey || (legacyOwner && legacyOwner !== scopeKey)) return initial
       const previous = Object.keys(localStorage)
-        .filter((key) => key.startsWith(draftPrefix))
-        .map((key) => Number(key.slice(draftPrefix.length)))
-        .filter((number) => Number.isInteger(number) && number >= 0 && number < patch)
+        .filter((key) => key.startsWith(legacyPrefix))
+        .map((key) => Number(key.slice(legacyPrefix.length)))
+        .filter((number) => Number.isInteger(number) && number >= 0 && number <= patch)
         .sort((left, right) => right - left)[0]
-      const fallback = Number.isInteger(previous) ? localStorage.getItem(draftPrefix + previous) : null
-      return fallback ? JSON.parse(fallback) as Catalog : initial
+      const fallback = Number.isInteger(previous) ? localStorage.getItem(legacyPrefix + previous) : null
+      if (fallback) {
+        const migrated = JSON.parse(fallback) as Catalog
+        localStorage.setItem(ownerKey, scopeKey)
+        localStorage.setItem(draftKey, JSON.stringify(migrated))
+        return migrated
+      }
+      return initial
     } catch { return initial }
   })
   const route = useRoute()
@@ -288,6 +298,7 @@ export function DataExtensionConfiguration({ initial, version, starter }: { init
     }
     setDraft(next)
     setFeedback(undefined)
+    void syncPrivateCatalog(next).catch((error) => setFeedback({ error: true, message: errorText(error) }))
     setEditing(undefined)
     return true
   }
@@ -314,7 +325,7 @@ export function DataExtensionConfiguration({ initial, version, starter }: { init
     const previous = draft.platforms.find((item) => item.id === value.id)
     const addressChanged = previous && new URL(previous.login_url).origin !== login.origin
     if (saveDraft({ ...draft, platforms, tools }) && addressChanged) {
-      setFeedback({ message: '已更新平台和所属工具的地址。请打包并发布新版，再从工作台下载加载。' })
+      setFeedback({ message: '已更新本机平台及所属工具的地址。重新连接平台后即可试用。' })
     }
   }
 
@@ -398,7 +409,7 @@ export function DataExtensionConfiguration({ initial, version, starter }: { init
           </TableBody>
         </Table>
       )}
-      {connecting && <PlatformConnection platform={connecting} status={statuses[connecting.id]}
+      {connecting && <PlatformConnection platform={connecting} status={statuses[connecting.id]} catalog={draft !== initial ? draft : undefined}
         onStatus={(status) => setStatuses((current) => ({ ...current, [connecting.id]: status }))}
         onClose={() => setConnecting(undefined)} />}
       {editor && <ConfigurationDrawer key={editor.id ?? route} toolEditor={!!openPlatform}

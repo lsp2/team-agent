@@ -35,7 +35,7 @@ export function useChatBrowser(scope: string, active: boolean) {
 
 export function useChatDataConnector(scope: string, active: boolean) {
   const status = useDataConnection(active)
-  return useBrowserBridge(scope, active && !!status.data, !!status.data?.fingerprint, true)
+  return useBrowserBridge(scope, active && !!status.data, !!(status.data?.fingerprint || status.data?.privateCatalog), true)
 }
 
 function useBrowserBridge(scope: string, active: boolean, verified: boolean, dataConnector: boolean) {

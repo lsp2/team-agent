@@ -1,3 +1,4 @@
+import { readPrivateDataCatalog } from '@/features/data-extension/api'
 import { queryOptions, type InfiniteData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { PanelRight, Plus, Search } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -357,7 +358,10 @@ export function ChatPage({ scope, browserClientId, dataClientId, canUpload, canR
     let subscribed = false
     let streamedTurn: Turn | undefined
     try {
-      await chatApi.stream(id, { ...input, browser_client_id: browserClientId, data_client_id: dataClientId }, abort.signal, (event) => {
+      const privateCatalog = dataClientId && agentOptions.data?.data_connector_enabled !== false ? await readPrivateDataCatalog(client) : undefined
+      if (abort.signal.aborted) return
+      await chatApi.stream(id, { ...input, browser_client_id: browserClientId, data_client_id: dataClientId,
+        private_data_catalog: privateCatalog }, abort.signal, (event) => {
         if (event.type === 'start') {
           subscribed = true
           streamedTurn = event.turn
