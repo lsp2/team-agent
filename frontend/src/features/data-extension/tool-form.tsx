@@ -24,6 +24,15 @@ const queryTypes = [
   { value: 'boolean', label: '布尔值' },
 ] as const
 
+const resultScriptExample = [
+  '// 移除指定字段（使用时取消下面两行的注释）',
+  '// const { debug, internalNote, ...rest } = data;',
+  '// return rest;',
+  '',
+  '// 仅保留指定字段',
+  'return { id: data.id, name: data.name };',
+].join('\n')
+
 const newRowKey = () => crypto.randomUUID()
 const showValue = (value: string | null) => value === '' ? '空字符串' : '选填'
 
@@ -282,9 +291,9 @@ export function ToolForm({ platform, tool, onSave }: {
       </FieldSet>
       <Field>
         <FieldLabel htmlFor='data-tool-script'>返回值处理脚本</FieldLabel>
-        <Textarea id='data-tool-script' className='font-mono' maxLength={8000} spellCheck={false} value={draft.script}
-          onChange={(event) => change({ script: event.target.value })} placeholder='return { items: data.items.slice(0, 10) };' />
-        <FieldDescription>选填。脚本收到 JSON 变量 data，须返回 JSON。</FieldDescription>
+        <Textarea id='data-tool-script' className='font-mono' rows={6} maxLength={8000} spellCheck={false} value={draft.script}
+          onChange={(event) => change({ script: event.target.value })} placeholder={resultScriptExample} />
+        <FieldDescription>选填。脚本收到 JSON 变量 data，须返回 JSON。任选一种示例即可。</FieldDescription>
       </Field>
       {draft.parameters.length > 0 && <Collapsible open={testSettings} onOpenChange={setTestSettings}>
         <CollapsibleTrigger asChild><Button type='button' variant='outline' size='sm'><ChevronDown />测试参数</Button></CollapsibleTrigger>
