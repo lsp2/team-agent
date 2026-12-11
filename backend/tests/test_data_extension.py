@@ -134,6 +134,8 @@ def test_publisher_can_upload_studio_package_and_download_published_catalog(tmp_
                 assert json.loads(archive.read("tools.json"))["fingerprint"] == response.json()["fingerprint"]
             items = client.get("/api/v1/agents/local-connectors").json()["items"]
             assert items[-1]["id"] == "local.data" and items[-1]["tools"] == ["Find"]
+            other = client.get("/api/v1/agents/local-connectors", headers={"x-test-user": "outsider"}).json()["items"]
+            assert next(item for item in other if item["id"] == "local.data")["tools"] == []
     finally:
         engine.dispose()
 

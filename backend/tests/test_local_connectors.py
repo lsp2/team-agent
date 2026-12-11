@@ -9,7 +9,7 @@ from app.settings import Settings
 from test_platform_providers import make_client
 
 
-def test_catalog_lists_browser_and_registered_mcp_but_not_office(tmp_path):
+def test_catalog_lists_builtin_extensions_before_publishing_and_respects_mcp_visibility(tmp_path):
     app, _, engine = make_client(tmp_path)
     connector = local_connectors.LocalMcpConnector(
         id="catalog", name="资料目录", url="http://127.0.0.1:9009/mcp", tools=["read_item"], tenants=["tenant-a"],
@@ -20,11 +20,12 @@ def test_catalog_lists_browser_and_registered_mcp_but_not_office(tmp_path):
             response = client.get("/api/v1/agents/local-connectors")
             assert response.status_code == 200, response.text
             rows = {item["id"]: item for item in response.json()["items"]}
-            assert set(rows) == {"local.browser", "local.mcp.catalog"}
+            assert set(rows) == {"local.browser", "local.data", "local.mcp.catalog"}
+            assert rows["local.data"]["tools"] == []
             assert rows["local.mcp.catalog"]["tools"] == ["read_item"]
             assert "127.0.0.1" not in response.text
             other = client.get("/api/v1/agents/local-connectors", headers={"x-test-user": "outsider"})
-            assert [item["id"] for item in other.json()["items"]] == ["local.browser"]
+            assert {item["id"] for item in other.json()["items"]} == {"local.browser", "local.data"}
     finally:
         engine.dispose()
 

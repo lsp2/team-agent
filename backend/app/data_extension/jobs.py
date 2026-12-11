@@ -46,7 +46,10 @@ class DataResult(BaseModel):
 
 def configured_data_tools(db: Session, tenant_id):
     row = latest(db, tenant_id)
-    catalog, version = catalog_from(row), release_version(row)
+    catalog = catalog_from(row)
+    if not catalog.tools:
+        return {}
+    version = release_version(row)
     connector = DataConnector(version, fingerprint(catalog, version))
     tools = {}
     for tool in catalog.tools:

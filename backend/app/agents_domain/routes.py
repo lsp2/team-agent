@@ -160,10 +160,12 @@ def agent_local_connectors(request: Request, principal: Reader):
     items = connector_catalog(configured_connectors(request, principal.tenant_id))
     with _db(request).session() as db:
         tools = catalog_from(latest(db, principal.tenant_id)).tools
-    if tools:
-        items.append({"id": CONNECTOR, "name": CONNECTOR_NAME, "protocol": "mcp",
-                      "description": "通过当前浏览器已登录的平台查询业务数据。",
-                      "tools": [tool.name for tool in tools]})
+    description = ("通过当前浏览器已登录的平台查询业务数据。"
+                   if tools else "发布包含业务工具的数据接口扩展版本后，智能体即可查询已连接的平台。")
+    items.append({
+        "id": CONNECTOR, "name": CONNECTOR_NAME, "protocol": "mcp",
+        "description": description, "tools": [tool.name for tool in tools],
+    })
     return {"items": items}
 
 
