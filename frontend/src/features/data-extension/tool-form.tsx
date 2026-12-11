@@ -235,7 +235,9 @@ export function ToolForm({ platform, tool, onSave }: {
           parameters,
         })
         return (imported.length ? '已导入请求及 ' + imported.length + ' 个查询参数。' : '已导入请求。') +
-          (value.dropped.length ? ' 已跳过凭据与浏览器专用请求字段。' : '')
+          (value.dropped.some((header) => header.toLowerCase() === 'authorization')
+            ? ' 原请求带有 Authorization。此扩展发送浏览器随同源请求提供的 Cookie。仅支持请求头授权的接口需要平台提供的数据接入方式。'
+            : value.dropped.length ? ' 已跳过凭据与浏览器专用请求字段。' : '')
       }} />
       <div className='grid gap-4 sm:grid-cols-[9rem_minmax(0,1fr)]'>
         <Field>
@@ -302,8 +304,9 @@ export function ToolForm({ platform, tool, onSave }: {
         <Button type='button' variant='outline' disabled={!draft.url || test.testing} onClick={() => runTest(false)}>测试接口</Button>
         <Button type='button' variant='outline' disabled={!draft.url || !draft.script.trim() || test.testing}
           onClick={() => runTest(true)}>测试处理脚本</Button>
+        {test.result?.login && <Button type='button' variant='outline' onClick={() => void test.run(platform)}>打开登录页</Button>}
       </div>
-      {test.testing && <p role='status' className='text-sm text-muted-foreground'>请在 Chrome 打开的页面确认测试请求。</p>}
+      {test.testing && <p role='status' className='text-sm text-muted-foreground'>正在请求平台…</p>}
       <InlineFeedback feedback={feedback ?? test.feedback} />
       {test.result?.preview && <ScrollArea viewportClassName='max-h-48'>
         <pre className='whitespace-pre-wrap break-all text-sm'>{test.result.preview}</pre>

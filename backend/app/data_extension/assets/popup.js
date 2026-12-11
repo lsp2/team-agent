@@ -5,6 +5,28 @@ const status = document.querySelector('#status');
 let current;
 let address;
 let loginOptions;
+const installedCatalog = fetch(chrome.runtime.getURL('tools.json')).then((response) => response.json()).catch(() => null);
+
+async function savedPlatforms() {
+  const catalog = await installedCatalog;
+  if (!catalog) return [];
+  const prefix = 'data-extension-draft:1.0.';
+  const patch = Number(catalog.version.split('.')[2]);
+  try {
+    let saved = localStorage.getItem(prefix + patch);
+    if (!saved && catalog.starter) {
+      const earlier = Object.keys(localStorage).filter((key) => key.startsWith(prefix))
+        .map((key) => Number(key.slice(prefix.length)))
+        .filter((number) => Number.isInteger(number) && number >= 0 && number < patch)
+        .sort((left, right) => right - left)[0];
+      if (earlier != null) saved = localStorage.getItem(prefix + earlier);
+    }
+    const platforms = JSON.parse(saved || 'null')?.platforms;
+    return Array.isArray(platforms) ? platforms.slice(0, 12).map(({ id, login_url }) => ({ id, login_url })) : [];
+  } catch {
+    return [];
+  }
+}
 
 chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
   current = tab;
@@ -35,17 +57,18 @@ connect.addEventListener('click', async () => {
 
 async function refreshLoginOptions() {
   loginAll.disabled = true;
-  const result = await chrome.runtime.sendMessage({ type: 'login-options' }).catch(() => null);
-  loginOptions = result;
+  const drafts = await savedPlatforms();
+  const result = await chrome.runtime.sendMessage({ type: 'login-options', drafts }).catch(() => null);
+  loginOptions = result && { ...result, drafts };
   loginAll.disabled = !result;
-  loginAll.title = result?.count ? '打开已发布平台的登录页' : '当前版本没有已发布的平台';
+  loginAll.title = result?.count ? '打开已保存和已发布平台的登录页' : '暂无可登录的平台';
 }
 
 void refreshLoginOptions();
 
 loginAll.addEventListener('click', async () => {
   if (!loginOptions?.count) {
-    status.textContent = '当前版本暂无已发布的平台。';
+    status.textContent = '暂无已保存或已发布的平台。';
     return;
   }
   loginAll.disabled = true;
@@ -53,11 +76,15 @@ loginAll.addEventListener('click', async () => {
   try {
     const allowed = await chrome.permissions.request({ origins: loginOptions.origins });
     if (!allowed) throw new Error('请允许访问目标平台');
-    const result = await chrome.runtime.sendMessage({ type: 'login-all', tabId: current?.id });
+    const result = await chrome.runtime.sendMessage({
+      type: 'login-all', tabId: current?.id, windowId: current?.windowId, drafts: loginOptions.drafts,
+    });
     if (!result || result.error) throw new Error(result?.error || '扩展未响应');
     const summary = ['已验证 ' + result.verified + ' 个', '待完成登录或确认 ' + result.pending + ' 个'];
     if (result.failed) summary.push('无法打开 ' + result.failed + ' 个');
-    status.textContent = summary.join(' · ') + (result.connected ? '。' : '。请先登录并连接工作台，随后再次点击一键登录。');
+    if (result.drafts) summary.push('已保存平台 ' + result.drafts + ' 个');
+    status.textContent = summary.join(' · ') + (result.published && !result.connected
+      ? '。登录并连接工作台后，可再次一键登录以启用已发布工具。' : '。');
   } catch (error) {
     status.textContent = error.message;
   } finally {

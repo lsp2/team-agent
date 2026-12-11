@@ -47,7 +47,14 @@ async function requestJSON(plan, expectedOrigin) {
       raw += decoder.decode(value, { stream: true });
     }
     raw += decoder.decode();
-    return { data: JSON.parse(raw) };
+    const data = JSON.parse(raw);
+    if (data?.code === 401 || data?.code === '401') {
+      return { login: true, error: '目标接口未接受当前请求的会话凭据（业务码 401）。如果已登录，请检查接口是否需要 Authorization 请求头。' };
+    }
+    if (data?.code === 403 || data?.code === '403') {
+      return { error: '当前账号无权访问此接口（业务码 403）。' };
+    }
+    return { data };
   } catch {
     return { error: controller.signal.aborted ? '接口请求超时' : '接口不可访问或 JSON 格式无效' };
   } finally {

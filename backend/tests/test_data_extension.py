@@ -228,10 +228,10 @@ def test_bundled_upgrade_keeps_existing_catalog_and_allocates_next_version():
     from types import SimpleNamespace
 
     existing = SimpleNamespace(patch=1, catalog=Catalog.model_validate(sample()).model_dump(mode="json"))
-    assert releases.release_version(None) == "1.0.3"
-    assert releases.release_version(existing) == "1.0.3"
+    assert releases.release_version(None) == "1.0.4"
+    assert releases.release_version(existing) == "1.0.4"
     assert releases.catalog_from(existing).tools[0].id == "find"
-    assert releases.expected_version(existing, "1.0.4") == 4
+    assert releases.expected_version(existing, "1.0.5") == 5
 
 
 def test_tool_fields_accept_types_and_aliases_while_upgrading_legacy_definitions():

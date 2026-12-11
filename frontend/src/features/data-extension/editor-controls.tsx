@@ -6,7 +6,7 @@ import { Field, FieldError, FieldLabel } from '@/components/ui/field'
 import { Textarea } from '@/components/ui/textarea'
 import type { DataTool, Platform } from './catalog'
 import { importFetch } from './import-fetch'
-import { waitForSetup } from './studio-api'
+import { runStudioRequest, type StudioReply } from './studio-api'
 
 export const errorText = (error: unknown) => error instanceof Error ? error.message : '操作失败，请重试'
 
@@ -54,7 +54,7 @@ export function useSetup() {
   const pending = useRef<AbortController | undefined>(undefined)
   const [testing, setTesting] = useState(false)
   const [feedback, setFeedback] = useState<Feedback>()
-  const [result, setResult] = useState<{ fields?: string[]; preview?: string }>()
+  const [result, setResult] = useState<StudioReply>()
   useEffect(() => () => pending.current?.abort(), [])
   async function run(platform: Platform, tool?: DataTool, transform?: boolean, success?: string) {
     if (pending.current) return
@@ -64,9 +64,10 @@ export function useSetup() {
     setFeedback(undefined)
     setTesting(true)
     try {
-      const reply = await waitForSetup(platform, controller.signal, tool, transform)
+      const reply = await runStudioRequest(platform, controller.signal, tool, transform)
       setResult(reply)
-      setFeedback({ message: success || (tool ? '接口测试通过。' : '请在打开的 Chrome 页面完成登录。') })
+      setFeedback(reply.error ? { error: true, message: reply.error } :
+        { message: success || (tool ? '接口测试通过。' : '请在打开的 Chrome 页面完成登录。') })
     } catch (error) {
       if (!controller.signal.aborted) setFeedback({ error: true, message: errorText(error) })
     } finally {

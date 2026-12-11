@@ -34,12 +34,6 @@ async function managedPlatformTab(platform, login) {
   return tab?.incognito || !tab ? null : { tab, owned: entry.owned, openedAt: entry.openedAt };
 }
 
-async function platformTab(platform) {
-  const login = httpURL(platform.login_url, true);
-  const managed = await managedPlatformTab(platform, login);
-  return sameOriginTab(managed?.tab, login.origin) && managed.tab.status !== 'loading' ? managed.tab.id : null;
-}
-
 async function openPlatformLogin(platform, active = true) {
   const login = httpURL(platform.login_url, true);
   const key = tabKey(platform, login);
@@ -102,58 +96,89 @@ async function currentWorkbenchAccount(origin, currentTabId) {
     result.every((part) => typeof part === 'string' && part.length && part.length <= 64) ? result : null;
 }
 
-function publishedLoginPlatforms(platforms, workbench) {
-  return platforms.filter((platform) => httpURL(platform.login_url, true).origin !== workbench);
+function loginTargets(platforms, drafts, workbench) {
+  const targets = platforms
+    .filter((platform) => httpURL(platform.login_url, true).origin !== workbench)
+    .map((platform) => ({ platform, published: true }));
+  const seen = new Set(targets.map(({ platform }) => httpURL(platform.login_url, true).href));
+  if (!Array.isArray(drafts)) return targets;
+  for (const draft of drafts.slice(0, 12)) {
+    if (typeof draft?.id !== 'string' || typeof draft.login_url !== 'string' || draft.login_url.length > 2048 ||
+        !/^[a-z][a-z0-9_]{0,27}$/.test(draft.id)) continue;
+    let login;
+    try { login = httpURL(draft.login_url, true); } catch { continue; }
+    if (login.origin === workbench || seen.has(login.href)) continue;
+    seen.add(login.href);
+    targets.push({ platform: { id: draft.id, login_url: login.href }, published: false });
+  }
+  return targets;
 }
 
 function loginPermissions(platforms) {
   return [...new Set(platforms.map((platform) => permission(httpURL(platform.login_url, true).origin).origins[0]))];
 }
 
-async function preparePlatformLogin(platform) {
+async function readyPlatformTabs(origin) {
+  return (await chrome.tabs.query({ url: permission(origin).origins }))
+    .filter((tab) => sameOriginTab(tab, origin) && tab.status !== 'loading');
+}
+
+async function pickPlatformPage(login, windowId, managed) {
+  const tabs = await readyPlatformTabs(login.origin);
+  const local = tabs.filter((tab) => windowId != null && tab.windowId === windowId && tab.url !== login.href);
+  const tracked = sameOriginTab(managed?.tab, login.origin) && managed.tab.status !== 'loading' ? managed.tab : null;
+  return local.find((tab) => tab.active) ?? local[0] ??
+    (tracked?.url !== login.href ? tracked : null) ??
+    tabs.find((tab) => tab.url !== login.href) ?? tracked ?? tabs[0];
+}
+
+async function platformRequestTab(platform, windowId) {
+  const login = httpURL(platform.login_url, true);
+  const managed = await managedPlatformTab(platform, login);
+  const tab = await pickPlatformPage(login, windowId, managed);
+  return tab?.id;
+}
+
+async function preparePlatformLogin({ platform, published }, windowId) {
   const login = httpURL(platform.login_url, true);
   const origin = login.origin;
-  if (!await chrome.permissions.contains(permission(origin))) return { status: 'failed', origin };
+  if (!await chrome.permissions.contains(permission(origin))) return { status: 'failed', origin, published };
   const managed = await managedPlatformTab(platform, login);
-  const tabs = (await chrome.tabs.query({ url: permission(origin).origins }))
-    .filter((tab) => sameOriginTab(tab, origin) && tab.status !== 'loading');
-  const tracked = sameOriginTab(managed?.tab, origin) ? managed.tab : null;
-  const candidate = tracked ?? tabs.find((tab) => tab.url === login.href) ?? tabs[0];
+  const candidate = await pickPlatformPage(login, windowId, managed);
   const probe = platform.probe || (platform.probe_url && {
     url: platform.probe_url, method: 'GET', body: null, headers: {}, dynamic_headers: [],
   });
-  if (candidate && candidate.status !== 'loading' && !probe && (tracked || candidate.url === login.href)) {
-    await chrome.storage.session.set({
-      [tabKey(platform, login)]: { id: candidate.id, owned: managed?.tab.id === candidate.id && managed.owned, openedAt: managed?.openedAt ?? 0 },
-    });
-    return { status: 'pending', origin };
-  }
-  if (candidate && candidate.status !== 'loading' && probe && httpURL(probe.url).origin === origin) {
+  let verified = false;
+  if (candidate && probe && httpURL(probe.url).origin === origin) {
     const result = await fetchPlatformJSON(candidate.id, probe, origin).catch(() => null);
-    if (result && Object.hasOwn(result, 'data')) {
-      await chrome.storage.session.set({
-        [tabKey(platform, login)]: { id: candidate.id, owned: managed?.tab.id === candidate.id && managed.owned, openedAt: managed?.openedAt ?? 0 },
-      });
-      return { status: 'verified', origin };
-    }
+    verified = !!result && Object.hasOwn(result, 'data');
   }
-  await openPlatformLogin(platform, false);
-  return { status: 'pending', origin };
+  const known = candidate && (candidate.id === managed?.tab.id || candidate.url === login.href);
+  if (candidate && (verified || !probe && (known || !published))) {
+    const owned = candidate.id === managed?.tab.id && managed.owned;
+    await chrome.storage.session.set({
+      [tabKey(platform, login)]: { id: candidate.id, owned, openedAt: owned ? managed.openedAt ?? 0 : 0 },
+    });
+  } else {
+    await openPlatformLogin(platform, false);
+  }
+  return { status: verified ? 'verified' : 'pending', origin, published };
 }
 
-async function loginPublishedPlatforms(platforms, workbench, currentTabId) {
-  const targets = publishedLoginPlatforms(platforms, workbench);
+async function loginPublishedPlatforms(platforms, workbench, currentTabId, drafts = [], windowId) {
+  const targets = loginTargets(platforms, drafts, workbench);
+  const published = targets.filter((target) => target.published).length;
   const [account, outcomes] = await Promise.all([
-    currentWorkbenchAccount(workbench, currentTabId),
-    Promise.allSettled(targets.map(preparePlatformLogin)),
+    published ? currentWorkbenchAccount(workbench, currentTabId) : null,
+    Promise.allSettled(targets.map((target) => preparePlatformLogin(target, windowId))),
   ]);
-  const counts = { verified: 0, pending: 0, failed: 0, connected: !!account };
+  const counts = { verified: 0, pending: 0, failed: 0, connected: !!account, published, drafts: targets.length - published };
   const approvals = {};
   for (const outcome of outcomes) {
     if (outcome.status === 'rejected') { counts.failed++; continue; }
-    const { status, origin } = outcome.value;
+    const { status, origin, published } = outcome.value;
     counts[status]++;
-    if (account && status !== 'failed') approvals[consentKey(workbench, account, origin)] = true;
+    if (account && published && status !== 'failed') approvals[consentKey(workbench, account, origin)] = true;
   }
   if (Object.keys(approvals).length) await chrome.storage.local.set(approvals);
   return counts;

@@ -89,3 +89,21 @@ test('required parameters need an explicit typed value and zero and false are va
   assert.equal(applyQueryParameters(url, definitions, { limit: 0, active: false }), true);
   assert.equal(url.search, '?limit=0&active=false');
 });
+
+test('HTTP success with a JSON authentication code is a failed request', async (t) => {
+  global.location = new URL('https://sales.example');
+  let code = 401;
+  t.mock.method(global, 'fetch', async () => new Response(JSON.stringify({ code, msg: 'cookie token is empty' }), {
+    status: 200, headers: { 'content-type': 'application/json' },
+  }));
+  const plan = { url: 'https://sales.example/api/test', method: 'GET', headers: {}, dynamic_headers: [], body: null };
+  const result = await requestJSON(plan, location.origin);
+  assert.equal(result.login, true);
+  assert.match(result.error, /401/);
+  assert.equal(result.data, undefined);
+  code = '403';
+  assert.match((await requestJSON(plan, location.origin)).error, /403/);
+  code = 0;
+  assert.equal((await requestJSON(plan, location.origin)).data.code, 0);
+  delete global.location;
+});

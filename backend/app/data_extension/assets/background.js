@@ -4,7 +4,6 @@ const configReady = fetch(chrome.runtime.getURL('tools.json')).then((response) =
 const setupPrefix = 'setup:';
 const offscreen = 'offscreen.html';
 const studio = 'studio/extension-studio.html';
-const localAccount = ['extension', 'studio'];
 const activeCalls = new Set();
 const activeSetups = new Set();
 let creatingOffscreen;
@@ -42,34 +41,23 @@ async function disconnected() {
   return {};
 }
 
-async function newSetup(origin, account, platform, tool, transform = true, studioTab = null) {
+async function newSetup(workbench, account, platform) {
   const login = httpURL(platform.login_url, true);
-  if (JSON.stringify({ platform, tool }).length > 40_000) throw new Error('请求定义过长');
-  if (!/^[a-z][a-z0-9_]{0,27}$/.test(platform.id)) throw new Error('平台标识无效');
-  if (tool && (httpURL(tool.url).origin !== login.origin || !['GET', 'POST'].includes(tool.method))) {
-    throw new Error('业务接口必须与登录页同源');
-  }
-  if (tool && containsCredentials(tool.body)) throw new Error('接口测试正文不能包含密码或验证码');
-  const key = setupPrefix + consentKey(origin, account, login.origin);
+  const key = setupPrefix + consentKey(workbench, account, login.origin);
   const { [key]: previous } = await chrome.storage.session.get(key);
-  if (previous && previous.until > Date.now() && previous.workbench === origin && previous.studioTab === studioTab && !tool && !previous.tool) {
-    const tab = await chrome.tabs.get(previous.tabId).catch(() => null);
-    if (tab) return { pending: previous.id };
-  }
+  if (previous && previous.until > Date.now() && await chrome.tabs.get(previous.tabId).catch(() => null)) return;
+
   const snapshot = await chrome.storage.session.get(null);
-  const stale = Object.entries(snapshot).filter(([key, value]) => key.startsWith(setupPrefix) && value.until <= Date.now()).map(([key]) => key);
+  const entries = Object.entries(snapshot).filter(([key]) => key.startsWith(setupPrefix));
+  const stale = entries.filter(([, value]) => value.until <= Date.now()).map(([key]) => key);
   if (stale.length) await chrome.storage.session.remove(stale);
-  if (Object.keys(snapshot).filter((key) => key.startsWith(setupPrefix)).length - stale.length > 25) {
-    throw new Error('待确认的请求太多，请稍后重试');
-  }
+  if (entries.length - stale.length > 25) throw new Error('待确认的请求太多，请稍后重试');
+
   const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (part) => part.toString(16).padStart(2, '0')).join('');
-  const record = { id, workbench: origin, account, platform, tool, transform, studioTab, until: Date.now() + 120_000 };
-  await chrome.storage.session.set({ [setupPrefix + id]: record });
+  const until = Date.now() + 120_000;
+  await chrome.storage.session.set({ [setupPrefix + id]: { workbench, account, platform, until } });
   const tab = await chrome.tabs.create({ url: chrome.runtime.getURL('setup.html') + '#' + id, active: true });
-  if (!tool) await chrome.storage.session.set({
-    [key]: { id, workbench: origin, studioTab, tabId: tab.id, until: record.until },
-  });
-  return { pending: id };
+  await chrome.storage.session.set({ [key]: { tabId: tab.id, until } });
 }
 
 async function lookupSetup(id) {
@@ -79,7 +67,7 @@ async function lookupSetup(id) {
   return record;
 }
 
-async function runRequest(platform, tool, arguments_, preview = false, transform = true) {
+async function runRequest(platform, tool, arguments_, { preview = false, transform = true, windowId } = {}) {
   const url = httpURL(tool.url);
   if (!['GET', 'POST'].includes(tool.method) || url.origin !== httpURL(platform.login_url, true).origin ||
       !Array.isArray(tool.dynamic_headers) || tool.dynamic_headers.some((name) => name !== 'x-client') ||
@@ -87,7 +75,7 @@ async function runRequest(platform, tool, arguments_, preview = false, transform
     return { error: '工具定义无效' };
   }
   if (!await chrome.permissions.contains(permission(url.origin))) return { error: '请在 Chrome 中授予此平台站点访问权限' };
-  const tabId = await platformTab(platform);
+  const tabId = await platformRequestTab(platform, windowId);
   if (!tabId) return { login: true, error: '请先在 Chrome 打开并登录目标平台' };
   if (!applyQueryParameters(url, tool.parameters, arguments_)) return { error: '查询参数无效' };
   const result = await fetchPlatformJSON(tabId, {
@@ -119,7 +107,7 @@ async function transformResult(data, script) {
   return result.data;
 }
 
-async function execute(workbenchOrigin, action) {
+async function execute(workbenchOrigin, action, windowId) {
   const bundle = await configReady;
   if (action?.action !== 'data_call' || action.catalog !== bundle.fingerprint) {
     throw new Error('数据工具版本已变更，请安装工作台发布的最新版');
@@ -132,13 +120,13 @@ async function execute(workbenchOrigin, action) {
   const key = consentKey(workbenchOrigin, action.account, origin);
   const { [key]: approved } = await chrome.storage.local.get(key);
   if (!approved || !await chrome.permissions.contains(permission(origin))) {
-    await newSetup(workbenchOrigin, action.account, platform, null);
+    await newSetup(workbenchOrigin, action.account, platform);
     return { error: '请在打开的 Chrome 标签页授权并登录平台，再重新执行查询' };
   }
   if (activeCalls.has(origin)) return { error: '该平台正在处理另一项查询，请稍后重试' };
   activeCalls.add(origin);
   try {
-    const result = await runRequest(platform, tool, action.arguments);
+    const result = await runRequest(platform, tool, action.arguments, { windowId });
     if (result.login) await openPlatformLogin(platform);
     delete result.login;
     return result;
@@ -155,53 +143,47 @@ async function dispatch(message, sender) {
     if (message.type === 'login-options' || message.type === 'login-all') {
       const [{ workbench }, bundle] = await Promise.all([chrome.storage.local.get('workbench'), configReady]);
       if (message.type === 'login-options') {
-        const platforms = publishedLoginPlatforms(bundle.platforms, workbench);
-        return { origins: loginPermissions(platforms), count: platforms.length };
+        const targets = loginTargets(bundle.platforms, message.drafts, workbench);
+        return { origins: loginPermissions(targets.map((target) => target.platform)), count: targets.length };
       }
       if (!activeLoginBatch) {
-        activeLoginBatch = loginPublishedPlatforms(bundle.platforms, workbench, message.tabId)
+        activeLoginBatch = loginPublishedPlatforms(bundle.platforms, workbench, message.tabId, message.drafts, message.windowId)
           .finally(() => { activeLoginBatch = undefined; });
       }
       return activeLoginBatch;
     }
   }
-  if (sender.url?.split('#')[0] === chrome.runtime.getURL(studio) && sender.tab && !sender.tab.incognito) {
-    if (message.type === 'studio-setup') {
-      return newSetup('studio', localAccount, message.platform, message.tool, message.transform, sender.tab.id);
+  if (sender.url?.split('#')[0] === chrome.runtime.getURL(studio) && sender.tab && !sender.tab.incognito &&
+      message.type === 'studio-request') {
+    const { platform, tool, transform } = message;
+    const login = httpURL(platform.login_url, true);
+    if (typeof platform.id !== 'string' || !/^[a-z][a-z0-9_]{0,27}$/.test(platform.id)) throw new Error('平台标识无效');
+    if (!await chrome.permissions.contains(permission(login.origin))) throw new Error('请允许扩展访问目标平台');
+    if (!tool) {
+      await openPlatformLogin(platform);
+      return { opened: true };
     }
-    if (message.type === 'studio-setup-status') {
-      const record = await lookupSetup(message.id);
-      if (record.studioTab !== sender.tab.id) throw new Error('配置请求不属于当前页面');
-      return record.result || { pending: message.id };
-    }
+    if (JSON.stringify(tool).length > 40_000) throw new Error('请求定义过长');
+    if (containsCredentials(tool.body)) throw new Error('接口测试正文不能包含密码或验证码');
+    return runRequest(platform, tool, {}, { preview: true, transform, windowId: sender.tab.windowId });
   }
   if (sender.url?.split('#')[0] === chrome.runtime.getURL('setup.html')) {
     const record = await lookupSetup(message.id);
     const origin = httpURL(record.platform.login_url, true).origin;
-    if (message.type === 'read-setup') return { platform: record.platform, tool: record.tool, draft: record.studioTab !== null, permission: permission(origin) };
+    if (message.type === 'read-setup') return { platform: record.platform, permission: permission(origin) };
     if (message.type === 'confirm-setup') {
-      if (record.result) return record.result;
-      if (activeSetups.has(record.id)) throw new Error('该请求正在执行');
-      activeSetups.add(record.id);
+      if (activeSetups.has(message.id)) throw new Error('该请求正在执行');
+      activeSetups.add(message.id);
       try {
         if (!await chrome.permissions.contains(permission(origin))) throw new Error('未允许此平台访问');
         const { workbench: connected } = await chrome.storage.local.get('workbench');
-        if (record.studioTab === null && connected !== record.workbench) throw new Error('工作台连接已变更');
-        let result;
-        if (!record.tool) {
-          if (record.studioTab === null) {
-            await chrome.storage.local.set({ [consentKey(record.workbench, record.account, origin)]: true });
-          }
-          await openPlatformLogin(record.platform);
-          result = { opened: true };
-        } else {
-          result = await runRequest(record.platform, record.tool, {}, true, record.transform);
-          if (result.login) await openPlatformLogin(record.platform);
-        }
-        await chrome.storage.session.set({ [setupPrefix + record.id]: { ...record, result } });
-        return result;
+        if (connected !== record.workbench) throw new Error('工作台连接已变更');
+        await chrome.storage.local.set({ [consentKey(record.workbench, record.account, origin)]: true });
+        await openPlatformLogin(record.platform);
+        await chrome.storage.session.remove(setupPrefix + message.id);
+        return { opened: true };
       } finally {
-        activeSetups.delete(record.id);
+        activeSetups.delete(message.id);
       }
     }
   }
@@ -210,7 +192,7 @@ async function dispatch(message, sender) {
     const bundle = await configReady;
     return { version: bundle.version, fingerprint: bundle.fingerprint };
   }
-  if (message.type === 'execute') return execute(workbenchOrigin, message.action);
+  if (message.type === 'execute') return execute(workbenchOrigin, message.action, sender.tab.windowId);
 
 }
 

@@ -32,7 +32,6 @@ function ConfigurationDrawer({ title, description, toolEditor, onClose, children
         </SheetHeader>
         <ScrollArea className='min-h-0 flex-1 px-2.5' viewportClassName='p-1.5'>{children}</ScrollArea>
         <SheetFooter className='shrink-0 flex-row justify-end border-t'>
-          <Button type='button' variant='outline' onClick={onClose}>取消</Button>
           {toolEditor && <Button type='reset' variant='outline' form={formId}>重置</Button>}
           <Button type='submit' form={formId}>保存</Button>
         </SheetFooter>
@@ -106,7 +105,7 @@ function PlatformForm({ platform, onSave }: { platform?: Platform; onSave: (valu
         <Button variant='outline' type='button' disabled={!form.id || !form.login_url || !probe || test.testing}
           onClick={() => { if (probe) void verify(probe) }}>验证登录</Button>
       </div>
-      {test.testing && <p role='status' className='text-sm text-muted-foreground'>请在 Chrome 打开的页面确认。</p>}
+      {test.testing && <p role='status' className='text-sm text-muted-foreground'>正在处理平台请求…</p>}
       <InlineFeedback feedback={feedback ?? test.feedback} />
     </form>
   )

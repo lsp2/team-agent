@@ -2,8 +2,11 @@ import { strToU8, zipSync } from 'fflate'
 import type { Catalog, DataTool, Platform } from './catalog'
 
 type ExtensionRuntime = { getURL: (path: string) => string; sendMessage: (message: object) => Promise<unknown> }
-const runtime = (globalThis as unknown as { chrome: { runtime: ExtensionRuntime } }).chrome.runtime
-type SetupReply = { error?: string; pending?: string; opened?: boolean; fields?: string[]; preview?: string }
+const { runtime, permissions } = (globalThis as unknown as { chrome: {
+  runtime: ExtensionRuntime
+  permissions: { request: (details: { origins: string[] }) => Promise<boolean> }
+} }).chrome
+export type StudioReply = { error?: string; login?: boolean; opened?: boolean; fields?: string[]; preview?: string }
 
 async function load(path: string) {
   const response = await fetch(runtime.getURL(path))
@@ -34,16 +37,15 @@ export async function packExtension(catalog: Catalog, version: string) {
   return new Blob([Uint8Array.from(zipped).buffer], { type: 'application/zip' })
 }
 
-export async function waitForSetup(platform: Platform, signal: AbortSignal, tool?: DataTool, transform?: boolean) {
-  let result = await runtime.sendMessage({ type: 'studio-setup', platform, tool, transform }) as SetupReply
-  const stopAt = Date.now() + 120_000
-  while (result.pending && Date.now() < stopAt && !signal.aborted) {
-    await new Promise((resolve) => window.setTimeout(resolve, 1500))
-    if (signal.aborted) break
-    result = await runtime.sendMessage({ type: 'studio-setup-status', id: result.pending }) as SetupReply
-  }
+export async function runStudioRequest(platform: Platform, signal: AbortSignal, tool?: DataTool, transform?: boolean) {
+  const url = new URL(platform.login_url)
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('请填写有效的平台登录页地址')
+  // Chrome requires the permission request to run during the initiating button click.
+  const allowed = await permissions.request({ origins: [url.protocol + '//' + url.hostname + '/*'] })
   if (signal.aborted) throw new DOMException('请求已取消', 'AbortError')
-  if (result.error) throw new Error(result.error)
-  if (result.pending) throw new Error('请重新打开授权或测试，并在 Chrome 中确认')
+  if (!allowed) throw new Error('请允许扩展访问目标平台')
+  const result = await runtime.sendMessage({ type: 'studio-request', platform, tool, transform }) as StudioReply | undefined
+  if (signal.aborted) throw new DOMException('请求已取消', 'AbortError')
+  if (!result) throw new Error('数据接口扩展未响应')
   return result
 }
