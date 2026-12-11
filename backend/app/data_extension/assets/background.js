@@ -212,9 +212,11 @@ async function runRequest(platform, tool, arguments_, { preview = false, transfo
   const bearer = session?.saved?.bearer;
   const tabId = await platformRequestTab(platform, windowId);
   if (!tabId && !bearer) return { login: true, error: '请先在 Chrome 打开并登录目标平台' };
-  if (!applyQueryParameters(url, tool.parameters, arguments_)) return { error: '查询参数无效' };
+  if (containsCredentials(tool.body)) return { error: '固定正文不能包含凭据' };
+  const request = applyRequestParameters(url, tool.parameters, arguments_, tool.method, tool.body);
+  if (!request) return { error: '请求参数无效，请检查参数值和正文路径' };
   const result = await fetchPlatformJSON(tabId, {
-    url: url.href, method: tool.method, headers: tool.headers, dynamic_headers: tool.dynamic_headers, body: tool.body,
+    url: url.href, method: tool.method, headers: tool.headers, dynamic_headers: tool.dynamic_headers, body: request.body,
   }, url.origin, bearer);
   if (!result || result.error) {
     if (session.saved?.verified && result?.login) {

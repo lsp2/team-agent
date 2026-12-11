@@ -14,7 +14,7 @@ export type Platform = {
   api_login?: ApiLogin | null; probe_success?: ProbeSuccess | null
 }
 export type QueryParameter = { name: string; type: 'string' | 'integer' | 'number' | 'boolean'
-  required?: boolean; description?: string; default?: string | number | boolean | null }
+  required?: boolean; description?: string; default?: string | number | boolean | null; body_pointer?: string | null }
 export type ReturnField = { pointer: string; name?: string | null }
 export type DataTool = DataRequest & {
   id: string; platform_id: string; name: string; description: string

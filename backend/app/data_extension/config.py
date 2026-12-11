@@ -168,6 +168,13 @@ class QueryParameter(Definition):
     required: bool = False
     description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=240)] = ""
     default: QueryScalar | None = None
+    body_pointer: Pointer | None = None
+
+    @property
+    def body_path(self):
+        if self.body_pointer is None:
+            return ()
+        return tuple(part.replace("~1", "/").replace("~0", "~") for part in self.body_pointer[1:].split("/"))
 
     def accepts(self, value):
         if self.type == "string":
@@ -185,7 +192,9 @@ class QueryParameter(Definition):
     @model_validator(mode="after")
     def public_parameter(self):
         if self.name in PROTOTYPE_NAMES or SECRET.search(self.name):
-            raise ValueError("查询参数不能包含凭据或保留字段")
+            raise ValueError("请求参数不能包含凭据或保留字段")
+        if any(not part or part in PROTOTYPE_NAMES or SECRET.search(part) for part in self.body_path):
+            raise ValueError("正文参数路径不能包含凭据、保留或空字段")
         if self.default is not None and not self.accepts(self.default):
             raise ValueError("默认值必须与查询参数类型一致")
         return self
@@ -238,7 +247,13 @@ class Tool(DataRequest):
     @model_validator(mode="after")
     def unique_fields(self):
         if len({parameter.name for parameter in self.parameters}) != len(self.parameters):
-            raise ValueError("查询参数名称不能重复")
+            raise ValueError("请求参数名称不能重复")
+        body_paths = [parameter.body_path for parameter in self.parameters if parameter.body_pointer is not None]
+        if body_paths and self.method != "POST":
+            raise ValueError("仅 POST 可以配置正文参数")
+        for index, path in enumerate(body_paths):
+            if any(path[:len(existing)] == existing or existing[:len(path)] == path for existing in body_paths[:index]):
+                raise ValueError("正文参数路径不能重复或互相包含")
         if (len({field.pointer for field in self.fields}) != len(self.fields) or
                 len({field.output_name for field in self.fields}) != len(self.fields)):
             raise ValueError("返回路径和输出名称不能重复")

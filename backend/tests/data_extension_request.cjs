@@ -64,12 +64,12 @@ test('a POST login verification sends its JSON body in the current browser sessi
 });
 
 test('typed query inputs override defaults and preserve fixed URL parameters', () => {
-  const { applyQueryParameters } = require('../app/data_extension/assets/request.js');
+  const { applyRequestParameters } = require('../app/data_extension/assets/request.js');
   const url = new URL('https://sales.example/list?sort=recent');
   const parameters = [{ name: 'limit', type: 'number', default: 10 }, { name: 'active', type: 'boolean', default: true }, 'q'];
-  assert.equal(applyQueryParameters(url, parameters, { active: false, q: 'red' }), true);
+  assert.equal(!!applyRequestParameters(url, parameters, { active: false, q: 'red' }), true);
   assert.deepEqual([...url.searchParams], [['sort', 'recent'], ['limit', '10'], ['active', 'false'], ['q', 'red']]);
-  assert.equal(applyQueryParameters(url, parameters, { limit: '10' }), false);
+  assert.equal(applyRequestParameters(url, parameters, { limit: '10' }), null);
 });
 
 test('selected return fields can be renamed independently and legacy pointers keep their output keys', () => {
@@ -80,13 +80,13 @@ test('selected return fields can be renamed independently and legacy pointers ke
 });
 
 test('required parameters need an explicit typed value and zero and false are valid', () => {
-  const { applyQueryParameters } = require('../app/data_extension/assets/request.js');
+  const { applyRequestParameters } = require('../app/data_extension/assets/request.js');
   const url = new URL('https://sales.example/list');
   const definitions = [{ name: 'limit', type: 'integer', required: true, default: 10 },
     { name: 'active', type: 'boolean', required: true }];
-  assert.equal(applyQueryParameters(url, definitions, { active: false }), false);
-  assert.equal(applyQueryParameters(url, definitions, { limit: 1.5, active: true }), false);
-  assert.equal(applyQueryParameters(url, definitions, { limit: 0, active: false }), true);
+  assert.equal(applyRequestParameters(url, definitions, { active: false }), null);
+  assert.equal(applyRequestParameters(url, definitions, { limit: 1.5, active: true }), null);
+  assert.equal(!!applyRequestParameters(url, definitions, { limit: 0, active: false }), true);
   assert.equal(url.search, '?limit=0&active=false');
 });
 
@@ -136,4 +136,23 @@ test('tabless requests remain bound to the configured origin and omit ambient cr
   assert.ok((await requestJSON({ ...plan, url: 'https://other.example/api/me' }, 'https://data.example', 'scoped-token', true)).error);
   assert.equal(requested.mock.callCount(), 1);
   delete global.location;
+});
+
+test('POST binds typed values into the JSON template and keeps URL parameters separate', () => {
+  const { applyRequestParameters } = require('../app/data_extension/assets/request.js');
+  const url = new URL('https://sales.example/api');
+  const body = { filters: { enabled: true, status: 'open' }, page: { size: 2 } };
+  const definitions = [
+    { name: 'term', type: 'string' },
+    { name: 'enabled', type: 'boolean', body_pointer: '/filters/enabled', required: true },
+    { name: 'size', type: 'integer', body_pointer: '/page/size', default: 10 },
+  ];
+  const result = applyRequestParameters(url, definitions, { term: 'A', enabled: false }, 'POST', body);
+  assert.deepEqual(result.body, { filters: { enabled: false, status: 'open' }, page: { size: 10 } });
+  assert.equal(url.search, '?term=A');
+  assert.equal(body.filters.enabled, true);
+  assert.equal(applyRequestParameters(url, definitions, { enabled: true }, 'GET', null), null);
+  assert.equal(applyRequestParameters(url, [
+    { name: 'it', type: 'string', body_pointer: '/__proto__/bad' },
+  ], { it: 'x' }, 'POST', {}), null);
 });

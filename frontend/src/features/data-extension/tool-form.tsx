@@ -57,8 +57,8 @@ function QueryValue({ id, type, value, onChange, placeholder }: {
     onChange={(event) => onChange(event.target.value || null)} />
 }
 
-function QueryItem({ row, index, onChange, onRemove }: {
-  row: QueryRow; index: number; onChange: (values: Partial<QueryRow>) => void; onRemove: () => void
+function QueryItem({ row, index, isPost, onChange, onRemove }: {
+  row: QueryRow; index: number; isPost: boolean; onChange: (values: Partial<QueryRow>) => void; onRemove: () => void
 }) {
   const id = 'data-query-' + row.key
   return (
@@ -88,6 +88,24 @@ function QueryItem({ row, index, onChange, onRemove }: {
             <QueryValue id={id + '-default'} type={row.type} value={row.defaultValue} onChange={(defaultValue) => onChange({ defaultValue })} />
           </Field>
         </div>
+        {(isPost || row.bodyPointer != null) && <div className='grid gap-3 sm:grid-cols-2'>
+          <Field>
+            <FieldLabel htmlFor={id + '-target'}>参数位置</FieldLabel>
+            <Select value={row.bodyPointer == null ? 'query' : 'body'}
+              onValueChange={(target) => onChange({ bodyPointer: target === 'query' ? null : '/' + row.name })}>
+              <SelectTrigger id={id + '-target'}><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value='query'>URL 查询参数</SelectItem>
+                <SelectItem value='body' disabled={!isPost}>JSON 正文</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+          {row.bodyPointer != null && <Field>
+            <FieldLabel htmlFor={id + '-pointer'}>JSON 路径</FieldLabel>
+            <Input id={id + '-pointer'} required value={row.bodyPointer} maxLength={160}
+              placeholder='/filters/status' onChange={(event) => onChange({ bodyPointer: event.target.value })} />
+          </Field>}
+        </div>}
         <div className='flex flex-wrap items-end gap-3'>
           <Field className='min-w-36 flex-1'>
             <FieldLabel htmlFor={id + '-description'}>参数说明</FieldLabel>
@@ -101,7 +119,7 @@ function QueryItem({ row, index, onChange, onRemove }: {
         </div>
       </ItemContent>
       <ItemActions>
-        <Button type='button' size='icon-sm' variant='destructive' aria-label={'移除查询参数 ' + (row.name || (index + 1))}
+        <Button type='button' size='icon-sm' variant='destructive' aria-label={'移除请求参数 ' + (row.name || (index + 1))}
           onClick={onRemove}><Trash2 /></Button>
       </ItemActions>
     </Item>
@@ -226,7 +244,7 @@ export function ToolForm({ platform, tool, onSave }: {
       <FetchImport key={importGeneration} onImport={(value) => {
         if (value.kind === 'sign-in') throw new Error('这是平台的登录提交。请在「平台接入」中打开登录页。')
         const query = extractQueryParameters(value.url)
-        const rows = new Map(draft.parameters.filter((row) => row.name).map((row) => [row.name, row]))
+        const rows = new Map(draft.parameters.filter((row) => row.name && row.bodyPointer == null).map((row) => [row.name, row]))
         const imported = query.parameters.map((parameter) => {
           const row = rows.get(parameter.name)
           if (!row) return queryRow(newRowKey(), parameter)
@@ -254,7 +272,7 @@ export function ToolForm({ platform, tool, onSave }: {
           <FieldLabel htmlFor='data-tool-method'>请求方式</FieldLabel>
           <Select value={draft.method} onValueChange={(value) => change({ method: value as DataTool['method'] })}>
             <SelectTrigger id='data-tool-method'><SelectValue /></SelectTrigger>
-            <SelectContent><SelectItem value='GET'>GET</SelectItem><SelectItem value='POST'>POST（JSON 查询）</SelectItem></SelectContent>
+            <SelectContent><SelectItem value='GET'>GET</SelectItem><SelectItem value='POST'>POST</SelectItem></SelectContent>
           </Select>
         </Field>
         <Field>
@@ -269,7 +287,7 @@ export function ToolForm({ platform, tool, onSave }: {
             onChange={(event) => change({ headerText: event.target.value })} />
         </Field>
         {draft.method === 'POST' && <Field>
-          <FieldLabel htmlFor='data-tool-body'>JSON 查询正文</FieldLabel>
+          <FieldLabel htmlFor='data-tool-body'>固定 JSON 正文</FieldLabel>
           <Textarea id='data-tool-body' className='font-mono' maxLength={12000} value={draft.bodyText} spellCheck={false}
             onChange={(event) => change({ bodyText: event.target.value })} />
         </Field>}
@@ -280,10 +298,10 @@ export function ToolForm({ platform, tool, onSave }: {
         <FieldLabel htmlFor='data-generate-client'>由浏览器为每次请求生成 x-client</FieldLabel>
       </Field>
       <FieldSet>
-        <FieldLegend>查询参数</FieldLegend>
-        <FieldDescription>类型和说明会提供给智能体。必填项由智能体传入，可选项缺省时使用默认值。</FieldDescription>
-        {draft.parameters.length > 0 && <ItemGroup className='gap-2' aria-label='查询参数'>
-          {draft.parameters.map((row, index) => <QueryItem key={row.key} row={row} index={index}
+        <FieldLegend>请求参数</FieldLegend>
+        <FieldDescription>智能体根据名称、类型和说明填写参数。正文参数按 JSON 路径填入固定正文，可选项可设置默认值。</FieldDescription>
+        {draft.parameters.length > 0 && <ItemGroup className='gap-2' aria-label='请求参数'>
+          {draft.parameters.map((row, index) => <QueryItem key={row.key} row={row} index={index} isPost={draft.method === 'POST'}
             onChange={(values) => changeParameter(row.key, values)}
             onRemove={() => change({ parameters: draft.parameters.filter((item) => item.key !== row.key) })} />)}
         </ItemGroup>}

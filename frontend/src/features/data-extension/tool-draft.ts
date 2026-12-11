@@ -14,7 +14,7 @@ export const newTool: DataTool = {
 
 export type QueryRow = {
   key: string; name: string; type: QueryParameter['type']; description: string; required: boolean
-  defaultValue: string | null; testValue: string | null
+  defaultValue: string | null; testValue: string | null; bodyPointer?: string | null
 }
 export type FieldRow = { key: string; pointer: string; name: string }
 export type ToolDraft = Omit<DataTool, 'headers' | 'body' | 'parameters' | 'fields'> & {
@@ -26,7 +26,7 @@ export function queryRow(key: string, value?: string | QueryParameter): QueryRow
   return {
     key, name: parameter?.name ?? '', type: parameter?.type ?? 'string', required: parameter?.required ?? false,
     description: parameter?.description ?? '', defaultValue: parameter?.default == null ? null : String(parameter.default),
-    testValue: null,
+    testValue: null, bodyPointer: parameter?.body_pointer ?? null,
   }
 }
 
@@ -100,17 +100,29 @@ export function toolDefinition(draft: ToolDraft, platform: Platform, preview = f
 
   const queries = parameters.map((parameter): QueryParameter => {
     const name = parameter.name.trim()
-    if (!parameterName.test(name) || reserved.test(name)) throw new Error('请填写有效的查询参数名')
+    if (!parameterName.test(name) || reserved.test(name)) throw new Error('请填写有效的请求参数名')
+    const pointer = parameter.bodyPointer?.trim()
+    if (pointer != null && draft.method !== 'POST') throw new Error('仅 POST 可以配置正文参数')
+    if (pointer != null && (pointer.length > 160 || !fieldPath.test(pointer) ||
+        pointer.slice(1).split('/').some((part) => !part || reserved.test(part.replace(/~1/g, '/').replace(/~0/g, '~'))))) {
+      throw new Error('请填写有效的正文参数路径，例如 /filters/status')
+    }
     const value = preview ? parameter.testValue ?? parameter.defaultValue : parameter.defaultValue
     if (preview && parameter.required && (value == null || value === '')) {
       throw new Error('请填写必填参数「' + name + '」的测试值')
     }
     return {
       name, type: parameter.type, description: parameter.description.trim(),
+      ...(pointer != null ? { body_pointer: pointer } : {}),
       required: !preview && parameter.required, default: typedValue(parameter.required && value === '' ? null : value, parameter),
     }
   })
-  if (new Set(queries.map((item) => item.name)).size !== queries.length) throw new Error('查询参数名称不能重复')
+  if (new Set(queries.map((item) => item.name)).size !== queries.length) throw new Error('请求参数名称不能重复')
+  const paths = queries.flatMap(({ body_pointer }) => body_pointer ? [body_pointer] : [])
+  if (paths.some((path, index) => paths.slice(0, index)
+    .some((other) => other === path || other.startsWith(path + '/') || path.startsWith(other + '/')))) {
+    throw new Error('正文参数路径不能重复或互相包含')
+  }
 
   const outputs = preview ? [] : fields.map(({ pointer, name }) => ({ pointer: pointer.trim(), name: name.trim() || null }))
   if (!preview) {

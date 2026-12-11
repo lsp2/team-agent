@@ -57,3 +57,17 @@ test('legacy paths rebase to the configured platform origin and preserve queries
   const draft = { ...initToolDraft('sales'), url: '/items?q=1', fields: [fieldRow('field', '/items')] }
   assert.equal(toolDefinition(draft, platform).url, 'https://sales.example/items?q=1')
 })
+
+test('POST body paths survive re-editing and use typed preview overrides without changing the template', () => {
+  const param = queryRow('enabled', { name: 'enabled', type: 'boolean', required: true, body_pointer: '/filters/enabled' })
+  const draft = { ...initToolDraft('sales'), method: 'POST', url: '/items',
+    bodyText: '{"filters":{"scope":"mine"}}', fields: [fieldRow('items', '/items')],
+    parameters: [{ ...param, testValue: 'false' }],
+  }
+  const saved = toolDefinition(draft, platform)
+  assert.equal(saved.parameters[0].body_pointer, '/filters/enabled')
+  assert.equal(initToolDraft('sales', saved).parameters[0].bodyPointer, '/filters/enabled')
+  assert.deepEqual(saved.body, { filters: { scope: 'mine' } })
+  assert.equal(toolDefinition(draft, platform, true).parameters[0].default, false)
+  assert.throws(() => toolDefinition({ ...draft, method: 'GET' }, platform), /仅 POST/)
+})

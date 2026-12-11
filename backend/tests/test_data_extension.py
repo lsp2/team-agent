@@ -249,18 +249,18 @@ def test_bundled_upgrade_keeps_existing_catalog_and_allocates_next_version():
     from types import SimpleNamespace
 
     existing = SimpleNamespace(patch=1, catalog=Catalog.model_validate(sample()).model_dump(mode="json"))
-    assert releases.release_version(None) == "1.0.16"
-    assert releases.release_version(existing) == "1.0.16"
+    assert releases.release_version(None) == "1.0.17"
+    assert releases.release_version(existing) == "1.0.17"
     assert releases.catalog_from(existing).tools[0].id == "find"
-    assert releases.expected_version(existing, "1.0.17") == 17
+    assert releases.expected_version(existing, "1.0.18") == 18
     catalog = releases.catalog_from(existing)
     upgraded = package_catalog(catalog, releases.release_version(existing))
-    assert archive_catalog(upgraded, "1.0.16") == catalog
+    assert archive_catalog(upgraded, "1.0.17") == catalog
     with ZipFile(BytesIO(upgraded)) as archive:
         bundle = json.loads(archive.read("tools.json"))
         assert bundle["platforms"][0]["name"] == "Sales"
         assert bundle["tools"][0]["name"] == "Find"
-        assert bundle["fingerprint"] == releases.fingerprint(catalog, "1.0.16")
+        assert bundle["fingerprint"] == releases.fingerprint(catalog, "1.0.17")
 
 
 def test_tool_fields_accept_types_and_aliases_while_upgrading_legacy_definitions():
@@ -313,3 +313,24 @@ def test_explicit_login_definition_contains_field_names_only():
     definition["tools"][0]["url"] = "https://sales.example/api/login?alias=true"
     with pytest.raises(ValidationError):
         Catalog.model_validate(definition)
+
+
+def test_post_body_parameters_publish_with_scalar_schema_and_reject_unsafe_paths():
+    parameter = {
+        "name": "min_price", "type": "number", "required": True,
+        "description": "最低价格", "body_pointer": "/filters/minPrice",
+    }
+    catalog = Catalog.model_validate(sample(method="POST", body={"filters": {"onlyStocked": True}}, parameters=[parameter]))
+    tool = catalog.tools[0]
+    assert tool.parameters[0].input_schema() == {"type": "number", "description": "最低价格"}
+    assert tool.parameters[0].body_path == ("filters", "minPrice")
+    assert archive_catalog(package_catalog(catalog, releases.BUILTIN), releases.BUILTIN) == catalog
+    with pytest.raises(ValidationError, match="仅 POST"):
+        Catalog.model_validate(sample(parameters=[parameter]))
+    with pytest.raises(ValidationError, match="正文参数路径"):
+        Catalog.model_validate(sample(method="POST", parameters=[parameter, {
+            "name": "other", "body_pointer": "/filters",
+        }]))
+    for bad_path in ("/filters/token", "/filters/__proto__", "/filters/"):
+        with pytest.raises(ValidationError, match="正文参数路径"):
+            Catalog.model_validate(sample(method="POST", parameters=[parameter | {"body_pointer": bad_path}]))

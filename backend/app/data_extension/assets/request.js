@@ -87,26 +87,64 @@ function containsCredentials(data) {
 }
 
 
-function applyQueryParameters(url, definitions, arguments_) {
-  if (!Array.isArray(definitions) || definitions.length > 12) return false;
+function writeBodyParameter(body, path, value) {
+  let node = body;
+  for (let index = 0; index < path.length; index++) {
+    const key = path[index];
+    if (!node || typeof node !== 'object') return false;
+    if (Array.isArray(node) && (!/^(0|[1-9][0-9]*)$/.test(key) || Number(key) >= node.length)) return false;
+    if (index === path.length - 1) {
+      node[key] = value;
+      return true;
+    }
+    if (!Object.hasOwn(node, key)) node[key] = {};
+    node = node[key];
+  }
+  return false;
+}
+
+function applyRequestParameters(url, definitions, arguments_, method = 'GET', template = null) {
+  if (!Array.isArray(definitions) || definitions.length > 12) return null;
   const parameters = new Map(definitions.map((item) => {
     const parameter = typeof item === 'string' ? { name: item, type: 'string' } : item;
     return [parameter.name, parameter];
   }));
-  if (Object.keys(arguments_).some((key) => !parameters.has(key))) return false;
+  if (Object.keys(arguments_).some((key) => !parameters.has(key))) return null;
+  if (parameters.size !== definitions.length) return null;
+  let body = template;
+  let copied = false;
+  const paths = [];
   for (const [key, parameter] of parameters) {
-    if (!/^[A-Za-z][A-Za-z0-9_.-]{0,48}$/.test(key) || sensitiveField.test(key) || prototypeField.test(key)) return false;
+    if (!/^[A-Za-z][A-Za-z0-9_.-]{0,48}$/.test(key) || sensitiveField.test(key) || prototypeField.test(key)) return null;
+    const pointer = parameter.body_pointer;
+    let path;
+    if (pointer != null) {
+      if (method !== 'POST' || typeof pointer !== 'string' || pointer.length > 160 ||
+          !/^(?:\/(?:[^/~\x00-\x1f]|~[01])+){1,12}$/.test(pointer)) return null;
+      path = pointer.slice(1).split('/').map((part) => part.replace(/~1/g, '/').replace(/~0/g, '~'));
+      if (path.some((part) => prototypeField.test(part) || sensitiveField.test(part)) ||
+          paths.some((existing) => existing.slice(0, Math.min(existing.length, path.length)).every((part, index) => part === path[index]))) return null;
+      paths.push(path);
+    }
     const present = Object.hasOwn(arguments_, key);
     const value = present ? arguments_[key] : parameter.default;
-    if (parameter.required && (!present || value == null || value === '')) return false;
+    if (parameter.required && (!present || value == null || value === '')) return null;
     if (value == null) continue;
     const checkType = parameter.type === 'integer' ? Number.isSafeInteger(value) : typeof value === parameter.type;
     if (!checkType ||
         (typeof value === 'string' && value.length > 500) ||
-        (typeof value === 'number' && (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value))))) return false;
-    url.searchParams.set(key, String(value));
+        (typeof value === 'number' && (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value))))) return null;
+    if (!path) {
+      url.searchParams.set(key, String(value));
+      continue;
+    }
+    if (!copied) {
+      body = template == null ? {} : JSON.parse(JSON.stringify(template));
+      copied = true;
+    }
+    if (!writeBodyParameter(body, path, value)) return null;
   }
-  return true;
+  return { body };
 }
 
 function project(data, fields) {
@@ -155,4 +193,4 @@ function exampleFields(value, path = '', result = [], depth = 0) {
   return result;
 }
 
-if (typeof module !== 'undefined') module.exports = { httpURL, requestJSON, applyQueryParameters, project, publicJSON, exampleFields };
+if (typeof module !== 'undefined') module.exports = { httpURL, requestJSON, applyRequestParameters, project, publicJSON, exampleFields };

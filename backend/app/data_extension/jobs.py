@@ -109,9 +109,9 @@ async def call_data_tool(db, digest, client, session_id, turn_id, tool, argument
     parameters = {parameter.name: parameter for parameter in tool.parameters}
     missing = [parameter.name for parameter in tool.parameters if parameter.required and parameter.name not in arguments]
     if missing:
-        return {"error": "缺少必填查询参数 " + "、".join(missing)}
+        return {"error": "缺少必填请求参数 " + "、".join(missing)}
     if any(key not in parameters or not parameters[key].accepts(value) for key, value in arguments.items()):
-        return {"error": "数据工具的查询参数无效"}
+        return {"error": "数据工具的请求参数无效"}
     command = DataAction(catalog=tool.connector.fingerprint, tool_id=tool.name, arguments=arguments)
 
     def submit():
