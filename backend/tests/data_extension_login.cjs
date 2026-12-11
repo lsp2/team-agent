@@ -125,45 +125,10 @@ test('one-click login opens locally saved platforms without granting unpublished
   assert.equal(consent.size, 0);
 });
 
-test('popup submits saved platform addresses from an earlier starter draft', async () => {
-  const previous = 'data-extension-draft:1.0.3';
-  const listeners = new Map();
-  const status = {};
-  let finish;
-  const started = new Promise((resolve) => { finish = resolve; });
-  const localStorage = {
-    [previous]: JSON.stringify({ platforms: [{ id: 'local', login_url: 'https://local.test/login' }] }),
-    getItem(key) { return this[key] ?? null; },
-  };
-  const chrome = {
-    tabs: { query: async () => [{ id: 1, windowId: 7, url: office }] },
-    storage: { local: { get: async () => ({ workbench: office }) } },
-    runtime: {
-      getURL: (path) => 'chrome-extension://fixture/' + path,
-      sendMessage: async (message) => {
-        if (message.type === 'login-options') {
-          assert.equal(message.drafts[0].login_url, 'https://local.test/login');
-          return { count: 1, origins: ['https://local.test/*'] };
-        }
-        if (message.type === 'login-all') {
-          finish(message);
-          return { verified: 0, pending: 1, failed: 0, drafts: 1, published: 0 };
-        }
-      },
-    },
-    permissions: { request: async () => true },
-  };
-  const popup = readFileSync(require('node:path').join(__dirname, '../app/data_extension/assets/popup.js'), 'utf8');
-  runInContext(popup, createContext({
-    chrome, URL, localStorage, fetch: async () => ({ json: async () => ({ version: '1.0.4', starter: true }) }),
-    document: { querySelector: (id) => id === '#status' ? status : { addEventListener: (_, callback) => listeners.set(id, callback) } },
-  }));
-  await new Promise((resolve) => setImmediate(resolve));
-  await listeners.get('#login-all')();
-  const sent = await started;
-  assert.equal(sent.windowId, 7);
-  assert.equal(sent.drafts[0].id, 'local');
-  assert.match(status.textContent, /已保存平台 1 个/);
+test('popup only exposes enabling the extension and configuration', () => {
+  const popup = readFileSync(require('node:path').join(__dirname, '../app/data_extension/assets/popup.html'), 'utf8');
+  assert.match(popup, /在当前页启用扩展/);
+  assert.doesNotMatch(popup, /一键登录|login-all/);
 });
 
 const apiPlatform = {
@@ -176,7 +141,7 @@ const apiPlatform = {
   probe_success: { pointer: '/active', value: true },
 };
 const scope = [office, ['team', 'actor']];
-const signIn = { username: 'alice', password: 'test-password', code: '321456' };
+const signIn = { username: 'alice', password: 'test-password', otp: '321456' };
 
 test('the installed agent tool reuses a verified credential only for the authorizing workbench account', async () => {
   const calls = [];
@@ -273,7 +238,7 @@ test('a batch signs in to separate platforms with independent accounts and crede
 
   const { results } = await context.connectStudioBatch([
     { platform: apiPlatform, credentials: signIn },
-    { platform: other, credentials: { username: 'bob', password: 'other-password', code: '' } },
+    { platform: other, credentials: { username: 'bob', password: 'other-password', otp: '' } },
   ], scope, 7);
   assert.equal(results.ready.status, 'connected');
   assert.equal(results.other.status, 'connected');
@@ -328,4 +293,20 @@ test('a locally packed catalog reports a working bridge without a published fing
   });
   assert.equal(status.version, '1.0.7');
   assert.equal(status.fingerprint, null);
+});
+
+test('interface login submits arbitrary configured fields and ignores unconfigured inputs', async () => {
+  const platform = { ...apiPlatform, api_login: {
+    url: apiPlatform.api_login.url, token_pointer: '/data/access_token',
+    fields: [{ name: 'tenantCode', label: '租户号', required: true }, { name: 'pin', label: '凭证', required: true }],
+  } };
+  const { context } = fixture({ onRequest: ([plan]) => {
+    if (plan.url === platform.api_login.url) {
+      assert.equal(JSON.stringify(plan.body), '{"tenantCode":"A","pin":"42"}');
+      return { data: { data: { access_token: 'published-test-token' } } };
+    }
+    return { data: { active: true } };
+  } });
+  const reply = await context.connectPlatform(platform, scope, 7, { tenantCode: 'A', pin: '42', unexpected: 'ignored' });
+  assert.equal(reply.status, 'connected');
 });

@@ -43,13 +43,13 @@
     // Probe the service worker over the same route used by the workbench.
     chrome.runtime.sendMessage({ type: 'status' }).then((status) => {
       respond(status);
-      if (typeof status?.version === 'string') announceConnection();
+      if (typeof status?.version === 'string') announceConnection(status);
     }, () => respond(null));
     return true;
   });
 
-  function announceConnection() {
-    window.postMessage({ source: responseSource, type: 'connection-change' }, location.origin);
+  function announceConnection(connection) {
+    window.postMessage({ source: responseSource, type: 'connection-change', connection }, location.origin);
   }
 
   chrome.storage?.onChanged.addListener((changes, area) => {

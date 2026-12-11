@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils'
 import { createRecord, getUpload, initiateUpload, MAX_UPLOAD_SIZE, uploadFileParts, type ResumeRecord } from '@/features/uploads/upload-api'
 import { browserApi, type BrowserRelease } from './api'
 
-export function BrowserReleaseDrawer({ version, close, onPublished, extensionName = "浏览器扩展", uploadPackage, fileLimit = MAX_UPLOAD_SIZE }: {
+export function BrowserReleaseDrawer({ version, close, onPublished, extensionName = "浏览器操作扩展", uploadPackage, fileLimit = MAX_UPLOAD_SIZE }: {
   version: string
   close: () => void
   onPublished: (release: BrowserRelease) => void

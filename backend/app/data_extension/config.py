@@ -84,10 +84,18 @@ class DataRequest(Definition):
         return self
 
 
+class LoginField(Definition):
+    name: Parameter
+    label: Label
+    secret: bool = False
+    required: bool = True
+
+
 class APILogin(Definition):
     url: HttpUrl
-    username_field: Parameter
-    password_field: Parameter
+    fields: tuple[LoginField, ...] | None = Field(default=None, min_length=1, max_length=16)
+    username_field: Parameter | None = None
+    password_field: Parameter | None = None
     code_field: Parameter | None = None
     token_pointer: Pointer | None = None
     dynamic_headers: tuple[Literal["x-client"], ...] = Field(default=(), max_length=1)
@@ -95,9 +103,16 @@ class APILogin(Definition):
     @model_validator(mode="after")
     def valid_login(self):
         check_url(self.url)
-        fields = [self.username_field, self.password_field]
-        if self.code_field:
-            fields.append(self.code_field)
+        if self.fields is not None:
+            if any((self.username_field, self.password_field, self.code_field)):
+                raise ValueError("请选择一种登录字段配置")
+            fields = [field.name for field in self.fields]
+        else:
+            if not self.username_field or not self.password_field:
+                raise ValueError("请至少配置一个登录字段")
+            fields = [self.username_field, self.password_field]
+            if self.code_field:
+                fields.append(self.code_field)
         if len(set(fields)) != len(fields) or PROTOTYPE_NAMES.intersection(fields):
             raise ValueError("登录字段名称无效或重复")
         return self

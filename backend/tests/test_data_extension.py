@@ -230,18 +230,18 @@ def test_bundled_upgrade_keeps_existing_catalog_and_allocates_next_version():
     from types import SimpleNamespace
 
     existing = SimpleNamespace(patch=1, catalog=Catalog.model_validate(sample()).model_dump(mode="json"))
-    assert releases.release_version(None) == "1.0.7"
-    assert releases.release_version(existing) == "1.0.7"
+    assert releases.release_version(None) == "1.0.8"
+    assert releases.release_version(existing) == "1.0.8"
     assert releases.catalog_from(existing).tools[0].id == "find"
-    assert releases.expected_version(existing, "1.0.8") == 8
+    assert releases.expected_version(existing, "1.0.9") == 9
     catalog = releases.catalog_from(existing)
     upgraded = package_catalog(catalog, releases.release_version(existing))
-    assert archive_catalog(upgraded, "1.0.7") == catalog
+    assert archive_catalog(upgraded, "1.0.8") == catalog
     with ZipFile(BytesIO(upgraded)) as archive:
         bundle = json.loads(archive.read("tools.json"))
         assert bundle["platforms"][0]["name"] == "Sales"
         assert bundle["tools"][0]["name"] == "Find"
-        assert bundle["fingerprint"] == releases.fingerprint(catalog, "1.0.7")
+        assert bundle["fingerprint"] == releases.fingerprint(catalog, "1.0.8")
 
 
 def test_tool_fields_accept_types_and_aliases_while_upgrading_legacy_definitions():
@@ -275,6 +275,15 @@ def test_explicit_login_definition_contains_field_names_only():
     )
     catalog = Catalog.model_validate(definition)
     assert catalog.platforms[0].api_login.username_field == "email"
+    fields = {"url": "https://sales.example/api/login", "fields": [
+        {"name": "workspace", "label": "工作区"},
+        {"name": "pin", "label": "口令", "secret": True, "required": False},
+    ]}
+    previous = platform["api_login"]
+    platform["api_login"] = fields
+    flexible = Catalog.model_validate(definition)
+    assert archive_catalog(package_catalog(flexible, "1.0.8"), "1.0.8") == flexible
+    platform["api_login"] = previous
     assert archive_catalog(package_catalog(catalog, "1.0.6"), "1.0.6") == catalog
     for changes in ({"password": "private"}, {"url": "https://other.example/login"}, {"url": "https://sales.example/api/me"}):
         original = platform["api_login"]

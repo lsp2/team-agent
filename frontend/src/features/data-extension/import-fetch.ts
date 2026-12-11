@@ -66,14 +66,14 @@ export function importFetch(code: string): ImportedFetch {
     const original = object(JSON.parse(init.body))
     if (hasSignInField(original)) {
       const fields = Object.keys(original)
-      const username = fields.find((key) => /^(?:user(?:_?name|_?id)?|account|email|login|phone)$/i.test(key))
-      const password = fields.find((key) => /password|passwd|^passcode$/i.test(key))
-      const code = fields.find((key) => /code.?2fa|two.?factor|^otp$|^totp$/i.test(key))
       return { kind: 'sign-in', origin: url.origin, login: {
         url: url.origin + url.pathname, dynamic_headers,
-        ...(username ? { username_field: username } : {}),
-        ...(password ? { password_field: password } : {}),
-        ...(code ? { code_field: code } : {}),
+        fields: fields.filter((name) => /^[A-Za-z][A-Za-z0-9_.-]{0,48}$/.test(name) &&
+          !['__proto__', 'constructor', 'prototype'].includes(name))
+          .slice(0, 16).map((name) => ({
+            name, label: name, secret: sensitive.test(name),
+            required: !/code.?2fa|two.?factor|^otp$|^totp$/i.test(name),
+          })),
       } }
     }
     body = object(cleanBody(original))

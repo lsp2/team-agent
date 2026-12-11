@@ -7,6 +7,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 from zlib import error as DecompressionError
+from urllib.parse import quote
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -149,7 +150,7 @@ def archive_catalog(data, version):
 
 def download(data, version):
     return Response(data, media_type="application/zip", headers={
-        "Content-Disposition": f'attachment; filename="team-agent-data-{version}.zip"',
+        "Content-Disposition": f'attachment; filename="team-agent-data-{version}.zip"; ' + "filename*=UTF-8''" + quote(f'数据接口扩展-{version}.zip'),
         "X-Content-Type-Options": "nosniff",
     })
 

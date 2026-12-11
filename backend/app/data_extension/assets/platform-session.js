@@ -14,6 +14,14 @@ function endpointMatches(left, right) {
   return a.origin === b.origin && a.pathname === b.pathname;
 }
 
+function loginFields(api) {
+  return api.fields ?? [
+    { name: api.username_field, required: true },
+    { name: api.password_field, required: true },
+    ...(api.code_field ? [{ name: api.code_field, required: false }] : []),
+  ];
+}
+
 function connectionRules(platform) {
   const origin = httpURL(platform.login_url, true).origin;
   const probe = probeForPlatform(platform);
@@ -32,9 +40,9 @@ function connectionRules(platform) {
     throw new Error('请配置有效的验证返回路径和匹配值');
   }
   if (api) {
-    const fields = [api.username_field, api.password_field, ...(api.code_field ? [api.code_field] : [])];
+    const fields = loginFields(api).map(({ name }) => name);
     if (!probe || !success || httpURL(api.url).origin !== origin || endpointMatches(api.url, probe.url) ||
-        new Set(fields).size !== fields.length || fields.some((field) => typeof field !== 'string' ||
+        fields.length < 1 || fields.length > 16 || new Set(fields).size !== fields.length || fields.some((field) => typeof field !== 'string' ||
           !credentialField.test(field) || prototypeField.test(field)) ||
         (api.token_pointer != null && !validPointer(api.token_pointer)) ||
         (api.dynamic_headers || []).some((name) => name !== 'x-client')) {
@@ -72,8 +80,9 @@ function platformDefinition(platform, rules = connectionRules(platform)) {
     id: platform.id,
     login_url: httpURL(platform.login_url, true).href,
     api: api ? {
-      url: httpURL(api.url).href, username: api.username_field, password: api.password_field,
-      code: api.code_field || null, token: api.token_pointer || null, dynamic: api.dynamic_headers || [],
+      url: httpURL(api.url).href,
+      fields: loginFields(api).map(({ name, required }) => ({ name, required })),
+      token: api.token_pointer || null, dynamic: api.dynamic_headers || [],
     } : null,
     probe: probe ? {
       ...probe, url: httpURL(probe.url).href, headers: probe.headers || {},
@@ -189,14 +198,13 @@ async function connectPlatform(platform, scope, windowId, credentials) {
       tabId = opened;
     }
     if (api && credentials) {
-      const { username, password, code } = credentials;
-      if (typeof username !== 'string' || !username.trim() || username.length > 300 ||
-          typeof password !== 'string' || !password || password.length > 1024 ||
-          (api.code_field && (typeof code !== 'string' || code.length > 256))) {
-        throw new Error('请填写有效的账号、密码与所需的验证码');
-      }
-      const body = { [api.username_field]: username, [api.password_field]: password };
-      if (api.code_field) body[api.code_field] = code;
+      const body = Object.fromEntries(loginFields(api).map(({ name, required }) => {
+        const value = Object.hasOwn(credentials, name) ? credentials[name] : '';
+        if (typeof value !== 'string' || value.length > 1024 || (required && !value.trim())) {
+          throw new Error('请填写有效的登录字段');
+        }
+        return [name, value];
+      }));
       const login = await fetchPlatformJSON(tabId, {
         url: api.url, method: 'POST', headers: {}, body, dynamic_headers: api.dynamic_headers || [],
         cookieLogin: !api.token_pointer,

@@ -1,6 +1,9 @@
 (() => {
-  if (window.__teamAgentExtensionBridge) return;
-  window.__teamAgentExtensionBridge = true;
+  if (window.__announceAgentBrowserConnection) {
+    window.__announceAgentBrowserConnection();
+    return;
+  }
+  window.__announceAgentBrowserConnection = announceConnection;
   let checkingWindows = false;
 
   async function monitorWindows() {
@@ -80,7 +83,10 @@
   });
 
   function announceConnection() {
-    window.postMessage({ source: 'team-agent-extension', type: 'connection-change' }, location.origin);
+    chrome.runtime.sendMessage({ type: 'status' }, (result) => {
+      const connection = !chrome.runtime.lastError && typeof result?.version === 'string' ? result : undefined;
+      window.postMessage({ source: 'team-agent-extension', type: 'connection-change', connection }, location.origin);
+    });
   }
 
   chrome.storage?.onChanged.addListener((changes, area) => {

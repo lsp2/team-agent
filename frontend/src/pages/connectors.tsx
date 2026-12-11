@@ -23,7 +23,7 @@ export function ConnectorsPage() {
         </Button>
       </div>
       <div className='grid gap-3'>
-        <BrowserConnectorCard name='浏览器扩展' icon={Blocks}
+        <BrowserConnectorCard name='浏览器操作扩展' icon={Blocks}
           description='通过当前 Chrome 操作任务网页。'
           tip='将下载的 ZIP 拖入 Chrome 扩展管理页，再连接工作台。'
           release={browser.data} installedVersion={browserStatus.data?.version}
@@ -33,7 +33,7 @@ export function ConnectorsPage() {
           onPublished={(next) => client.setQueryData(releaseKey, next)} />
         <BrowserConnectorCard name='数据接口扩展' icon={Database}
           description='使用 Chrome 的登录状态查询已发布的业务接口。'
-          tip='将下载的 ZIP 拖入 Chrome 扩展管理页，再通过扩展菜单一键登录或打开工具配置。'
+          tip='将下载的 ZIP 拖入 Chrome 扩展管理页，再通过扩展菜单在当前页启用。'
           release={data.data} installedVersion={dataStatus.data?.version}
           updateRequired={!!dataStatus.data && (!dataStatus.data.fingerprint ||
             !!data.data && dataStatus.data.fingerprint !== data.data.fingerprint)}

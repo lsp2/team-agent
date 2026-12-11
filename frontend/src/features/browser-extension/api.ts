@@ -34,7 +34,7 @@ async function request(path: string, signal?: AbortSignal, payload?: object) {
   })
   if (!response.ok) {
     const result = await response.json().catch(() => null) as { detail?: string } | null
-    throw new Error(result?.detail || '浏览器扩展服务暂时不可用')
+    throw new Error(result?.detail || '浏览器操作扩展服务暂时不可用')
   }
   return response.status === 204 ? null : response.json()
 }
@@ -63,12 +63,12 @@ export async function extensionRequest<T>(type: 'status' | 'execute', action?: o
       if (event.source !== window || event.origin !== origin ||
           event.data?.source !== 'team-agent-extension' || event.data.id !== id) return
       finish()
-      if (!event.data.result) reject(new Error('浏览器扩展未响应'))
+      if (!event.data.result) reject(new Error('浏览器操作扩展未响应'))
       else resolve(event.data.result as T)
     }
     const timeout = window.setTimeout(() => {
       finish()
-      reject(new Error('浏览器扩展未连接或响应超时'))
+      reject(new Error('浏览器操作扩展未连接或响应超时'))
     }, type === 'status' ? 2_000 : 17_000)
     window.addEventListener('message', receive)
     window.postMessage({ source: 'team-agent-web', id, type, action }, origin)

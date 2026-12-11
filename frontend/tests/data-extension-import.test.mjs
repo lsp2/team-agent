@@ -21,7 +21,11 @@ function copiedRequest(url, body) {
 test('a login POST is recognized without exporting username, password or 2FA data', () => {
   const result = importFetch(copiedRequest(loginEndpoint, { username: 'sample', password: '', code2fa: '' }))
   assert.deepEqual(result, { kind: 'sign-in', origin: 'http://example.test:880', login: {
-    url: loginEndpoint, dynamic_headers: [], username_field: 'username', password_field: 'password', code_field: 'code2fa',
+    url: loginEndpoint, dynamic_headers: [], fields: [
+      { name: 'username', label: 'username', secret: false, required: true },
+      { name: 'password', label: 'password', secret: true, required: true },
+      { name: 'code2fa', label: 'code2fa', secret: true, required: false },
+    ],
   } })
   assert(!JSON.stringify(result).includes('sample'))
 })

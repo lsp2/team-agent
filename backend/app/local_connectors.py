@@ -69,7 +69,7 @@ def configured_connectors(request, tenant_id):
 def connector_catalog(connectors):
     return [{
         "id": BROWSER_CONNECTOR,
-        "name": "浏览器扩展",
+        "name": "浏览器操作扩展",
         "description": "通过已连接的 Chrome 扩展读取或操作当前窗口中的网页。",
         "protocol": "browser",
         "tools": ["browser_action"],

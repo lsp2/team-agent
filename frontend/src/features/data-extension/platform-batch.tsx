@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
+import { FieldDescription, FieldGroup, FieldLegend, FieldSet } from '@/components/ui/field'
+import { LoginInputs, readLoginInputs } from './login-inputs'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import type { Platform } from './catalog'
 import { errorText, InlineFeedback, type Feedback } from './editor-controls'
@@ -25,15 +25,9 @@ export function PlatformBatch({ platforms, onConnected, onClose }: {
     if (busy || !pending.length) return
     const form = event.currentTarget
     const data = new FormData(form)
-    const entries = pending.map((platform) => ({
-      platform,
-      credentials: {
-        username: String(data.get(platform.id + '-user') ?? ''),
-        password: String(data.get(platform.id + '-password') ?? ''),
-        code: String(data.get(platform.id + '-code') ?? ''),
-      },
-    }))
-    if (entries.some(({ credentials }) => !credentials.username.trim() || !credentials.password)) return
+    const entries = pending.flatMap((platform) => platform.api_login ? [{
+      platform, credentials: readLoginInputs(data, platform.api_login, platform.id + '-'),
+    }] : [])
     form.reset()
     setBusy(true)
     setFeedback(undefined)
@@ -55,8 +49,8 @@ export function PlatformBatch({ platforms, onConnected, onClose }: {
     <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose() }}>
       <DialogContent className='max-h-[85vh] grid-rows-[auto_minmax(0,1fr)_auto]'>
         <DialogHeader>
-          <DialogTitle>一键登录</DialogTitle>
-          <DialogDescription>填写各平台的个人账号和密码，一次提交。已连接的平台无需重新输入。</DialogDescription>
+          <DialogTitle>批量连接</DialogTitle>
+          <DialogDescription>填写各平台的登录信息，一次提交。已连接的平台无需重新输入。</DialogDescription>
         </DialogHeader>
         <ScrollArea className='min-h-0' viewportClassName='p-1.5'>
           <form id={formId} onSubmit={(event) => void submit(event)}>
@@ -68,19 +62,12 @@ export function PlatformBatch({ platforms, onConnected, onClose }: {
                   <FieldLegend>{platform.name}</FieldLegend>
                   {result?.status === 'connected' ? <FieldDescription>已连接</FieldDescription> : <>
                     <FieldDescription>{api?.url}{api?.url.startsWith('http:') && '（未经加密的 HTTP）'}</FieldDescription>
-                    <div className='grid gap-4 sm:grid-cols-2'>
-                      <Field><FieldLabel htmlFor={id + '-user'}>账号</FieldLabel>
-                        <Input id={id + '-user'} name={id + '-user'} autoComplete='off' maxLength={300} required disabled={busy} /></Field>
-                      <Field><FieldLabel htmlFor={id + '-password'}>密码</FieldLabel>
-                        <Input id={id + '-password'} name={id + '-password'} type='password' autoComplete='off' maxLength={1024} required disabled={busy} /></Field>
-                    </div>
-                    {api?.code_field && <Field><FieldLabel htmlFor={id + '-code'}>一次性验证码</FieldLabel>
-                      <Input id={id + '-code'} name={id + '-code'} autoComplete='one-time-code' maxLength={256} disabled={busy} /></Field>}
+                    {api && <LoginInputs api={api} prefix={id + '-'} disabled={busy} />}
                     {result?.error && <InlineFeedback feedback={{ message: result.error, error: true }} />}
                   </>}
                 </FieldSet>
               })}
-              {!platforms.length && <p className='text-sm text-muted-foreground'>当前没有需要输入账号密码的平台。</p>}
+              {!platforms.length && <p className='text-sm text-muted-foreground'>当前没有待连接的接口登录平台。</p>}
               <InlineFeedback feedback={feedback} />
             </FieldGroup>
           </form>

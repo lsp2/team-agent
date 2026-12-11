@@ -24,7 +24,7 @@ async function executeJob(job: BrowserJob, clientId: string, signal: AbortSignal
     ? await (dataConnector ? dataExtensionRequest<BrowserResult> : extensionRequest<BrowserResult>)('execute', { job_id: job.id, client_id: clientId })
       .catch((error: Error): BrowserResult => ({ error: error.message }))
     : { error: dataConnector ? '数据接口扩展已连接。请从工作台下载最新版、在 Chrome 重新加载后再执行。'
-      : '请从连接器下载新版浏览器扩展并重新加载后再操作' }
+      : '请从连接器下载新版浏览器操作扩展并重新加载后再操作' }
   await browserApi.finish(job.id, clientId, result)
 }
 

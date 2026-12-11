@@ -13,7 +13,7 @@ def test_builtin_extension_is_a_chrome_109_package():
     with ZipFile(BytesIO(bundled_archive())) as package:
         manifest = json.loads(package.read("manifest.json"))
         assert manifest["manifest_version"] == 3
-        assert manifest["version"] == "1.0.8"
+        assert manifest["version"] == "1.0.9"
         assert manifest["host_permissions"] == ["http://*/*", "https://*/*"]
         assert "optional_host_permissions" not in manifest
         assert b"permissions.request" not in package.read("popup.js")
@@ -56,7 +56,7 @@ def test_new_versions_are_assigned_by_tenant_and_require_permission(tmp_path):
             archive.writestr("manifest.json", json.dumps({"manifest_version": 3, "version": version}))
         return file.getvalue()
 
-    data = {"fixture/1": package("1.0.9"), "fixture/2": package("1.0.0")}
+    data = {"fixture/1": package("1.0.10"), "fixture/2": package("1.0.0")}
 
     class Body(BytesIO):
         def stream(self, size):
@@ -98,23 +98,23 @@ def test_new_versions_are_assigned_by_tenant_and_require_permission(tmp_path):
     path = "/api/v1/connectors/browser-extension"
     try:
         with TestClient(app) as api:
-            assert api.get(path).json()["version"] == "1.0.8"
-            assert api.get(path).json()["next_version"] == "1.0.9"
+            assert api.get(path).json()["version"] == "1.0.9"
+            assert api.get(path).json()["next_version"] == "1.0.10"
             assert api.get(path, headers={"x-test-user": "reader"}).json()["can_publish"] is False
-            first = {"upload_id": str(upload_ids[0]), "version": "1.0.9", "description": "第一版更新"}
+            first = {"upload_id": str(upload_ids[0]), "version": "1.0.10", "description": "第一版更新"}
             assert api.post(path + "/releases", json=first, headers={"x-test-user": "reader"}).status_code == 403
             response = api.post(path + "/releases", json=first)
             assert response.status_code == 201, response.text
-            assert response.json()["next_version"] == "1.0.10"
-            assert api.post(path + "/releases", json=first).json()["version"] == "1.0.9"
-            second = {"upload_id": str(upload_ids[1]), "version": "1.0.9"}
+            assert response.json()["next_version"] == "1.0.11"
+            assert api.post(path + "/releases", json=first).json()["version"] == "1.0.10"
+            second = {"upload_id": str(upload_ids[1]), "version": "1.0.10"}
             assert api.post(path + "/releases", json=second).status_code == 409
-            assert api.post(path + "/releases", json={**second, "version": "1.0.10"}).json()["version"] == "1.0.10"
+            assert api.post(path + "/releases", json={**second, "version": "1.0.11"}).json()["version"] == "1.0.11"
             with ZipFile(BytesIO(api.get(path + "/download").content)) as archive:
-                assert json.loads(archive.read("manifest.json"))["version"] == "1.0.10"
+                assert json.loads(archive.read("manifest.json"))["version"] == "1.0.11"
             with ZipFile(BytesIO(data["fixture/2"])) as uploaded:
                 assert json.loads(uploaded.read("manifest.json"))["version"] == "1.0.0"
-            assert api.get(path, headers={"x-test-user": "outsider"}).json()["version"] == "1.0.8"
+            assert api.get(path, headers={"x-test-user": "outsider"}).json()["version"] == "1.0.9"
     finally:
         engine.dispose()
 

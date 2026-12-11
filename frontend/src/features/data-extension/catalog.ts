@@ -2,8 +2,10 @@ export type DataRequest = {
   url: string; method: 'GET' | 'POST'; headers: Record<string, string>; dynamic_headers: 'x-client'[]
   body: Record<string, unknown> | null
 }
+export type LoginField = { name: string; label: string; secret: boolean; required: boolean }
 export type ApiLogin = {
-  url: string; username_field: string; password_field: string; code_field: string | null
+  url: string; fields?: LoginField[] | null
+  username_field?: string | null; password_field?: string | null; code_field?: string | null
   token_pointer: string | null; dynamic_headers?: DataRequest['dynamic_headers']
 }
 export type ProbeSuccess = { pointer: string; value: string | number | boolean }
@@ -19,3 +21,11 @@ export type DataTool = DataRequest & {
   parameters: (string | QueryParameter)[]; fields: (string | ReturnField)[]; script: string
 }
 export type Catalog = { platforms: Platform[]; tools: DataTool[] }
+
+export function loginFields(api: ApiLogin): LoginField[] {
+  return api.fields ?? [
+    ...(api.username_field ? [{ name: api.username_field, label: '账号', secret: false, required: true }] : []),
+    ...(api.password_field ? [{ name: api.password_field, label: '密码', secret: true, required: true }] : []),
+    ...(api.code_field ? [{ name: api.code_field, label: '验证码', secret: true, required: false }] : []),
+  ]
+}

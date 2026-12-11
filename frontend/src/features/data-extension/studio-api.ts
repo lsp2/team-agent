@@ -8,7 +8,7 @@ const { runtime, permissions } = (globalThis as unknown as { chrome: {
 } }).chrome
 export type PlatformStatus = 'connected' | 'pending' | 'expired' | 'unchecked' | 'unconfigured'
 export type ConnectionStatus = { status: PlatformStatus; verified?: number }
-export type Credentials = { username: string; password: string; code: string }
+export type Credentials = Record<string, string>
 export type StudioReply = Partial<ConnectionStatus> & { error?: string; login?: boolean; opened?: boolean; fields?: string[]; preview?: string }
 
 async function grantPlatformAccess(...platforms: Platform[]) {

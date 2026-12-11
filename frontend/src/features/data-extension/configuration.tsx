@@ -2,14 +2,15 @@ import { ArrowLeft, Download, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
+import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useRoute } from '@/lib/router'
-import type { ApiLogin, Catalog, DataRequest, Platform, ProbeSuccess } from './catalog'
+import { loginFields, type ApiLogin, type Catalog, type DataRequest, type Platform, type ProbeSuccess } from './catalog'
+import { Checkbox } from '@/components/ui/checkbox'
 import { FetchImport, InlineFeedback, errorText, type Feedback } from './editor-controls'
 import { packExtension, platformStatuses, type ConnectionStatus } from './studio-api'
 import { PlatformBatch } from './platform-batch'
@@ -18,7 +19,10 @@ import { formId, identifierPattern, toolDraftKey } from './tool-draft'
 import { ToolForm } from './tool-form'
 
 const newPlatform: Platform = { id: '', name: '', login_url: '', probe_url: null }
-const defaultApi: ApiLogin = { url: '', username_field: 'username', password_field: 'password', code_field: null, token_pointer: null }
+const defaultApi: ApiLogin = { url: '', token_pointer: null, fields: [
+  { name: 'username', label: '账号', required: true, secret: false },
+  { name: 'password', label: '密码', required: true, secret: true },
+] }
 const loginFieldPattern = '[A-Za-z][A-Za-z0-9_.\\-]{0,48}'
 const pointerPattern = /^(?:\/(?:[^/~\x00-\x1f]|~[01])*){1,12}$/
 const statusLabels = {
@@ -62,7 +66,14 @@ function PlatformForm({ platform, onSave }: { platform?: Platform; onSave: (valu
   const api = form.api_login
   const probe = probeFor(form)
   const needsRule = !platform || !!api
-  const patchApi = (value: Partial<ApiLogin>) => patch({ api_login: { ...(api ?? defaultApi), ...value } })
+  const fields = api ? loginFields(api) : []
+  const patchApi = (value: Partial<ApiLogin>) => patch({
+    api_login: { ...(api ?? defaultApi), fields: api ? fields : defaultApi.fields, ...value,
+      username_field: null, password_field: null, code_field: null },
+  })
+  function updateField(index: number, value: Partial<ReturnType<typeof loginFields>[number]>) {
+    patchApi({ fields: fields.map((field, position) => position === index ? { ...field, ...value } : field) })
+  }
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -79,9 +90,9 @@ function PlatformForm({ platform, onSave }: { platform?: Platform; onSave: (valu
         probeSuccess = { pointer: successPath.trim(), value }
       }
       if (api) {
-        const fields = [api.username_field, api.password_field, ...(api.code_field ? [api.code_field] : [])]
-        if (new Set(fields).size !== fields.length || fields.some((field) => ['__proto__', 'prototype', 'constructor'].includes(field))) {
-          throw new Error('账号、密码和验证码字段名必须各不相同')
+        const names = fields.map(({ name }) => name)
+        if (!names.length || new Set(names).size !== names.length || names.some((name) => ['__proto__', 'prototype', 'constructor'].includes(name))) {
+          throw new Error('至少填写一项登录字段，字段名不能重复或使用保留名称')
         }
         if (api.token_pointer !== null && (!pointerPattern.test(api.token_pointer) || api.token_pointer.length > 160)) {
           throw new Error('请填写有效的 Bearer 令牌 JSON 路径')
@@ -110,24 +121,37 @@ function PlatformForm({ platform, onSave }: { platform?: Platform; onSave: (valu
           <SelectTrigger id='data-login-method'><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem value='browser'>网页登录（Cookie）</SelectItem><SelectItem value='api'>接口登录</SelectItem></SelectContent>
         </Select>
-        <FieldDescription>接口登录适用于目标平台提供的 JSON 登录接口。各用户连接时输入自己的账号和密码。</FieldDescription>
+        <FieldDescription>接口登录适用于目标平台提供的 JSON 登录接口。各用户连接时填写本平台需要的登录字段。</FieldDescription>
       </Field>
       {api && <>
         <Field><FieldLabel htmlFor='data-api-url'>登录接口地址（POST JSON）</FieldLabel>
           <Input id='data-api-url' type='url' required value={api.url} onChange={(event) => patchApi({ url: event.target.value })} />
         </Field>
-        <div className='grid gap-4 sm:grid-cols-2'>
-          <Field><FieldLabel htmlFor='data-api-user'>账号字段名</FieldLabel>
-            <Input id='data-api-user' pattern={loginFieldPattern} required value={api.username_field}
-              onChange={(event) => patchApi({ username_field: event.target.value })} /></Field>
-          <Field><FieldLabel htmlFor='data-api-password'>密码字段名</FieldLabel>
-            <Input id='data-api-password' pattern={loginFieldPattern} required value={api.password_field}
-              onChange={(event) => patchApi({ password_field: event.target.value })} /></Field>
-          <Field><FieldLabel htmlFor='data-api-code'>验证码字段名</FieldLabel>
-            <Input id='data-api-code' pattern={loginFieldPattern} value={api.code_field ?? ''}
-              onChange={(event) => patchApi({ code_field: event.target.value || null })} />
-            <FieldDescription>登录接口支持直接提交一次性验证码时填写。</FieldDescription>
-          </Field>
+        <FieldSet>
+          <FieldLegend>登录字段</FieldLegend>
+          {fields.map((field, index) => <div key={index} className='grid gap-2'>
+            <div className='flex items-end gap-2'>
+              <Field><FieldLabel htmlFor={'login-key-' + index}>请求字段名</FieldLabel>
+                <Input id={'login-key-' + index} pattern={loginFieldPattern} required value={field.name}
+                  onChange={(event) => updateField(index, { name: event.target.value })} /></Field>
+              <Field><FieldLabel htmlFor={'login-label-' + index}>显示名称</FieldLabel>
+                <Input id={'login-label-' + index} maxLength={120} required value={field.label}
+                  onChange={(event) => updateField(index, { label: event.target.value })} /></Field>
+              <Button type='button' variant='outline' size='icon' aria-label={'移除字段 ' + (field.label || index + 1)}
+                onClick={() => patchApi({ fields: fields.filter((_, position) => position !== index) })}><Trash2 /></Button>
+            </div>
+            <div className='flex gap-4'>
+              <Field orientation='horizontal'><Checkbox id={'login-secret-' + index} checked={field.secret}
+                onCheckedChange={(checked) => updateField(index, { secret: checked === true })} />
+                <FieldLabel htmlFor={'login-secret-' + index}>隐藏输入</FieldLabel></Field>
+              <Field orientation='horizontal'><Checkbox id={'login-required-' + index} checked={field.required}
+                onCheckedChange={(checked) => updateField(index, { required: checked === true })} />
+                <FieldLabel htmlFor={'login-required-' + index}>必填</FieldLabel></Field>
+            </div>
+          </div>)}
+          <div><Button type='button' variant='outline' size='sm' disabled={fields.length >= 16}
+            onClick={() => patchApi({ fields: [...fields, { name: '', label: '', secret: false, required: true }] })}><Plus />添加字段</Button></div>
+        </FieldSet>
           <Field><FieldLabel htmlFor='data-api-session'>会话类型</FieldLabel>
             <Select value={api.token_pointer !== null ? 'bearer' : 'cookie'}
               onValueChange={(value) => patchApi({ token_pointer: value === 'bearer' ? '/access_token' : null })}>
@@ -135,7 +159,6 @@ function PlatformForm({ platform, onSave }: { platform?: Platform; onSave: (valu
               <SelectContent><SelectItem value='cookie'>Cookie</SelectItem><SelectItem value='bearer'>Bearer</SelectItem></SelectContent>
             </Select>
           </Field>
-        </div>
         {api.token_pointer !== null && <Field><FieldLabel htmlFor='data-token-pointer'>令牌 JSON 路径</FieldLabel>
           <Input id='data-token-pointer' required maxLength={160} placeholder='/data/access_token' value={api.token_pointer}
             onChange={(event) => patchApi({ token_pointer: event.target.value })} />
@@ -299,7 +322,7 @@ export function DataExtensionConfiguration({ initial, version, starter }: { init
       const blob = await packExtension(draft, nextVersion)
       const link = document.createElement('a')
       link.href = URL.createObjectURL(blob)
-      link.download = 'team-agent-data-' + nextVersion + '.zip'
+      link.download = '数据接口扩展-' + nextVersion + '.zip'
       link.click()
       window.setTimeout(() => URL.revokeObjectURL(link.href), 10_000)
       setFeedback({ message: '已打包 ' + nextVersion + '，可在工作台连接器页面上传发布。' })
@@ -319,6 +342,7 @@ export function DataExtensionConfiguration({ initial, version, starter }: { init
           </div>
         ) : <h2 className='font-medium'>平台接入</h2>}
         <div className='flex flex-wrap gap-2'>
+          {!openPlatform && draft.platforms.some((item) => item.api_login) && <Button asChild variant='outline'><a href='#platforms/connect-all'>批量连接</a></Button>}
           {!openPlatform && <Button variant='outline' size='icon' disabled={refreshing} onClick={() => void refreshConnections()} aria-label='刷新连接状态' title='刷新连接状态'><RefreshCw /></Button>}
           <Button variant='outline' disabled={!nextVersion || saving} onClick={() => void pack()}>
             <Download />{saving ? '正在打包…' : '打包 ' + (nextVersion ?? '新版本')}

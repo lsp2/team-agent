@@ -11,6 +11,7 @@ import re
 from shutil import copyfileobj
 from tempfile import TemporaryFile
 from uuid import UUID, uuid4
+from urllib.parse import quote
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -104,6 +105,7 @@ def put_release_archive(store, source, target_key, version):
                     if info.filename == "manifest.json":
                         manifest = json.loads(original.read(info))
                         manifest["version"] = version
+                        manifest["name"] = "浏览器操作扩展"
                         archive.writestr(copy(info), json.dumps(manifest, ensure_ascii=False))
                     elif info.is_dir():
                         archive.writestr(copy(info), b"")
@@ -149,7 +151,7 @@ def download_release(request: Request, principal: Principal = Depends(require())
     with database(request).session() as db:
         row = latest(db, principal.tenant_id)
         version = version_of(row)
-        headers = {"Content-Disposition": f'attachment; filename="team-agent-browser-{version}.zip"',
+        headers = {"Content-Disposition": f'attachment; filename="team-agent-browser-{version}.zip"; ' + "filename*=UTF-8''" + quote(f'浏览器操作扩展-{version}.zip'),
                    "X-Content-Type-Options": "nosniff"}
         if row is None:
             return Response(bundled_archive(), media_type="application/zip", headers=headers)

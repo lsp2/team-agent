@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
+import { FieldDescription } from '@/components/ui/field'
+import { LoginInputs, readLoginInputs } from './login-inputs'
 import type { Platform } from './catalog'
 import { errorText, InlineFeedback, type Feedback } from './editor-controls'
 import { connectPlatform, runStudioRequest, type ConnectionStatus } from './studio-api'
@@ -22,12 +22,7 @@ export function PlatformConnection({ platform, status, onStatus, onClose }: {
   async function verify(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault()
     if (busy) return
-    const values = event && api ? new FormData(event.currentTarget) : undefined
-    const credentials = values ? {
-      username: String(values.get('username') ?? ''),
-      password: String(values.get('password') ?? ''),
-      code: String(values.get('code') ?? ''),
-    } : undefined
+    const credentials = event && api ? readLoginInputs(new FormData(event.currentTarget), api, 'platform-connect-') : undefined
     event?.currentTarget.reset()
     setBusy(true)
     setFeedback(undefined)
@@ -70,16 +65,8 @@ export function PlatformConnection({ platform, status, onStatus, onClose }: {
         </DialogHeader>
         {api && (
           <form id={loginForm} className='grid gap-4' onSubmit={(event) => void verify(event)}>
-            <Field><FieldLabel htmlFor='platform-connect-user'>账号</FieldLabel>
-              <Input id='platform-connect-user' name='username' autoComplete='off' required maxLength={300} disabled={busy} />
-            </Field>
-            <Field><FieldLabel htmlFor='platform-connect-password'>密码</FieldLabel>
-              <Input id='platform-connect-password' name='password' type='password' autoComplete='off' required maxLength={1024} disabled={busy} />
-              <FieldDescription>仅用于本次登录，提交地址为 {api.url}。{api.url.startsWith('http:') && '该地址使用未加密的 HTTP。'}</FieldDescription>
-            </Field>
-            {api.code_field && <Field><FieldLabel htmlFor='platform-connect-code'>一次性验证码</FieldLabel>
-              <Input id='platform-connect-code' name='code' autoComplete='one-time-code' maxLength={256} disabled={busy} />
-            </Field>}
+            <FieldDescription>仅用于本次登录，提交地址为 {api.url}。{api.url.startsWith('http:') && '该地址使用未加密的 HTTP。'}</FieldDescription>
+            <LoginInputs api={api} prefix='platform-connect-' disabled={busy} />
           </form>
         )}
         <InlineFeedback feedback={feedback} />
