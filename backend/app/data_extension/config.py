@@ -232,7 +232,7 @@ class Tool(DataRequest):
     platform_id: Identifier
     name: Label
     description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)]
-    parameters: tuple[QueryParameter, ...] = Field(default=(), max_length=12)
+    parameters: tuple[QueryParameter, ...] = Field(default=(), max_length=32)
     fields: tuple[ReturnField, ...] = Field(min_length=1, max_length=24)
     script: str = Field(default="", max_length=8000)
 

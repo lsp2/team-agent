@@ -104,7 +104,7 @@ function writeBodyParameter(body, path, value) {
 }
 
 function applyRequestParameters(url, definitions, arguments_, method = 'GET', template = null) {
-  if (!Array.isArray(definitions) || definitions.length > 12) return null;
+  if (!Array.isArray(definitions) || definitions.length > 32) return null;
   const parameters = new Map(definitions.map((item) => {
     const parameter = typeof item === 'string' ? { name: item, type: 'string' } : item;
     return [parameter.name, parameter];

@@ -14,7 +14,7 @@ import type { DataTool, Platform } from './catalog'
 import { FetchImport, InlineFeedback, errorText, useSetup, type Feedback } from './editor-controls'
 import { extractQueryParameters } from './import-fetch'
 import {
-  fieldRow, formId, identifierPattern, initToolDraft, parameterNamePattern, queryRow, readToolDraft, toolDefinition,
+  extractBodyParameters, fieldRow, formId, identifierPattern, initToolDraft, maxRequestParameters, parameterNamePattern, queryRow, readToolDraft, toolDefinition,
   toolDraftKey, type FieldRow, type QueryRow, type ToolDraft,
 } from './tool-draft'
 
@@ -253,16 +253,29 @@ export function ToolForm({ platform, tool, onSave }: {
           return { ...row, type, defaultValue }
         })
         const names = new Set(imported.map((row) => row.name))
-        const parameters = [...imported, ...draft.parameters.filter((row) => !names.has(row.name))]
-        if (parameters.length > 12) throw new Error('最多支持 12 项查询参数，请先移除不需要的参数。')
+        const existing = [...imported, ...draft.parameters.filter((row) => row.bodyPointer == null && !names.has(row.name))]
+        const body = value.body ? extractBodyParameters(value.body, existing) : null
+        const previousBody = new Map(draft.parameters.filter((row) => row.bodyPointer).map((row) => [row.bodyPointer, row]))
+        const used = new Set([...existing.map(({ name }) => name), ...(body?.parameters ?? []).map(({ name }) => name)])
+        const bodyRows = (body?.parameters ?? []).map((parameter) => {
+          const previous = previousBody.get(parameter.body_pointer)
+          if (!previous || previous.name !== parameter.name && used.has(previous.name)) {
+            used.add(parameter.name)
+            return queryRow(newRowKey(), parameter)
+          }
+          used.add(previous.name)
+          return { ...previous, type: parameter.type, defaultValue: String(parameter.default ?? ''), testValue: null }
+        })
+        const parameters = [...existing, ...bodyRows]
+        if (parameters.length > maxRequestParameters) throw new Error('请求参数最多支持 ' + maxRequestParameters + ' 项。')
         test.clear()
         change({
           url: endpointPath(query.url), method: value.method, dynamic_headers: value.dynamic_headers,
           headerText: JSON.stringify(value.headers, null, 2),
-          bodyText: value.body ? JSON.stringify(value.body, null, 2) : '',
+          bodyText: body ? JSON.stringify(body.template) : '',
           parameters,
         })
-        return (imported.length ? '已导入请求及 ' + imported.length + ' 个查询参数。' : '已导入请求。') +
+        return ('已导入请求，URL 参数 ' + imported.length + ' 项，正文参数 ' + bodyRows.length + ' 项。') +
           (value.dropped.some((header) => header.toLowerCase() === 'authorization')
             ? ' 原请求带有 Authorization。此扩展发送浏览器随同源请求提供的 Cookie。仅支持请求头授权的接口需要平台提供的数据接入方式。'
             : value.dropped.length ? ' 已跳过凭据与浏览器专用请求字段。' : '')
@@ -286,11 +299,6 @@ export function ToolForm({ platform, tool, onSave }: {
           <Textarea id='data-tool-headers' className='font-mono' maxLength={4000} value={draft.headerText} spellCheck={false}
             onChange={(event) => change({ headerText: event.target.value })} />
         </Field>
-        {draft.method === 'POST' && <Field>
-          <FieldLabel htmlFor='data-tool-body'>固定 JSON 正文</FieldLabel>
-          <Textarea id='data-tool-body' className='font-mono' maxLength={12000} value={draft.bodyText} spellCheck={false}
-            onChange={(event) => change({ bodyText: event.target.value })} />
-        </Field>}
       </div>
       <Field orientation='horizontal'>
         <Checkbox id='data-generate-client' checked={draft.dynamic_headers.includes('x-client')}
@@ -299,13 +307,13 @@ export function ToolForm({ platform, tool, onSave }: {
       </Field>
       <FieldSet>
         <FieldLegend>请求参数</FieldLegend>
-        <FieldDescription>智能体根据名称、类型和说明填写参数。正文参数按 JSON 路径填入固定正文，可选项可设置默认值。</FieldDescription>
+        <FieldDescription>导入 POST 请求会生成正文参数。智能体按名称、类型和说明传参，未传入的可选项使用默认值。</FieldDescription>
         {draft.parameters.length > 0 && <ItemGroup className='gap-2' aria-label='请求参数'>
           {draft.parameters.map((row, index) => <QueryItem key={row.key} row={row} index={index} isPost={draft.method === 'POST'}
             onChange={(values) => changeParameter(row.key, values)}
             onRemove={() => change({ parameters: draft.parameters.filter((item) => item.key !== row.key) })} />)}
         </ItemGroup>}
-        <div><Button type='button' size='sm' variant='outline' disabled={draft.parameters.length >= 12}
+        <div><Button type='button' size='sm' variant='outline' disabled={draft.parameters.length >= maxRequestParameters}
           onClick={() => change({ parameters: [...draft.parameters, queryRow(newRowKey())] })}><Plus />添加参数</Button></div>
       </FieldSet>
       <Field>

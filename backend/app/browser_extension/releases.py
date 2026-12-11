@@ -22,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
+from app.extension_versions import VERSION_PATTERN, next_release_number, release_number, version_order
 from app.identity import Principal, require
 from app.identity.models import Tenant
 from app.uploads.service import MAX_SIZE, owned_upload
@@ -29,7 +30,7 @@ from app.uploads.service import MAX_SIZE, owned_upload
 PUBLISH_PERMISSION = "connectors.browser.publish"
 ASSETS = Path(__file__).with_name("assets")
 BUILTIN_VERSION = json.loads((ASSETS / "manifest.json").read_text())["version"]
-BUILTIN_PATCH = int(BUILTIN_VERSION.rsplit(".", 1)[1])
+BUILTIN_PATCH = version_order(BUILTIN_VERSION)
 router = APIRouter(prefix="/connectors/browser-extension", tags=["browser extension"])
 
 
@@ -48,7 +49,7 @@ class BrowserRelease(Base):
 class PublishRelease(BaseModel):
     model_config = ConfigDict(extra="forbid")
     upload_id: UUID
-    version: str = Field(pattern=r"^1\.0\.(0|[1-9][0-9]{0,4})$")
+    version: str = Field(pattern=VERSION_PATTERN)
     description: str = Field(default="", max_length=2000)
 
 
@@ -126,14 +127,14 @@ def latest(db, tenant_id):
 
 
 def version_of(row):
-    return f"1.0.{row.patch}" if row else BUILTIN_VERSION
+    return release_number(row.patch) if row else BUILTIN_VERSION
 
 
 def metadata(row, principal):
     patch = max(row.patch, BUILTIN_PATCH) if row else BUILTIN_PATCH
     return {
         "version": version_of(row),
-        "next_version": f"1.0.{patch + 1}" if patch < 65535 else None,
+        "next_version": next_release_number(patch),
         "description": row.description if row else "",
         "published_at": row.published_at.isoformat() if row else None,
         "can_publish": principal.allows(PUBLISH_PERMISSION) and principal.allows("uploads.write"),
@@ -234,9 +235,10 @@ def release_for_upload(session, tenant_id, upload_id):
 
 
 def expected_patch(current, version):
-    patch = (max(current.patch, BUILTIN_PATCH) if current else BUILTIN_PATCH) + 1
-    if patch > 65535:
+    patch = max(current.patch, BUILTIN_PATCH) if current else BUILTIN_PATCH
+    expected = next_release_number(patch)
+    if expected is None:
         raise HTTPException(409, "当前扩展版本已到达 Chrome 支持的上限")
-    if version != f"1.0.{patch}":
-        raise HTTPException(409, f"版本已变更，请刷新后上传 1.0.{patch}")
-    return patch
+    if version != expected:
+        raise HTTPException(409, f"版本已变更，请刷新后上传 {expected}")
+    return patch + 1

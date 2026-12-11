@@ -217,10 +217,11 @@ function PlatformForm({ platform, onSave }: { platform?: Platform; onSave: (valu
 
 export function DataExtensionConfiguration({ initial, local, scopeKey, version }: { initial: Catalog; local?: Catalog; scopeKey?: string; version: string; starter?: boolean }) {
   const legacyPrefix = 'data-extension-draft:1.0.'
-  const draftPrefix = 'data-extension-draft:' + (scopeKey ?? 'unbound') + ':1.0.'
-  const patch = Number(version.split('.')[2])
+  const [major, minor, currentPatch] = version.split('.')
+  const draftPrefix = 'data-extension-draft:' + (scopeKey ?? 'unbound') + ':' + major + '.' + minor + '.'
+  const patch = Number(currentPatch)
   const draftKey = draftPrefix + patch
-  const nextVersion = patch < 65535 ? '1.0.' + (patch + 1) : null
+  const nextVersion = patch < 65535 ? [major, minor, patch + 1].join('.') : null
   const [draft, setDraft] = useState<Catalog>(() => {
     try {
       const saved = localStorage.getItem(draftKey)
@@ -232,7 +233,7 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
       const previous = Object.keys(localStorage)
         .filter((key) => key.startsWith(legacyPrefix))
         .map((key) => Number(key.slice(legacyPrefix.length)))
-        .filter((number) => Number.isInteger(number) && number >= 0 && number <= patch)
+        .filter((number) => Number.isInteger(number) && number >= 0 && (Number(minor) > 0 || number <= patch))
         .sort((left, right) => right - left)[0]
       const fallback = Number.isInteger(previous) ? localStorage.getItem(legacyPrefix + previous) : null
       if (fallback) {

@@ -2,6 +2,7 @@ import type { DataTool, Platform, QueryParameter, ReturnField } from './catalog'
 
 export const formId = 'data-extension-editor'
 export const identifierPattern = '[a-z][a-z0-9_]{0,27}'
+export const maxRequestParameters = 32
 export const parameterNamePattern = '[A-Za-z][A-Za-z0-9_.-]{0,48}'
 const fieldPath = /^(?:\/(?:[^/~\u0000-\u001f]|~[01])*){1,12}$/
 const reserved = /password|passwd|^passcode$|^totp$|code.?2fa|two.?factor|(^|_)otp($|_)|secret|credential|authorization|cookie|token|session.?id|api.?key|csrf|signature|^sid$|^jwt$|^__proto__$|^prototype$|^constructor$/i
@@ -36,12 +37,66 @@ export function fieldRow(key: string, value?: string | ReturnField): FieldRow {
     : { key, pointer: value?.pointer ?? '', name: value?.name ?? '' }
 }
 
+export function extractBodyParameters(
+  body: Record<string, unknown>, parameters: readonly QueryRow[] = [],
+): { template: Record<string, unknown>; parameters: QueryParameter[] } {
+  const names = new Set(parameters.map((item) => item.name))
+  const mappedPaths = new Set(parameters.flatMap((item) => item.bodyPointer ? [item.bodyPointer] : []))
+  const inputs: QueryParameter[] = []
+  function visit(value: unknown, path: string, key: string): unknown {
+    if (mappedPaths.has(path)) return value
+    if (value === null) return value
+    if (Array.isArray(value)) {
+      return value.map((item, index) => visit(item, path + '/' + index, String(index)) ?? null)
+    }
+    if (typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value as Record<string, unknown>).flatMap(([name, item]) => {
+        if (reserved.test(name)) return []
+        const part = name.replace(/~/g, '~0').replace(/\//g, '~1')
+        const mapped = visit(item, path + '/' + part, name)
+        return mapped === undefined ? [] : [[name, mapped]]
+      }))
+    }
+    if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') return value
+    if (path.length > 160 || !fieldPath.test(path) || path.slice(1).split('/').some((part) => !part) ||
+        typeof value === 'string' && value.length > 500 ||
+        typeof value === 'number' && (!Number.isFinite(value) || Number.isInteger(value) && !Number.isSafeInteger(value))) {
+      throw new Error('正文包含不能转换成参数的字段，请检查路径或默认值长度。')
+    }
+    const plain = key.replace(/[^A-Za-z0-9_.-]+/g, '_').slice(0, 40)
+    const candidate = /^[A-Za-z]/.test(plain) && !reserved.test(plain) ? plain : 'body_parameter'
+    let name = candidate
+    for (let suffix = 2; names.has(name); suffix++) name = candidate + '_' + suffix
+    names.add(name)
+    const type = typeof value === 'boolean' ? 'boolean' : typeof value === 'string' ? 'string' :
+      Number.isInteger(value) ? 'integer' : 'number'
+    inputs.push({ name, type, default: value, body_pointer: path })
+  }
+  const template = visit(body, '', '') as Record<string, unknown>
+  if (parameters.length + inputs.length > maxRequestParameters) {
+    throw new Error('请求参数最多支持 ' + maxRequestParameters + ' 项。')
+  }
+  return { template, parameters: inputs }
+}
+
+function migrateBodyTemplate(bodyText: string, parameters: QueryRow[]) {
+  if (!bodyText) return { bodyText, parameters }
+  try {
+    const source = readObject(bodyText, '请求正文')
+    const { template, parameters: extracted } = extractBodyParameters(source, parameters)
+    return {
+      bodyText: JSON.stringify(template),
+      parameters: [...parameters, ...extracted.map((parameter) => queryRow('body-' + parameter.body_pointer, parameter))],
+    }
+  } catch { return { bodyText, parameters } }
+}
+
 export function initToolDraft(platformId: string, tool = newTool): ToolDraft {
   const { headers, body, parameters, fields, ...details } = tool
+  const inputs = parameters.map((parameter, index) => queryRow('query-' + index, parameter))
   return {
     ...details, platform_id: platformId, headerText: JSON.stringify(headers, null, 2),
-    bodyText: body ? JSON.stringify(body, null, 2) : '',
-    parameters: parameters.map((parameter, index) => queryRow('query-' + index, parameter)),
+    ...migrateBodyTemplate(body ? JSON.stringify(body) : '', inputs),
     fields: fields.map((field, index) => fieldRow('field-' + index, field)),
   }
 }
@@ -54,7 +109,7 @@ export function readToolDraft(storage: Pick<Storage, 'getItem'>, key: string, in
   try {
     const saved = JSON.parse(storage.getItem(key) ?? 'null') as ToolDraft | null
     if (saved?.platform_id === initial.platform_id && Array.isArray(saved.parameters) && Array.isArray(saved.fields)) {
-      return { ...initial, ...saved, id: initial.id || saved.id }
+      return { ...initial, ...saved, ...migrateBodyTemplate(saved.bodyText, saved.parameters), id: initial.id || saved.id }
     }
   } catch { /* A corrupt or unavailable draft does not block the editor. */ }
   return initial

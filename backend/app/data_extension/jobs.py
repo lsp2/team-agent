@@ -34,7 +34,7 @@ class DataAction(BaseModel):
     action: Literal["data_call"] = "data_call"
     catalog: str = Field(pattern=r"^[0-9a-f]{64}$")
     tool_id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,27}$")
-    arguments: dict[str, QueryScalar] = Field(max_length=12)
+    arguments: dict[str, QueryScalar] = Field(max_length=32)
 
 
 class PrivateDataTool(BaseModel):
@@ -42,7 +42,7 @@ class PrivateDataTool(BaseModel):
     id: Identifier
     name: str = Field(min_length=1, max_length=120)
     description: str = Field(min_length=1, max_length=600)
-    parameters: tuple[QueryParameter, ...] = Field(default=(), max_length=12)
+    parameters: tuple[QueryParameter, ...] = Field(default=(), max_length=32)
 
 
 class PrivateDataCatalog(BaseModel):

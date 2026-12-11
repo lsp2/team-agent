@@ -71,3 +71,16 @@ test('POST body paths survive re-editing and use typed preview overrides without
   assert.equal(toolDefinition(draft, platform, true).parameters[0].default, false)
   assert.throws(() => toolDefinition({ ...draft, method: 'GET' }, platform), /仅 POST/)
 })
+
+test('imported JSON scalars become editable typed rows without a second copy of their values', () => {
+  const { extractBodyParameters } = module.exports
+  const original = { limit: 0, outer: { limit: 2, enabled: false }, tags: ['red', 'blue'], extra: null }
+  const { template, parameters } = extractBodyParameters(original, [queryRow('url-limit', 'limit')])
+  assert.deepEqual(template, { outer: {}, tags: [null, null], extra: null })
+  assert.deepEqual(parameters.map(({ name, type, default: value, body_pointer: path }) => [name, type, value, path]), [
+    ['limit_2', 'integer', 0, '/limit'], ['limit_3', 'integer', 2, '/outer/limit'],
+    ['enabled', 'boolean', false, '/outer/enabled'], ['body_parameter', 'string', 'red', '/tags/0'],
+    ['body_parameter_2', 'string', 'blue', '/tags/1'],
+  ])
+  assert.equal(original.outer.enabled, false)
+})

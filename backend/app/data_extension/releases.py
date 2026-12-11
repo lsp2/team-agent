@@ -16,6 +16,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.browser_extension.releases import PUBLISH_PERMISSION, database
 from app.db import Base
+from app.extension_versions import VERSION_PATTERN, next_release_number, release_number, version_order
 from app.identity import Principal, require
 from app.identity.models import Tenant
 from .config import Catalog
@@ -26,8 +27,7 @@ STUDIO = Path(__file__).with_name("dist")
 MAX_ARCHIVE = 768 * 1024
 MAX_CATALOG = 512 * 1024
 BUILTIN = json.loads((ASSETS / "manifest.json").read_text())["version"]
-BUILTIN_PATCH = int(BUILTIN.rsplit(".", 1)[1])
-VERSION = r"^1\.0\.(0|[1-9][0-9]{0,4})$"
+BUILTIN_PATCH = version_order(BUILTIN)
 
 
 class DataRelease(Base):
@@ -50,7 +50,7 @@ def release_patch(row):
 
 
 def release_version(row):
-    return f"1.0.{release_patch(row)}"
+    return release_number(release_patch(row))
 
 
 def catalog_from(row):
@@ -70,7 +70,7 @@ def metadata(row, principal):
     patch = release_patch(row)
     catalog = catalog_from(row)
     return {
-        "version": release_version(row), "next_version": f"1.0.{patch + 1}" if patch < 65535 else None,
+        "version": release_version(row), "next_version": next_release_number(patch),
         "description": row.description if row else "", "published_at": row.published_at.isoformat() if row else None,
         "can_publish": can_publish(principal), "tool_count": len(catalog.tools),
         "fingerprint": fingerprint(catalog, release_version(row)),
@@ -176,10 +176,10 @@ def require_publish(actor):
 
 
 def expected_version(row, version):
-    patch = release_patch(row) + 1
-    if patch > 65535 or version != f"1.0.{patch}":
+    patch = release_patch(row)
+    if not (expected := next_release_number(patch)) or version != expected:
         raise HTTPException(409, "版本已变更或达到上限，请刷新后重新打包")
-    return patch
+    return patch + 1
 
 
 def publish(request, data, version, description, actor):
@@ -187,7 +187,7 @@ def publish(request, data, version, description, actor):
     with database(request).session() as db, db.begin():
         db.scalar(select(Tenant.id).where(Tenant.id == actor.tenant_id).with_for_update())
         current = latest(db, actor.tenant_id)
-        if current and f"1.0.{current.patch}" == version and catalog_from(current) == catalog:
+        if current and release_number(current.patch) == version and catalog_from(current) == catalog:
             return metadata(current, actor)
         row = DataRelease(tenant_id=actor.tenant_id, patch=expected_version(current, version),
                           catalog=catalog.model_dump(mode="json"), description=description.strip(),
@@ -197,7 +197,7 @@ def publish(request, data, version, description, actor):
 
 
 @router.post("/releases", status_code=201)
-async def upload_release(request: Request, version: str = Query(pattern=VERSION), description: str = Query("", max_length=2000),
+async def upload_release(request: Request, version: str = Query(pattern=VERSION_PATTERN), description: str = Query("", max_length=2000),
                          actor: Principal = Depends(require(PUBLISH_PERMISSION))):
     from starlette.concurrency import run_in_threadpool
 

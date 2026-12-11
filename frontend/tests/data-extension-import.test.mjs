@@ -50,3 +50,14 @@ test('Fetch URL parameters become editable items with their original values', ()
   ]);
   assert.equal(result.url, 'https://sales.example/items?tags=a&tags=b');
 });
+
+test('Fetch import enables generated x-client for case-insensitive object and tuple headers', () => {
+  for (const headers of [{ 'X-Client': 'old-browser-value' }, [['x-client', 'old-browser-value']]]) {
+    const request = importFetch('fetch("https://sales.example/api", ' +
+      JSON.stringify({ method: 'POST', headers, body: '{"active":false}' }) + ')')
+    assert.equal(request.kind, 'request')
+    assert.deepEqual(request.dynamic_headers, ['x-client'])
+    assert.deepEqual(request.headers, {})
+    assert.deepEqual(request.body, { active: false })
+  }
+})

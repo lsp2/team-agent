@@ -49,7 +49,10 @@ export function importFetch(code: string): ImportedFetch {
   if (method !== 'GET' && method !== 'POST') throw new Error('只支持 GET 和用于查询的 POST')
   const headers: DataRequest['headers'] = {}
   const dynamic_headers: DataRequest['dynamic_headers'] = []
-  for (const [key, value] of Object.entries(init.headers === undefined ? {} : object(init.headers))) {
+  const inputHeaders = Array.isArray(init.headers) ? init.headers : Object.entries(init.headers === undefined ? {} : object(init.headers))
+  for (const header of inputHeaders) {
+    if (!Array.isArray(header) || header.length !== 2 || typeof header[0] !== 'string') throw new Error('请求头格式无效')
+    const [key, value] = header
     const name = key.toLowerCase()
     if (name === 'x-client') {
       if (!dynamic_headers.length) dynamic_headers.push('x-client')
@@ -88,7 +91,7 @@ export function extractQueryParameters(address: string) {
   const parameters: QueryParameter[] = []
   for (const key of new Set(url.searchParams.keys())) {
     const values = url.searchParams.getAll(key)
-    if (parameters.length === 12 || values.length !== 1 || values[0].length > 500 ||
+    if (parameters.length === 32 || values.length !== 1 || values[0].length > 500 ||
         !/^[A-Za-z][A-Za-z0-9_.-]{0,48}$/.test(key) || sensitive.test(key) ||
         ['__proto__', 'prototype', 'constructor'].includes(key)) continue
     parameters.push({ name: key, type: 'string', default: values[0] })
