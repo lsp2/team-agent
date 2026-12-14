@@ -122,24 +122,6 @@ async function requestWorkbenchCatalog(origin, update) {
   }
 }
 
-async function requestBrowserScriptDraft(origin, task) {
-  if (location.origin !== origin) return { error: '工作台页面已更改' };
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 25_000);
-  try {
-    const response = await fetch('/api/v1/connectors/data-extension/script-draft', {
-      method: 'POST', credentials: 'same-origin', redirect: 'error', signal: controller.signal,
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ task }),
-    });
-    const data = await response.json();
-    return response.ok ? data : { error: typeof data.detail === 'string' ? data.detail : '无法生成脚本工具草稿' };
-  } catch {
-    return { error: '脚本工具草稿模型暂时未响应' };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 function loginTargets(platforms, drafts, workbench) {
   const targets = platforms
     .filter((platform) => httpURL(platform.login_url, true).origin !== workbench)

@@ -6,13 +6,11 @@ from hashlib import sha256
 from io import BytesIO
 import json
 from pathlib import Path
-from typing import Literal
 from zlib import error as DecompressionError
 from urllib.parse import quote
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import Field
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, select
 from sqlalchemy.orm import Mapped, mapped_column
@@ -22,9 +20,7 @@ from app.db import Base
 from app.extension_versions import VERSION_PATTERN, next_release_number, release_number, version_order
 from app.identity import Principal, require
 from app.identity.models import Tenant
-from app.providers import ModelProvider
-from app.schemas import Chat
-from .config import Catalog, Definition, Identifier, Label
+from .config import Catalog
 
 router = APIRouter(prefix="/connectors/data-extension", tags=["data extension"])
 ASSETS = Path(__file__).with_name("assets")
@@ -222,46 +218,6 @@ async def upload_catalog(request: Request, tenant_id: str, user_id: str, revisio
             raise HTTPException(413, "工具配置不能超过 512 KiB")
         data.extend(chunk)
     return await run_in_threadpool(publish_catalog, request, data, revision, actor)
-
-
-class ScriptDraftRequest(Definition):
-    task: str = Field(min_length=1, max_length=1200)
-
-
-class ScriptDraft(Definition):
-    browser_script: Literal["page_headings", "table_rows"]
-    id: Identifier
-    name: Label
-    description: str = Field(min_length=1, max_length=600)
-
-
-@router.post("/script-draft", response_model=ScriptDraft)
-async def draft_browser_script(request: Request, payload: ScriptDraftRequest,
-                               actor: Principal = Depends(require("agents.write"))):
-    if not actor.allows("agents.read"):
-        raise HTTPException(403, "当前账号无权配置智能体工具")
-    config = request.app.state.config
-    if not config.browser_script_model_url or not config.browser_script_model_name:
-        raise HTTPException(503, "浏览器脚本草稿模型尚未配置")
-    model = ModelProvider(request.app.state.skills_client, config.browser_script_model_url, config.browser_script_model_key)
-    reply = await model.chat(Chat(model=config.browser_script_model_name, messages=[
-        {"role": "system", "content": (
-            "为浏览器只读工具生成 JSON 草稿，字段仅有 browser_script、id、name、description。"
-            "browser_script 只能为 page_headings（提取页面标题与章节）或 table_rows（按表格序号读取可见数据）。"
-            "id 用小写字母开头，仅含小写字母、数字、下划线，最多 28 字符。"
-            "不生成 JavaScript、网页地址或凭据。需求与两个内置入口均不匹配时返回空对象。"
-        )},
-        {"role": "user", "content": payload.task},
-    ]))
-    content = reply.choices[0].message.content.strip() if reply.choices else ""
-    if content.startswith("```") and content.endswith("```"):
-        content = content.partition("\n")[2].removesuffix("```").strip()
-    try:
-        if len(content) > 4000:
-            raise ValueError
-        return ScriptDraft.model_validate_json(content)
-    except ValueError:
-        raise HTTPException(422, "模型未生成能匹配内置浏览器脚本的工具草稿") from None
 
 
 @router.get("/download")

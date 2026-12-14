@@ -10,7 +10,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useRoute } from '@/lib/router'
-import { loginFields, type ApiLogin, type Catalog, type DataTool, type DataRequest, type Platform, type ProbeSuccess } from './catalog'
+import { loginFields, type ApiLogin, type Catalog, type DataRequest, type Platform, type ProbeSuccess } from './catalog'
 import { Checkbox } from '@/components/ui/checkbox'
 import { FetchImport, InlineFeedback, errorText, type Feedback } from './editor-controls'
 import { connectPlatform, forgetPlatformLogin, packExtension, platformStatuses, syncPrivateCatalog, workbenchCatalog, type ConnectionStatus, type StudioReply } from './studio-api'
@@ -18,7 +18,6 @@ import { PlatformConnection } from './platform-connection'
 import { RemoteConfiguration } from './remote-configuration'
 import { formId, identifierPattern, toolDraftKey } from './tool-draft'
 import { ToolForm } from './tool-form'
-import { BrowserScriptForm } from './browser-script-form'
 
 const newPlatform: Platform = { id: '', name: '', login_url: '', probe_url: null }
 const defaultApi: ApiLogin = { url: '', token_pointer: null, fields: [
@@ -266,15 +265,13 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
   const platformId = /^platforms\/([a-z][a-z0-9_]{0,27})\/tools$/.exec(route)?.[1]
   const openPlatform = draft.platforms.find((platform) => platform.id === platformId)
   const tools = openPlatform ? draft.tools.filter((tool) => tool.platform_id === openPlatform.id) : []
-  type Editor = { route: string; id?: string; browserScript?: boolean }
+  type Editor = { route: string; id?: string }
   const editorKey = 'data-extension-active-editor'
   const [editing, selectEditor] = useState<Editor | undefined>(() => {
     try { return JSON.parse(sessionStorage.getItem(editorKey) ?? 'null') as Editor | undefined }
     catch { return undefined }
   })
   const editor = editing?.route === route ? editing : undefined
-  const editedTool = tools.find((item) => item.id === editor?.id)
-  const browserScript = !!(editor?.browserScript || editedTool?.browser_script)
   const [connecting, setConnecting] = useState<{ platform: Platform; reply?: StudioReply }>()
   const [connectingId, setConnectingId] = useState<string>()
   const [statuses, setStatuses] = useState<Record<string, ConnectionStatus>>({})
@@ -345,12 +342,6 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
     return true
   }
 
-  function saveTool(value: DataTool) {
-    if (!editor?.id && draft.tools.some((item) => item.id === value.id)) throw new Error('工具标识已存在')
-    const next = editor?.id ? draft.tools.map((item) => item.id === editor.id ? value : item) : [...draft.tools, value]
-    if (!saveDraft({ ...draft, tools: next })) throw new Error('无法保存配置，当前内容仍保留在抽屉中。')
-  }
-
   function savePlatform(value: Platform) {
     if (!editor?.id && draft.platforms.some((item) => item.id === value.id)) throw new Error('平台标识已存在')
     const login = new URL(value.login_url)
@@ -368,7 +359,7 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
       ? draft.platforms.map((item) => item.id === editor.id ? value : item)
       : [...draft.platforms, value]
     const tools = draft.tools.map((tool) => tool.platform_id === value.id
-      ? { ...tool, url: platformURL(login.origin, endpointPath(tool.url), !!tool.browser_script) }
+      ? { ...tool, url: platformURL(login.origin, endpointPath(tool.url)) }
       : tool)
     const previous = draft.platforms.find((item) => item.id === value.id)
     const addressChanged = previous && new URL(previous.login_url).origin !== login.origin
@@ -417,17 +408,16 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
           <Button variant='outline' disabled={(!nextVersion && !scopeKey) || saving} onClick={() => void pack()}>
             <Download />{saving ? '正在打包…' : '打包新版本'}
           </Button>
-          {openPlatform && <Button variant='outline' onClick={() => setEditing({ route, browserScript: true })}><Plus />添加浏览器脚本</Button>}
           <Button onClick={() => setEditing({ route })}><Plus />{openPlatform ? '添加业务工具' : '添加平台'}</Button>
         </div>
       </div>
       <InlineFeedback feedback={feedback} />
       {openPlatform ? (
         <Table>
-          <TableHeader><TableRow><TableHead>工具名称</TableHead><TableHead>接口或页面</TableHead><TableHead>操作</TableHead></TableRow></TableHeader>
+          <TableHeader><TableRow><TableHead>工具名称</TableHead><TableHead>接口</TableHead><TableHead>操作</TableHead></TableRow></TableHeader>
           <TableBody>
             {tools.map((item) => <TableRow key={item.id}>
-              <TableCell>{item.name}</TableCell><TableCell className='max-w-md truncate'>{item.browser_script ? '浏览器脚本' : item.method} {item.url}</TableCell>
+              <TableCell>{item.name}</TableCell><TableCell className='max-w-md truncate'>{item.method} {item.url}</TableCell>
               <TableCell><div className='flex gap-2'><Button size='sm' variant='outline' onClick={() => setEditing({ route, id: item.id })}>配置</Button>
                 <Button size='icon-sm' variant='destructive' aria-label={'移除 ' + item.name}
                   onClick={() => {
@@ -470,13 +460,15 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
         onStatus={(status) => setStatuses((current) => ({ ...current, [connecting.platform.id]: status }))}
         onClose={() => setConnecting(undefined)} />}
       {editor && <ConfigurationDrawer key={editor.id ?? route} toolEditor={!!openPlatform}
-        title={openPlatform ? (browserScript ? (editor.id ? '编辑浏览器脚本工具' : '添加浏览器脚本工具') : (editor.id ? '编辑业务工具' : '添加业务工具')) : (editor.id ? '编辑平台' : '添加平台')}
-        description={openPlatform ? openPlatform.name + (browserScript ? '的页面与脚本入口' : '的接口与返回字段') : '配置登录方式和验证规则。保存后可在平台列表连接。'}
+        title={openPlatform ? (editor.id ? '编辑业务工具' : '添加业务工具') : (editor.id ? '编辑平台' : '添加平台')}
+        description={openPlatform ? openPlatform.name + '的接口与返回字段' : '配置登录方式和验证规则。保存后可在平台列表连接。'}
         onClose={() => setEditing(undefined)}>
-        {openPlatform ? (
-          browserScript ? <BrowserScriptForm platform={openPlatform} tool={editedTool} scopeKey={scopeKey} onSave={saveTool} />
-            : <ToolForm platform={openPlatform} tool={editedTool} onSave={saveTool} />
-        ) : <PlatformForm platform={draft.platforms.find((item) => item.id === editor.id)} onSave={savePlatform} />}
+        {openPlatform ? <ToolForm platform={openPlatform} tool={tools.find((item) => item.id === editor.id)}
+          onSave={(value) => {
+            if (!editor.id && draft.tools.some((item) => item.id === value.id)) throw new Error('工具标识已存在')
+            const next = editor.id ? draft.tools.map((item) => item.id === editor.id ? value : item) : [...draft.tools, value]
+            if (!saveDraft({ ...draft, tools: next })) throw new Error('无法保存配置，当前内容仍保留在抽屉中。')
+          }} /> : <PlatformForm platform={draft.platforms.find((item) => item.id === editor.id)} onSave={savePlatform} />}
       </ConfigurationDrawer>}
     </section>
   )
