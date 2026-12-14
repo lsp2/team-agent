@@ -1,3 +1,4 @@
+import { TablePagination, useLocalTablePage } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { StatusBadge } from '@/components/status-badge'
 import { ScopeBadge } from '@/components/scope-badge'
@@ -282,6 +283,7 @@ function ModelTable({ models, editable, busy, refreshing, refresh, edit, remove 
     (modality === 'all' || model.multimodal === (modality === 'multi')) &&
     (defaultEnabled === 'all' || model.enabled_by_default === (defaultEnabled === 'enabled'))
   )
+  const page = useLocalTablePage(rows, modality + ':' + defaultEnabled)
   return (
     <div className='grid gap-3'>
       <div className='flex flex-wrap items-center gap-2'>
@@ -294,7 +296,7 @@ function ModelTable({ models, editable, busy, refreshing, refresh, edit, remove 
         <TableHead>显示名称</TableHead><TableHead>模型标识</TableHead><TableHead>上下文窗口</TableHead><TableHead>配置</TableHead>
         {editable && <TableHead className='text-right'>操作</TableHead>}
       </TableRow></TableHeader>
-      <TableBody>{rows.map(({ model, index }) => (
+      <TableBody>{page.rows.map(({ model, index }) => (
         <TableRow key={model.name}>
           <TableCell className='min-w-24 break-all font-medium'>{model.display_name}</TableCell>
           <TableCell className='min-w-24 break-all'>{model.name}</TableCell>
@@ -311,6 +313,7 @@ function ModelTable({ models, editable, busy, refreshing, refresh, edit, remove 
         </TableRow>
       ))}</TableBody>
     </Table> : <p className='rounded-md border px-3 py-6 text-center text-sm text-muted-foreground'>当前筛选下暂无 LLM 模型</p>}
+      <TablePagination {...page.pagination} />
     </div>
   )
 }

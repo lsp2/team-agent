@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import APIRouter, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
@@ -11,6 +11,7 @@ from .governance import ensure_manager, manages_identity
 from .http import DatabaseSession, Principal
 from .models import Role, RoleRevision, User
 from .service import DEFAULT_PERMISSIONS, update_role
+from app.pagination import Page
 from app.sharing import permits
 from app.sharing_permissions import REVIEW_PERMISSION, TEAM_PERMISSIONS
 
@@ -61,6 +62,7 @@ class RoleView(BaseModel):
 
 
 class RoleList(BaseModel):
+    total: int | None = None
     items: list[RoleView]
 
 
@@ -102,15 +104,20 @@ def role_assignments():
     return select(User.id).where(User.tenant_id == Role.tenant_id, User.role == Role.slug).exists()
 
 
-@router.get("", response_model=RoleList)
-def list_roles(actor: DirectoryPrincipal, db: DatabaseSession, response: Response):
+@router.get("", response_model=RoleList, response_model_exclude_unset=True)
+def list_roles(actor: DirectoryPrincipal, db: DatabaseSession, response: Response,
+               page: Annotated[Page, Depends()], kind: str | None = None):
     response.headers["Cache-Control"] = "no-store"
-    roles = db.execute(
-        select(Role, RoleRevision, role_assignments()).outerjoin(
-            RoleRevision, (RoleRevision.tenant_id == Role.tenant_id) & (RoleRevision.slug == Role.slug),
-        ).where(Role.tenant_id == actor.tenant_id).order_by(Role.slug)
-    )
-    return RoleList(items=[view(role, revision, actor, assigned) for role, revision, assigned in roles])
+    query = select(Role, RoleRevision, role_assignments()).outerjoin(
+        RoleRevision, (RoleRevision.tenant_id == Role.tenant_id) & (RoleRevision.slug == Role.slug),
+    ).where(Role.tenant_id == actor.tenant_id)
+    if kind:
+        built_in = Role.slug.in_(DEFAULT_PERMISSIONS)
+        query = query.where(built_in if kind == "builtin" else ~built_in)
+    query, total = page.apply(db, query.order_by(Role.slug))
+    roles = db.execute(query)
+    return RoleList(items=[view(role, revision, actor, assigned) for role, revision, assigned in roles],
+                    **({"total": total} if total is not None else {}))
 
 
 @router.get("/permissions", response_model=PermissionList)

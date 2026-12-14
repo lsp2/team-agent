@@ -1,8 +1,10 @@
+import { TablePagination, TABLE_PAGE_SIZE, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { WithdrawApprovalConfirmation } from '@/features/approvals/withdraw-confirmation'
 import { StatusBadge } from '@/components/status-badge'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { UserDisplay } from '@/components/user-display'
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Search, Plus, ChevronRight, RotateCw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { ScopeBadge } from '@/components/scope-badge'
@@ -21,7 +23,6 @@ const labels: Record<Visibility, string> = { private: '个人', shared: '被授�
 const errorText = (failure: unknown) => failure instanceof Error ? failure.message : '请求失败，请重试。'
 
 export function LibraryList({ scope, onOpen, canWrite, canShare }: { scope: string; onOpen: (library: Library) => void; canWrite: boolean; canShare: boolean }) {
-  const [items, setItems] = useState<Library[]>([])
   const [withdrawing, setWithdrawing] = useState<Library>()
   const [filter, setFilter] = useState('all')
   const [permission, setPermission] = useState('all')
@@ -39,19 +40,15 @@ export function LibraryList({ scope, onOpen, canWrite, canShare }: { scope: stri
   const [searchDone, setSearchDone] = useState(false)
   const [searching, setSearching] = useState(false)
   const [searchFailed, setSearchFailed] = useState(false)
-  const [loading, setLoading] = useState(true)
-  const [loadFailed, setLoadFailed] = useState(false)
 
-  const refresh = useCallback(async () => {
-    setLoading(true); setLoadFailed(false)
-    try {
-      const result = await getLibraries({ visibility: filter, q: query, permission })
-      setItems(result.items)
-    } catch (failure) {
-      setLoadFailed(true); toast.error('知识库加载失败，请重试。', { description: errorText(failure) })
-    } finally { setLoading(false) }
-  }, [filter, query, permission])
-  useEffect(() => { void refresh() }, [refresh])
+  const paging = useServerTablePage([filter, query, permission].join(':'))
+  const { offset } = paging
+  const libraries = useQuery({
+    queryKey: ['knowledge-library-list', scope, filter, query, permission, offset],
+    queryFn: ({ signal }) => getLibraries({ visibility: filter, q: query, permission, offset, limit: TABLE_PAGE_SIZE }, signal),
+  })
+  const { items = [], total = 0 } = libraries.data ?? {}
+  const { refetch: refresh, isFetching: loading, isError: loadFailed } = libraries
 
   async function submitLibrary(event: FormEvent) {
     event.preventDefault(); setCreating(true)
@@ -118,6 +115,7 @@ export function LibraryList({ scope, onOpen, canWrite, canShare }: { scope: stri
           </TableRow>)}</TableBody>
         </Table>
       ) : <EmptyView text='没有符合条件的知识库' />}
+      <TablePagination {...paging} pageCount={tablePageCount(total)} pending={loading} />
     </section>
 
     {withdrawing?.withdraw_approval_id && <WithdrawApprovalConfirmation id={withdrawing.withdraw_approval_id}

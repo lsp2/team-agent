@@ -143,4 +143,5 @@ class Detail(Summary):
 
 
 class AgentList(Payload):
+    total: int | None = None
     items: list[Summary]

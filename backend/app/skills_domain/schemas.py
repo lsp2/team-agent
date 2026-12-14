@@ -49,6 +49,7 @@ class SkillView(SkillSummary):
 
 class SkillList(Payload):
     items: list[SkillSummary]
+    total: int
 
 
 class AgentView(Payload):
@@ -64,6 +65,7 @@ class AgentView(Payload):
 
 class AgentList(Payload):
     items: list[AgentView]
+    total: int
 
 
 class HubConflictQuery(Payload):
@@ -98,4 +100,5 @@ class SkillBindingView(Payload):
 
 class AgentSkills(Payload):
     agent_id: str
+    total: int
     items: list[SkillBindingView]

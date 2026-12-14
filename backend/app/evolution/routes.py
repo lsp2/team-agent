@@ -1,7 +1,7 @@
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
@@ -11,6 +11,7 @@ from app.agents_domain.routes import Reader, Writer, _db
 from app.automation.tasks import AutomationTask
 from app.chat import ChatSession, get_agent
 from app.identity.audit import record
+from app.pagination import Page
 from app.platform_domain import PlatformRecord
 
 from .models import Direction, Experience, LearningJob, Revision, Usage
@@ -351,12 +352,14 @@ def put_settings(payload: SettingsInput, request: Request, principal: Writer):
 
 
 @router.get("/directions")
-def list_directions(request: Request, principal: Reader):
+def list_directions(request: Request, principal: Reader, page: Page = Depends()):
     with _db(request).session() as db:
-        rows = db.scalars(select(Direction).where(Direction.tenant_id == principal.tenant_id)
-                          .order_by(Direction.name, Direction.id))
+        query = select(Direction).where(Direction.tenant_id == principal.tenant_id).order_by(Direction.name, Direction.id)
+        query, total = page.apply(db, query)
+        rows = db.scalars(query)
         return {"items": [{"id": row.id, "business": row.business, "name": row.name,
-                           "description": row.description, "method": row.method} for row in rows]}
+                           "description": row.description, "method": row.method} for row in rows],
+                **({"total": total} if total is not None else {})}
 
 
 @router.post("/directions", status_code=201)

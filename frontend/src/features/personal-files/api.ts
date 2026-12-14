@@ -33,8 +33,8 @@ export const personalFiles = {
   mentions: (q: string, signal: AbortSignal) =>
     request<{ items: FileMention[] }>('/mentions?' + new URLSearchParams({ q }), { signal }),
   tree: (signal: AbortSignal) => request<{ items: Entry[] }>('/tree', { signal }),
-  list: (parent: string | null, q: string, sort: Sort, reverse: boolean, offset: number, signal?: AbortSignal) => {
-    const search = new URLSearchParams({ q, sort, reverse: String(reverse), offset: String(offset) })
+  list: (parent: string | null, q: string, sort: Sort, reverse: boolean, offset: number, signal?: AbortSignal, limit = 200) => {
+    const search = new URLSearchParams({ q, sort, reverse: String(reverse), offset: String(offset), limit: String(limit) })
     if (parent) search.set('parent_id', parent)
     return request<Listing>('/entries?' + search, { signal })
   },

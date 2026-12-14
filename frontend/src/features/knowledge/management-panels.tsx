@@ -1,3 +1,5 @@
+import { useQuery } from '@tanstack/react-query'
+import { TablePagination, TABLE_PAGE_SIZE, tablePageCount, useLocalTablePage, useServerTablePage } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { formatTableDate } from '@/lib/table-date'
 import { useEffect, useId, useState, type FormEvent } from 'react'
@@ -36,6 +38,8 @@ export function GraphPanel({ libraryId }: { libraryId: string }) {
     .map(value => ['relation:' + value, value === 'contains' ? '包含' : value]))
   const nodes = (graph?.nodes ?? []).filter(node => nodeType === 'all' || node.type === nodeType)
   const edges = (graph?.edges ?? []).filter(edge => relation === 'all' || 'relation:' + edge.relation === relation)
+  const nodePage = useLocalTablePage(nodes, libraryId + nodeType)
+  const edgePage = useLocalTablePage(edges, libraryId + relation)
   return <section className='space-y-3 pt-3'>
     {graph && <Badge variant='outline'>{graph.configured ? '图谱服务已配置' : '图谱服务未配置'}</Badge>}
     <p className='text-sm text-muted-foreground'>未配置图谱服务时展示目录与文档的包含关系。</p>
@@ -46,39 +50,36 @@ export function GraphPanel({ libraryId }: { libraryId: string }) {
     </div>
     {failed && <p role='status' className='text-sm text-muted-foreground'>暂无可用的图谱数据。</p>}
     {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载图谱…</p> : graph?.nodes.length ? <div className='grid gap-3 md:grid-cols-2'>
-      <Table><TableHeader><TableRow><TableHead>节点</TableHead><TableHead>类型</TableHead></TableRow></TableHeader><TableBody>{nodes.map((node) => <TableRow key={node.id}><TableCell>{node.name}</TableCell><TableCell>{node.type === 'folder' ? '目录' : '文档'}</TableCell></TableRow>)}</TableBody></Table>
-      <Table><TableHeader><TableRow><TableHead>来源</TableHead><TableHead>关系</TableHead><TableHead>目标</TableHead></TableRow></TableHeader><TableBody>{edges.map((edge, index) => <TableRow key={edge.from + edge.to + index}><TableCell>{graph.nodes.find((node) => node.id === edge.from)?.name || edge.from}</TableCell><TableCell>{relationOptions['relation:' + edge.relation]}</TableCell><TableCell>{graph.nodes.find((node) => node.id === edge.to)?.name || edge.to}</TableCell></TableRow>)}</TableBody></Table>
+      <div><Table><TableHeader><TableRow><TableHead>节点</TableHead><TableHead>类型</TableHead></TableRow></TableHeader><TableBody>{nodePage.rows.map((node) => <TableRow key={node.id}><TableCell>{node.name}</TableCell><TableCell>{node.type === 'folder' ? '目录' : '文档'}</TableCell></TableRow>)}</TableBody></Table><TablePagination {...nodePage.pagination} /></div>
+      <div><Table><TableHeader><TableRow><TableHead>来源</TableHead><TableHead>关系</TableHead><TableHead>目标</TableHead></TableRow></TableHeader><TableBody>{edgePage.rows.map((edge, index) => <TableRow key={edge.from + edge.to + index}><TableCell>{graph.nodes.find((node) => node.id === edge.from)?.name || edge.from}</TableCell><TableCell>{relationOptions['relation:' + edge.relation]}</TableCell><TableCell>{graph.nodes.find((node) => node.id === edge.to)?.name || edge.to}</TableCell></TableRow>)}</TableBody></Table><TablePagination {...edgePage.pagination} /></div>
     </div> : graph ? <EmptyView text='暂无图谱节点' /> : null}
   </section>
 }
 
 export function GrantsPanel({ library }: { library: Library }) {
-  const [items, setItems] = useState<Grant[]>([])
   const [subjectFilter, setSubjectFilter] = useState('all')
   const [permissionFilter, setPermissionFilter] = useState('all')
   const [expiryFilter, setExpiryFilter] = useState('all')
-  const currentTime = Date.now()
-  const rows = items.filter(grant =>
-    (subjectFilter === 'all' || grant.subject_type === subjectFilter) &&
-    (permissionFilter === 'all' || grant.permission === permissionFilter) &&
-    (expiryFilter === 'all' || (grant.expires_at === null ? 'permanent' : Date.parse(grant.expires_at) <= currentTime ? 'expired' : 'valid') === expiryFilter)
-  )
+  const paging = useServerTablePage(JSON.stringify([library.id, subjectFilter, permissionFilter, expiryFilter]))
+  const params = new URLSearchParams({ offset: String(paging.offset), limit: String(TABLE_PAGE_SIZE) })
+  if (subjectFilter !== 'all') params.set('subject', subjectFilter)
+  if (permissionFilter !== 'all') params.set('permission', permissionFilter)
+  if (expiryFilter !== 'all') params.set('expiry', expiryFilter)
+  const requestKey = params.toString()
   const formId = useId()
   const [subjectType, setSubjectType] = useState<GrantSubjectType>('user')
   const [subject, setSubject] = useState<GrantSubject | null>(null)
   const [permission, setPermission] = useState<Grant['permission']>('read')
   const [expiry, setExpiry] = useState('')
   const [dialogOpen, setDialogOpen] = useState(false)
-  const [failed, setFailed] = useState(false)
-  const [loading, setLoading] = useState(true)
   const [adding, setAdding] = useState(false)
-  const refresh = async () => {
-    setFailed(false); setLoading(true)
-    try { setItems((await request<{ items: Grant[] }>(libraryPath(library.id) + '/grants')).items) }
-    catch (failure) { setFailed(true); report('授权列表加载失败，请重试。', failure) }
-    finally { setLoading(false) }
-  }
-  useEffect(() => { void refresh() }, [library.id])
+  const grants = useQuery({
+    queryKey: ['knowledge-library-grants', library.id, requestKey],
+    queryFn: ({ signal }) => request<{ items: Grant[]; total: number }>(libraryPath(library.id) + '/grants?' + requestKey, { signal }),
+    enabled: library.access === 'manage',
+  })
+  const { items = [], total = 0 } = grants.data ?? {}
+  const { refetch: refresh, isFetching: loading, isError: failed } = grants
   async function add(event: FormEvent) {
     event.preventDefault()
     if (!subject || adding) return
@@ -116,7 +117,8 @@ export function GrantsPanel({ library }: { library: Library }) {
       <TableFilter label='授权有效期' allLabel='全部有效期' options={{ permanent: '永久', valid: '未到期', expired: '已到期' }} value={expiryFilter} onChange={setExpiryFilter} />
       <TableRefresh busy={loading} refresh={() => void refresh()} />
     </div>
-    {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载授权…</p> : rows.length ? <Table><TableHeader><TableRow><TableHead>主体</TableHead><TableHead>权限</TableHead><TableHead>到期时间</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader><TableBody>{rows.map((grant) => <TableRow key={grant.subject_type + ':' + grant.subject_id}><TableCell>{grant.subject_type === 'user' ? '用户' : '智能体'} · <span title={grant.subject_id}>{grant.subject_name ?? grant.subject_id}</span></TableCell><TableCell>{libraryPermissionLabels[grant.permission]}</TableCell><TableCell>{grant.expires_at ? formatTableDate(grant.expires_at) : '永久'}</TableCell><TableCell className='text-right'><Button variant='outline' size='sm' onClick={() => void revoke(grant)}>撤销授权</Button></TableCell></TableRow>)}</TableBody></Table> : !failed ? <EmptyView text='当前筛选下暂无授权记录' /> : null}
+    {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载授权…</p> : items.length ? <Table><TableHeader><TableRow><TableHead>主体</TableHead><TableHead>权限</TableHead><TableHead>到期时间</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader><TableBody>{items.map((grant) => <TableRow key={grant.subject_type + ':' + grant.subject_id}><TableCell>{grant.subject_type === 'user' ? '用户' : '智能体'} · <span title={grant.subject_id}>{grant.subject_name ?? grant.subject_id}</span></TableCell><TableCell>{libraryPermissionLabels[grant.permission]}</TableCell><TableCell>{grant.expires_at ? formatTableDate(grant.expires_at) : '永久'}</TableCell><TableCell className='text-right'><Button variant='outline' size='sm' onClick={() => void revoke(grant)}>撤销授权</Button></TableCell></TableRow>)}</TableBody></Table> : failed ? <Button variant='outline' onClick={() => void refresh()}>重新加载授权列表</Button> : <EmptyView text='当前筛选下暂无授权记录' />}
+    <TablePagination {...paging} pageCount={tablePageCount(total)} pending={loading} />
     <Dialog open={dialogOpen} onOpenChange={(open) => { if (!adding) setDialogOpen(open) }}>
       <DialogContent showCloseButton={!adding} className='flex max-h-[calc(100dvh-2rem)] min-w-0 flex-col sm:max-w-lg'>
         <DialogHeader>

@@ -1,6 +1,8 @@
+import { useQuery } from '@tanstack/react-query'
+import { TablePagination, TABLE_PAGE_SIZE, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { formatTableDate } from '@/lib/table-date'
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { FileText, Folder as FolderIcon, Folders, FolderPlus, Search, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { FileTree, FileTreeActions, FileTreeFile, FileTreeFolder } from '@/components/ai-elements/file-tree'
@@ -30,11 +32,11 @@ const enc = encodeURIComponent
 const errText = (failure: unknown) => failure instanceof Error ? failure.message : '请求失败'
 const formatSize = (bytes: number) => bytes < 1024 * 1024 ? (bytes / 1024).toFixed(1) + ' KiB' : (bytes / 1024 / 1024).toFixed(1) + ' MiB'
 
+type TreeDocument = Pick<LibraryDocument, 'id' | 'name' | 'folder_id' | 'size' | 'content_type'>
+
 export function DocumentPanel({ library, scope, canUpload }: { library: Library; scope: string; canUpload: boolean }) {
-  const [folders, setFolders] = useState<Folder[]>([])
-  const [documents, setDocuments] = useState<LibraryDocument[]>([])
   const [folderId, setFolderId] = useState('')
-  const [selectedDoc, setSelectedDoc] = useState<LibraryDocument>()
+  const [selectedDoc, setSelectedDoc] = useState<TreeDocument>()
   const [expandedFolders, setExpandedFolders] = useState(new Set<string>())
   const [query, setQuery] = useState('')
   const [type, setType] = useState('all')
@@ -45,77 +47,52 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
   const [folderOpen, setFolderOpen] = useState(false)
   const [folderSaving, setFolderSaving] = useState(false)
   const [uploadOpen, setUploadOpen] = useState(false)
-  const [loadFailed, setLoadFailed] = useState(false)
-  const [loading, setLoading] = useState(true)
   const [deleteDoc, setDeleteDoc] = useState<LibraryDocument>()
 
-  async function refresh() {
-    setLoadFailed(false); setLoading(true)
-    try {
-      const [f, d] = await Promise.all([
-        request<{ items: Folder[] }>(libraryPath(library.id) + '/folders'),
-        request<{ items: LibraryDocument[] }>(libraryPath(library.id) + '/documents' + (query ? '?q=' + enc(query) : '')),
+  const paging = useServerTablePage(JSON.stringify([library.id, query, folderId, selectedDoc?.id, type, indexStatus]))
+  const path = libraryPath(library.id)
+  const params = new URLSearchParams({ offset: String(paging.offset), limit: String(TABLE_PAGE_SIZE) })
+  if (query) params.set('q', query)
+  if (folderId) { params.set('folder_id', folderId); params.set('recursive', 'true') }
+  if (selectedDoc) params.set('document_id', selectedDoc.id)
+  if (type !== 'all') params.set('file_type', type)
+  if (indexStatus !== 'all') params.set('index_status', indexStatus)
+
+  const tree = useQuery({
+    queryKey: ['knowledge-tree', scope, library.id],
+    queryFn: async ({ signal }) => {
+      const [folders, docs] = await Promise.all([
+        request<{ items: Folder[] }>(path + '/folders', { signal }),
+        request<{ items: TreeDocument[] }>(path + '/documents?tree=true', { signal }),
       ])
-      setFolders(f.items); setDocuments(d.items)
-    } finally { setLoading(false) }
-  }
+      return { folders: folders.items, docs: docs.items }
+    },
+  })
+  const listing = useQuery({
+    queryKey: ['knowledge-documents', scope, library.id, params.toString()],
+    queryFn: ({ signal }) => request<{ items: LibraryDocument[]; total: number }>(path + '/documents?' + params, { signal }),
+    refetchInterval: (query) => query.state.data?.items.some(doc =>
+      ['pending', 'indexing', 'retry', 'ocr_pending', 'ocr_indexing', 'ocr_retry'].includes(doc.index_status ?? ''),
+    ) ? 5000 : false,
+  })
+  const folders = tree.data?.folders ?? []
+  const documents = tree.data?.docs ?? []
+  const filteredDocs = listing.data?.items ?? []
+  const loading = tree.isFetching || listing.isFetching
+  const loadFailed = tree.isError || listing.isError
+
   useEffect(() => { setFolderId(''); setSelectedDoc(undefined); setExpandedFolders(new Set()) }, [library.id])
-  function refreshList() {
-    void refresh().catch(() => { setLoadFailed(true); toast.error('文档列表加载失败，请重试。') })
+
+  async function refresh() {
+    await Promise.all([tree.refetch(), listing.refetch()])
   }
-  useEffect(refreshList, [library.id, query])
-
-  const hasPendingIndex = documents.some((doc) => ['pending', 'indexing', 'retry', 'ocr_pending', 'ocr_indexing', 'ocr_retry'].includes(doc.index_status ?? ''))
-  useEffect(() => {
-    if (!hasPendingIndex || loading) return
-    const abort = new AbortController()
-    let polling = false
-    const timer = window.setInterval(() => {
-      if (document.hidden || polling) return
-      polling = true
-      void request<{ items: LibraryDocument[] }>(
-        libraryPath(library.id) + '/documents' + (query ? '?q=' + enc(query) : ''), { signal: abort.signal },
-      ).then((result) => {
-        if (!abort.signal.aborted) {
-          const statuses = new Map(result.items.map((doc) => [doc.id, doc.index_status]))
-          setDocuments((current) => current.map((doc) => statuses.has(doc.id)
-            ? { ...doc, index_status: statuses.get(doc.id) } : doc))
-        }
-      }).catch(() => {}).finally(() => { polling = false })
-    }, 5000)
-    return () => { window.clearInterval(timer); abort.abort() }
-  }, [hasPendingIndex, library.id, loading, query])
-
-  const folderScope = useMemo(() => {
-    if (!folderId) return null
-    const ids = new Set([folderId])
-    const queue = [folderId]
-    for (let index = 0; index < queue.length; index++) {
-      for (const child of folders) {
-        if (child.parent_id === queue[index] && !ids.has(child.id)) {
-          ids.add(child.id)
-          queue.push(child.id)
-        }
-      }
-    }
-    return ids
-  }, [folders, folderId])
-
-  const filteredDocs = useMemo(() => documents.filter((doc) => {
-    if (selectedDoc && doc.id !== selectedDoc.id) return false
-    if (folderScope && (!doc.folder_id || !folderScope.has(doc.folder_id))) return false
-    if (indexStatus !== 'all' && (doc.index_status ?? 'pending') !== indexStatus) return false
-    if (type === 'image' && !doc.content_type.startsWith('image/')) return false
-    if (type === 'text' && !doc.content_type.startsWith('text/') && doc.content_type !== 'application/json') return false
-    if (type === 'other' && (doc.content_type.startsWith('image/') || doc.content_type.startsWith('text/') || doc.content_type === 'application/json')) return false
-    return true
-  }), [documents, folderScope, selectedDoc, type, indexStatus])
+  function refreshList() { void refresh() }
 
   async function createFolder(event: FormEvent) {
     event.preventDefault(); setFolderSaving(true)
     try {
-      const item = await request<Folder>(libraryPath(library.id) + '/folders', { method: 'POST', body: JSON.stringify({ name: folderName, parent_id: folderId || null }) })
-      setFolders((old) => [...old, item]); setFolderName(''); setFolderOpen(false)
+      await request<Folder>(libraryPath(library.id) + '/folders', { method: 'POST', body: JSON.stringify({ name: folderName, parent_id: folderId || null }) })
+      await tree.refetch(); setFolderName(''); setFolderOpen(false)
       if (folderId) setExpandedFolders((current) => new Set([...current, folderId]))
       return true
     } catch (failure) { toast.error('创建目录失败，请重试。', { description: errText(failure) }); return false }
@@ -136,14 +113,14 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
   async function removeDocument() {
     if (!deleteDoc) return
     try { await request(libraryPath(library.id) + '/documents/' + enc(deleteDoc.id), { method: 'DELETE' }) } catch (failure) { toast.error('删除文档失败，请重试。', { description: errText(failure) }); throw failure }
-    setDocuments((old) => old.filter((doc) => doc.id !== deleteDoc.id))
+    await refresh()
     if (selectedDoc?.id === deleteDoc.id) setSelectedDoc(undefined)
     setDeleteDoc(undefined)
   }
   async function removeFolder() {
     if (!deleteFolder) return
     try { await request(libraryPath(library.id) + '/folders/' + enc(deleteFolder.id), { method: 'DELETE' }) } catch (failure) { toast.error('删除目录失败，请重试。', { description: errText(failure) }); throw failure }
-    setFolders((old) => old.filter((folder) => folder.id !== deleteFolder.id))
+    await tree.refetch()
     if (folderId === deleteFolder.id) setFolderId(deleteFolder.parent_id ?? '')
     setExpandedFolders((current) => {
       const next = new Set(current)
@@ -205,10 +182,11 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
         <TableRefresh busy={loading} refresh={refreshList} />
       </div>
       {loadFailed && <p className='text-sm text-muted-foreground'>无法加载文档列表。</p>}
-      {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载文档…</p> : filteredDocs.length ? <Table>
+      {listing.isPending ? <p role='status' className='text-sm text-muted-foreground'>正在加载文档…</p> : filteredDocs.length ? <Table>
         <TableHeader><TableRow><TableHead>文件名</TableHead><TableHead>类型</TableHead><TableHead>检索索引</TableHead><TableHead>大小</TableHead><TableHead>上传时间</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
         <TableBody>{filteredDocs.map((doc) => <TableRow key={doc.id}><TableCell className='max-w-[20rem] truncate font-medium'>{doc.name}</TableCell><TableCell>{doc.content_type}</TableCell><TableCell><StatusBadge tone={indexTones[doc.index_status ?? 'pending'] ?? 'neutral'}>{indexLabels[doc.index_status ?? 'pending'] ?? '未知状态'}</StatusBadge></TableCell><TableCell>{formatSize(doc.size)}</TableCell><TableCell><time dateTime={doc.created_at}>{formatTableDate(doc.created_at)}</time></TableCell><TableCell className='text-right'><div className='flex justify-end gap-1'><DocumentActions name={doc.name} url={documentUrl(library.id, doc.id)} onPreview={() => preview(doc)} />{library.access !== 'read' && <Button size='icon-sm' variant='destructive' aria-label={'删除 ' + doc.name} onClick={() => setDeleteDoc(doc)}><Trash2 className='size-4' /></Button>}</div></TableCell></TableRow>)}</TableBody>
       </Table> : !loadFailed ? <p className='rounded-md border p-4 text-sm text-muted-foreground'>当前条件下没有文档</p> : null}
+      <TablePagination {...paging} pageCount={tablePageCount(listing.data?.total)} pending={listing.isFetching} />
 
     </section>
 
@@ -233,11 +211,11 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
 
 function FolderTree({ folders, documents, selectedPath, onDeleteFolder }: {
   folders: Folder[]
-  documents: LibraryDocument[]
+  documents: TreeDocument[]
   selectedPath: string
   onDeleteFolder?: (folder: Folder) => void
 }) {
-  const entries = new Map<string | null, { folders: Folder[]; documents: LibraryDocument[] }>()
+  const entries = new Map<string | null, { folders: Folder[]; documents: TreeDocument[] }>()
   function childrenOf(id: string | null) {
     const children = entries.get(id) ?? { folders: [], documents: [] }
     entries.set(id, children)

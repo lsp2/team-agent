@@ -1,3 +1,4 @@
+import { TablePagination, useLocalTablePage } from '@/components/table-pagination'
 import { endpointPath, platformBase, platformURL } from './platform-urls'
 import { ArrowLeft, Download, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
@@ -265,6 +266,8 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
   const platformId = /^platforms\/([a-z][a-z0-9_]{0,27})\/tools$/.exec(route)?.[1]
   const openPlatform = draft.platforms.find((platform) => platform.id === platformId)
   const tools = openPlatform ? draft.tools.filter((tool) => tool.platform_id === openPlatform.id) : []
+  const platformPage = useLocalTablePage(draft.platforms)
+  const toolPage = useLocalTablePage(tools, platformId ?? '')
   type Editor = { route: string; id?: string }
   const editorKey = 'data-extension-active-editor'
   const [editing, selectEditor] = useState<Editor | undefined>(() => {
@@ -431,7 +434,7 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
         <Table>
           <TableHeader><TableRow><TableHead>工具名称</TableHead><TableHead>接口</TableHead><TableHead>操作</TableHead></TableRow></TableHeader>
           <TableBody>
-            {tools.map((item) => <TableRow key={item.id}>
+            {toolPage.rows.map((item) => <TableRow key={item.id}>
               <TableCell>{item.name}</TableCell><TableCell className='max-w-md truncate'>{item.method} {item.url}</TableCell>
               <TableCell><div className='flex gap-2'><Button size='sm' variant='outline' onClick={() => setEditing({ route, id: item.id })}>配置</Button>
                 <Button size='icon-sm' variant='destructive' aria-label={'移除 ' + item.name}
@@ -448,7 +451,7 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
         <Table>
           <TableHeader><TableRow><TableHead>平台名称</TableHead><TableHead>登录地址</TableHead><TableHead>登录方式</TableHead><TableHead>连接状态</TableHead><TableHead>工具数</TableHead><TableHead>操作</TableHead></TableRow></TableHeader>
           <TableBody>
-            {draft.platforms.map((item) => {
+            {platformPage.rows.map((item) => {
               const count = draft.tools.filter((tool) => tool.platform_id === item.id).length
               const status = statuses[item.id]?.status ?? (probeFor(item) ? 'pending' : 'unconfigured')
               return <TableRow key={item.id}>
@@ -471,6 +474,7 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
           </TableBody>
         </Table>
       )}
+      <TablePagination {...(openPlatform ? toolPage.pagination : platformPage.pagination)} />
       {connecting && <PlatformConnection platform={connecting.platform} status={statuses[connecting.platform.id]} initialReply={connecting.reply} catalog={draft !== initial ? draft : undefined}
         onStatus={(status) => setStatuses((current) => ({ ...current, [connecting.platform.id]: status }))}
         onClose={() => setConnecting(undefined)} />}

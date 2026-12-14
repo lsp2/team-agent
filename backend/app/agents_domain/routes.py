@@ -2,10 +2,11 @@ from typing import Annotated
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from sqlalchemy import and_, or_, select
+from sqlalchemy import String, cast, and_, or_, select
 
 from app.identity import Principal, require
 from app.identity.audit import record
+from app.pagination import Page
 from app.identity.creator_names import UserIdentity, identities_by_id, identity_from_principal
 from app.knowledge.models import Library
 from app.data_extension.config import CONNECTOR, CONNECTOR_NAME
@@ -188,17 +189,38 @@ def agent_model_providers(request: Request, principal: Reader):
         return {"items": items}
 
 
-@router.get("", response_model=AgentList)
-def list_agents(request: Request, principal: Reader):
+@router.get("", response_model=AgentList, response_model_exclude_unset=True)
+def list_agents(request: Request, principal: Reader, page: Annotated[Page, Depends()],
+                kind: str | None = None, source: str | None = None, status: str | None = None,
+                q: str = Query(default="", max_length=128)):
+    from app.sharing import Approval
+
     with _db(request).session() as session:
-        rows = session.scalars(select(AgentRecord).where(*_visible(principal)).order_by(
-            AgentRecord.updated_at.desc(), AgentRecord.id
-        )).all()
+        query = select(AgentRecord).where(*_visible(principal))
+        template = AgentRecord.visibility.in_(TEMPLATE_VISIBILITIES)
+        team = AgentRecord.visibility.in_(("team", "template"))
+        if kind:
+            query = query.where(template if kind == "templates" else ~template)
+        if source:
+            query = query.where(team if source == "team" else ~team)
+        if status:
+            pending_delete = select(Approval.id).where(
+                Approval.tenant_id == principal.tenant_id, Approval.target_id == AgentRecord.id,
+                Approval.kind == "agent", Approval.action == "delete", Approval.status == "pending",
+            ).exists()
+            query = query.where(pending_delete if status == "pending_delete" else
+                                ((AgentRecord.status == status) & ~pending_delete))
+        if term := q.strip():
+            query = query.where(AgentRecord.name.icontains(term, autoescape=True) |
+                                AgentRecord.description.icontains(term, autoescape=True) |
+                                cast(AgentRecord.tags, String).icontains(term, autoescape=True))
+        query, total = page.apply(session, query.order_by(AgentRecord.updated_at.desc(), AgentRecord.id))
+        rows = session.scalars(query).all()
         creators = identities_by_id(session, principal.tenant_id, (row.owner_id for row in rows))
         actions = pending_requests(session, principal.tenant_id, "agent", [row.id for row in rows])
         return AgentList(items=[
             Summary(**_summary(row, principal, creators.get(row.owner_id), actions.get(row.id))) for row in rows
-        ])
+        ], **({'total': total} if total is not None else {}))
 
 
 def validate_shared_capabilities(session, tenant_id, capabilities):

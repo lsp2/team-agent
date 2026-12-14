@@ -1,4 +1,5 @@
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
+import { TablePagination, TABLE_PAGE_SIZE, useServerTablePage } from '@/components/table-pagination'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, ChevronRight, Download, Ellipsis, Folder, FolderInput, FolderPlus, Home, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react'
 import { Fragment, lazy, Suspense, useEffect, useRef, useState, type DragEvent, type HTMLAttributes } from 'react'
 import { toast } from 'sonner'
@@ -114,13 +115,12 @@ export function PersonalFilesPage({ selectedFolder, writable, canAddToKnowledge 
     children.set(key, level)
   }
 
-  const listing = useInfiniteQuery({
-    queryKey: ['personal-files', 'entries', parent, query, sort, reverse],
-    queryFn: ({ pageParam, signal }) => personalFiles.list(parent, query, sort, reverse, pageParam, signal),
-    initialPageParam: 0,
-    getNextPageParam: (page) => page.next_offset ?? undefined,
+  const paging = useServerTablePage(JSON.stringify([parent, query, sort, reverse]))
+  const listing = useQuery({
+    queryKey: ['personal-files', 'entries', parent, query, sort, reverse, paging.offset],
+    queryFn: ({ signal }) => personalFiles.list(parent, query, sort, reverse, paging.offset, signal, TABLE_PAGE_SIZE),
   })
-  const items = listing.data?.pages.flatMap((page) => page.items) ?? []
+  const items = listing.data?.items ?? []
   const itemIds = new Set(items.map((item) => item.id))
   const selectedIds = new Set(selection)
   const selectedRows = selection.filter((id) => itemIds.has(id)).length
@@ -439,8 +439,7 @@ export function PersonalFilesPage({ selectedFolder, writable, canAddToKnowledge 
                       )
                     })}</TableBody>
                   </Table>}
-            {listing.hasNextPage && <Button variant='ghost' size='sm' className='mt-2' disabled={listing.isFetchingNextPage}
-              onClick={() => void listing.fetchNextPage()}>加载更多</Button>}
+            <TablePagination {...paging} hasNext={listing.data?.next_offset != null} pending={listing.isFetching} />
           </div>
         </ScrollArea>
         {transfers.items.length > 0 && <ScrollArea className='max-h-40 shrink-0 border-t' viewportClassName='max-h-40 p-2 [&>div]:!block'>

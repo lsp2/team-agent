@@ -1,3 +1,4 @@
+import { TablePagination } from '@/components/table-pagination'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { useDeferredValue, useState, type ReactNode } from 'react'
@@ -155,17 +156,14 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
       : active.isPending ? <Skeleton className='h-32 w-full' />
       : expTab ? <ExperienceTable rows={experience.data?.items ?? []} review={tab === 'review'} canWrite={canWrite}
         canShare={canShare} mutate={mutate} busy={mutation.isPending} open={setOperation} openUsage={openUsage} />
-      : tab === 'settings' ? config.data && <SettingsPanel
+      : tab === 'settings' ? config.data && <SettingsPanel scope={scope}
         key={[config.data.provider_id, config.data.model, config.data.strategy].join(':')} config={config.data}
-        providers={providers.data?.items ?? []} directions={directions.data?.items ?? []}
+        providers={providers.data?.items ?? []}
         canEdit={canConfigure && canWrite} busy={mutation.isPending} mutate={mutate} />
       : tab === 'records' && records === 'usage' ? <UsageTable rows={history.data?.items ?? []} open={setUsed} />
       : <JobsTable rows={jobs.data?.items ?? []} agentNames={agentNames} canWrite={canWrite} busy={mutation.isPending} mutate={mutate} />}
-    {tab !== 'settings' && (offset > 0 || next !== undefined && next !== null) &&
-      <div className='flex justify-end gap-2'>
-        <Button variant='outline' size='sm' onClick={() => setOffset(Math.max(0, offset - 30))} disabled={offset === 0}>上一页</Button>
-        <Button variant='outline' size='sm' onClick={() => setOffset(next ?? offset)} disabled={next == null}>下一页</Button>
-      </div>}
+    {tab !== 'settings' && <TablePagination page={offset / 30} hasNext={next != null} pending={active.isFetching}
+      onPageChange={page => setOffset(page * 30)} />}
     {operation && <ExperienceDialog operation={operation} agents={agentList}
       teamAgents={agentList.filter((agent) => agent.visibility === 'team')} directions={directions.data?.items ?? []}
       mutate={mutate} busy={mutation.isPending} close={() => setOperation(undefined)} />}

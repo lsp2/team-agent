@@ -67,9 +67,10 @@ def tree(request: Request, principal: Reader):
 @router.get("/entries")
 def listing(request: Request, principal: Reader, parent_id: NodeId | None = None,
             q: Annotated[str, Query(max_length=255)] = "", sort: Literal["name", "time"] = "name",
-            reverse: bool = False, offset: Annotated[int, Query(ge=0)] = 0):
+            reverse: bool = False, offset: Annotated[int, Query(ge=0)] = 0,
+            limit: Annotated[int, Query(ge=1, le=200)] = 200):
     with _db(request).session() as db:
-        return list_entries(db, principal, parent_id or "", query=q.strip(), sort=sort, reverse=reverse, offset=offset)
+        return list_entries(db, principal, parent_id or "", query=q.strip(), sort=sort, reverse=reverse, offset=offset, limit=limit)
 
 
 @router.get("/mentions")

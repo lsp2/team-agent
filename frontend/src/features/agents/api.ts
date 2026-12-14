@@ -93,6 +93,7 @@ export const agentApi = {
   localConnectors: () => request<{ items: LocalConnector[] }>('/local-connectors'),
   modelProviders: () => request<{ items: { id: string; display_name: string; default_model: string | null }[] }>('/model-providers'),
   list: () => request<{ items: AgentSummary[] }>(''),
+  page: (params: URLSearchParams) => request<{ items: AgentSummary[]; total: number }>('?' + params),
   detail: (id: string) => request<AgentDetail>('/' + encodeURIComponent(id)),
   create: (input: AgentInput) => request<AgentDetail>('', 'POST', input),
   edit: (id: string, version: number, input: AgentInput) =>

@@ -1,3 +1,4 @@
+import { TablePagination, useLocalTablePage } from '@/components/table-pagination'
 import { useState } from 'react'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { EmptyView } from '@/components/empty-view'
@@ -11,6 +12,8 @@ export function ResourceListPage({ item }: { item: WorkspaceModule }) {
   ]
   const [selected, setSelected] = useState('')
   const active = views.find((view) => view.name === selected) ?? views[0]
+
+  const page = useLocalTablePage(active.rows ?? [], active.name)
 
   return (
     <div className='flex min-w-0 flex-col'>
@@ -27,11 +30,12 @@ export function ResourceListPage({ item }: { item: WorkspaceModule }) {
           <TableRow>{active.columns.map((column) => <TableHead key={column}>{column}</TableHead>)}</TableRow>
         </TableHeader>
         {!!active.rows?.length && <TableBody>
-          {active.rows.map((row, index) => <TableRow key={index}>
+          {page.rows.map((row, index) => <TableRow key={index}>
             {row.map((value, column) => <TableCell key={column}>{value}</TableCell>)}
           </TableRow>)}
         </TableBody>}
       </Table>
+      <TablePagination {...page.pagination} />
       {!active.rows?.length && <EmptyView text={active.empty} />}
     </div>
   )

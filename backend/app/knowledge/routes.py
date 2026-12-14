@@ -8,7 +8,7 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import and_, case, func, or_, select, update
 
 from app.identity import Principal, require
 from app.identity.audit import record
@@ -19,6 +19,7 @@ from app.sharing import (
     require_permission, submit, team_delete_mode, withdraw_approval_id,
 )
 from app.integrations import authorize
+from app.pagination import Page
 from app.personal_files.entries import lock_tree, read_file_references
 from app.uploads.service import Upload, owned_upload
 from .bm25 import IndexEntry, PENDING_INDEX_STATES, search_index
@@ -157,30 +158,37 @@ def list_libraries(request: Request, visibility: str | None = None, q: str | Non
                    principal: Principal = Depends(require("knowledge.read"))):
     db = db_for(request)
     with db.session() as session:
-        rows = list(session.scalars(select(Library).where(*library_read_scope(principal)).order_by(Library.created_at.desc())))
-        items = []
-        for row in rows:
-            try:
-                level = access(session, row, principal)
-            except HTTPException as error:
-                if error.status_code in (403, 404):
-                    continue
-                raise
-            if visibility and row.visibility != visibility:
-                continue
-            if permission and level != permission:
-                continue
-            if writable and (level == "read" or not principal.allows("knowledge.write")):
-                continue
-            if q and q.strip().casefold() not in f"{row.name} {row.description}".casefold():
-                continue
-            items.append((row, level))
-        visible = items[offset:offset + limit]
+        user_id = str(principal.user_id)
+        owner = Library.created_by == user_id
+        level = case(
+            (owner, "manage"),
+            else_=func.coalesce(LibraryGrant.permission, "read"),
+        )
+        query = select(Library, level).outerjoin(
+            LibraryGrant,
+            and_(LibraryGrant.library_id == Library.id, LibraryGrant.subject_type == "user",
+                 LibraryGrant.subject_id == user_id,
+                 or_(LibraryGrant.expires_at.is_(None), LibraryGrant.expires_at > now())),
+        ).where(
+            Library.tenant_id == str(principal.tenant_id),
+            or_(owner, Library.visibility == "tenant",
+                and_(Library.visibility == "shared", LibraryGrant.library_id.is_not(None))),
+        )
+        if visibility:
+            query = query.where(Library.visibility == visibility)
+        if permission:
+            query = query.where(level == permission)
+        if writable:
+            query = query.where(level.in_(("write", "manage")) if principal.allows("knowledge.write") else False)
+        if q and (term := q.strip().lower()):
+            query = query.where(func.lower(Library.name + " " + Library.description).contains(term, autoescape=True))
+        query, total = Page(offset, limit).apply(session, query.order_by(Library.created_at.desc(), Library.id))
+        visible = session.execute(query).all()
         creators = identities_by_id(session, principal.tenant_id, (row.created_by for row, _ in visible))
         actions = pending_requests(session, principal.tenant_id, "knowledge", [row.id for row, _ in visible])
         result = [library_row(row, level, creators.get(row.created_by), principal, actions.get(row.id))
                   for row, level in visible]
-    return {"items": result, "total": len(items), "offset": offset, "limit": limit}
+    return {"items": result, "total": total, "offset": offset, "limit": limit}
 
 
 @router.post("/libraries", status_code=201)
@@ -356,20 +364,44 @@ def delete_folder(request: Request, library_id: str, folder_id: str, principal: 
 
 @router.get("/libraries/{library_id}/documents")
 def list_documents(request: Request, library_id: str, folder_id: str | None = None, q: str | None = None,
-                   principal: Principal = Depends(require("knowledge.read"))):
+                   recursive: bool = False, document_id: str | None = None, tree: bool = False,
+                   file_type: Literal["image", "text", "other"] | None = None, index_status: str | None = None,
+                   page: Page = Depends(), principal: Principal = Depends(require("knowledge.read"))):
     db = db_for(request)
     with db.session() as session:
         row, _ = get_library(session, library_id, principal)
         query = select(LibraryDocument).where(LibraryDocument.library_id == row.id)
-        if folder_id is not None:
+        if tree:
+            docs = session.scalars(query.order_by(LibraryDocument.name, LibraryDocument.id))
+            return {"items": [{"id": d.id, "folder_id": d.folder_id, "name": d.name,
+                               "size": d.size, "content_type": d.content_type} for d in docs]}
+        if folder_id is not None and recursive:
+            descendants = select(LibraryFolder.id).where(
+                LibraryFolder.library_id == row.id, LibraryFolder.id == folder_id,
+            ).cte(recursive=True)
+            descendants = descendants.union(select(LibraryFolder.id).join(
+                descendants, LibraryFolder.parent_id == descendants.c.id,
+            ).where(LibraryFolder.library_id == row.id))
+            query = query.where(LibraryDocument.folder_id.in_(select(descendants.c.id)))
+        elif folder_id is not None:
             query = query.where(LibraryDocument.folder_id == folder_id)
+        if document_id:
+            query = query.where(LibraryDocument.id == document_id)
         if q:
-            query = query.where(LibraryDocument.name.ilike("%" + q[:100] + "%"))
-        rows = session.execute(query.add_columns(IndexEntry.state).outerjoin(IndexEntry)
-                               .order_by(LibraryDocument.created_at.desc()))
+            query = query.where(LibraryDocument.name.icontains(q[:100], autoescape=True))
+        if file_type:
+            image = LibraryDocument.content_type.startswith("image/")
+            text = LibraryDocument.content_type.startswith("text/") | (LibraryDocument.content_type == "application/json")
+            query = query.where({"image": image, "text": text, "other": ~(image | text)}[file_type])
+        query = query.add_columns(IndexEntry.state).outerjoin(IndexEntry)
+        if index_status:
+            query = query.where(func.coalesce(IndexEntry.state, "pending") == index_status)
+        query, total = page.apply(session, query.order_by(LibraryDocument.created_at.desc(), LibraryDocument.id))
+        rows = session.execute(query)
         return {"items": [{"id": d.id, "name": d.name, "size": d.size, "content_type": d.content_type,
                            "folder_id": d.folder_id, "created_at": d.created_at.isoformat(),
-                           "index_status": state or "pending"} for d, state in rows]}
+                           "index_status": state or "pending"} for d, state in rows],
+                **({"total": total} if total is not None else {})}
 
 
 def require_document_folder(session, library_id, folder_id):
@@ -552,13 +584,27 @@ def grant_access(request: Request, library_id: str, payload: GrantInput, princip
 
 
 @router.get("/libraries/{library_id}/grants")
-def list_grants(request: Request, library_id: str, principal: Principal = Depends(require("knowledge.read"))):
+def list_grants(request: Request, library_id: str, principal: Principal = Depends(require("knowledge.read")),
+                subject: str | None = None, permission: str | None = None,
+                expiry: Literal["permanent", "valid", "expired"] | None = None, page: Page = Depends()):
     db = db_for(request)
     with db.session() as session:
         row, _ = get_library(session, library_id, principal, "manage")
-        grants = list(session.scalars(select(LibraryGrant).where(
+        query = select(LibraryGrant).where(
             LibraryGrant.library_id == row.id, LibraryGrant.permission != REVOKED_AGENT_GRANT,
-        )))
+        )
+        if subject:
+            query = query.where(LibraryGrant.subject_type == subject)
+        if permission:
+            query = query.where(LibraryGrant.permission == permission)
+        if expiry == "permanent":
+            query = query.where(LibraryGrant.expires_at.is_(None))
+        elif expiry == "valid":
+            query = query.where(LibraryGrant.expires_at > now())
+        elif expiry == "expired":
+            query = query.where(LibraryGrant.expires_at <= now())
+        query, total = page.apply(session, query.order_by(LibraryGrant.subject_type, LibraryGrant.subject_id))
+        grants = list(session.scalars(query))
         names = {}
         for subject_type in ("user", "agent"):
             ids = {grant.subject_id for grant in grants if grant.subject_type == subject_type}
@@ -569,7 +615,7 @@ def list_grants(request: Request, library_id: str, principal: Principal = Depend
             {"subject_type": g.subject_type, "subject_id": g.subject_id,
              "subject_name": names.get((g.subject_type, g.subject_id)), "permission": g.permission,
              "expires_at": g.expires_at.isoformat() if g.expires_at else None} for g in grants
-        ]}
+        ], **({"total": total} if total is not None else {})}
 
 
 @router.delete("/libraries/{library_id}/grants/{subject_type}/{subject_id}", status_code=204)

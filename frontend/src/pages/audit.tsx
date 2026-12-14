@@ -1,3 +1,4 @@
+import { TablePagination } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { UserDisplay, type UserIdentity } from '@/components/user-display'
 import { useQuery, type QueryClient } from '@tanstack/react-query'
@@ -165,16 +166,8 @@ export function AuditPage({ sessionClient }: { sessionClient: QueryClient }) {
           ))}</TableBody>
         </Table>
       )}
-      {(cursor || audit.data?.next_cursor) && (
-        <nav className='flex items-center justify-end gap-2' aria-label='安全审计分页'>
-          <Button variant='outline' size='sm' disabled={!cursor} onClick={() => changePage()}>上一页</Button>
-          <span className='text-xs text-muted-foreground' aria-live='polite'>第 {cursors.length} 页</span>
-          <Button variant='outline' size='sm' disabled={!audit.data?.next_cursor}
-            onClick={() => { if (audit.data?.next_cursor) changePage(audit.data.next_cursor) }}>
-            下一页
-          </Button>
-        </nav>
-      )}
+      <TablePagination page={cursors.length - 1} hasNext={!!audit.data?.next_cursor} pending={audit.isFetching}
+        onPageChange={page => page < cursors.length - 1 ? changePage() : changePage(audit.data?.next_cursor ?? undefined)} />
     </section>
   )
 }

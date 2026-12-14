@@ -1,3 +1,5 @@
+import { useQuery } from '@tanstack/react-query'
+import { TablePagination, TABLE_PAGE_SIZE, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { useId, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { Panel } from '@/components/panel'
@@ -5,18 +7,25 @@ import { TableEmptyState } from '@/components/table-empty-state'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { methods, type Direction, type Provider, type Settings } from './api'
+import { get, methods, type Direction, type Provider, type Settings } from './api'
 import type { Mutate } from './experience-dialog'
 import { Picker, TextField } from './fields'
 
-export function SettingsPanel({ config, providers, directions, canEdit, busy, mutate }: {
-  config: Settings; providers: Provider[]; directions: Direction[]
+export function SettingsPanel({ scope, config, providers, canEdit, busy, mutate }: {
+  scope: string
+  config: Settings; providers: Provider[]
   canEdit: boolean; busy: boolean; mutate: Mutate
 }) {
   const [vendor, setVendor] = useState(config.provider_id ?? 'default')
   const [model, setModel] = useState(config.model ?? '')
   const [strategy, setStrategy] = useState(config.strategy)
   const [addingDirection, setAddingDirection] = useState(false)
+  const paging = useServerTablePage()
+  const listing = useQuery({
+    queryKey: ['evolution', scope, 'directions-page', paging.offset],
+    queryFn: ({ signal }) => get<{ items: Direction[]; total: number }>('/directions?limit=' + TABLE_PAGE_SIZE + '&offset=' + paging.offset, signal),
+  })
+  const directions = listing.data?.items ?? []
   const models = providers.find((item) => item.id === vendor)?.models ?? []
   return <div className='grid gap-4'>
     <Panel title='学习模型与经验使用'>
@@ -46,7 +55,8 @@ export function SettingsPanel({ config, providers, directions, canEdit, busy, mu
           <TableCell>{row.name}</TableCell><TableCell>{row.business || '通用'}</TableCell>
           <TableCell>{methods[row.method]}</TableCell><TableCell className='whitespace-normal'>{row.description}</TableCell>
         </TableRow>)}</TableBody>
-      </Table> : <TableEmptyState />}
+      </Table> : listing.isFetching ? <p role='status' className='text-sm text-muted-foreground'>正在加载学习方向…</p> : <TableEmptyState />}
+      <TablePagination {...paging} pageCount={tablePageCount(listing.data?.total)} pending={listing.isFetching} />
     </Panel>
     {addingDirection && <DirectionDialog busy={busy} mutate={mutate} close={() => setAddingDirection(false)} />}
   </div>

@@ -68,8 +68,8 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (response.status === 204 || response.status === 202) ? undefined as T : await response.json() as T
 }
 
-export function getLibraries(filters: { visibility: string; q: string; permission?: string; offset?: number; writable?: boolean }, signal?: AbortSignal) {
-  const params = new URLSearchParams({ limit: '100', offset: String(filters.offset ?? 0) })
+export function getLibraries(filters: { visibility: string; q: string; permission?: string; offset?: number; limit?: number; writable?: boolean }, signal?: AbortSignal) {
+  const params = new URLSearchParams({ limit: String(filters.limit ?? 100), offset: String(filters.offset ?? 0) })
   if (filters.writable) params.set('writable', 'true')
   if (filters.visibility !== 'all') params.set('visibility', filters.visibility)
   if (filters.permission && filters.permission !== 'all') params.set('permission', filters.permission)

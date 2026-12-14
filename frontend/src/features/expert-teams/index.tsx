@@ -1,6 +1,7 @@
+import { TablePagination, TABLE_PAGE_SIZE, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { WithdrawApprovalConfirmation } from '@/features/approvals/withdraw-confirmation'
 import { UserDisplay, type UserIdentity } from '@/components/user-display'
-import { publicationFilterOptions, publicationFilterValue } from '@/features/agents/list-filters'
+import { publicationFilterOptions } from '@/features/agents/list-filters'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { TableRowActions } from '@/components/table-row-actions'
 import { TableEmptyState } from '@/components/table-empty-state'
@@ -56,20 +57,21 @@ export function ExpertTeamsPage({ scope, canWrite }: {
 }) {
   const client = useQueryClient()
   const key = ['expert-teams', scope]
-  const teams = useQuery({ queryKey: key, queryFn: () => platformRequest<{items: Team[]}>(path) })
   const agents = useQuery({ queryKey: ['agents', scope], queryFn: agentApi.list })
   const [visibility, setVisibility] = useState('all')
   const [status, setStatus] = useState('all')
   const [category, setCategory] = useState('all')
   const [dispatch, setDispatch] = useState('all')
-  const categories = Object.fromEntries([...new Set((teams.data?.items ?? []).map(team => team.category).filter(Boolean))]
-    .sort((a, b) => a.localeCompare(b, 'zh-CN')).map(name => ['category:' + name, name]))
-  const rows = (teams.data?.items ?? []).filter(team =>
-    (visibility === 'all' || team.visibility === visibility) &&
-    (status === 'all' || publicationFilterValue(team.status, team.pending_action) === status) &&
-    (category === 'all' || 'category:' + team.category === category) &&
-    (dispatch === 'all' || team.auto_dispatch === (dispatch === 'auto'))
-  )
+  const paging = useServerTablePage([visibility, status, category, dispatch].join(':'))
+  const params = new URLSearchParams({ offset: String(paging.offset), limit: String(TABLE_PAGE_SIZE) })
+  if (visibility !== 'all') params.set('source', visibility)
+  if (status !== 'all') params.set('status', status)
+  if (category !== 'all') params.set('category', category.slice('category:'.length))
+  if (dispatch !== 'all') params.set('dispatch', dispatch)
+  const teams = useQuery({ queryKey: [...key, params.toString()],
+    queryFn: () => platformRequest<{ items: Team[]; total: number; categories: string[] }>(path + '?' + params) })
+  const categories = Object.fromEntries((teams.data?.categories ?? []).map(name => ['category:' + name, name]))
+  const rows = teams.data?.items ?? []
   const [selected, setSelected] = useState<Team | 'create' | null>(null)
   const formId = useId()
   const [teamCreation, setTeamCreation] = useState<'personal' | 'request' | 'direct'>('personal')
@@ -183,6 +185,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
       )}
       {confirming?.withdraw_approval_id && <WithdrawApprovalConfirmation id={confirming.withdraw_approval_id}
         name={confirming.name} scope={scope} publication={confirming.pending_action === 'publish'} close={() => setConfirming(undefined)} />}
+      <TablePagination {...paging} pageCount={tablePageCount(teams.data?.total)} pending={teams.isFetching} />
       {confirming && !confirming.withdraw_approval_id && <DeleteConfirmation title='删除专家团' name={confirming.name}
         consequence={confirming.delete_mode === 'approval'
           ? '管理员通过审核后删除此团队版。' : '成员智能体将保留。'}

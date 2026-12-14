@@ -1,10 +1,11 @@
 import { WithdrawApprovalConfirmation } from '@/features/approvals/withdraw-confirmation'
-import { formatTableDate } from '@/lib/table-date'
 import { Trash2 } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { EmptyView } from '@/components/empty-view'
 import { StatusBadge } from '@/components/status-badge'
+import { formatTableDate } from '@/lib/table-date'
+import { TablePagination, TABLE_PAGE_SIZE, useServerTablePage } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { ScopeBadge } from '@/components/scope-badge'
@@ -14,7 +15,6 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { isTemplate } from '@/features/agents/api'
 import { visibilityGroup, visibilityOptions } from '@/features/agents/list-filters'
 import { skillsApi, type SkillAgent } from './api'
 import { SkillDetailLink } from './skill-detail-link'
@@ -28,14 +28,17 @@ export function AgentSkillGroups({ scope }: { scope: string }) {
   const [selected, setSelected] = useState<SkillAgent>()
   const [withdrawing, setWithdrawing] = useState<SkillAgent>()
   const trigger = useRef<HTMLButtonElement>(null)
+  const paging = useServerTablePage([group, visibility, bindingFilter].join(':'))
   const groups = useQuery({
-    queryKey: ['skill-agents', scope, bindingFilter],
-    queryFn: () => skillsApi.agents(bindingFilter),
+    queryKey: ['skill-agents', scope, group, visibility, bindingFilter, paging.offset],
+    queryFn: () => skillsApi.agents(bindingFilter, {
+      kind: group, ...(visibility !== 'all' ? { source: visibility } : {}),
+      offset: String(paging.offset), limit: String(TABLE_PAGE_SIZE),
+    }),
   })
   const templates = group === 'templates'
   const groupName = templates ? '模板' : '智能体'
-  const rows = (groups.data?.items ?? []).filter(row => isTemplate(row.visibility) === templates
-    && (visibility === 'all' || visibilityGroup(row.visibility) === visibility))
+  const rows = groups.data?.items ?? []
   const target = groups.data?.items.find(row => row.id === selected?.id) ?? selected
 
   return <section className='grid gap-3'>
@@ -72,6 +75,7 @@ export function AgentSkillGroups({ scope }: { scope: string }) {
         </div></TableCell>
       </TableRow>)}</TableBody>
     </Table> : <EmptyView text={'当前筛选下暂无' + groupName} />)}
+    <TablePagination {...paging} pageCount={Math.max(1, Math.ceil((groups.data?.total ?? 0) / TABLE_PAGE_SIZE))} pending={groups.isFetching} />
     {withdrawing?.withdraw_approval_id && <WithdrawApprovalConfirmation id={withdrawing.withdraw_approval_id}
       name={withdrawing.name} scope={scope} publication={withdrawing.pending_action === 'publish'}
       close={() => setWithdrawing(undefined)} />}
@@ -87,11 +91,14 @@ function AgentSkillsDialog({ target, scope, close, restoreFocus }: {
   restoreFocus: () => void
 }) {
   const [source, setSource] = useState('all')
+  const paging = useServerTablePage(source)
   const bindings = useQuery({
-    queryKey: ['skill-agent-bindings', scope, target.id],
-    queryFn: () => skillsApi.agentSkills(target.id),
+    queryKey: ['skill-agent-bindings', scope, target.id, source, paging.offset],
+    queryFn: () => skillsApi.agentSkills(target.id, {
+      ...(source !== 'all' ? { source } : {}), offset: String(paging.offset), limit: String(TABLE_PAGE_SIZE),
+    }),
   })
-  const rows = (bindings.data?.items ?? []).filter(skill => source === 'all' || skill.source === source)
+  const rows = bindings.data?.items ?? []
 
   return <Dialog open onOpenChange={open => { if (!open) close() }}>
     <DialogContent className='flex max-h-[85vh] min-w-0 flex-col sm:max-w-2xl'
@@ -124,6 +131,7 @@ function AgentSkillsDialog({ target, scope, close, restoreFocus }: {
           ))}</TableBody>
         </Table>
       </ScrollArea> : <EmptyView text='暂无结果' />)}
+      <TablePagination {...paging} pageCount={Math.max(1, Math.ceil((bindings.data?.total ?? 0) / TABLE_PAGE_SIZE))} pending={bindings.isFetching} />
     </DialogContent>
   </Dialog>
 }

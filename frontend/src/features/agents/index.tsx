@@ -1,3 +1,4 @@
+import { TablePagination, TABLE_PAGE_SIZE, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { WithdrawApprovalConfirmation } from '@/features/approvals/withdraw-confirmation'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { TableRowActions } from '@/components/table-row-actions'
@@ -20,7 +21,7 @@ import { Input } from '@/components/ui/input'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { skillsApi, type HubConflict } from '@/features/skills/api'
 import { agentApi, isTemplate, publicationLabels, publicationTones, type AgentDetail, type AgentInput, type AgentSummary } from './api'
-import { publicationFilterOptions, publicationFilterValue, visibilityGroup, visibilityOptions } from './list-filters'
+import { publicationFilterOptions, visibilityGroup, visibilityOptions } from './list-filters'
 import { AgentEditor } from './editor'
 
 type Mode = { kind: 'new'; visibility: 'private' | 'private_template' } |
@@ -34,7 +35,6 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
 }) {
   const queryClient = useQueryClient()
   const listKey = ['agents', scope] as const
-  const list = useQuery({ queryKey: listKey, queryFn: agentApi.list })
   const [group, setGroup] = useState('agents')
   const [visibility, setVisibility] = useState('all')
   const [status, setStatus] = useState('all')
@@ -43,20 +43,19 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
   const [confirming, setConfirming] = useState<AgentSummary>()
   const templates = group === 'templates'
   const groupName = templates ? '模板' : '智能体'
-  const term = search.trim().toLowerCase()
-  const rows = (list.data?.items ?? []).filter((row) =>
-    isTemplate(row.visibility) === templates &&
-    (visibility === 'all' || visibilityGroup(row.visibility) === visibility) &&
-    (status === 'all' || publicationFilterValue(row.status, row.pending_action) === status) &&
-    [row.name, row.description, ...row.tags].some((value) => value.toLowerCase().includes(term))
-  )
+  const paging = useServerTablePage([group, visibility, status, search].join(':'))
+  const params = new URLSearchParams({ kind: group, q: search, offset: String(paging.offset), limit: String(TABLE_PAGE_SIZE) })
+  if (visibility !== 'all') params.set('source', visibility)
+  if (status !== 'all') params.set('status', status)
+  const list = useQuery({ queryKey: [...listKey, 'page', params.toString()], queryFn: () => agentApi.page(params) })
+  const rows = list.data?.items ?? []
 
   function saved(result?: AgentDetail) {
     if (mode && mode.kind !== 'new') {
       const detailKey = [...listKey, mode.id]
       if (mode.kind === 'view' && result?.id === mode.id) queryClient.setQueryData(detailKey, result)
     }
-    void queryClient.invalidateQueries({ queryKey: listKey, exact: true })
+    void queryClient.invalidateQueries({ queryKey: listKey })
     void queryClient.invalidateQueries({ queryKey: ['skill-agents', scope] })
     void queryClient.invalidateQueries({ queryKey: ['skill-agent-bindings', scope] })
     void queryClient.invalidateQueries({ queryKey: ['skills'] })
@@ -95,7 +94,7 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
         </TabsList>
       </Tabs>
       <div className='flex flex-wrap items-center gap-2'>
-        <Input value={search} onChange={(event) => setSearch(event.target.value)} aria-label='搜索智能体和模板' placeholder='搜索名称或标签' className='h-8 w-44' />
+        <Input value={search} maxLength={128} onChange={(event) => setSearch(event.target.value)} aria-label='搜索智能体和模板' placeholder='搜索名称或标签' className='h-8 w-44' />
         <TableFilter label='按可见性筛选' allLabel='全部可见性' options={visibilityOptions} value={visibility} onChange={setVisibility} />
         <TableFilter label='按发布状态筛选' allLabel='全部状态' options={publicationFilterOptions} value={status} onChange={setStatus} />
         <TableRefresh busy={list.isFetching} refresh={() => void list.refetch()} />
@@ -128,6 +127,7 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
       )}
       {confirming?.withdraw_approval_id && <WithdrawApprovalConfirmation id={confirming.withdraw_approval_id}
         name={confirming.name} scope={scope} publication={confirming.pending_action === 'publish'} close={() => setConfirming(undefined)} />}
+      <TablePagination {...paging} pageCount={tablePageCount(list.data?.total)} pending={list.isFetching} />
       {confirming && !confirming.withdraw_approval_id && <DeleteConfirmation
         title={isTemplate(confirming.visibility) ? '删除模板' : '删除智能体'}
         name={confirming.name}

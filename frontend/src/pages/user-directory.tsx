@@ -1,3 +1,4 @@
+import { TablePagination } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { UsernameAvatar } from '@/components/username-avatar'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
@@ -201,16 +202,8 @@ export function UserDirectoryPage({ session, sessionClient }: {
       {ready && users.length === 0 && (
         <p className='text-sm text-muted-foreground'>暂无结果</p>
       )}
-      {(cursor || directory.data?.next_cursor) && (
-        <nav className='flex items-center justify-end gap-2' aria-label='用户管理分页'>
-          <Button variant='outline' size='sm' disabled={!cursor} onClick={() => changePage()}>上一页</Button>
-          <span className='text-xs text-muted-foreground' aria-live='polite'>第 {cursors.length} 页</span>
-          <Button variant='outline' size='sm' disabled={!directory.data?.next_cursor}
-            onClick={() => { if (directory.data?.next_cursor) changePage(directory.data.next_cursor) }}>
-            下一页
-          </Button>
-        </nav>
-      )}
+      <TablePagination page={cursors.length - 1} hasNext={!!directory.data?.next_cursor} pending={directory.isFetching}
+        onPageChange={page => page < cursors.length - 1 ? changePage() : changePage(directory.data?.next_cursor ?? undefined)} />
       {removing && <DeleteConfirmation title='删除用户' name={removing.display_name + '（' + removing.username + '）'}
         consequence='此账号的会话将立即失效，已有业务资料会保留。'
         close={() => setRemoving(undefined)} remove={() => remove(removing)} restoreFocus={restoreRowFocus} />}

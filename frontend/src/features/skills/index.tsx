@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { formatTableDate } from '@/lib/table-date'
 import { UserDisplay } from '@/components/user-display'
+import { TablePagination, TABLE_PAGE_SIZE, useServerTablePage } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
@@ -19,8 +20,8 @@ import { AgentSkillGroups } from './agent-skill-groups'
 import { SkillDetailLink } from './skill-detail-link'
 import { skillsApi, type PublishCheck, type SkillSummary } from './api'
 
-export function SkillsPage({ scope, userId, canWrite, canShare, canManage }: {
-  scope: string; userId: string; canWrite: boolean; canShare: boolean; canManage: boolean
+export function SkillsPage({ scope, canWrite, canShare, canManage }: {
+  scope: string; canWrite: boolean; canShare: boolean; canManage: boolean
 }) {
   const client = useQueryClient()
   const fileInput = useRef<HTMLInputElement>(null)
@@ -34,11 +35,10 @@ export function SkillsPage({ scope, userId, canWrite, canShare, canManage }: {
   const [removing, setRemoving] = useState<SkillSummary>()
   const hub = tab === 'hub'
   const library = hub ? 'hub' : 'personal'
-  const list = useQuery({
-    queryKey: ['skills', scope, library, hub ? 'all' : filter],
-    queryFn: () => skillsApi.list(hub ? 'all' : filter, library),
-    enabled: tab !== 'agents',
-  })
+  const personal = useSkillSection(scope, '个人库', tab === 'personal', filter)
+  const own = useSkillSection(scope, '我发布的', hub, 'all', 'mine', search)
+  const team = useSkillSection(scope, '团队发布的', hub, 'all', 'others', search)
+  const sections = hub ? [own, team] : [personal]
   const mutation = useMutation({
     mutationFn: ({ run }: { run: () => Promise<unknown>; message: string }) => run(),
     onSuccess: (_, { message }) => {
@@ -66,16 +66,6 @@ export function SkillsPage({ scope, userId, canWrite, canShare, canManage }: {
     })
   }
 
-  const term = search.trim().toLocaleLowerCase()
-  const rows = (list.data?.items ?? []).filter(skill =>
-    !hub || !term || [skill.name, skill.description, skill.creator?.display_name, skill.creator_username].some(value => value?.toLocaleLowerCase().includes(term)),
-  )
-
-  const sections = hub ? [
-    { title: '我发布的', rows: rows.filter(skill => skill.owner_id === userId) },
-    { title: '团队发布的', rows: rows.filter(skill => skill.owner_id !== userId) },
-  ] : [{ title: '个人库', rows }]
-
   return <Tabs value={tab} onValueChange={setTab}>
     <TabsList aria-label='技能视图'>
       <TabsTrigger value='personal'>个人库</TabsTrigger>
@@ -101,21 +91,22 @@ export function SkillsPage({ scope, userId, canWrite, canShare, canManage }: {
       </div>}
       <div className='flex flex-wrap items-center gap-2'>
         {hub
-          ? <Input className='h-8 w-64' aria-label='搜索 SkillHub' placeholder='搜索技能、描述或创建者' value={search} onChange={e => setSearch(e.target.value)} />
+          ? <Input className='h-8 w-64' aria-label='搜索 SkillHub' placeholder='搜索技能、描述或创建者' maxLength={128} value={search} onChange={e => setSearch(e.target.value)} />
           : <TableFilter label='内置筛选' allLabel='全部技能' options={{ builtin: '内置', tenant: '非内置' }} value={filter} onChange={setFilter} />}
-        <TableRefresh busy={list.isFetching} refresh={() => void list.refetch()} />
+        <TableRefresh busy={sections.some(section => section.query.isFetching)}
+          refresh={() => { void Promise.all(sections.map(section => section.query.refetch())) }} />
       </div>
-      {list.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载技能…</p>}
-      {list.isError && <Alert variant='destructive'><AlertDescription>{list.error.message}</AlertDescription></Alert>}
-      {list.isSuccess && sections.map(section => <section key={section.title} className='space-y-2'>
+      {sections.map(section => <section key={section.title} className='space-y-2'>
         {hub && <h2 className='text-sm font-medium'>{section.title}</h2>}
-        <Table aria-label={section.title}>
+        {section.query.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载技能…</p>}
+        {section.query.isError && <Alert variant='destructive'><AlertDescription>{section.query.error.message}</AlertDescription></Alert>}
+        {section.query.isSuccess && <Table aria-label={section.title}>
           <TableHeader><TableRow><TableHead>技能名称</TableHead><TableHead>创建者</TableHead><TableHead>创建时间</TableHead><TableHead>绑定智能体</TableHead><TableHead className='w-px whitespace-nowrap text-right'>操作</TableHead></TableRow></TableHeader>
           <TableBody>
-            {section.rows.map(skill => <TableRow key={skill.id}>
+            {section.query.data.items.map(skill => <TableRow key={skill.id}>
               <TableCell className='min-w-48'>
                 <div className='flex items-center gap-2'>
-                  {hub && skill.owner_id !== userId && skill.is_added && (
+                  {section === team && skill.is_added && (
                     <Tooltip>
                       <TooltipTrigger asChild><span role='img' aria-label='已添加到个人库' tabIndex={0}>
                         <CircleCheck className='size-4 text-emerald-700 dark:text-emerald-300' aria-hidden='true' />
@@ -145,9 +136,11 @@ export function SkillsPage({ scope, userId, canWrite, canShare, canManage }: {
                   disabled={mutation.isPending} onClick={() => setRemoving(skill)}><Trash2 /></Button>}
               </div></TableCell>
             </TableRow>)}
-            {!section.rows.length && <TableRow><TableCell colSpan={5} className='h-24 text-center text-muted-foreground'>暂无结果</TableCell></TableRow>}
+            {!section.query.data.items.length && <TableRow><TableCell colSpan={5} className='h-24 text-center text-muted-foreground'>暂无结果</TableCell></TableRow>}
           </TableBody>
-        </Table>
+        </Table>}
+        <TablePagination {...section.paging} pageCount={Math.max(1, Math.ceil((section.query.data?.total ?? 0) / TABLE_PAGE_SIZE))}
+          pending={section.query.isFetching} />
       </section>)}
     </TabsContent>
     <TabsContent value='agents' className='mt-4'><AgentSkillGroups scope={scope} /></TabsContent>
@@ -186,4 +179,16 @@ export function SkillsPage({ scope, userId, canWrite, canShare, canManage }: {
       consequence='当前引用此技能的智能体将解除绑定。' close={() => setRemoving(undefined)}
       remove={() => mutation.mutateAsync({ run: () => skillsApi.remove(removing.id), message: '已删除技能' }).then(() => undefined)} />}
   </Tabs>
+}
+
+function useSkillSection(scope: string, title: string, enabled: boolean, filter: string, publisher?: string, q = '') {
+  const paging = useServerTablePage(filter + ':' + q)
+  const query = useQuery({
+    queryKey: ['skills', scope, publisher ?? 'personal', filter, q, paging.offset],
+    queryFn: () => skillsApi.list(filter, publisher ? 'hub' : 'personal', {
+      q, offset: String(paging.offset), limit: String(TABLE_PAGE_SIZE), ...(publisher ? { publisher } : {}),
+    }),
+    enabled,
+  })
+  return { title, paging, query }
 }

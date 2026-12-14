@@ -1,3 +1,4 @@
+import { TablePagination } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
@@ -129,10 +130,7 @@ export function ApprovalsPage({ scope, canReview }: { scope: string; canReview: 
         </TableRow>)}</TableBody>
       </Table>
     </> : <EmptyView text='当前没有审批记录' />)}
-    {list.data && (page > 0 || list.data.has_more) && <div className='flex justify-end gap-2'>
-      <Button variant='outline' size='sm' disabled={page === 0} onClick={() => setPage(page - 1)}>上一页</Button>
-      <Button variant='outline' size='sm' disabled={!list.data.has_more} onClick={() => setPage(page + 1)}>下一页</Button>
-    </div>}
+    <TablePagination page={page} hasNext={!!list.data?.has_more} pending={list.isFetching} onPageChange={setPage} />
     {selected && <Sheet open onOpenChange={(open) => { if (!open && !decision.isPending) setSelected(undefined) }}>
       <SheetContent side='right' className='gap-0 sm:max-w-lg' showCloseButton={!decision.isPending}>
         <SheetHeader className='shrink-0 border-b'>

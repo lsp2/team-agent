@@ -1,3 +1,4 @@
+import { TablePagination, useLocalTablePage } from '@/components/table-pagination'
 import { ArrowRight, Boxes, ChartColumn, ClipboardCheck, History, MessageSquare } from 'lucide-react'
 import { Link } from '@/lib/router'
 import { ModuleIcon } from '@/components/module-icon'
@@ -46,6 +47,7 @@ const shortcuts = [
 ]
 
 export function OverviewPage({ data }: { data: OverviewStatus }) {
+  const recent = useLocalTablePage(data.recent_runs, '', 5)
   const browser = useBrowserStatus()
   const { services, usage } = data
   const modelCount = services.model_providers
@@ -153,7 +155,7 @@ export function OverviewPage({ data }: { data: OverviewStatus }) {
             {data.recent_runs.length ? <Table aria-label='最近运行记录'>
               <TableHeader><TableRow><TableHead>名称</TableHead><TableHead>类型</TableHead><TableHead>状态</TableHead><TableHead>时间</TableHead></TableRow></TableHeader>
               <TableBody>
-                {data.recent_runs.map((run) => {
+                {recent.rows.map((run) => {
                   const state = status[run.status]
                   return <TableRow key={run.kind + ':' + run.id}>
                     <TableCell className='min-w-40 max-w-xs'>
@@ -172,6 +174,7 @@ export function OverviewPage({ data }: { data: OverviewStatus }) {
                 暂无运行记录
               </div>
             )}
+            <TablePagination {...recent.pagination} />
           </Panel>
         </div>
 

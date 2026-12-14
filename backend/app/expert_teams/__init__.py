@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import Field
 from sqlalchemy import JSON, Integer, String, and_, func, or_, select
 from sqlalchemy.orm import Mapped, mapped_column
@@ -11,6 +11,7 @@ from app.agents_domain.routes import Reader, Writer, _db, _visible
 from app.agents_domain.schemas import Name, Payload, Reference, Version
 from app.db import Base
 from app.identity.audit import record
+from app.pagination import Page
 from app.identity.creator_names import UserIdentity, identities_by_id, identity_from_principal
 from app.sharing import (
     DeleteMode, cancel_publication, check_delete_mode, lock_sharing, pending_for, pending_requests, permits,
@@ -71,6 +72,8 @@ class TeamView(TeamInput):
 
 
 class TeamList(Payload):
+    total: int | None = None
+    categories: list[str] = Field(default_factory=list)
     items: list[TeamView]
 
 
@@ -187,13 +190,38 @@ def _insert(session, principal, payload, *, request: Request, audit_action: str,
     return _view(row, principal, approval)
 
 
-@router.get("", response_model=TeamList)
-def list_teams(request: Request, principal: Reader):
+@router.get("", response_model=TeamList, response_model_exclude_unset=True)
+def list_teams(request: Request, principal: Reader, page: Annotated[Page, Depends()],
+               source: str | None = None, status: str | None = None, category: str | None = None, dispatch: str | None = None):
+    from app.sharing import Approval
+
     with _db(request).session() as session:
-        rows = session.scalars(select(Team).where(*_accessible(principal)).order_by(Team.id)).all()
+        query = select(Team).where(*_accessible(principal))
+        category_name = Team.definition["category"].as_string()
+        if source:
+            private = Team.definition["visibility"].as_string() == "private"
+            query = query.where(private if source == "private" else ~private)
+        if status:
+            pending_delete = select(Approval.id).where(
+                Approval.tenant_id == principal.tenant_id, Approval.target_id == Team.id,
+                Approval.kind == "team", Approval.action == "delete", Approval.status == "pending",
+            ).exists()
+            query = query.where(pending_delete if status == "pending_delete" else
+                                ((func.coalesce(Team.definition["status"].as_string(), "published") == status) & ~pending_delete))
+        if category:
+            query = query.where(category_name == category)
+        if dispatch:
+            query = query.where(func.coalesce(Team.definition["auto_dispatch"].as_boolean(), False) == (dispatch == "auto"))
+        query, total = page.apply(session, query.order_by(Team.id))
+        rows = session.scalars(query).all()
+        metadata = {}
+        if total is not None:
+            metadata = {"total": total, "categories": list(session.scalars(
+                select(category_name).where(*_accessible(principal), category_name != "").distinct().order_by(category_name)
+            ))}
         actions = pending_requests(session, principal.tenant_id, "team", [row.id for row in rows])
         creators = identities_by_id(session, principal.tenant_id, (row.owner_id for row in rows))
-        return TeamList(items=[_view(row, principal, actions.get(row.id), creators.get(row.owner_id)) for row in rows])
+        return TeamList(items=[_view(row, principal, actions.get(row.id), creators.get(row.owner_id)) for row in rows], **metadata)
 
 
 @router.post("", status_code=201, response_model=TeamView)

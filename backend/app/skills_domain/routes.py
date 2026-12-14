@@ -15,6 +15,8 @@ from sqlalchemy.orm import Session
 
 from app.agents_domain.models import AgentRecord
 from app.identity import Principal, require
+from app.identity.models import User
+from app.pagination import Page
 from app.identity.audit import record
 from app.identity.creator_names import UserIdentity, identities_by_id, identity_from_principal
 from .bindings import check_hub_publish, copy_skill, hub_conflict, team_skill_ids
@@ -214,7 +216,9 @@ def _insert_skill(session: Session, principal: Principal, raw: bytes, fallback: 
 def list_skills(request: Request, principal: Principal = Reader,
                 filter: str = Query(default="all", pattern="^(all|builtin|tenant|unused)$"),
                 library: str = Query(default="all", pattern="^(all|personal|hub)$"),
-                q: str = Query(default="", max_length=128)):
+                q: str = Query(default="", max_length=128),
+                publisher: str | None = Query(default=None, pattern="^(mine|others)$"),
+                page: Page = Depends()):
     with _session(_db(request)) as session:
         query = select(SkillRecord).where(*_principal_visible(principal))
         if library == "personal":
@@ -222,22 +226,35 @@ def list_skills(request: Request, principal: Principal = Reader,
                                 ((SkillRecord.visibility == "private") & (SkillRecord.owner_id == principal.user_id)))
         elif library == "hub":
             query = query.where(SkillRecord.visibility == "team")
+        if publisher:
+            owned = SkillRecord.owner_id == principal.user_id
+            query = query.where(owned if publisher == "mine" else ~owned)
         if term := q.strip():
+            matching_creators = select(User.id).where(
+                User.tenant_id == principal.tenant_id,
+                User.display_name.icontains(term, autoescape=True) | User.username.icontains(term, autoescape=True),
+            )
             query = query.where(SkillRecord.name.icontains(term, autoescape=True) |
-                                SkillRecord.description.icontains(term, autoescape=True))
+                                SkillRecord.description.icontains(term, autoescape=True) |
+                                SkillRecord.owner_id.in_(matching_creators))
         if filter == "builtin":
             query = query.where(SkillRecord.source == "builtin")
         elif filter == "tenant":
             query = query.where(SkillRecord.source == "tenant")
-        rows = session.scalars(query.order_by(SkillRecord.updated_at.desc(), SkillRecord.id)).all()
-        bound = dict(session.execute(
-            select(SkillBinding.skill_id, func.count()).where(SkillBinding.tenant_id == principal.tenant_id)
-            .group_by(SkillBinding.skill_id)
-        ).all())
+        if filter == "unused":
+            query = query.where(~select(SkillBinding.skill_id).where(
+                SkillBinding.tenant_id == principal.tenant_id, SkillBinding.skill_id == SkillRecord.id,
+            ).exists())
+        query, total = page.apply(session, query.order_by(SkillRecord.updated_at.desc(), SkillRecord.id))
+        rows = session.scalars(query).all()
+        ids = [row.id for row in rows]
+        bound = dict(session.execute(select(SkillBinding.skill_id, func.count()).where(
+            SkillBinding.tenant_id == principal.tenant_id, SkillBinding.skill_id.in_(ids),
+        ).group_by(SkillBinding.skill_id)).all()) if ids else {}
         creators = identities_by_id(session, principal.tenant_id, (row.owner_id for row in rows))
         added_ids = set(session.scalars(select(SkillRecord.copied_from).where(
             SkillRecord.tenant_id == principal.tenant_id, SkillRecord.owner_id == principal.user_id,
-            SkillRecord.visibility == "private", SkillRecord.copied_from.is_not(None),
+            SkillRecord.visibility == "private", SkillRecord.copied_from.in_(ids),
         ))) if library == "hub" else set()
         personal_ids = set(session.scalars(select(SkillRecord.id).where(
             SkillRecord.tenant_id == principal.tenant_id, SkillRecord.owner_id == principal.user_id,
@@ -245,11 +262,9 @@ def list_skills(request: Request, principal: Principal = Reader,
         ))) if library == "hub" else set()
         items = []
         for row in rows:
-            count = bound.get(row.id, 0)
-            if filter == "unused" and count:
-                continue
-            items.append(_skill_summary(row, principal, count, creators.get(row.owner_id), added=library == "hub" and (row.id in added_ids or row.copied_from in personal_ids or row.source == "builtin")))
-        return SkillList(items=items)
+            added = library == "hub" and (row.id in added_ids or row.copied_from in personal_ids or row.source == "builtin")
+            items.append(_skill_summary(row, principal, bound.get(row.id, 0), creators.get(row.owner_id), added=added))
+        return SkillList(items=items, total=total if total is not None else len(items))
 
 
 @router.post("/import/url", response_model=SkillView, status_code=201)
@@ -543,7 +558,10 @@ def delete_skill(skill_id: str, request: Request, principal: Principal = Reader)
 
 @router.get("/agents", response_model=AgentList)
 def list_agents(request: Request, principal: Principal = Reader,
-                filter: str = Query(default="all", pattern="^(all|enabled|disabled)$")):
+                filter: str = Query(default="all", pattern="^(all|enabled|disabled)$"),
+                kind: str | None = Query(default=None, pattern="^(agents|templates)$"),
+                source: str | None = Query(default=None, pattern="^(private|team)$"),
+                page: Page = Depends()):
     from app.agents_domain.routes import _can_edit
     from app.sharing import pending_requests, withdraw_approval_id
 
@@ -555,36 +573,49 @@ def list_agents(request: Request, principal: Principal = Reader,
         ).join(SkillRecord, and_(SkillRecord.id == SkillBinding.skill_id,
                                 SkillRecord.tenant_id == SkillBinding.tenant_id)
         ).where(*_principal_visible(principal)).group_by(SkillBinding.agent_id).subquery()
-        rows = session.execute(select(
+        query = select(
             AgentRecord,
             func.coalesce(counts.c.bindings, 0),
             func.coalesce(counts.c.enabled_bindings, 0),
-        ).outerjoin(counts, counts.c.agent_id == AgentRecord.id)
-         .where(*_agent_visible(principal)).order_by(AgentRecord.name, AgentRecord.id)).all()
+        ).outerjoin(counts, counts.c.agent_id == AgentRecord.id).where(*_agent_visible(principal))
+        if kind:
+            template = AgentRecord.visibility.in_(("template", "private_template"))
+            query = query.where(template if kind == "templates" else ~template)
+        if source:
+            team = AgentRecord.visibility.in_(("team", "template"))
+            query = query.where(team if source == "team" else ~team)
+        if filter != "all":
+            has_bindings = func.coalesce(counts.c.enabled_bindings, 0) > 0
+            query = query.where(has_bindings if filter == "enabled" else ~has_bindings)
+        query, total = page.apply(session, query.order_by(AgentRecord.name, AgentRecord.id))
+        rows = session.execute(query).all()
         actions = pending_requests(session, principal.tenant_id, "agent", [row[0].id for row in rows])
         items = []
         for agent, binding_count, enabled_count in rows:
-            if (filter == "enabled" and enabled_count == 0) or (filter == "disabled" and enabled_count != 0):
-                continue
             approval = actions.get(agent.id)
             items.append({"id": agent.id, "name": agent.name, "visibility": agent.visibility,
                           "bindings": binding_count, "enabled_bindings": enabled_count,
                           "pending_action": approval.action if approval else None,
                           "withdraw_approval_id": withdraw_approval_id(approval, principal),
                           "can_edit": _can_edit(agent, principal) and approval is None})
-        return AgentList(items=items)
+        return AgentList(items=items, total=total if total is not None else len(items))
 
 
 @router.get("/agents/{agent_id}", response_model=AgentSkills)
-def agent_skills(agent_id: str, request: Request, principal: Principal = Reader):
+def agent_skills(agent_id: str, request: Request, principal: Principal = Reader,
+                 source: str | None = Query(default=None, pattern="^(personal|team)$"), page: Page = Depends()):
     with _session(_db(request)) as session:
         _owned_agent(session, principal, agent_id)
-        rows = session.scalars(select(SkillRecord).join(
+        query = select(SkillRecord).join(
             SkillBinding, and_(SkillBinding.skill_id == SkillRecord.id,
                                SkillBinding.tenant_id == SkillRecord.tenant_id)
         ).where(SkillBinding.tenant_id == principal.tenant_id, SkillBinding.agent_id == agent_id,
-                SkillBinding.enabled.is_(True), *_principal_visible(principal)).order_by(SkillRecord.name, SkillRecord.id)).all()
-        return AgentSkills(agent_id=agent_id, items=[
+                SkillBinding.enabled.is_(True), *_principal_visible(principal))
+        if source:
+            query = query.where(SkillRecord.visibility == ("private" if source == "personal" else "team"))
+        query, total = page.apply(session, query.order_by(SkillRecord.name, SkillRecord.id))
+        rows = session.scalars(query).all()
+        return AgentSkills(agent_id=agent_id, total=total if total is not None else len(rows), items=[
             {"id": skill.id, "name": skill.name, "description": skill.description, "enabled": True,
              "source": "team" if skill.visibility == "team" else "personal", "is_builtin": skill.source == "builtin",
              "created_at": skill.created_at}
