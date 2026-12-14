@@ -10,6 +10,7 @@ from zlib import error as DecompressionError
 from urllib.parse import quote
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
+from pydantic import BaseModel, ConfigDict, Field
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, select
@@ -27,6 +28,7 @@ ASSETS = Path(__file__).with_name("assets")
 STUDIO = Path(__file__).with_name("dist")
 MAX_ARCHIVE = 768 * 1024
 MAX_CATALOG = 512 * 1024
+CONFIG_PERMISSION = "connectors.data.config.publish"
 BUILTIN = json.loads((ASSETS / "manifest.json").read_text())["version"]
 BUILTIN_PATCH = version_order(BUILTIN)
 
@@ -39,6 +41,16 @@ class DataRelease(Base):
     catalog: Mapped[dict] = mapped_column(JSON)
     description: Mapped[str] = mapped_column(String(2000))
     published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class DataCatalogRelease(Base):
+    __tablename__ = "data_extension_catalogs"
+
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("identity_tenants.id"), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    catalog: Mapped[dict] = mapped_column(JSON)
+    description: Mapped[str] = mapped_column(String(2000))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 def latest(db, tenant_id):
@@ -161,61 +173,86 @@ def download(data, version):
 @router.get("")
 def status(request: Request, actor: Principal = Depends(require())):
     with database(request).session() as db:
-        return metadata(latest(db, actor.tenant_id), actor)
+        package = latest(db, actor.tenant_id)
+        config = db.get(DataCatalogRelease, actor.tenant_id)
+        return {**metadata(package, actor), "configuration": config_metadata(config, package, actor)}
 
 
 @router.get("/catalog.json")
 def download_catalog(request: Request, actor: Principal = Depends(require("agents.read"))):
     with database(request).session() as db:
-        row = latest(db, actor.tenant_id)
-        payload = catalog_payload(row, actor)
+        package = latest(db, actor.tenant_id)
+        config = db.get(DataCatalogRelease, actor.tenant_id)
+        payload = catalog_payload(config, package, actor)
     return Response(json.dumps(payload, ensure_ascii=False), media_type="application/json",
                     headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 
-def catalog_payload(row, actor):
+def config_metadata(config, package, actor):
+    updated = config.updated_at if config else package.published_at if package else None
     return {
-        "catalog": catalog_from(row).model_dump(mode="json") if row else None,
-        "can_publish": can_publish(actor),
-        "revision": row.patch if row else None,
-        "next_version": next_release_number(release_patch(row)),
+        "can_publish": actor.allows(CONFIG_PERMISSION),
         "account": [actor.tenant_id, actor.user_id],
+        "revision": config.revision if config else package.patch if package else None,
+        "description": (config or package).description if config or package else "",
+        "updated_at": (updated if updated.tzinfo else updated.replace(tzinfo=timezone.utc)).isoformat() if updated else None,
     }
+
+
+def catalog_payload(config, package, actor):
+    row = config or package
+    return {
+        **config_metadata(config, package, actor),
+        "catalog": catalog_from(row).model_dump(mode="json") if row else None,
+        "next_version": next_release_number(release_patch(package)),
+    }
+
+
+class CatalogPublication(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    catalog: Catalog
+    description: str = Field(default="", max_length=2000)
 
 
 def publish_catalog(request, data, revision, actor):
     try:
-        catalog = Catalog.model_validate_json(data)
+        publication = CatalogPublication.model_validate_json(data)
+        catalog = publication.catalog
+        description = publication.description.strip()
     except (ValueError, RecursionError):
         raise HTTPException(422, "平台或业务工具定义无效，请检查配置") from None
 
+    if len(catalog.model_dump_json().encode()) > MAX_CATALOG:
+        raise HTTPException(413, "工具配置不能超过 512 KiB")
     with database(request).session() as db, db.begin():
         db.scalar(select(Tenant.id).where(Tenant.id == actor.tenant_id).with_for_update())
-        current = latest(db, actor.tenant_id)
-        if current and catalog_from(current) == catalog:
-            return catalog_payload(current, actor)
-        if (current.patch if current else None) != revision:
-            raise HTTPException(409, "远程配置已更新，请先查看最新配置")
-        version = next_release_number(release_patch(current))
-        if version is None:
-            raise HTTPException(409, "配置版本已达到上限")
-        row = DataRelease(tenant_id=actor.tenant_id, patch=expected_version(current, version),
-                          catalog=catalog.model_dump(mode="json"), description="更新工具配置",
-                          published_at=datetime.now(timezone.utc))
-        db.add(row)
-        return catalog_payload(row, actor)
+        package = latest(db, actor.tenant_id)
+        current = db.get(DataCatalogRelease, actor.tenant_id)
+        if current and current.catalog == catalog.model_dump(mode="json") and current.description == description:
+            return config_metadata(current, package, actor)
+        if config_metadata(current, package, actor)["revision"] != revision:
+            raise HTTPException(409, "远程配置已更新，请刷新后重新发布")
+        if current is None:
+            # Package revisions are positive, including for older deployed remote catalogs.
+            current = DataCatalogRelease(tenant_id=actor.tenant_id, revision=0)
+            db.add(current)
+        current.revision -= 1
+        current.catalog = catalog.model_dump(mode="json")
+        current.description = description
+        current.updated_at = datetime.now(timezone.utc)
+        return config_metadata(current, package, actor)
 
 
-@router.put("/catalog.json")
+@router.post("/catalog.json")
 async def upload_catalog(request: Request, tenant_id: str, user_id: str, revision: int | None = None,
-                         actor: Principal = Depends(require(PUBLISH_PERMISSION))):
-    require_publish(actor)
-    if actor.tenant_id != tenant_id or actor.user_id != user_id:
-        raise HTTPException(409, "工作台账号已切换，请重新打开扩展配置页")
+                         actor: Principal = Depends(require(CONFIG_PERMISSION))):
+    if (tenant_id, user_id) != (actor.tenant_id, actor.user_id):
+        raise HTTPException(409, "工作台账号已切换，请刷新后重试")
     data = bytearray()
     async for chunk in request.stream():
-        if len(data) + len(chunk) > MAX_CATALOG:
-            raise HTTPException(413, "工具配置不能超过 512 KiB")
+        if len(data) + len(chunk) > MAX_CATALOG + 16 * 1024:
+            raise HTTPException(413, "配置文件超过大小限制")
         data.extend(chunk)
     return await run_in_threadpool(publish_catalog, request, data, revision, actor)
 

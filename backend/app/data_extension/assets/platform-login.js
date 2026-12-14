@@ -102,17 +102,14 @@ async function currentWorkbenchAccount(origin, currentTabId) {
 }
 
 /* Executed in the isolated world of the already enabled workbench tab. */
-async function requestWorkbenchCatalog(origin, update) {
+async function requestWorkbenchCatalog(origin) {
   if (location.origin !== origin) return { error: '工作台页面已更改' };
   const path = '/api/v1/connectors/data-extension/catalog.json';
   const options = { credentials: 'same-origin', cache: 'no-store', redirect: 'error' };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   try {
-    const response = await fetch(path + (update ? '?' + new URLSearchParams(update.query) : ''), {
-      ...options, signal: controller.signal,
-      ...(update ? { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(update.catalog) } : {}),
-    });
+    const response = await fetch(path, { ...options, signal: controller.signal });
     const data = await response.json();
     return response.ok ? data : { error: typeof data.detail === 'string' ? data.detail : '无法访问远程配置' };
   } catch {

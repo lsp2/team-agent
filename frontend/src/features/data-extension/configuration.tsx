@@ -368,6 +368,20 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
     }
   }
 
+  function downloadConfig() {
+    const content = JSON.stringify({ platforms: draft.platforms, tools: draft.tools }, null, 2)
+    const blob = new Blob([content], { type: 'application/json' })
+    if (blob.size > 512 * 1024) {
+      setFeedback({ error: true, message: '工具配置超过 512 KiB，请精简定义' })
+      return
+    }
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(blob)
+    link.download = '数据接口扩展配置.json'
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 10_000)
+  }
+
   async function pack() {
     if (saving) return
     setSaving(true)
@@ -398,7 +412,7 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
           </div>
         ) : <h2 className='font-medium'>平台接入</h2>}
         <div className='flex flex-wrap gap-2'>
-          {!openPlatform && <RemoteConfiguration catalog={draft} scopeKey={scopeKey} onImported={(catalog) => {
+          {!openPlatform && <RemoteConfiguration scopeKey={scopeKey} onImported={(catalog) => {
             setDraft(catalog)
             setStatuses({})
             setEditing(undefined)
@@ -408,6 +422,7 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
           <Button variant='outline' disabled={(!nextVersion && !scopeKey) || saving} onClick={() => void pack()}>
             <Download />{saving ? '正在打包…' : '打包新版本'}
           </Button>
+          <Button variant='outline' onClick={downloadConfig}><Download />下载配置文件</Button>
           <Button onClick={() => setEditing({ route })}><Plus />{openPlatform ? '添加业务工具' : '添加平台'}</Button>
         </div>
       </div>

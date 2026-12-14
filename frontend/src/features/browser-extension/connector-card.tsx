@@ -1,5 +1,5 @@
 import { Download, Upload, type LucideIcon } from 'lucide-react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardTitle } from '@/components/ui/card'
@@ -9,7 +9,7 @@ import { BrowserReleaseDrawer } from './release-drawer'
 
 export function BrowserConnectorCard({
   name, icon: Icon, description, tip, release, installedVersion, updateRequired,
-  failed, downloadUrl, onPublished, uploadPackage, fileLimit, showPublishedDate = true, connecting = false, compareVersion = true,
+  failed, downloadUrl, onPublished, uploadPackage, fileLimit, extraActions, extraDetails, showPublishedDate = true, connecting = false, compareVersion = true,
 }: {
   name: string
   icon: LucideIcon
@@ -26,6 +26,8 @@ export function BrowserConnectorCard({
   onPublished: (release: BrowserRelease) => void
   uploadPackage?: (file: File, version: string, description: string, signal: AbortSignal) => Promise<BrowserRelease>
   fileLimit?: number
+  extraActions?: ReactNode
+  extraDetails?: ReactNode
 }) {
   const [uploading, setUploading] = useState(false)
   const update = !!installedVersion && (updateRequired || compareVersion && !!release && installedVersion !== release.version)
@@ -50,6 +52,7 @@ export function BrowserConnectorCard({
               <span>当前版本 {installedVersion ?? '—'}</span>
               {showPublishedDate && release?.published_at && <span>{formatTableDate(release.published_at)}</span>}
             </div>
+            {extraDetails}
             {release?.description && <p className='whitespace-pre-wrap break-words'>{release.description}</p>}
             <p className='text-xs text-muted-foreground'>
               {failed ? '版本信息加载失败，请刷新。' : update ? '请下载最新版并在 Chrome 扩展管理中重新加载。' : tip}
@@ -58,6 +61,7 @@ export function BrowserConnectorCard({
           <div className='flex flex-wrap gap-2 md:justify-end'>
             {release ? <Button asChild size='sm' variant='outline'><a href={downloadUrl}><Download />下载最新版</a></Button>
               : <Button disabled size='sm' variant='outline'><Download />下载最新版</Button>}
+            {extraActions}
             {release?.can_publish && <Button size='sm' disabled={!release.next_version} onClick={() => setUploading(true)}><Upload />上传版本</Button>}
           </div>
         </div>

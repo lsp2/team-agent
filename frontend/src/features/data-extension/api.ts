@@ -10,7 +10,14 @@ const statusKey = ['connectors', 'data-extension-local'] as const
 const base = '/api/v1/connectors/data-extension'
 export const dataDownloadUrl = base + '/download'
 
-export type DataRelease = BrowserRelease & { tool_count: number; fingerprint: string; package_revision?: string }
+export type DataConfiguration = {
+  revision: number | null
+  description: string
+  updated_at: string | null
+  can_publish: boolean
+  account: [string, string]
+}
+export type DataRelease = BrowserRelease & { tool_count: number; fingerprint: string; package_revision?: string; configuration: DataConfiguration }
 export type DataConnection = { version: string; fingerprint: string | null; packageRevision?: string; privateCatalog?: boolean }
 export type PrivateDataCatalog = {
   revision: string
@@ -35,6 +42,15 @@ async function request(path: string, options?: RequestInit) {
 
 export const dataApi = {
   release: async (signal?: AbortSignal) => (await request('', { signal })).json() as Promise<DataRelease>,
+  publishConfiguration: async (file: File, description: string, configuration: DataConfiguration) => {
+    const [tenant_id, user_id] = configuration.account
+    const query = new URLSearchParams({ tenant_id, user_id })
+    if (configuration.revision != null) query.set('revision', String(configuration.revision))
+    const catalog: unknown = await file.text().then(JSON.parse).catch(() => { throw new Error('配置文件不是有效的 JSON') })
+    return (await request('/catalog.json?' + query, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ catalog, description }),
+    })).json() as Promise<DataConfiguration>
+  },
   publish: async (file: File, version: string, description: string, signal: AbortSignal) =>
     (await request('/releases?' + new URLSearchParams({ version, description }), {
       method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: file, signal,

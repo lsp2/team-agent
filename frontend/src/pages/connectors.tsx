@@ -6,6 +6,8 @@ import { browserApi, downloadUrl, releaseKey } from '@/features/browser-extensio
 import { useBrowserStatus } from '@/features/browser-extension/use-browser-status'
 import { dataApi, dataDownloadUrl, dataKey, useDataConnection, useDataConnectionProgress } from '@/features/data-extension/api'
 
+import { DataConfigurationPublish } from '@/features/data-extension/configuration-publish'
+import { formatTableDate } from '@/lib/table-date'
 import { scriptApi, scriptDownloadUrl, scriptReleaseKey, useScriptConnection } from '@/features/browser-scripts/api'
 
 export function ConnectorsPage() {
@@ -48,6 +50,14 @@ export function ConnectorsPage() {
               : dataStatus.data.fingerprint !== data.data.fingerprint
           ))}
           failed={data.isError}
+          extraDetails={data.data?.configuration?.updated_at && <p className='text-xs text-muted-foreground'>
+            配置更新于 {formatTableDate(data.data.configuration.updated_at)}
+          </p>}
+          extraActions={data.data?.configuration?.can_publish && <DataConfigurationPublish configuration={data.data.configuration}
+            onPublished={(configuration) => {
+              client.setQueryData(dataKey, { ...data.data, configuration })
+              void client.invalidateQueries({ queryKey: dataKey })
+            }} />}
           downloadUrl={dataDownloadUrl} uploadPackage={dataApi.publish} fileLimit={768 * 1024}
           onPublished={() => {
             void client.invalidateQueries({ queryKey: dataKey })

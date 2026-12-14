@@ -200,25 +200,18 @@ async function savePrivateCatalog(scope, catalog) {
   return { saved: true };
 }
 
-async function remoteCatalog(scope, tabId, update) {
+async function remoteCatalog(scope, tabId) {
   const [origin, [tenantId, userId]] = scope;
   const tab = await currentWorkbenchTab(origin, tabId);
   if (!tab) throw new Error('请在 Chrome 中保留已登录的工作台标签页');
-  let payload;
-  if (update) {
-    validatePrivateCatalog(scope, update.catalog);
-    const query = { tenant_id: tenantId, user_id: userId };
-    if (Number.isInteger(update.revision)) query.revision = String(update.revision);
-    payload = { query, catalog: update.catalog };
-  }
   const [{ result } = {}] = await chrome.scripting.executeScript({
-    target: { tabId: tab.id }, world: 'ISOLATED', func: requestWorkbenchCatalog, args: [origin, payload ?? null],
+    target: { tabId: tab.id }, world: 'ISOLATED', func: requestWorkbenchCatalog, args: [origin],
   });
   if (result?.error) throw new Error(result.error);
   if (result?.account?.[0] !== tenantId || result.account?.[1] !== userId) {
     throw new Error('工作台账号已切换，请重新打开扩展配置页');
   }
-  return { catalog: result.catalog, canPublish: result.can_publish, revision: result.revision, nextVersion: result.next_version };
+  return { catalog: result.catalog, description: result.description, updatedAt: result.updated_at, revision: result.revision, nextVersion: result.next_version };
 }
 
 function privateToolContract(bundle) {
@@ -363,7 +356,7 @@ async function dispatch(message, sender) {
     }
   }
   if (sender.url?.split('#')[0] === chrome.runtime.getURL(studio) && sender.tab && !sender.tab.incognito &&
-      ['studio-request', 'studio-connect', 'studio-status', 'studio-forget-login', 'studio-save-catalog', 'studio-load-catalog', 'studio-remote-catalog', 'studio-import-catalog', 'studio-publish-catalog'].includes(message.type)) {
+      ['studio-request', 'studio-connect', 'studio-status', 'studio-forget-login', 'studio-save-catalog', 'studio-load-catalog', 'studio-remote-catalog', 'studio-import-catalog'].includes(message.type)) {
     const scope = await studioScope(sender.tab.id);
     if (message.type === 'studio-load-catalog') {
       const saved = await privateCatalog(scope);
@@ -371,7 +364,7 @@ async function dispatch(message, sender) {
         catalog: saved ? { platforms: saved.platforms, tools: saved.tools } : null };
     }
     if (message.type === 'studio-save-catalog') return savePrivateCatalog(scope, message.catalog);
-    if (['studio-remote-catalog', 'studio-import-catalog', 'studio-publish-catalog'].includes(message.type)) {
+    if (['studio-remote-catalog', 'studio-import-catalog'].includes(message.type)) {
       if (!scope) throw new Error('请先登录工作台，并在工作台页面启用扩展');
       if (message.scopeKey !== JSON.stringify(scope)) throw new Error('工作台账号已切换，请重新打开扩展配置页');
       if (message.type === 'studio-import-catalog') {
@@ -381,7 +374,7 @@ async function dispatch(message, sender) {
         await savePrivateCatalog(scope, remote.catalog);
         return remote;
       }
-      return remoteCatalog(scope, sender.tab.id, message.type === 'studio-publish-catalog' ? message : null);
+      return remoteCatalog(scope, sender.tab.id);
     }
     if (message.type === 'studio-forget-login') {
       if (!scope) throw new Error('请先启用当前工作台');

@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { formatTableDate } from '@/lib/table-date'
 import type { Catalog } from './catalog'
 import { InlineFeedback, errorText, type Feedback } from './editor-controls'
 import { workbenchCatalog, type RemoteCatalog } from './studio-api'
 
-export function RemoteConfiguration({ catalog, scopeKey, onImported }: {
-  catalog: Catalog
+export function RemoteConfiguration({ scopeKey, onImported }: {
   scopeKey?: string
   onImported: (catalog: Catalog) => void
 }) {
@@ -25,16 +25,13 @@ export function RemoteConfiguration({ catalog, scopeKey, onImported }: {
     finally { setBusy(false) }
   }
 
-  async function apply(publish: boolean) {
-    if (busy || !remote || (!publish && !remote.catalog)) return
+  async function apply() {
+    if (busy || !remote || !remote.catalog) return
     setBusy(true)
     setFeedback(undefined)
     try {
-      const result = await workbenchCatalog(scopeKey, { revision: remote.revision, ...(publish ? { catalog } : {}) })
-      if (publish) {
-        setRemote(result)
-        setFeedback({ message: '已发布工具配置，租户成员可以直接导入。' })
-      } else if (result.catalog) {
+      const result = await workbenchCatalog(scopeKey, { revision: remote.revision })
+      if (result.catalog) {
         onImported(result.catalog)
         setOpen(false)
       }
@@ -53,13 +50,13 @@ export function RemoteConfiguration({ catalog, scopeKey, onImported }: {
         {busy && !remote && <p role='status' className='text-sm text-muted-foreground'>正在读取工作台配置…</p>}
         {remote && <div className='space-y-2 text-sm'>
           <p>{remote.catalog ? `远程配置包含 ${remote.catalog.platforms.length} 个平台和 ${remote.catalog.tools.length} 个工具。` : '当前租户尚未发布工具配置。'}</p>
-          {remote.canPublish && <p className='text-muted-foreground'>发布本机配置会替换当前租户的远程目录，成员可重新导入。</p>}
+          {remote.description && <p className='whitespace-pre-wrap break-words'>{remote.description}</p>}
+          {remote.updatedAt && <p className='text-muted-foreground'>更新于 {formatTableDate(remote.updatedAt)}</p>}
         </div>}
         <InlineFeedback feedback={feedback} />
         {remote && <DialogFooter>
           <DialogClose asChild><Button variant='outline' disabled={busy}>取消</Button></DialogClose>
-          {remote.canPublish && <Button variant='outline' disabled={busy} onClick={() => void apply(true)}>发布本机配置</Button>}
-          <Button disabled={busy || !remote.catalog} onClick={() => void apply(false)}>确认导入</Button>
+          <Button disabled={busy || !remote.catalog} onClick={() => void apply()}>确认导入</Button>
         </DialogFooter>}
       </DialogContent>
     </Dialog>

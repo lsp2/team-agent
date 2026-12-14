@@ -105,7 +105,11 @@ def test_publisher_can_upload_studio_package_and_download_published_catalog(tmp_
 
     def publisher(request: Request):
         actor = principal(request)
-        return replace(actor, permissions=actor.permissions | {"connectors.browser.publish", "uploads.write"}) if actor.user_id == "owner" else actor
+        if actor.user_id == "owner":
+            return replace(actor, permissions=actor.permissions | {"connectors.browser.publish", "uploads.write"})
+        if request.headers.get("x-config-publisher") == "yes":
+            return replace(actor, permissions=actor.permissions | {releases.CONFIG_PERMISSION})
+        return actor
 
     app.dependency_overrides[get_principal] = publisher
     with app.state.db.session() as db:
@@ -144,20 +148,29 @@ def test_publisher_can_upload_studio_package_and_download_published_catalog(tmp_
             assert current.json()["catalog"] == catalog.model_dump(mode="json")
             assert not current.json()["can_publish"]
             assert client.get(remote, headers={"x-test-user": "outsider"}).json()["catalog"] is None
-            params = {"tenant_id": "tenant-a", "user_id": "owner", "revision": current.json()["revision"]}
+            params = {"tenant_id": "tenant-a", "user_id": "reader", "revision": current.json()["revision"]}
             changed = sample()
             changed["tools"][0]["name"] = "New tool name"
-            assert client.put(remote, json=changed, params=params, headers=reader).status_code == 403
-            assert client.put(remote, json=changed, params={**params, "user_id": "other"}).status_code == 409
-            assert client.put(remote, json=sample(headers={"Authorization": "Bearer fixture"}), params=params).status_code == 422
-            published = client.put(remote, json=changed, params=params)
+            body = {"catalog": changed, "description": "更新资产接口"}
+            config_publisher = {**reader, "x-config-publisher": "yes"}
+            assert client.post(remote, json=body, params=params, headers=reader).status_code == 403
+            assert client.post(remote, json=body, params={**params, "user_id": "owner"}).status_code == 403
+            assert client.put(remote, json=changed, params=params, headers=config_publisher).status_code == 405
+            assert client.post(remote, json=body, params={**params, "user_id": "other"}, headers=config_publisher).status_code == 409
+            assert client.post(remote, json={"catalog": sample(headers={"Authorization": "Bearer fixture"})},
+                               params=params, headers=config_publisher).status_code == 422
+            published = client.post(remote, json=body, params=params, headers=config_publisher)
             assert published.status_code == 200, published.text
-            assert published.json()["catalog"]["tools"][0]["name"] == "New tool name"
-            assert client.put(remote, json=changed, params=params).json()["revision"] == published.json()["revision"]
-            assert client.put(remote, json=sample(), params=params).status_code == 409
-            assert client.get(remote, headers=reader).json()["revision"] == published.json()["revision"]
-            items = client.get("/api/v1/agents/local-connectors").json()["items"]
-            assert items[-1]["tools"] == ["New tool name"]
+            assert published.json()["description"] == "更新资产接口"
+            assert published.json()["updated_at"]
+            assert client.post(remote, json=body, params=params, headers=config_publisher).json() == published.json()
+            assert client.post(remote, json={"catalog": sample()}, params=params, headers=config_publisher).status_code == 409
+            imported = client.get(remote, headers=reader).json()
+            assert imported["revision"] == published.json()["revision"]
+            assert imported["catalog"]["tools"][0]["name"] == "New tool name"
+            assert client.get(root).json()["version"] == first_version
+            assert archive_catalog(client.get(root + "/download").content, first_version) == catalog
+            assert client.get(remote, headers={"x-test-user": "outsider"}).json()["catalog"] is None
     finally:
         engine.dispose()
 
