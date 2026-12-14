@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from app.agents_domain.models import AgentRecord
 from app.browser_extension.jobs import BrowserJob, add_job, router as jobs
 from app.browser_scripts import catalog
-from app.browser_scripts.jobs import ScriptAction, configured_tools
+from app.browser_scripts.jobs import ScriptAction, configured_tools, tool_definition
 from app.chat import ChatSession, ChatTurn
 from app.data_extension.releases import ASSETS as DATA_ASSETS
 from app.identity.http import get_principal
@@ -31,7 +31,7 @@ def test_standalone_package_isolated_from_data_extension(tmp_path, monkeypatch):
             assert manifest["name"] == "浏览器远程执行扩展"
             assert manifest["minimum_chrome_version"] == "109"
             assert {"browser-page-headings.js", "browser-table-rows.js", "studio/browser-script-studio.html"} <= set(package.namelist())
-        assert catalog.read_release(catalog.package(None), "1.0.0") == catalog.Catalog()
+        assert catalog.read_release(catalog.package(None), catalog.MANIFEST["version"]) == catalog.Catalog()
     finally:
         catalog.package_revision.cache_clear()
 
@@ -70,6 +70,10 @@ def test_script_catalog_and_jobs_are_account_and_connector_scoped(tmp_path, monk
     root = "/api/v1/connectors/browser-scripts/catalog"
     tools = [{"id": "assets", "name": "Assets", "description": "Read assets", "script": "table_rows",
               "page_url": "https://business.example/#/assets"}]
+    tools.append({"id": "search", "name": "Search", "description": "Search assets", "script": "custom",
+                  "page_url": "https://business.example/#/assets",
+                  "program": {"source": "return (await api.get({q: args.keyword})).items",
+                              "parameters": {"keyword": "Search term"}, "endpoint": "/api/search"}})
     try:
         with TestClient(app) as client:
             account = ["tenant-a", "owner"]
@@ -92,6 +96,12 @@ def test_script_catalog_and_jobs_are_account_and_connector_scoped(tmp_path, monk
                 command = ScriptAction(revision=entry.revision, tool_id=entry.tool.id, script=entry.tool.script,
                                        page_url=str(entry.tool.page_url), table_number=1)
                 job_id = add_job(db, Actor, client_id, session_id, turn_id, command, "script")
+
+                custom = configured_tools(db, "tenant-a")["mcp_browserscript__search"]
+                assert tool_definition(custom.tool)["function"]["parameters"]["required"] == ["keyword"]
+                assert custom.tool.program.source == tools[1]["program"]["source"]
+                with ZipFile(BytesIO(catalog.package(catalog.latest(db, "tenant-a")))) as archive:
+                    assert json.loads(archive.read("tools.json"))["tools"][1]["program"]["parameters"] == {"keyword": "Search term"}
 
             queue = "/api/v1/connectors/browser-extension/jobs"
             assert client.post(queue + "/claim", json={"client_id": client_id}).status_code == 204

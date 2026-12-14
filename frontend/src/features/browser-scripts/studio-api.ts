@@ -1,8 +1,9 @@
 import { strToU8, zipSync } from 'fflate'
 
-export const scriptLabels = { page_headings: '页面标题与章节', table_rows: '读取可见表格' } as const
+export const scriptLabels = { custom: '自定义脚本', page_headings: '页面标题与章节', table_rows: '读取可见表格' } as const
 export type Script = keyof typeof scriptLabels
-export type Tool = { id: string; name: string; description: string; script: Script; page_url: string }
+export type Program = { method?: 'GET' | 'POST'; source: string; parameters: Record<string, string>; endpoint: string; selector: string }
+export type Tool = { id: string; name: string; description: string; script: Script; page_url: string; program?: Program | null }
 export type Catalog = { tools: Tool[]; revision: number | null; can_publish: boolean; version: string; next_version: string | null; account: [string, string] }
 
 const { runtime, permissions } = (globalThis as unknown as { chrome: {
@@ -22,10 +23,10 @@ export function grantSite(value: string) {
   return permissions.request({ origins: [url.protocol + '//' + url.hostname + '/*'] })
 }
 
-export async function previewTool(tool: Tool, number: number) {
+export async function previewTool(tool: Tool, number: number, args: Record<string, string>) {
   if (!await grantSite(tool.page_url)) throw new Error('请授予目标站点访问权限')
   const result = await runtime.sendMessage({ type: 'preview', action: {
-    action: 'browser_script', page_url: tool.page_url, script: tool.script, table_number: number,
+    action: 'browser_script', page_url: tool.page_url, script: tool.script, table_number: number, program: tool.program, arguments: args,
   } }) as { text?: string; error?: string } | undefined
   if (!result?.text) throw new Error(result?.error ?? '浏览器脚本未返回结果')
   return JSON.stringify(JSON.parse(result.text), null, 2)

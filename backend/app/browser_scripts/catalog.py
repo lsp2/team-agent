@@ -39,11 +39,34 @@ class Definition(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
 
+class Program(Definition):
+    source: str = Field(min_length=1, max_length=12000)
+    parameters: dict[Identifier, Label] = Field(default_factory=dict, max_length=16)
+    method: Literal["GET", "POST"] = "GET"
+    endpoint: str = Field(default="", max_length=1024)
+    selector: str = Field(default="", max_length=300)
+
+    @field_validator("endpoint")
+    @classmethod
+    def relative_endpoint(cls, value):
+        if value and (not value.startswith("/") or value.startswith("//") or
+                      any(ch in value for ch in ("\\", "?", "#")) or any(ord(ch) <= 32 for ch in value)):
+            raise ValueError("接口路径须为以 / 开头的同源路径")
+        return value
+
+
 class ToolDraft(Definition):
     id: Identifier
     name: Label
     description: str = Field(min_length=1, max_length=600)
-    script: Literal["page_headings", "table_rows"]
+    script: Literal["page_headings", "table_rows", "custom"]
+    program: Program | None = None
+
+    @model_validator(mode="after")
+    def script_has_body(self):
+        if (self.script == "custom") != (self.program is not None):
+            raise ValueError("自定义工具必须提供脚本")
+        return self
 
 
 class Tool(ToolDraft):
@@ -62,6 +85,8 @@ class Catalog(Definition):
     def unique_tools(self):
         if len({tool.id for tool in self.tools}) != len(self.tools):
             raise ValueError("工具标识不能重复")
+        if len(self.model_dump_json().encode()) > 128 * 1024:
+            raise ValueError("脚本目录超过 128 KiB")
         return self
 
 
@@ -234,6 +259,17 @@ async def upload(request: Request, version: str = Query(pattern=VERSION_PATTERN)
     return await run_in_threadpool(publish, request, actor, catalog, target_version=version, description=description)
 
 
+DRAFT_INSTRUCTIONS = (
+    "仅返回 JSON 工具定义，含 id（小写字母开头，最多28位小写字母数字下划线）、name、description、script（固定 custom）、"
+    "program（含 source, parameters, method, endpoint, selector）。source 是 async 函数体，必须 return 可序列化结果。"
+    "parameters 为必需字符串参数名到中文说明的映射，脚本用 args.参数名读取。"
+    "可 await api.get({字段名: args.参数名}) 查询固定 GET 接口；POST 查询使用 api.post({字段名: args.参数名}) 并设 method 为 POST。"
+    "可 await page.text()、page.expand()、page.scroll() 操作 selector 指定的可见元素，expand 仅展开 details；page.activate() 激活可见的 role=tab 页签。"
+    "可使用 JavaScript 条件、循环、map、filter、排序；无全局 DOM、网络或浏览器 API。"
+    "endpoint 和 selector 仅使用用户提供的值，缺省留空待填写。"
+)
+
+
 class DraftRequest(Definition):
     task: str = Field(min_length=1, max_length=1200)
 
@@ -245,20 +281,15 @@ async def draft(request: Request, payload: DraftRequest, actor: Principal = Depe
         raise HTTPException(503, "浏览器远程执行草稿模型尚未配置")
     model = ModelProvider(request.app.state.skills_client, config.browser_script_model_url, config.browser_script_model_key)
     result = await model.chat(Chat(model=config.browser_script_model_name, messages=[
-        {"role": "system", "content": (
-            "只返回一个工具草稿 JSON，字段为 id、name、description、script。"
-            "script 从 page_headings（提取标题和章节）和 table_rows（读取可见 HTML 表格）中选择。"
-            "id 以小写字母开头，仅含小写字母、数字和下划线，最多28字符。"
-            "需求不匹配时返回空对象。"
-        )},
+        {"role": "system", "content": DRAFT_INSTRUCTIONS},
         {"role": "user", "content": payload.task},
     ]))
     answer = result.choices[0].message.content.strip() if result.choices else ""
     if answer.startswith("```") and answer.endswith("```"):
         answer = answer.partition("\n")[2].removesuffix("```").strip()
     try:
-        if len(answer) > 4000:
+        if len(answer) > 20000:
             raise ValueError
         return ToolDraft.model_validate_json(answer)
     except ValueError:
-        raise HTTPException(422, "模型没有匹配到可用的内置脚本") from None
+        raise HTTPException(422, "模型返回的脚本工具格式无效") from None

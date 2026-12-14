@@ -54,7 +54,7 @@ export function ConnectorsPage() {
             void client.invalidateQueries({ queryKey: ['agent-local-connectors'] })
           }} />
         <BrowserConnectorCard name='浏览器远程执行扩展' icon={FileCode2}
-          description='通过已授权的业务页面运行打包的 MCP 工具脚本。'
+          description='编写或生成脚本工具，让智能体查询业务接口、操作授权页面。'
           tip='加载扩展并在工作台启用，再从扩展菜单打开工具配置。'
           release={script.data} installedVersion={scriptStatus.data?.version}
           compareVersion={false} updateRequired={!!script.data && !!scriptStatus.data &&

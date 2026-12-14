@@ -1,4 +1,4 @@
-importScripts('browser-page-headings.js', 'browser-table-rows.js');
+importScripts('program.js', 'browser-page-headings.js', 'browser-table-rows.js');
 
 const studio = 'studio/browser-script-studio.html';
 const version = chrome.runtime.getManifest().version;
@@ -68,7 +68,7 @@ async function workbenchRequest(tab, origin, action, payload) {
 
 async function execute(action, origin, windowId) {
   const fn = actions.get(action?.script);
-  if (!fn || action.action !== 'browser_script') return { error: '未找到扩展内置脚本' };
+  if ((!fn && action?.script !== 'custom') || action.action !== 'browser_script') return { error: '未找到扩展内置脚本' };
   const page = new URL(action.page_url);
   if (!['http:', 'https:'].includes(page.protocol) || page.origin === origin || page.username || page.password) {
     return { error: '脚本目标页地址无效' };
@@ -88,6 +88,7 @@ async function execute(action, origin, windowId) {
   if (activeTabs.has(tab.id)) return { error: '此标签页已有脚本正在运行，请稍后重试' };
   activeTabs.add(tab.id);
   try {
+    if (action.script === 'custom') return await runProgram(action, tab.id);
     const [{ result } = {}] = await chrome.scripting.executeScript({
       target: { tabId: tab.id }, world: 'ISOLATED', func: fn, args: [page.href, number ?? null],
     });
@@ -143,7 +144,9 @@ async function dispatch(message, sender) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  void dispatch(message, sender).then(respond, (error) => respond({ error: error.message || '扩展执行失败' }));
+  if (message?.type === 'run-isolated') return;
+  const job = message?.type === 'program-operation' ? handleOperation(message, sender) : dispatch(message, sender);
+  void job.then(respond, (error) => respond({ error: error.message || '扩展执行失败' }));
   return true;
 });
 chrome.permissions.onAdded.addListener(() => { void enablePending().catch(() => {}); });
