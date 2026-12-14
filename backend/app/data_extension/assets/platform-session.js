@@ -180,8 +180,25 @@ async function verifyPlatformTab(tabId, rules, bearer) {
   return { verified: Date.now() };
 }
 
-async function clearPlatformSession(key) {
-  await chrome.storage.session.set({ [key]: { disconnected: true } });
+async function clearPlatformSession(key, manualOnly = false) {
+  await chrome.storage.session.set({ [key]: { disconnected: true, manualOnly } });
+}
+
+async function restoreRememberedPlatform(platform, scope, windowId, session) {
+  if (!scope || !platform.api_login || session.saved?.manualOnly) return null;
+  const rememberKey = await rememberedLoginKey(platform, scope);
+  if (!await hasRememberedLogin(rememberKey)) return null;
+  if (session.saved?.retryAfter > Date.now()) {
+    return { status: 'pending', remembered: true, error: '自动登录暂未完成，请稍后重试或在扩展中连接平台。' };
+  }
+  const result = await connectPlatform(platform, scope, windowId);
+  if (result.status !== 'connected' && !result.needsOneTime) {
+    const latest = (await chrome.storage.session.get(session.key))[session.key];
+    if (!latest?.verified) {
+      await chrome.storage.session.set({ [session.key]: { ...latest, retryAfter: Date.now() + 60_000 } });
+    }
+  }
+  return result;
 }
 
 async function refreshPlatformVerification(platform, scope, windowId) {
@@ -189,8 +206,13 @@ async function refreshPlatformVerification(platform, scope, windowId) {
   if (!probe || activePlatformConnections.has(origin) || !await chrome.permissions.contains(permission(origin))) {
     return connectionStatus(platform, scope);
   }
-  const { key, saved } = await connectedSession(platform, scope);
-  if (platform.api_login && !saved?.verified) return connectionStatus(platform, scope);
+  const session = await connectedSession(platform, scope);
+  const { key, saved } = session;
+  if (platform.api_login && !saved?.verified) {
+    const restored = await restoreRememberedPlatform(platform, scope, windowId, session);
+    if (restored?.status === 'connected') return restored;
+    return connectionStatus(platform, scope);
+  }
   const tabId = saved?.bearer ? undefined : await platformRequestTab(platform, windowId);
   if (!tabId && !saved?.bearer) return { status: 'pending' };
   const result = await verifyPlatformTab(tabId, connectionRules(platform), saved?.bearer);
@@ -201,7 +223,7 @@ async function refreshPlatformVerification(platform, scope, windowId) {
     return { status: 'connected', verified: result.verified, remembered: await hasRememberedLogin(await rememberedLoginKey(platform, scope)).catch(() => false) };
   }
   if (result.login || result.forbidden) {
-    await clearPlatformSession(key);
+    await clearPlatformSession(key, result.forbidden === true);
     return { status: 'expired' };
   }
   return { status: 'pending' };
@@ -232,7 +254,7 @@ async function connectPlatform(platform, scope, windowId, credentials, remember)
     let checked;
     let loginInput;
     if (!credentials && (!api?.token_pointer || bearer)) checked = await verifyPlatformTab(tabId, rules, bearer);
-    // Only retry at the user's explicit connection action, and never on HTTP 403 or network errors.
+    // Saved fields are used only for the scoped platform, and never to retry a rejected verification.
     if (api && (credentials || (!checked?.verified && (!checked || checked.login) && stored))) {
       const fields = loginFields(api);
       loginInput = { ...(stored || {}), ...(credentials || {}) };
@@ -267,7 +289,7 @@ async function connectPlatform(platform, scope, windowId, credentials, remember)
       checked = await verifyPlatformTab(tabId, rules, bearer);
     }
     if (!checked?.verified) {
-      if (checked?.login || checked?.forbidden) await clearPlatformSession(key);
+      if (checked?.login || checked?.forbidden) await clearPlatformSession(key, checked.forbidden === true);
       if (!api && checked?.login) {
         await openPlatformLogin(platform);
         return { status: 'pending', opened: true, error: '请在目标网页完成登录，再回到扩展验证。' };

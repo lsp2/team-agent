@@ -319,7 +319,7 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
     }
     setConnectingId(platform.id)
     try {
-      const reply = await connectPlatform(platform, undefined, draft !== initial ? draft : undefined)
+      const reply = await connectPlatform(platform, undefined, draft !== initial ? draft : undefined, undefined, scopeKey)
       if (reply.status) {
         const { status, verified, remembered } = reply
         setStatuses((current) => ({ ...current, [platform.id]: { status, verified, remembered } }))
@@ -340,7 +340,7 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
     }
     setDraft(next)
     setFeedback(undefined)
-    void syncPrivateCatalog(next).catch((error) => setFeedback({ error: true, message: errorText(error) }))
+    if (scopeKey) void syncPrivateCatalog(next, scopeKey).catch((error) => setFeedback({ error: true, message: errorText(error) }))
     setEditing(undefined)
     return true
   }
@@ -475,7 +475,7 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
         </Table>
       )}
       <TablePagination {...(openPlatform ? toolPage.pagination : platformPage.pagination)} />
-      {connecting && <PlatformConnection platform={connecting.platform} status={statuses[connecting.platform.id]} initialReply={connecting.reply} catalog={draft !== initial ? draft : undefined}
+      {connecting && <PlatformConnection scopeKey={scopeKey} platform={connecting.platform} status={statuses[connecting.platform.id]} initialReply={connecting.reply} catalog={draft !== initial ? draft : undefined}
         onStatus={(status) => setStatuses((current) => ({ ...current, [connecting.platform.id]: status }))}
         onClose={() => setConnecting(undefined)} />}
       {editor && <ConfigurationDrawer key={editor.id ?? route} toolEditor={!!openPlatform}

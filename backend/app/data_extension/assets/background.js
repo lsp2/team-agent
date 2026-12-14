@@ -43,6 +43,16 @@ async function restoreWorkbench() {
 function restoreConnection() { void restoreWorkbench().catch(() => {}); }
 chrome.runtime.onInstalled.addListener(restoreConnection);
 chrome.runtime.onStartup.addListener(restoreConnection);
+chrome.tabs.onUpdated?.addListener((tabId, change, tab) => {
+  if (change.status !== 'complete' || !tab.url || tab.incognito) return;
+  void (async () => {
+    const { workbench: origin } = await chrome.storage.local.get('workbench');
+    if (!origin || !sameOriginTab(tab, origin) || !await chrome.permissions.contains(permission(origin))) return;
+    if (!await probeWorkbenchBridge(tabId, origin) && sameOriginTab(await chrome.tabs.get(tabId), origin)) {
+      await chrome.scripting.executeScript({ target: { tabId }, files: ['bridge.js'] });
+    }
+  })().catch(() => {});
+});
 
 async function probeWorkbenchBridge(tabId, origin) {
   const response = await chrome.tabs.sendMessage(tabId, { type: 'data-bridge-status', origin }, { frameId: 0 })
@@ -256,8 +266,15 @@ async function runRequest(platform, tool, arguments_, { preview = false, transfo
   if (loginEndpoints.some((endpoint) => endpointMatches(endpoint, url.href))) return { error: '登录接口不能作为业务工具执行' };
   if (!await chrome.permissions.contains(permission(url.origin))) return { error: '请在 Chrome 中授予此平台站点访问权限' };
   if (activePlatformConnections.has(url.origin)) return { error: '该平台正在连接，请稍后重试' };
-  const session = await connectedSession(platform, scope);
-  if (platform.api_login && !session.saved?.verified) return { error: '请先在数据接口扩展的「平台接入」中连接此平台' };
+  let session = await connectedSession(platform, scope);
+  if (platform.api_login && !session.saved?.verified) {
+    const restored = await restoreRememberedPlatform(platform, scope, windowId, session);
+    if (restored?.status !== 'connected') {
+      return { error: restored?.error || '请先在数据接口扩展的「平台接入」中连接此平台' };
+    }
+    session = await connectedSession(platform, scope);
+    if (!session.saved?.verified) return { error: '平台会话已经变更，请重试' };
+  }
   const bearer = session?.saved?.bearer;
   const tabId = bearer ? undefined : await platformRequestTab(platform, windowId);
   if (!tabId && !bearer) return { login: true, error: '请先在 Chrome 打开并登录目标平台' };
@@ -273,7 +290,7 @@ async function runRequest(platform, tool, arguments_, { preview = false, transfo
       if (current?.verified === session.saved.verified && current?.bearer === bearer) {
         await clearPlatformSession(session.key);
       }
-      return { error: result.error + '。请在数据接口扩展中重新连接。' };
+      return { error: result.error + '。请重试，或在数据接口扩展中重新连接。' };
     }
     return result || { error: '未收到接口结果' };
   }
@@ -321,10 +338,10 @@ async function execute(workbenchOrigin, action, windowId) {
   if (!await chrome.permissions.contains(permission(origin))) {
     return { error: '请在数据接口扩展的「平台接入」中连接 ' + platform.name + '，并允许站点访问' };
   }
-  if (!saved?.verified) {
+  if (!saved?.verified && !platform.api_login) {
     const key = consentKey(workbenchOrigin, action.account, origin);
     const { [key]: approved } = await chrome.storage.local.get(key);
-    if (platform.api_login || !approved || saved?.disconnected) {
+    if (!approved || saved?.disconnected) {
       return { error: '请在数据接口扩展的「平台接入」中连接 ' + platform.name + ' 后重试' };
     }
   }
@@ -382,7 +399,10 @@ async function dispatch(message, sender) {
       return { scopeKey: scope ? JSON.stringify(scope) : null,
         catalog: saved ? { platforms: saved.platforms, tools: saved.tools } : null };
     }
-    if (message.type === 'studio-save-catalog') return savePrivateCatalog(scope, message.catalog);
+    if (message.type === 'studio-save-catalog') {
+      if (!scope || message.scopeKey !== JSON.stringify(scope)) throw new Error('请登录当前工作台后重新读取本机配置');
+      return savePrivateCatalog(scope, message.catalog);
+    }
     if (['studio-remote-catalog', 'studio-import-catalog'].includes(message.type)) {
       if (!scope) throw new Error('请先登录工作台，并在工作台页面启用扩展');
       if (message.scopeKey !== JSON.stringify(scope)) throw new Error('工作台账号已切换，请重新打开扩展配置页');
@@ -416,7 +436,10 @@ async function dispatch(message, sender) {
     if (typeof platform.id !== 'string' || !/^[a-z][a-z0-9_]{0,27}$/.test(platform.id)) throw new Error('平台标识无效');
     if (!await chrome.permissions.contains(permission(login.origin))) throw new Error('请允许扩展访问目标平台');
     if (message.type === 'studio-connect') {
-      if (message.catalog) await savePrivateCatalog(scope, message.catalog);
+      if (message.scopeKey !== undefined && message.scopeKey !== (scope ? JSON.stringify(scope) : null)) {
+        throw new Error('工作台账号已切换，请重新读取本机配置');
+      }
+      if (message.catalog && scope) await savePrivateCatalog(scope, message.catalog);
       return connectStudioPlatform(platform, scope, sender.tab.windowId, message.credentials, message.remember);
     }
     if (!tool) {

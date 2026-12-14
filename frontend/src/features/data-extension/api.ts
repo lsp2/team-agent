@@ -77,7 +77,7 @@ export function dataExtensionRequest<T>(type: 'status' | 'execute' | 'catalog', 
     const timer = window.setTimeout(() => {
       dispose()
       reject(new Error('数据接口扩展未连接或响应超时'))
-    }, type === 'execute' ? 17_000 : type === 'catalog' ? 4_000 : 5_000)
+    }, type === 'execute' ? 39_000 : type === 'catalog' ? 4_000 : 5_000)
     window.addEventListener('message', onMessage)
     window.postMessage({ source: 'team-agent-data-web', id, type, payload }, origin)
   })

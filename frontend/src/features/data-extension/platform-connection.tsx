@@ -10,7 +10,8 @@ import { connectPlatform, runStudioRequest, type ConnectionStatus, type StudioRe
 
 const loginForm = 'platform-connection-form'
 
-export function PlatformConnection({ platform, status, onStatus, onClose, catalog, initialReply }: {
+export function PlatformConnection({ scopeKey, platform, status, onStatus, onClose, catalog, initialReply }: {
+  scopeKey?: string
   platform: Platform
   catalog?: Catalog
   status?: ConnectionStatus
@@ -34,7 +35,7 @@ export function PlatformConnection({ platform, status, onStatus, onClose, catalo
     setFeedback(undefined)
     try {
       const reply = await connectPlatform(platform, credentials, catalog,
-        credentials && api ? remember : undefined)
+        credentials && api ? remember : undefined, scopeKey)
       if (reply.status) onStatus({ status: reply.status, verified: reply.verified, remembered: reply.remembered })
       if (reply.status === 'connected' && !reply.notice) onClose()
       else {

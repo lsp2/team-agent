@@ -62,6 +62,16 @@ function fixture({ signedIn = true, allowPending = true, onRequest, remoteCatalo
   return { context, consent, opened, pages, own };
 }
 
+function startBackground(context) {
+  const { runtime, tabs } = context.chrome;
+  const events = {};
+  runtime.onInstalled = { addListener() {} };
+  runtime.onStartup = { addListener: (listener) => { events.start = listener; } };
+  tabs.onUpdated = { addListener: (listener) => { events.tabUpdated = listener; }, removeListener() {} };
+  runInContext(readFileSync(require('node:path').join(__dirname, '../app/data_extension/assets/background.js'), 'utf8'), context);
+  return events;
+}
+
 test('batch login reuses an authenticated tab, opens other login pages and authorizes the current workbench account', async () => {
   const { context, consent, opened } = fixture();
   const result = await context.loginPublishedPlatforms([ready, pending], office, 1);
@@ -107,7 +117,7 @@ test('a direct Studio test reuses a ready platform tab without opening a confirm
   };
   context.importScripts = () => {};
   context.fetch = async () => ({ json: async () => ({ platforms: [], tools: [] }) });
-  runInContext(readFileSync(require('node:path').join(__dirname, '../app/data_extension/assets/background.js'), 'utf8'), context);
+  startBackground(context);
   const sender = { id: 'fixture', url: 'chrome-extension://fixture/studio/extension-studio.html#platforms/ready/tools', tab: { id: 6 } };
   const request = await new Promise((resolve) => listener({
     type: 'studio-request', platform: ready,
@@ -162,7 +172,7 @@ test('the installed agent tool reuses a verified credential only for the authori
       assert.equal(authorization, null);
       assert.equal(plan.body.username, 'alice');
       assert.equal(plan.body.password, 'test-password');
-      assert.equal(plan.body.otp, '321456');
+      assert.equal(plan.body.otp, calls.length === 1 ? '321456' : '');
       return { data: { data: { access_token: 'issued-test-token' } } };
     }
     assert.equal(authorization, 'issued-test-token');
@@ -183,11 +193,17 @@ test('the installed agent tool reuses a verified credential only for the authori
     json: async () => ({ fingerprint: 'release', platforms: [apiPlatform], tools: [tool] }),
   });
   consent.set('workbench', office);
-  runInContext(readFileSync(require('node:path').join(__dirname, '../app/data_extension/assets/background.js'), 'utf8'), context);
+  startBackground(context);
   const studioSender = { id: 'fixture', url: 'chrome-extension://fixture/studio/extension-studio.html', tab: { id: 8 } };
   const siteSender = { id: 'fixture', url: office + '/#chat', tab: { id: 1 }, frameId: 0 };
   const send = (sender, message) => new Promise((resolve) => listener(message, sender, resolve));
-  const result = await send(studioSender, { type: 'studio-connect', platform: apiPlatform, credentials: signIn });
+  const durable = new Map();
+  context.indexedDB = {};
+  context.sessionStorageRequest = async (_mode, operation) => operation({
+    get: (key) => durable.get(key), put: (value, key) => durable.set(key, value),
+  });
+  const result = await send(studioSender, { type: 'studio-connect', platform: apiPlatform, credentials: signIn, remember: true });
+  assert.equal(result.remembered, true);
   assert.equal(result.status, 'connected');
   assert.equal(Object.hasOwn(result, 'bearer'), false);
   assert.equal(JSON.stringify([...own]).includes('test-password'), false);
@@ -199,6 +215,10 @@ test('the installed agent tool reuses a verified credential only for the authori
   assert.equal((await context.connectionStatus(apiPlatform, [office, ['team', 'other']])).status, 'pending');
   const unavailable = await send(siteSender, { type: 'execute', action: { ...action, account: ['team', 'other'] } });
   assert.match(unavailable.error, /平台接入/);
+  own.clear();
+  assert.deepEqual(JSON.parse((await send(siteSender, { type: 'execute', action })).text),
+    { '/item': 'sample', '/echo': '[已隐藏]' });
+  assert.deepEqual(calls.slice(3), [apiPlatform.api_login.url, apiPlatform.probe.url, tool.url]);
   assert.deepEqual(opened, []);
 
 });
@@ -248,7 +268,7 @@ test('separately connected platforms use independent accounts and credentials', 
   context.chrome.runtime = { id: 'fixture', getURL: (path) => path, onMessage: { addListener() {} } };
   context.importScripts = () => {};
   context.fetch = async () => ({ json: async () => ({ platforms: [] }) });
-  runInContext(readFileSync(require('node:path').join(__dirname, '../app/data_extension/assets/background.js'), 'utf8'), context);
+  startBackground(context);
 
   const first = await context.connectPlatform(apiPlatform, scope, 7, signIn);
   const second = await context.connectPlatform(other, scope, 7, { username: 'bob', password: 'other-password', otp: '' });
@@ -281,7 +301,7 @@ test('popup status repairs a missing bridge only on the saved workbench origin',
   };
   context.importScripts = () => {};
   context.fetch = async () => ({ json: async () => ({}) });
-  runInContext(readFileSync(require('node:path').join(__dirname, '../app/data_extension/assets/background.js'), 'utf8'), context);
+  startBackground(context);
   const popup = { id: 'fixture', url: chrome.runtime.getURL('popup.html') };
   const mismatched = await context.dispatch({ type: 'popup-workbench-status', tabId: 3 }, popup);
   assert.equal(mismatched.connected, false);
@@ -292,6 +312,32 @@ test('popup status repairs a missing bridge only on the saved workbench origin',
   assert.deepEqual(injected, [1]);
 });
 
+test('a workbench tab that finishes loading after Chrome startup recovers without the popup', async () => {
+  const { context, consent, pages } = fixture();
+  const chrome = context.chrome;
+  consent.set('workbench', office);
+  const [tab] = pages.values();
+  const installed = [];
+  chrome.runtime = { id: 'fixture', getURL: (path) => path, onMessage: { addListener() {} } };
+  chrome.tabs.sendMessage = async () => null;
+  chrome.scripting.getRegisteredContentScripts = async () => [
+    { matches: ['http://workbench.test/*'], persistAcrossSessions: true },
+  ];
+  chrome.scripting.executeScript = async ({ target }) => installed.push(target.tabId);
+  chrome.tabs.query = async () => [];
+  context.importScripts = () => {};
+  context.fetch = async () => ({ json: async () => ({}) });
+  const events = startBackground(context);
+  events.start();
+  events.tabUpdated(2, { status: 'complete' }, pages.get(2));
+  events.tabUpdated(tab.id, { status: 'loading' }, tab);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(installed, []);
+  events.tabUpdated(tab.id, { status: 'complete' }, tab);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(installed, [tab.id]);
+});
+
 test('a locally packed catalog reports a working bridge without a published fingerprint', async () => {
   const { context, consent } = fixture();
   consent.set('workbench', office);
@@ -299,7 +345,7 @@ test('a locally packed catalog reports a working bridge without a published fing
   chrome.runtime = { id: 'fixture', getURL: (path) => 'chrome-extension://fixture/' + path, onMessage: { addListener() {} } };
   context.importScripts = () => {};
   context.fetch = async () => ({ json: async () => ({ version: '1.0.7', platforms: [], tools: [] }) });
-  runInContext(readFileSync(require('node:path').join(__dirname, '../app/data_extension/assets/background.js'), 'utf8'), context);
+  startBackground(context);
   const status = await context.dispatch({ type: 'status' }, {
     id: 'fixture', url: office + '/#chat', tab: { id: 1 }, frameId: 0,
   });
@@ -351,7 +397,7 @@ test('first Chrome grant enables the current tab even after the popup closes', a
   };
   context.importScripts = () => {};
   context.fetch = async () => ({ json: async () => ({}) });
-  runInContext(readFileSync(require('node:path').join(__dirname, '../app/data_extension/assets/background.js'), 'utf8'), context);
+  startBackground(context);
   assert.equal((await context.prepareWorkbenchEnable(1, office)).pending, true);
   assert.deepEqual(events, []);
   allowed = true;
@@ -401,7 +447,7 @@ test('private edits run in their own browser account without publishing the exte
   context.importScripts = () => {};
   context.fetch = async () => ({ json: async () => ({ fingerprint: 'published', platforms: [], tools: [] }) });
   consent.set('workbench', office);
-  runInContext(readFileSync(require('node:path').join(__dirname, '../app/data_extension/assets/background.js'), 'utf8'), context);
+  startBackground(context);
   const studio = { id: 'fixture', url: 'chrome-extension://fixture/studio/extension-studio.html', tab: { id: 8 } };
   const page = { id: 'fixture', url: office + '/#chat', tab: { id: 1 }, frameId: 0 };
   const scopeKey = JSON.stringify(scope);
@@ -447,7 +493,7 @@ test('remembered login fields are encrypted and used to obtain a new Bearer afte
   assert.equal((await context.connectionStatus(apiPlatform, [office, ['team', 'someone-else']])).remembered, false);
   own.clear();
   assert.equal((await context.connectionStatus(apiPlatform, scope)).remembered, true);
-  const reused = await context.connectPlatform(apiPlatform, scope, 7);
+  const reused = await context.refreshPlatformVerification(apiPlatform, scope, 7);
   assert.equal(reused.status, 'connected');
   assert.equal(loginBodies.length, 2);
   assert.deepEqual(loginBodies[1], { username: 'alice', password: 'test-password', otp: '' });

@@ -12,6 +12,9 @@ from app.identity.http import principal_for_digest
 from .config import CONNECTOR, CONNECTOR_NAME, Identifier, QueryParameter, QueryScalar
 from .releases import catalog_from, fingerprint, latest, release_version
 
+# Includes time for a remembered login, its verification and the business request.
+DATA_JOB_TIMEOUT = 48
+
 
 @dataclass(frozen=True)
 class DataConnector:
@@ -120,9 +123,10 @@ async def call_data_tool(db, digest, client, session_id, turn_id, tool, argument
             if not actor.allows("agents.read"):
                 raise HTTPException(403, "当前账号无权使用智能体对话")
             check_data_job(session, actor, session_id, turn_id, command.model_dump(), str(client))
-            return add_job(session, actor, str(client), session_id, turn_id, command, "data")
+            return add_job(session, actor, str(client), session_id, turn_id, command, "data", timeout=DATA_JOB_TIMEOUT)
 
     return await await_browser_job(
         db, submit, lambda job_id: poll_result(db, digest, job_id),
         "数据接口扩展未响应，请保持已连接扩展的工作台页面打开",
+        timeout=DATA_JOB_TIMEOUT,
     )

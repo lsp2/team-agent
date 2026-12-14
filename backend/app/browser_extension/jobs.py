@@ -406,14 +406,14 @@ def enqueue(db, digest, client_id, session_id, turn_id, command):
         return add_job(session, principal, str(client_id), session_id, turn_id, command, "chat")
 
 
-def add_job(session, principal, client_id, session_id, turn_id, command, kind):
+def add_job(session, principal, client_id, session_id, turn_id, command, kind, *, timeout=JOB_TIMEOUT):
     expired = select(BrowserJob.id).where(BrowserJob.expires_at <= now()).order_by(BrowserJob.expires_at).limit(100)
     session.execute(delete(BrowserJob).where(BrowserJob.id.in_(expired)))
     job_id = uuid4().hex
     session.add(BrowserJob(id=job_id, tenant_id=principal.tenant_id, user_id=principal.user_id,
                            session_id=session_id, turn_id=turn_id, client_id=client_id, kind=kind,
                            command=command.model_dump(mode="json", exclude_none=True),
-                           expires_at=now() + timedelta(seconds=JOB_TIMEOUT)))
+                           expires_at=now() + timedelta(seconds=timeout)))
     return job_id
 
 
@@ -431,11 +431,11 @@ def discard(db, job_id):
         session.execute(delete(BrowserJob).where(BrowserJob.id == job_id))
 
 
-async def await_browser_job(db, submit, receive, timeout_message):
+async def await_browser_job(db, submit, receive, timeout_message, *, timeout=JOB_TIMEOUT):
     job_id = None
     try:
         job_id = await anyio.to_thread.run_sync(submit)
-        deadline = time.monotonic() + JOB_TIMEOUT
+        deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             result = await anyio.to_thread.run_sync(receive, job_id)
             if result is not None:
