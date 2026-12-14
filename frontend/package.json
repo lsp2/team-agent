@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build:data-extension": "vite build --config extension.vite.config.ts",
+    "build:browser-scripts": "vite build --config browser-scripts.vite.config.ts",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"
   },

@@ -1,5 +1,5 @@
 import { PersonalFilesPage } from '@/features/personal-files'
-import { useChatBrowser, useChatDataConnector } from '@/features/browser-extension/use-chat-browser'
+import { useChatBrowser, useChatDataConnector, useChatScriptConnector } from '@/features/browser-extension/use-chat-browser'
 import { AutomationPage } from '@/features/automation'
 import { EvolutionPage } from '@/features/evolution'
 import { ApprovalsPage } from '@/features/approvals'
@@ -80,6 +80,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
   const overview = useOverview(scope, route === 'overview')
   const { clientId: browserClientId } = useChatBrowser(scope, hasPermission(session, 'agents.read'))
   const { clientId: dataClientId } = useChatDataConnector(scope, hasPermission(session, 'agents.read'))
+  const { clientId: scriptClientId } = useChatScriptConnector(scope, hasPermission(session, 'agents.read'))
 
   useEffect(() => {
     window.scrollTo(0, 0)
@@ -161,7 +162,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     }
     if (route === 'chat') return can('agents.read')
       ? <Suspense fallback={<Skeleton className='h-40 w-full' />}>
-        <ChatPage key={scope} scope={scope} browserClientId={browserClientId} dataClientId={dataClientId} canUpload={can('uploads.write')} canReadFiles={can('uploads.read')}
+        <ChatPage key={scope} scope={scope} browserClientId={browserClientId} dataClientId={dataClientId} scriptClientId={scriptClientId} canUpload={can('uploads.write')} canReadFiles={can('uploads.read')}
           canFeedback={can('agents.write')} />
       </Suspense>
       : <Alert><AlertDescription>当前角色无法使用智能体对话</AlertDescription></Alert>

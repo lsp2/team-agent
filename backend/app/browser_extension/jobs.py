@@ -197,10 +197,15 @@ class BrowserClient(BaseModel):
     client_id: UUID
 
 
+class BrowserAuthorization(BrowserClient):
+    script_connector: bool = False
+
+
 class BrowserClaim(BrowserClient):
     other_client_ids: list[UUID] = Field(default_factory=list, max_length=49)
     scope: tuple[str, str] | None = None
     data_connector: bool = False
+    script_connector: bool = False
 
 
 class BrowserTurnCheck(BaseModel):
@@ -291,7 +296,7 @@ async def claim(request: Request, payload: BrowserClaim,
     clients = tuple(dict.fromkeys(map(str, (payload.client_id, *payload.other_client_ids))))
     interval = 1.5
     while True:
-        job = await anyio.to_thread.run_sync(claim_job, workspaces, principal, clients, digest, payload.data_connector)
+        job = await anyio.to_thread.run_sync(claim_job, workspaces, principal, clients, digest, payload.data_connector, payload.script_connector)
         if job is not None:
             return job
         remaining = deadline - time.monotonic()
@@ -301,12 +306,13 @@ async def claim(request: Request, payload: BrowserClaim,
         interval = min(interval + 0.5, 3.0)
 
 
-def claim_job(workspaces, principal, clients, digest, data_connector=False):
+def claim_job(workspaces, principal, clients, digest, data_connector=False, script_connector=False):
+    kinds = ("script",) if script_connector else ("data",) if data_connector else ("chat", "automation")
     with workspaces.session() as db, db.begin():
         job = db.scalar(select(BrowserJob).where(
             BrowserJob.tenant_id == principal.tenant_id, BrowserJob.user_id == principal.user_id,
             BrowserJob.status == "queued", BrowserJob.expires_at > now(),
-            BrowserJob.kind.in_(("data",) if data_connector else ("chat", "automation")),
+            BrowserJob.kind.in_(kinds),
             or_(BrowserJob.client_id.in_(clients),
                 and_(BrowserJob.kind == "automation", BrowserJob.client_id == "")),
         ).order_by(BrowserJob.expires_at, BrowserJob.id).limit(1).with_for_update(skip_locked=True))
@@ -336,11 +342,11 @@ def claim_job(workspaces, principal, clients, digest, data_connector=False):
 
 
 @router.post("/jobs/{job_id}/authorize")
-def authorize_execution(request: Request, job_id: str, payload: BrowserClient, principal: Principal = reader):
+def authorize_execution(request: Request, job_id: str, payload: BrowserAuthorization, principal: Principal = reader):
     with database(request).session() as db, db.begin():
         job = db.scalar(select(BrowserJob).where(*owned_jobs(principal, payload.client_id),
                                                 BrowserJob.id == job_id, BrowserJob.status == "claimed").with_for_update())
-        if job is None:
+        if job is None or (job.kind == "script") != payload.script_connector:
             raise HTTPException(404, "浏览器操作已执行或不可用")
         if job.kind == "automation":
             usable_scheduled_run(db, principal, job.session_id, job.turn_id)
@@ -363,7 +369,7 @@ def finish(request: Request, job_id: str, payload: BrowserCompletion, principal:
             raise HTTPException(404, "浏览器操作已结束或不可用")
         if job.kind == "automation":
             usable_scheduled_run(db, principal, job.session_id, job.turn_id)
-        if job.kind == "data":
+        if job.kind in {"data", "script"}:
             from app.data_extension.jobs import DataResult
 
             try:
@@ -378,7 +384,7 @@ def finish(request: Request, job_id: str, payload: BrowserCompletion, principal:
             result = result_model.model_validate(payload.result)
         except ValidationError:
             raise HTTPException(422, "扩展返回结果格式不正确") from None
-        if job.kind == "data" and job.status != "executing" and not result.error:
+        if job.kind in {"data", "script"} and job.status != "executing" and not result.error:
             raise HTTPException(409, "数据接口调用尚未授权执行")
         job.status, job.result = "done", result.model_dump(exclude_none=True)
     return Response(status_code=204)
@@ -389,6 +395,10 @@ def validate_chat_job(db, actor, job):
         from app.data_extension.jobs import check_data_job
 
         check_data_job(db, actor, job.session_id, job.turn_id, job.command, job.client_id)
+    elif job.kind == "script":
+        from app.browser_scripts.jobs import check_script_job
+
+        check_script_job(db, actor, job.session_id, job.turn_id, job.command, job.client_id)
     else:
         usable_turn(db, actor, job.session_id, job.turn_id)
 

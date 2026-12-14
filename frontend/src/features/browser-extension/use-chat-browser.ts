@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import { createRequestId } from '@/features/uploads/upload-api'
-import { browserApi, extensionRequest, type BrowserJob, type BrowserResult } from './api'
+import { browserApi, extensionRequest, type BrowserConnectorKind, type BrowserJob, type BrowserResult } from './api'
 import type { ClaimWorkerMessage } from './claim-worker'
 import { useBrowserStatus } from './use-browser-status'
 import { dataExtensionRequest, useDataConnection } from '@/features/data-extension/api'
+import { scriptExtensionRequest, useScriptConnection } from '@/features/browser-scripts/api'
 
-function workspaceClient(scope: string, dataConnector: boolean, replace = false) {
-  const key = (dataConnector ? 'data-workspace:' : 'browser-workspace:') + scope
+function workspaceClient(scope: string, kind: BrowserConnectorKind, replace = false) {
+  const key = kind + '-workspace:' + scope
   try {
     const previous = sessionStorage.getItem(key)
     if (!replace && previous && /^[a-f0-9-]{36}$/.test(previous)) return previous
@@ -18,28 +19,34 @@ function workspaceClient(scope: string, dataConnector: boolean, replace = false)
   }
 }
 
-async function executeJob(job: BrowserJob, clientId: string, signal: AbortSignal, verified: boolean, dataConnector: boolean) {
+async function executeJob(job: BrowserJob, clientId: string, signal: AbortSignal, verified: boolean, kind: BrowserConnectorKind) {
   if (signal.aborted) return
+  const request = kind === 'script' ? scriptExtensionRequest<BrowserResult> : kind === 'data' ? dataExtensionRequest<BrowserResult> : extensionRequest<BrowserResult>
   const result = verified
-    ? await (dataConnector ? dataExtensionRequest<BrowserResult> : extensionRequest<BrowserResult>)('execute', { job_id: job.id, client_id: clientId })
+    ? await request('execute', { job_id: job.id, client_id: clientId })
       .catch((error: Error): BrowserResult => ({ error: error.message }))
-    : { error: dataConnector ? '数据接口扩展已连接。请从工作台下载最新版、在 Chrome 重新加载后再执行。'
+    : { error: kind === 'data' ? '数据接口扩展已连接。请从工作台下载最新版、在 Chrome 重新加载后再执行。'
       : '请从连接器下载新版浏览器操作扩展并重新加载后再操作' }
   await browserApi.finish(job.id, clientId, result)
 }
 
 export function useChatBrowser(scope: string, active: boolean) {
   const status = useBrowserStatus()
-  return useBrowserBridge(scope, active && status.data?.taskWindows === true, status.data?.verifiedJobs === true, false)
+  return useBrowserBridge(scope, active && status.data?.taskWindows === true, status.data?.verifiedJobs === true, 'browser')
 }
 
 export function useChatDataConnector(scope: string, active: boolean) {
   const status = useDataConnection(active)
-  return useBrowserBridge(scope, active && !!status.data, !!(status.data?.fingerprint || status.data?.privateCatalog), true)
+  return useBrowserBridge(scope, active && !!status.data, !!(status.data?.fingerprint || status.data?.privateCatalog), 'data')
 }
 
-function useBrowserBridge(scope: string, active: boolean, verified: boolean, dataConnector: boolean) {
-  const [clientId, setClientId] = useState(() => workspaceClient(scope, dataConnector))
+export function useChatScriptConnector(scope: string, active: boolean) {
+  const status = useScriptConnection(active)
+  return useBrowserBridge(scope, active && !!status.data, !!status.data, 'script')
+}
+
+function useBrowserBridge(scope: string, active: boolean, verified: boolean, kind: BrowserConnectorKind) {
+  const [clientId, setClientId] = useState(() => workspaceClient(scope, kind))
 
   useEffect(() => {
     if (!active) return
@@ -53,8 +60,8 @@ function useBrowserBridge(scope: string, active: boolean, verified: boolean, dat
     async function poll() {
       if (controller.signal.aborted) return
       try {
-        const job = await browserApi.claim(clientId, controller.signal, undefined, scope, dataConnector)
-        if (job) await executeJob(job, clientId, controller.signal, verified, dataConnector)
+        const job = await browserApi.claim(clientId, controller.signal, undefined, scope, kind)
+        if (job) await executeJob(job, clientId, controller.signal, verified, kind)
         void poll()
       } catch {
         if (!controller.signal.aborted) retryTimer = window.setTimeout(() => void poll(), 2500)
@@ -62,7 +69,7 @@ function useBrowserBridge(scope: string, active: boolean, verified: boolean, dat
     }
 
     function register() {
-      port?.postMessage({ type: 'register', scope, clientId, dataConnector })
+      port?.postMessage({ type: 'register', scope, clientId, kind })
     }
 
     function unregister() {
@@ -96,10 +103,10 @@ function useBrowserBridge(scope: string, active: boolean, verified: boolean, dat
           if (data.type === 'registered') window.clearTimeout(startupTimer)
           else if (data.type === 'duplicate') {
             closePort()
-            setClientId(workspaceClient(scope, dataConnector, true))
+            setClientId(workspaceClient(scope, kind, true))
           } else if (data.type === 'register-again') register()
           else if (data.type === 'job') {
-            void executeJob(data.job, clientId, controller.signal, verified, dataConnector).catch(() => undefined)
+            void executeJob(data.job, clientId, controller.signal, verified, kind).catch(() => undefined)
               .finally(() => port?.postMessage({ type: 'ready' }))
           }
         }
@@ -119,7 +126,7 @@ function useBrowserBridge(scope: string, active: boolean, verified: boolean, dat
       window.clearTimeout(retryTimer)
       closePort()
     }
-  }, [active, clientId, dataConnector, scope, verified])
+  }, [active, clientId, kind, scope, verified])
 
   return { clientId: active ? clientId : undefined }
 }

@@ -1,0 +1,4 @@
+body{min-width:250px;margin:12px;font:14px system-ui;color:#1d2738}
+button,a{box-sizing:border-box;display:block;width:100%;margin:8px 0;padding:7px 10px;border:1px solid #cbd2df;border-radius:7px;background:#fff;color:inherit;font:inherit;text-decoration:none;text-align:left;cursor:pointer}
+button:disabled{cursor:default;opacity:.55}
+p{margin:8px 0;color:#59677b}
