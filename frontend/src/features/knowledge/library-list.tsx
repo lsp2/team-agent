@@ -119,7 +119,7 @@ export function LibraryList({ scope, onOpen, canWrite, canShare }: { scope: stri
     </section>
 
     {withdrawing?.withdraw_approval_id && <WithdrawApprovalConfirmation id={withdrawing.withdraw_approval_id}
-      name={withdrawing.name} scope={scope} close={() => setWithdrawing(undefined)} onWithdrawn={refresh} />}
+      name={withdrawing.name} scope={scope} close={() => setWithdrawing(undefined)} onWithdrawn={async () => { await refresh() }} />}
     <DocumentPreviewDialog source={previewSource} onClose={() => setPreviewSource(undefined)} />
     <Dialog open={createOpen} onOpenChange={setCreateOpen}>
       <DialogContent>
