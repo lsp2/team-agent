@@ -243,6 +243,23 @@ class Database:
                 set_={"version": revision.excluded.version},
             ))
 
+        from sqlalchemy.dialects.postgresql import JSONB
+
+        former = "connectors.data.config.publish"
+        roles = connection.execute(select(Role.tenant_id, Role.slug, Role.permissions).where(
+            Role.permissions.cast(JSONB).contains([former])
+        )).all()
+        for tenant_id, slug, permissions in roles:
+            merged = (set(permissions) - {former}) | {"connectors.browser.publish"}
+            connection.execute(update(Role).where(Role.tenant_id == tenant_id, Role.slug == slug).values(
+                permissions=sorted(merged),
+            ))
+            revision = insert(RoleRevision).values(tenant_id=tenant_id, slug=slug, version=uuid4().hex)
+            connection.execute(revision.on_conflict_do_update(
+                index_elements=[RoleRevision.tenant_id, RoleRevision.slug],
+                set_={"version": revision.excluded.version},
+            ))
+
     @staticmethod
     def _retire_duplicate_sharing_actions(connection: Connection) -> None:
         from uuid import uuid4

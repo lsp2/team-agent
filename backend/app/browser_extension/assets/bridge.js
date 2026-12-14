@@ -5,6 +5,7 @@
   }
   window.__announceAgentBrowserConnection = announceConnection;
   let checkingWindows = false;
+  let statusRevision = 0;
 
   async function monitorWindows() {
     if (checkingWindows) return;
@@ -82,17 +83,29 @@
     void dispatch().catch((error) => post({ error: error.message || '浏览器任务授权失败' }));
   });
 
+  function publishConnection(connection) {
+    const signal = { type: 'connection-change', connection };
+    document.documentElement.setAttribute('data-agent-browser-extension', JSON.stringify(signal));
+    window.postMessage({ source: 'team-agent-extension', ...signal }, location.origin);
+  }
+
   function announceConnection() {
+    const revision = ++statusRevision;
     chrome.runtime.sendMessage({ type: 'status' }, (result) => {
-      const connection = !chrome.runtime.lastError && typeof result?.version === 'string' ? result : undefined;
-      window.postMessage({ source: 'team-agent-extension', type: 'connection-change', connection }, location.origin);
+      if (chrome.runtime.lastError || revision !== statusRevision) return;
+      if (typeof result?.version === 'string') publishConnection(result);
+      else if (result?.connected === false) publishConnection(null);
     });
   }
 
   chrome.storage?.onChanged.addListener((changes, area) => {
     const change = changes.workbench;
-    if (area === 'local' && change &&
-        (change.newValue === location.origin || change.oldValue === location.origin)) announceConnection();
+    if (area !== 'local' || !change) return;
+    if (change.newValue === location.origin) announceConnection();
+    else if (change.oldValue === location.origin) {
+      statusRevision++;
+      publishConnection(null);
+    }
   });
   announceConnection();
   void monitorWindows();

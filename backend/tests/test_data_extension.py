@@ -108,7 +108,7 @@ def test_publisher_can_upload_studio_package_and_download_published_catalog(tmp_
         if actor.user_id == "owner":
             return replace(actor, permissions=actor.permissions | {"connectors.browser.publish", "uploads.write"})
         if request.headers.get("x-config-publisher") == "yes":
-            return replace(actor, permissions=actor.permissions | {releases.CONFIG_PERMISSION})
+            return replace(actor, permissions=actor.permissions | {releases.PUBLISH_PERMISSION})
         return actor
 
     app.dependency_overrides[get_principal] = publisher
@@ -154,7 +154,8 @@ def test_publisher_can_upload_studio_package_and_download_published_catalog(tmp_
             body = {"catalog": changed, "description": "更新资产接口"}
             config_publisher = {**reader, "x-config-publisher": "yes"}
             assert client.post(remote, json=body, params=params, headers=reader).status_code == 403
-            assert client.post(remote, json=body, params={**params, "user_id": "owner"}).status_code == 403
+            assert client.get(root).json()["configuration"]["can_publish"]
+            assert client.post(endpoint, content=package, headers=config_publisher).status_code == 403
             assert client.put(remote, json=changed, params=params, headers=config_publisher).status_code == 405
             assert client.post(remote, json=body, params={**params, "user_id": "other"}, headers=config_publisher).status_code == 409
             assert client.post(remote, json={"catalog": sample(headers={"Authorization": "Bearer fixture"})},

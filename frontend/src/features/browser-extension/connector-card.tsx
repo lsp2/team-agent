@@ -41,7 +41,7 @@ export function BrowserConnectorCard({
             <div className='min-w-0 space-y-1'>
               <div className='flex flex-wrap items-center gap-2'>
                 <CardTitle>{name}</CardTitle>
-                <Badge variant='outline' role='status'>{status}</Badge>
+                <Badge variant={status === '已连接' ? 'default' : 'outline'} role='status'>{status}</Badge>
               </div>
               <CardDescription>{description}</CardDescription>
             </div>

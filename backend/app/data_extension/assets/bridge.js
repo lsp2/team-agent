@@ -1,6 +1,9 @@
 (() => {
-  if (window.__teamAgentDataBridgeReady) return;
-  window.__teamAgentDataBridgeReady = true;
+  if (window.__teamAgentDataBridgeReady) {
+    window.__teamAgentDataBridgeReady();
+    return;
+  }
+  window.__teamAgentDataBridgeReady = refreshConnection;
   const source = 'team-agent-data-web';
   const responseSource = 'team-agent-data-extension';
 
@@ -59,8 +62,10 @@
   function refreshConnection() {
     const revision = ++statusRevision;
     void chrome.runtime.sendMessage({ type: 'status' }).then((status) => {
-      if (revision === statusRevision) announceConnection(typeof status?.version === 'string' ? status : null);
-    }, () => { if (revision === statusRevision) announceConnection(null); });
+      if (revision !== statusRevision) return;
+      if (typeof status?.version === 'string') announceConnection(status);
+      else if (status?.connected === false) announceConnection(null);
+    }, () => {});
   }
 
   chrome.storage?.onChanged.addListener((changes, area) => {

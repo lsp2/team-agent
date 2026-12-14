@@ -28,7 +28,6 @@ ASSETS = Path(__file__).with_name("assets")
 STUDIO = Path(__file__).with_name("dist")
 MAX_ARCHIVE = 768 * 1024
 MAX_CATALOG = 512 * 1024
-CONFIG_PERMISSION = "connectors.data.config.publish"
 BUILTIN = json.loads((ASSETS / "manifest.json").read_text())["version"]
 BUILTIN_PATCH = version_order(BUILTIN)
 
@@ -191,7 +190,7 @@ def download_catalog(request: Request, actor: Principal = Depends(require("agent
 def config_metadata(config, package, actor):
     updated = config.updated_at if config else package.published_at if package else None
     return {
-        "can_publish": actor.allows(CONFIG_PERMISSION),
+        "can_publish": actor.allows(PUBLISH_PERMISSION),
         "account": [actor.tenant_id, actor.user_id],
         "revision": config.revision if config else package.patch if package else None,
         "description": (config or package).description if config or package else "",
@@ -246,7 +245,7 @@ def publish_catalog(request, data, revision, actor):
 
 @router.post("/catalog.json")
 async def upload_catalog(request: Request, tenant_id: str, user_id: str, revision: int | None = None,
-                         actor: Principal = Depends(require(CONFIG_PERMISSION))):
+                         actor: Principal = Depends(require(PUBLISH_PERMISSION))):
     if (tenant_id, user_id) != (actor.tenant_id, actor.user_id):
         raise HTTPException(409, "工作台账号已切换，请刷新后重试")
     data = bytearray()

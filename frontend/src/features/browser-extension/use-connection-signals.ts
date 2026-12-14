@@ -1,6 +1,22 @@
 import { useEffect } from 'react'
 import { useQueryClient, type QueryKey } from '@tanstack/react-query'
 
+// Keep the most recent confirmed connection during a short transport failure.
+export async function probeConnection<T extends { version: string }>(
+  request: () => Promise<T | { connected: false }>,
+  previous: { data?: T | null; dataUpdatedAt: number } | undefined,
+) {
+  try {
+    const response = await request()
+    if (response && 'connected' in response && response.connected === false) return null
+    if (response && 'version' in response && typeof response.version === 'string') return response
+    throw new Error('扩展状态暂时不可用')
+  } catch (error) {
+    if (previous?.data && Date.now() - previous.dataUpdatedAt < 30_000) throw error
+    return null
+  }
+}
+
 export function useConnectionSignals(queryKey: QueryKey, source: string, enabled = true, attribute?: string) {
   const client = useQueryClient()
   useEffect(() => {

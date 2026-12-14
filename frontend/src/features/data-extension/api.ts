@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { useQuery, type QueryClient } from '@tanstack/react-query'
-import { useConnectionSignals } from '@/features/browser-extension/use-connection-signals'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { probeConnection, useConnectionSignals } from '@/features/browser-extension/use-connection-signals'
 import type { QueryParameter } from './catalog'
 import type { BrowserRelease } from '@/features/browser-extension/api'
 import { createRequestId } from '@/features/uploads/upload-api'
@@ -68,31 +68,32 @@ export function dataExtensionRequest<T>(type: 'status' | 'execute' | 'catalog', 
     function onMessage(event: MessageEvent) {
       if (event.source !== window || event.origin !== origin || event.data?.source !== 'team-agent-data-extension' ||
           event.data.id !== id) return
+      const result = event.data.result
+      if (type === 'status' && typeof result?.version !== 'string' && result?.connected !== false) return
       dispose()
-      if (!event.data.result) reject(new Error('数据接口扩展未响应'))
-      else resolve(event.data.result as T)
+      if (!result) reject(new Error('数据接口扩展未响应'))
+      else resolve(result as T)
     }
     const timer = window.setTimeout(() => {
       dispose()
       reject(new Error('数据接口扩展未连接或响应超时'))
-    }, type === 'execute' ? 17_000 : type === 'catalog' ? 4_000 : 2_000)
+    }, type === 'execute' ? 17_000 : type === 'catalog' ? 4_000 : 5_000)
     window.addEventListener('message', onMessage)
     window.postMessage({ source: 'team-agent-data-web', id, type, payload }, origin)
   })
 }
 
 export function useDataConnection(enabled = true) {
+  const client = useQueryClient()
   useConnectionSignals(statusKey, 'team-agent-data-extension', enabled, 'data-agent-data-extension')
   return useQuery({
     queryKey: statusKey, enabled, staleTime: 15_000,
-    refetchInterval: (query) => query.state.data ? 8_000 : false,
-    queryFn: async () => {
-      const connection = await dataExtensionRequest<DataConnection>('status').catch(() => null)
-      if (typeof connection?.version !== 'string') return null
-      return { version: connection.version, fingerprint: typeof connection.fingerprint === 'string' ? connection.fingerprint : null,
-        ...(connection.privateCatalog === true ? { privateCatalog: true } : {}),
-        ...(typeof connection.packageRevision === 'string' ? { packageRevision: connection.packageRevision } : {}) }
-    },
+    retry: false,
+    refetchInterval: (query) => query.state.data ? 10_000 : false,
+    queryFn: () => probeConnection(
+      () => dataExtensionRequest<DataConnection | { connected: false }>('status'),
+      client.getQueryState<DataConnection | null>(statusKey),
+    ),
   })
 }
 

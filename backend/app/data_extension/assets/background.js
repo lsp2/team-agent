@@ -7,10 +7,15 @@ const activeCalls = new Set();
 let creatingOffscreen;
 let activeLoginBatch;
 
-async function workbench(sender) {
+async function workbench(sender, statusOnly = false) {
   const { workbench: origin } = await chrome.storage.local.get('workbench');
   if (!origin || !sender.tab || sender.tab.incognito || sender.frameId !== 0 || new URL(sender.url).origin !== origin) {
+    if (statusOnly) return null;
     throw new Error('请在目标工作台打开扩展菜单并连接');
+  }
+  if (!await chrome.permissions.contains(permission(origin))) {
+    if (statusOnly) return null;
+    throw new Error('请在 Chrome 中允许扩展访问当前工作台');
   }
   return origin;
 }
@@ -20,11 +25,24 @@ const workbenchScriptId = 'data-workbench';
 async function registerWorkbench(origin) {
   const matches = permission(origin).origins;
   const [current] = await chrome.scripting.getRegisteredContentScripts({ ids: [workbenchScriptId] });
-  if (current?.matches?.length === 1 && current.matches[0] === matches[0]) return;
+  if (current?.matches?.length === 1 && current.matches[0] === matches[0] && current.persistAcrossSessions !== false) return;
   const script = { id: workbenchScriptId, matches, js: ['bridge.js'], runAt: 'document_idle', persistAcrossSessions: true };
   if (current) await chrome.scripting.updateContentScripts([script]);
   else await chrome.scripting.registerContentScripts([script]);
 }
+
+async function restoreWorkbench() {
+  const { workbench: origin } = await chrome.storage.local.get('workbench');
+  if (!origin || !await chrome.permissions.contains(permission(origin))) return;
+  await registerWorkbench(origin);
+  const tabs = await chrome.tabs.query({ url: permission(origin).origins, status: 'complete' });
+  await Promise.allSettled(tabs.filter(tab => sameOriginTab(tab, origin)).map(tab =>
+    chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['bridge.js'] })));
+}
+
+function restoreConnection() { void restoreWorkbench().catch(() => {}); }
+chrome.runtime.onInstalled.addListener(restoreConnection);
+chrome.runtime.onStartup.addListener(restoreConnection);
 
 async function probeWorkbenchBridge(tabId, origin) {
   const response = await chrome.tabs.sendMessage(tabId, { type: 'data-bridge-status', origin }, { frameId: 0 })
@@ -76,7 +94,8 @@ async function setupWorkBench(tabId, url) {
     const result = await verifyWorkbenchTab(tabId, origin);
     if (!result.connected) throw new Error(result.error);
     await publishWorkbenchSignal(tabId, origin, { type: 'connection-change',
-      connection: { version: result.version, fingerprint: result.fingerprint ?? null, privateCatalog: !!result.privateCatalog } });
+      connection: { version: result.version, fingerprint: result.fingerprint ?? null,
+        packageRevision: result.packageRevision ?? null, privateCatalog: !!result.privateCatalog } });
     return result;
   } catch (error) {
     if (previous !== origin) {
@@ -87,7 +106,7 @@ async function setupWorkBench(tabId, url) {
         await disconnected();
       }
     }
-    await publishWorkbenchSignal(tabId, origin, { type: 'connection-change', connection: null });
+    if (previous !== origin) await publishWorkbenchSignal(tabId, origin, { type: 'connection-change', connection: null });
     throw error;
   }
 }
@@ -408,12 +427,13 @@ async function dispatch(message, sender) {
     if (containsCredentials(tool.body)) throw new Error('接口测试正文不能包含密码或验证码');
     return runRequest(platform, tool, {}, { preview: true, transform, windowId: sender.tab.windowId, scope });
   }
-  const workbenchOrigin = await workbench(sender);
   if (message.type === 'status') {
+    if (!await workbench(sender, true)) return { connected: false };
     const bundle = await configReady;
     return { version: bundle.version, fingerprint: bundle.fingerprint ?? null,
       packageRevision: bundle.package_revision ?? null, privateCatalog: true };
   }
+  const workbenchOrigin = await workbench(sender);
   if (message.type === 'catalog') {
     const account = await currentWorkbenchAccount(workbenchOrigin, sender.tab.id);
     return { catalog: account ? privateToolContract(await privateCatalog([workbenchOrigin, account])) : null };

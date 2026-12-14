@@ -28,15 +28,32 @@ function hasHostAccess(origin) {
   return chrome.permissions.contains({ origins: [hostPattern(new URL(origin))] });
 }
 
+async function registerWorkbench(origin) {
+  const [current] = await chrome.scripting.getRegisteredContentScripts({ ids: [scriptId] });
+  const match = hostPattern(new URL(origin));
+  if (current?.matches?.length === 1 && current.matches[0] === match && current.persistAcrossSessions !== false) return;
+  const script = { id: scriptId, js: ['bridge.js'], matches: [match],
+    runAt: 'document_idle', persistAcrossSessions: true };
+  if (current) await chrome.scripting.updateContentScripts([script]);
+  else await chrome.scripting.registerContentScripts([script]);
+}
+
+async function restoreWorkbench() {
+  const { workbench: origin } = await chrome.storage.local.get('workbench');
+  if (!origin || !await hasHostAccess(origin)) return;
+  await registerWorkbench(origin);
+  const tabs = await chrome.tabs.query({ url: hostPattern(new URL(origin)), status: 'complete' });
+  await Promise.allSettled(tabs.filter(tab => !tab.incognito && originOf(tab.url) === origin).map(tab =>
+    chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['bridge.js'] })));
+}
+
+function restoreConnection() { void restoreWorkbench().catch(() => {}); }
+chrome.runtime.onInstalled.addListener(restoreConnection);
+chrome.runtime.onStartup.addListener(restoreConnection);
+
 async function setWorkbench(tabId, origin) {
-  const url = new URL(origin);
   if (!await hasHostAccess(origin)) throw new Error('请在 Chrome 扩展设置中允许访问工作台网站');
-  const previous = await chrome.scripting.getRegisteredContentScripts({ ids: [scriptId] });
-  if (previous.length) await chrome.scripting.unregisterContentScripts({ ids: [scriptId] });
-  await chrome.scripting.registerContentScripts([{
-    id: scriptId, js: ['bridge.js'], matches: [hostPattern(url)],
-    runAt: 'document_idle', persistAcrossSessions: true,
-  }]);
+  await registerWorkbench(origin);
   await chrome.storage.local.set({ workbench: origin });
   await resetTasks();
   await chrome.scripting.executeScript({ target: { tabId }, files: ['bridge.js'] });
@@ -620,11 +637,12 @@ async function execute(message, sender, workbench) {
 async function handle(message, sender) {
   const origin = originOf(sender.url);
   const workbench = (await chrome.storage.local.get('workbench')).workbench;
+  if (message.type === 'status' && sender.tab && sender.frameId === 0 && origin && !sender.tab.incognito) {
+    if (origin !== workbench || !await hasHostAccess(origin)) return { connected: false };
+    return { taskWindows: true, verifiedJobs: true, version: chrome.runtime.getManifest().version };
+  }
   if (sender.tab && sender.frameId === 0 && origin && origin === workbench && !sender.tab.incognito) {
     if (!await hasHostAccess(workbench)) throw new Error('请在 Chrome 扩展设置中允许访问工作台网站');
-    if (message.type === 'status') {
-      return { taskWindows: true, verifiedJobs: true, version: chrome.runtime.getManifest().version };
-    }
     if (message.type === 'execute') return execute(message, sender, workbench);
     if (message.type === 'window-turns') {
       const tasks = await manageWindows(taskWindows);
