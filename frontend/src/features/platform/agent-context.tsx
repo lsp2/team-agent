@@ -8,8 +8,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { contextDefaultsKey, loadContextDefaults, saveSoulContext, saveUserContext } from './api'
 
 const contexts = [
-  { key: 'soul', title: 'SOUL', label: '全局 SOUL' },
-  { key: 'user', title: 'USER', label: '个人 USER' },
+  { key: 'soul', title: '平台级', label: '平台级' },
+  { key: 'user', title: '用户级', label: '用户级' },
 ] as const
 
 type ContextKey = (typeof contexts)[number]['key']
@@ -30,7 +30,7 @@ export function PlatformAgentContext({ scope, canWrite }: { scope: string; canWr
     onSuccess: (value, { key }) => {
       client.setQueryData(queryKey, value)
       clearDraft(key)
-      toast.success(key === 'soul' ? '全局 SOUL 已保存' : '个人 USER 已保存')
+      toast.success(key === 'soul' ? '平台级提示词已保存' : '用户级提示词已保存')
     },
     onError: (error) => toast.error('保存失败', { description: error.message }),
   })
@@ -78,7 +78,7 @@ export function PlatformAgentContext({ scope, canWrite }: { scope: string; canWr
                 <Textarea id={id + '-' + key} aria-label={label}
                   value={key === 'soul' && !canWrite ? context.soul : drafts[key]?.text ?? context[key]}
                   disabled={disabled} maxLength={100000} spellCheck={false}
-                  placeholder={key === 'user' ? '输入个人 USER 内容' : undefined}
+                  placeholder={key === 'user' ? '输入用户级提示词' : undefined}
                   className='h-full resize-none font-mono'
                   onChange={(event) => {
                     const text = event.target.value
@@ -94,7 +94,7 @@ export function PlatformAgentContext({ scope, canWrite }: { scope: string; canWr
         {update.isError && update.variables?.key === tab && <Button type='button' variant='outline' disabled={saved.isFetching}
           onClick={() => void reload()}>放弃更改并重新加载</Button>}
         <Button type='submit' disabled={!drafts[tab] || update.isPending}>
-          {update.isPending ? '保存中…' : tab === 'soul' ? '保存 SOUL' : '保存 USER'}
+          {update.isPending ? '保存中…' : tab === 'soul' ? '保存平台级' : '保存用户级'}
         </Button>
       </div>}
     </form>

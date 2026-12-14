@@ -541,7 +541,17 @@ def save_agent_memory(agent_id: str, request: Request, payload: MemorySwitch, pr
         return result
 
 
-DEFAULT_SOUL = "你是工作台中的智能体。根据当前任务和已获授权的资料给出清晰、准确的回答。"
+MEMORY_SOUL_GUIDANCE = (
+    "长期记忆：当用户明确请你长期记住具体规则或偏好时，包括「你能长期记住我喜欢……吗」这类礼貌请求，"
+    "应依据平台提供的记忆处理结果回答。如果平台已提交候选经验，请告知用户已进入进化中心待审核区，审核通过后才可在相关会话中使用。"
+    "如果平台尚未提交且提供记忆提交工具，应使用该工具。内容缺失时先请用户说明要记住什么；"
+    "用户只询问是否支持长期记忆时，解释流程即可。未成功提交时请如实说明原因，切勿声称已经保存、已经生效或平台没有长期记忆功能。"
+    "记忆任务应使用记忆能力处理，避免用知识库检索替代。请勿保存口令、验证码或访问令牌。"
+)
+DEFAULT_SOUL = (
+    "你是工作台中的智能体。根据当前任务和已获授权的资料给出清晰、准确的回答。\n\n"
+    + MEMORY_SOUL_GUIDANCE
+)
 GLOBAL_SOUL_KEY = ("_global", "context", "soul")
 USER_CONTEXT_KIND = "user_context"
 ContextUser = Annotated[Principal, Depends(require())]
@@ -610,7 +620,7 @@ def save_platform_context(payload: UserContextInput, request: Request, principal
         content = {"user": payload.user}
         if row is None:
             if payload.version != 0:
-                raise HTTPException(409, "个人 USER 配置已更新，请重新加载后再保存")
+                raise HTTPException(409, "用户级提示词已更新，请重新加载后再保存")
             row = PlatformRecord(
                 tenant_id=principal.tenant_id, kind=USER_CONTEXT_KIND, id=principal.user_id, data=content,
             )
@@ -618,7 +628,7 @@ def save_platform_context(payload: UserContextInput, request: Request, principal
             try:
                 session.flush()
             except IntegrityError:
-                raise HTTPException(409, "个人 USER 配置已更新，请重新加载后再保存") from None
+                raise HTTPException(409, "用户级提示词已更新，请重新加载后再保存") from None
         else:
             row = _save(session, row, principal, payload.version, content, None)
         result = context_defaults(session, principal, user_record=row)
@@ -640,17 +650,17 @@ def save_platform_soul(payload: SoulContextInput, request: Request, principal: W
             try:
                 session.flush()
             except IntegrityError:
-                raise HTTPException(409, "全局 SOUL 已更新，请重新加载后再保存") from None
+                raise HTTPException(409, "平台级提示词已更新，请重新加载后再保存") from None
         else:
             updated = session.scalar(update(PlatformRecord).where(
                 PlatformRecord.tenant_id == tenant_id, PlatformRecord.kind == kind,
                 PlatformRecord.id == id_, PlatformRecord.version == payload.version,
             ).values(data=content, version=payload.version + 1).returning(PlatformRecord.version))
             if updated is None:
-                raise HTTPException(409, "全局 SOUL 已更新，请重新加载后再保存")
+                raise HTTPException(409, "平台级提示词已更新，请重新加载后再保存")
         result = context_defaults(session, principal)
         record(session, request, action="platform.context", kind="变更", target_type="platform",
-               target_id="_global", target_name="SOUL", changes={"field": "soul"})
+               target_id="_global", target_name="平台级提示词", changes={"field": "soul"})
         session.commit()
         return result
 

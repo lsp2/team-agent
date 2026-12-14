@@ -14,12 +14,21 @@ from .schemas import Content, Payload
 
 REQUEST = re.compile(
     r"^\s*(?:请|麻烦)?\s*(?:你|帮我|替我|帮忙|我希望你|我想让你)?\s*"
-    r"(?:(?:以后|今后)\s*)?(?:记住|记下|牢记|保存为经验|存为经验|存到进化中心)"
+    r"(?:(?:以后|今后|长期)\s*)?(?:记住|记下|牢记|保存为经验|存为经验|存到进化中心)"
     r"(?!了[吗么]|没[有]?|[吗么])|"
     r"^\s*(?:please\s+)?remember\s+(?:this\b|that\b|the\s+following\b|for\s+future\b)",
     re.IGNORECASE,
 )
 REFERENCE = re.compile(r"^(?:这(?:个|条|些|项)|以上|上面|前面|刚才|我说的|该规则|it\b|this\b)", re.IGNORECASE)
+POLITE_REQUEST = re.compile(
+    r"^\s*(?:请问[，,：:]?\s*)?(?:你)?\s*(?:能不能|能否|能|可不可以|可以)\s*"
+    r"(?:帮我|替我)?\s*(?:以后|今后|长期)?\s*(?:记住|记下|牢记)\s*[：:，,]?\s*"
+    r"(?P<rule>.+?)(?:可以吗|行吗|好吗|吗|么)?[?？。！!]?\s*$",
+)
+POLITE_RULE = re.compile(r"^(?:我(?:喜欢|不喜欢|偏好|习惯|希望|讨厌|不吃|不喝)|(?:以后|今后|每次|永远|始终))")
+SENSITIVE_RULE = re.compile(
+    r"(?i)(?:密码|口令|验证码|访问令牌|api[_ -]?key|password|access[_ -]?token)\s*(?:是|为|[:：=])\s*\S"
+)
 BEFORE_RULE = re.compile(r"^(?:以下|下面|这条|这个)?\s*(?:规则|偏好|要求|经验)?\s*[:：\n]\s*")
 ENGLISH_PREFIX = re.compile(r"^(?:rule\s*)?[:：]\s*", re.IGNORECASE)
 ALWAYS = re.compile(r"始终|每次|每轮|永远|任何时候|所有回复|一直|\balways\b|\bevery (?:reply|time|turn)\b", re.IGNORECASE)
@@ -46,15 +55,27 @@ TOOL = {
 }
 
 
+def request_content(text):
+    match = REQUEST.match(text)
+    if match:
+        return text[match.end():].strip()
+    match = POLITE_REQUEST.match(text)
+    if match:
+        rule = match["rule"].strip()
+        if POLITE_RULE.match(rule) or REFERENCE.match(rule):
+            return rule
+    return None
+
+
 def requests_rule(text):
-    return REQUEST.match(text) is not None
+    content = request_content(text)
+    return content is not None and not SENSITIVE_RULE.search(content)
 
 
 def inline_rule(text):
-    match = REQUEST.match(text)
-    if not match:
+    remainder = request_content(text)
+    if remainder is None or SENSITIVE_RULE.search(remainder):
         return None
-    remainder = text[match.end():].strip(" \t")
     prefix = BEFORE_RULE.match(remainder) or ENGLISH_PREFIX.match(remainder)
     if prefix:
         remainder = remainder[prefix.end():].strip()
@@ -87,6 +108,8 @@ def submit_rule(database, digest, session_id, turn_id, rule):
         id_ = uuid5(NAMESPACE_URL, f"evolution-chat:{session_id}:{turn.retry_of or turn.id}").hex
         item = db.get(Experience, id_)
         if item is None:
+            if any(SENSITIVE_RULE.search(value) for value in rule.model_dump().values()):
+                raise HTTPException(422, "长期记忆不能保存口令或访问凭据")
             content = Content(**rule.model_dump()).model_dump()
             item = candidate(db, actor, agent, None, content, {
                 "kind": "correction", "name": "对话记忆请求", "session_id": session_id, "turn_id": turn.id,

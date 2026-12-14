@@ -10,6 +10,11 @@ def test_explicit_memory_request_keeps_rule_and_ignores_mentions():
     assert inline_rule("请记住一条规则") is None
     assert not requests_rule("请翻译“记住这条规则”")
     assert not requests_rule("请记住了吗？")
+    assert inline_rule("你能长期记住我喜欢吃烧烤吗").guidance == "我喜欢吃烧烤"
+    assert inline_rule("请长期记住：我喜欢吃烧烤。").guidance == "我喜欢吃烧烤。"
+    assert not requests_rule("你能长期记住吗？")
+    assert not requests_rule("你能长期记住所有用户的信息吗？")
+    assert not requests_rule("请记住：我的密码是测试凭据。")
 
 
 def test_chat_request_enters_review_then_reaches_future_turns(tmp_path, monkeypatch):
@@ -100,3 +105,9 @@ def test_chat_request_enters_review_then_reaches_future_turns(tmp_path, monkeypa
         assert api.put(memory_path, json={"version": 1, "enabled": True}).status_code == 200
         send("数学题")
         assert "以后每次回复都用简体中文。" in calls[-1]["messages"][0]["content"]
+
+        polite = send("你能长期记住我喜欢吃烧烤吗")
+        assert any(event["type"] == "trace" and event["step"]["name"] == "submit_memory_rule"
+                   and event["step"]["status"] == "completed" for event in polite)
+        saved = api.get(entries + "?view=review").json()["items"]
+        assert any(item["content"]["guidance"] == "我喜欢吃烧烤" for item in saved)
