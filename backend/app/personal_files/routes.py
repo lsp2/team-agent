@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from app.agents_domain.routes import _db
 from app.identity import Principal, require
+from app.identity.audit import record
 from app.uploads.formats import supports_personal_upload
 from app.uploads.service import Upload, owned_upload
 from .downloads import archive_manifest, download_headers, download_upload, zip_chunks
@@ -97,7 +98,10 @@ def new_folder(request: Request, payload: NewFolder, principal: Writer):
     require_reader(principal)
     with _db(request).session() as db, db.begin():
         lock_tree(db, principal)
-        return entry_view(create_entry(db, principal, payload.parent_id or "", payload.name))
+        entry = create_entry(db, principal, payload.parent_id or "", payload.name)
+        record(db, request, action="file.folder", kind="新增", target_type="file",
+               target_id=entry.id, target_name=entry.name, changes={"parent_id": payload.parent_id or ""})
+        return entry_view(entry)
 
 
 @router.post("/uploads", status_code=201)
@@ -111,6 +115,8 @@ def save_upload(request: Request, payload: ImportUpload, principal: Writer):
         if not supports_personal_upload(upload.name):
             raise HTTPException(422, "平台暂不支持该文件格式")
         row = attach_upload(db, principal, payload.parent_id or "", upload, f"upload/{upload.id}")
+        record(db, request, action="upload.create", kind="新增", target_type="upload",
+               target_id=upload.id, target_name=upload.name, changes={"entry_id": row.id})
         return entry_view(row, upload)
 
 
@@ -121,6 +127,8 @@ def rename(request: Request, entry_id: NodeId, payload: Rename, principal: Write
         lock_tree(db, principal)
         row = get_entry(db, principal, entry_id)
         rename_entry(db, principal, row, payload.name)
+        record(db, request, action="file.update", kind="变更", target_type="file",
+               target_id=row.id, target_name=payload.name)
         return entry_view(row, db.get(Upload, row.upload_id) if row.upload_id else None)
 
 
@@ -129,7 +137,10 @@ def move(request: Request, payload: Move, principal: Writer):
     require_reader(principal)
     with _db(request).session() as db, db.begin():
         lock_tree(db, principal)
-        return {"count": move_entries(db, principal, payload.ids, payload.parent_id or "")}
+        count = move_entries(db, principal, payload.ids, payload.parent_id or "")
+        record(db, request, action="file.move", kind="变更", target_type="file",
+               target_id=payload.ids[0], changes={"count": count, "parent_id": payload.parent_id or ""})
+        return {"count": count}
 
 
 @router.post("/delete")
@@ -137,7 +148,10 @@ def delete(request: Request, payload: Choose, principal: Writer):
     require_reader(principal)
     with _db(request).session() as db, db.begin():
         lock_tree(db, principal)
-        return {"count": delete_entries(db, principal, payload.ids)}
+        count = delete_entries(db, principal, payload.ids)
+        record(db, request, action="file.delete", kind="删除", target_type="file",
+               target_id=payload.ids[0], changes={"count": count, "ids": payload.ids[:20]})
+        return {"count": count}
 
 
 @router.get("/entries/{entry_id}/download")

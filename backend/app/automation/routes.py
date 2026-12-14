@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from app.agents_domain.models import AgentRecord
 from app.agents_domain.routes import _db
 from app.identity import Principal, require
+from app.identity.audit import record
 from .tasks import (
     READ, WRITE, TASK_ID, AutomationTask, NewTask, Operation, TaskPatch,
     create_task, detail, find_task, list_tasks, operate, owned_tasks, task_view, update_task,
@@ -56,18 +57,28 @@ def get_item(task_id: TASK_ID, request: Request, principal: Reader):
 def new_item(payload: NewTask, request: Request, principal: Writer):
     require_reader(principal)
     with _db(request).session() as db, db.begin():
-        return task_view(create_task(db, principal, payload.agent_id, payload, request.app.state.config.automation_timezone))
+        task = create_task(db, principal, payload.agent_id, payload, request.app.state.config.automation_timezone)
+        record(db, request, action="automation.create", kind="新增", target_type="automation",
+               target_id=task.id, target_name=task.name, changes={"agent_id": task.agent_id})
+        return task_view(task)
 
 
 @router.put("/tasks/{task_id}")
 def edit_item(task_id: TASK_ID, payload: TaskPatch, request: Request, principal: Writer):
     require_reader(principal)
     with _db(request).session() as db, db.begin():
-        return task_view(update_task(db, principal, find_task(db, principal, task_id, lock=True), payload))
+        task = update_task(db, principal, find_task(db, principal, task_id, lock=True), payload)
+        record(db, request, action="automation.update", kind="变更", target_type="automation",
+               target_id=task.id, target_name=task.name,
+               changes={"fields": sorted(payload.model_dump(exclude_unset=True))})
+        return task_view(task)
 
 
 @router.post("/tasks/{task_id}/operation")
 def operate_item(task_id: TASK_ID, payload: Operation, request: Request, principal: Writer):
     require_reader(principal)
     with _db(request).session() as db, db.begin():
-        return operate(db, principal, find_task(db, principal, task_id, lock=True), payload.action)
+        task = find_task(db, principal, task_id, lock=True)
+        record(db, request, action="automation.operation", kind="变更", target_type="automation",
+               target_id=task.id, target_name=task.name, changes={"operation": payload.action})
+        return operate(db, principal, task, payload.action)

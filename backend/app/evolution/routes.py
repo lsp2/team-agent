@@ -10,6 +10,7 @@ from app.agents_domain.models import AgentRecord, now
 from app.agents_domain.routes import Reader, Writer, _db
 from app.automation.tasks import AutomationTask
 from app.chat import ChatSession, get_agent
+from app.identity.audit import record
 from app.platform_domain import PlatformRecord
 
 from .models import Direction, Experience, LearningJob, Revision, Usage
@@ -112,6 +113,8 @@ def corrections(payload: Correction, request: Request, principal: Writer):
         agent, direction = target(db, principal, payload)
         item = candidate(db, principal, agent, direction, payload.content.model_dump(),
                          {"kind": "correction", "name": "人工纠正"})
+        record(db, request, action="evolution.correct", kind="新增", target_type="evolution",
+               target_id=item.id, target_name=item.draft["title"], changes={"agent_id": item.agent_id})
         return {"id": item.id}
 
 
@@ -122,6 +125,8 @@ def review(id_: str, payload: Decision, request: Request, principal: Writer):
         require_manager(principal, item)
         if not item.draft or item.decision or item.status == "rejected":
             raise HTTPException(409, "经验已处理，请刷新列表")
+        record(db, request, action="evolution.review", kind="变更", target_type="evolution",
+               target_id=item.id, target_name=item.draft["title"], changes={"decision": payload.action})
         if payload.action == "approve":
             agent = get_agent(db, principal, item.agent_id)
             if item.scope == "team" and agent.visibility != "team":
@@ -155,6 +160,8 @@ def revise(id_: str, payload: Content, request: Request, principal: Writer):
         item.draft, item.decision, item.updated_at = payload.model_dump(), None, now()
         if not item.version:
             item.status = "pending"
+        record(db, request, action="evolution.update", kind="变更", target_type="evolution",
+               target_id=item.id, target_name=payload.title, changes={"version": item.version})
         return {"id": item.id}
 
 
@@ -170,6 +177,8 @@ def release_team(id_: str, payload: Release, request: Request, principal: Writer
         # Only the submitter's explicitly approved-for-sharing text crosses the boundary.
         result = candidate(db, principal, agent, direction, payload.content.model_dump(),
                            {"kind": "release", "name": "团队发布申请", "note": payload.source_note}, scope="team")
+        record(db, request, action="evolution.update", kind="变更", target_type="evolution",
+               target_id=result.id, target_name=payload.content.title, changes={"source_id": source.id})
         return {"id": result.id}
 
 
@@ -181,6 +190,8 @@ def toggle(id_: str, payload: Toggle, request: Request, principal: Writer):
         if item.status != "published":
             raise HTTPException(409, "经验尚未发布")
         item.enabled, item.updated_at = payload.enabled, now()
+        record(db, request, action="evolution.update", kind="变更", target_type="evolution",
+               target_id=item.id, changes={"enabled": payload.enabled})
         return {"id": item.id}
 
 
@@ -204,6 +215,8 @@ def restore(id_: str, version: int, request: Request, principal: Writer):
             raise HTTPException(404, "经验版本不存在")
         source_file(db, principal, revision.source)
         item.version, item.updated_at = version, now()
+        record(db, request, action="evolution.update", kind="变更", target_type="evolution",
+               target_id=item.id, changes={"version": version})
         return {"id": item.id}
 
 
@@ -270,6 +283,8 @@ def learn(payload: Learn, request: Request, principal: Writer):
             with db.begin_nested():
                 db.add(row)
                 db.flush()
+                record(db, request, action="evolution.learning", kind="新增", target_type="evolution",
+                       target_id=row.id, target_name=row.source["name"])
         except IntegrityError:
             row = db.scalar(select(LearningJob).where(*criteria))
             if row is None:
@@ -289,6 +304,8 @@ def retry(id_: str, request: Request, principal: Writer):
         get_agent(db, principal, row.agent_id)
         source_file(db, principal, row.source)
         row.status, row.error, row.attempts = "queued", None, 0
+        record(db, request, action="evolution.learning", kind="变更", target_type="evolution",
+               target_id=row.id, target_name=row.source["name"], changes={"status": "queued"})
         return job_view(row)
 
 
@@ -328,6 +345,8 @@ def put_settings(payload: SettingsInput, request: Request, principal: Writer):
             row = PlatformRecord(tenant_id=key[0], kind=key[1], id=key[2], secret=None)
             db.add(row)
         row.data = payload.model_dump()
+        record(db, request, action="evolution.settings", kind="变更", target_type="evolution",
+               target_id=row.id, target_name=payload.model or row.id, changes=payload.model_dump())
         return row.data
 
 
@@ -348,6 +367,8 @@ def create_direction(payload: DirectionInput, request: Request, principal: Write
             row = Direction(id=uuid4().hex, tenant_id=principal.tenant_id, **payload.model_dump())
             db.add(row)
             db.flush()
+            record(db, request, action="evolution.direction", kind="新增", target_type="evolution",
+                   target_id=row.id, target_name=payload.name, changes={"business": payload.business})
             return {"id": row.id}
     except IntegrityError:
         raise HTTPException(409, "该业务已存在同名方向") from None

@@ -1,10 +1,11 @@
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import APIRouter, Header, HTTPException, Response
+from fastapi import APIRouter, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
+from .audit import record
 from .directory import UPDATE_USER_STATUS, DirectoryPrincipal, MutationPrincipal, can_delegate
 from .governance import ensure_manager, manages_identity
 from .http import DatabaseSession, Principal
@@ -32,6 +33,7 @@ PERMISSIONS = {
     "platform.write": ("平台", "修改平台设置"),
     "connectors.browser.publish": ("连接器", "更新连接器工具"),
     "identity.manage": ("治理与安全", "管理用户和角色"),
+    "identity.audit": ("治理与安全", "查看安全审计"),
     UPDATE_USER_STATUS: ("治理与安全", "修改用户状态"),
 }
 
@@ -120,7 +122,8 @@ def list_permissions(actor: DirectoryPrincipal, response: Response):
 
 
 @router.post("", response_model=RoleView, status_code=201)
-def add_role(payload: RoleCreate, actor: MutationPrincipal, db: DatabaseSession, response: Response):
+def add_role(payload: RoleCreate, request: Request, actor: MutationPrincipal, db: DatabaseSession,
+             response: Response):
     if payload.slug in DEFAULT_PERMISSIONS or db.get(Role, (actor.tenant_id, payload.slug)) is not None:
         raise HTTPException(409, "租户角色标识已存在")
     validate_permissions(payload.permissions, set(), actor)
@@ -129,6 +132,8 @@ def add_role(payload: RoleCreate, actor: MutationPrincipal, db: DatabaseSession,
     db.flush()
     revision = RoleRevision(tenant_id=actor.tenant_id, slug=role.slug, version=uuid4().hex)
     db.add(revision)
+    record(db, request, action="role.create", kind="新增", target_type="role", target_id=role.slug,
+           changes={"permissions": sorted(payload.permissions)})
     result = view(role, revision, actor)
     db.commit()
     response.headers["ETag"] = result.version
@@ -137,7 +142,7 @@ def add_role(payload: RoleCreate, actor: MutationPrincipal, db: DatabaseSession,
 
 @router.patch("/{slug}", response_model=RoleView)
 def edit_role(
-    slug: str, payload: PermissionFields, actor: MutationPrincipal, db: DatabaseSession,
+    slug: str, payload: PermissionFields, request: Request, actor: MutationPrincipal, db: DatabaseSession,
     response: Response, if_match: Annotated[str | None, Header()] = None,
 ):
     role = db.get(Role, (actor.tenant_id, slug))
@@ -160,6 +165,10 @@ def edit_role(
     if payload.permissions != existing:
         update_role(db, role.tenant_id, slug, payload.permissions)
         revision = db.get(RoleRevision, (role.tenant_id, slug))
+        record(db, request, action="role.update", kind="变更", target_type="role", target_id=slug, changes={
+                   "added": sorted(payload.permissions - existing),
+                   "removed": sorted(existing - payload.permissions),
+               })
 
     assigned = db.scalar(select(role_assignments()).select_from(Role).where(
         Role.tenant_id == actor.tenant_id, Role.slug == slug,
@@ -171,14 +180,14 @@ def edit_role(
 
 
 @router.delete("/{slug}", status_code=204)
-def delete_role(slug: str, actor: MutationPrincipal, db: DatabaseSession,
+def delete_role(slug: str, request: Request, actor: MutationPrincipal, db: DatabaseSession,
                 if_match: Annotated[str | None, Header()] = None):
-    record = db.execute(select(Role, role_assignments()).where(
+    found = db.execute(select(Role, role_assignments()).where(
         Role.tenant_id == actor.tenant_id, Role.slug == slug,
     )).one_or_none()
-    if record is None:
+    if found is None:
         raise HTTPException(404, "租户角色不存在")
-    role, assigned = record
+    role, assigned = found
     if not can_delegate(actor, role):
         raise HTTPException(403, "当前账号无权管理此角色")
     if slug in DEFAULT_PERMISSIONS or assigned:
@@ -191,5 +200,7 @@ def delete_role(slug: str, actor: MutationPrincipal, db: DatabaseSession,
     if revision is not None:
         db.delete(revision)
         db.flush()
+    record(db, request, action="role.delete", kind="删除", target_type="role", target_id=slug,
+           changes={"permissions": sorted(role.permissions)})
     db.delete(role)
     db.commit()

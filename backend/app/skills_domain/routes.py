@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.agents_domain.models import AgentRecord
 from app.identity import Principal, require
+from app.identity.audit import record
 from app.identity.creator_names import usernames_by_id
 from .models import SkillBinding, SkillRecord, now
 from .schemas import AgentList, AgentSkills, BindingUpdate, HubImport, SkillList, SkillSummary, SkillView, UrlImport
@@ -239,6 +240,8 @@ async def import_url(payload: UrlImport, request: Request, principal: Principal 
     fallback = PurePosixPath(urlsplit(source_url).path).parent.name or "Imported Skill"
     with _session(_db(request)) as session:
         row = _insert_skill(session, principal, raw, fallback, source_url)
+        record(session, request, action="skill.import", kind="新增", target_type="skill", target_id=row.id,
+               target_name=row.name, changes={"source_url": source_url})
         session.commit()
         used = False
         return _skill_view(row, principal, used)
@@ -323,6 +326,8 @@ async def import_hub(payload: HubImport, request: Request, principal: Principal 
         raise HTTPException(502, "Skills Hub 返回的数据格式无效") from None
     with _session(_db(request)) as session:
         row = _insert_skill(session, principal, raw, fallback, None)
+        record(session, request, action="skill.import", kind="新增", target_type="skill", target_id=row.id,
+               target_name=row.name, changes={"hub_id": payload.id})
         session.commit()
         return _skill_view(row, principal, False)
 
@@ -391,6 +396,8 @@ async def import_zip(request: Request, principal: Principal = Writer,
     content, fallback = _zip_skill(raw, filename)
     with _session(_db(request)) as session:
         row = _insert_skill(session, principal, content, fallback, None)
+        record(session, request, action="skill.import", kind="新增", target_type="skill", target_id=row.id,
+               target_name=row.name, changes={"filename": filename})
         session.commit()
         return _skill_view(row, principal, False)
 
@@ -434,6 +441,8 @@ def publish_skill(skill_id: str, request: Request, principal: Principal = Writer
             session.execute(delete(SkillBinding).where(
                 SkillBinding.tenant_id == principal.tenant_id, SkillBinding.skill_id == row.id,
             ))
+        record(session, request, action="skill.publish", kind="变更", target_type="skill", target_id=row.id,
+               target_name=row.name, changes={"visibility": row.visibility})
         session.commit()
         return _skill_view(row, principal, False)
 
@@ -522,6 +531,8 @@ def set_binding(agent_id: str, skill_id: str, payload: BindingUpdate, request: R
         agent.capabilities = capabilities
         agent.version += 1
         agent.updated_at = now()
+        record(session, request, action="skill.bind", kind="变更", target_type="agent", target_id=agent.id,
+               target_name=agent.name, changes={"skill": skill_id, "enabled": binding.enabled})
         session.commit()
         return {"agent_id": agent_id, "skill_id": skill_id, "enabled": binding.enabled}
 

@@ -117,11 +117,15 @@ def token_digest(token: str) -> str:
 def get_principal(request: Request) -> Principal:
     digest = token_digest(token_from_request(request))
     with identity_database(request) as db:
-        return principal_for_digest(db, digest)
+        principal = principal_for_digest(db, digest)
+    request.state.principal = principal
+    return principal
 
 
 def principal_in_session(request: Request, db: Session) -> Principal:
-    return principal_for_digest(db, token_digest(token_from_request(request)))
+    principal = principal_for_digest(db, token_digest(token_from_request(request)))
+    request.state.principal = principal
+    return principal
 
 
 def principal_for_digest(db: Session, digest: str) -> Principal:

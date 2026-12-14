@@ -20,6 +20,7 @@ from app.browser_extension.releases import PUBLISH_PERMISSION, database
 from app.db import Base
 from app.extension_versions import VERSION_PATTERN, next_release_number, release_number, version_order
 from app.identity import Principal, require
+from app.identity.audit import record
 from app.identity.models import Tenant
 from .config import Catalog
 
@@ -240,6 +241,9 @@ def publish_catalog(request, data, revision, actor):
         current.catalog = catalog.model_dump(mode="json")
         current.description = description
         current.updated_at = datetime.now(timezone.utc)
+        record(db, request, action="connector.publish", kind="新增", target_type="connector",
+               target_id="local.data", target_name="数据接口扩展",
+               changes={"revision": current.revision, "tools": len(catalog.tools)})
         return config_metadata(current, package, actor)
 
 
@@ -288,6 +292,9 @@ def publish(request, data, version, description, actor):
                           catalog=catalog.model_dump(mode="json"), description=description.strip(),
                           published_at=datetime.now(timezone.utc))
         db.add(row)
+        record(db, request, action="connector.publish", kind="新增", target_type="connector",
+               target_id=version, target_name="数据接口扩展",
+               changes={"version": version, "tools": len(catalog.tools)})
         return metadata(row, actor)
 
 

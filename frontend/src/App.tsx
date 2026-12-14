@@ -21,6 +21,7 @@ import { SkillsPage } from '@/features/skills'
 import { ExpertTeamsPage } from '@/features/expert-teams'
 import { hasPermission, type IdentitySession, SessionGate } from '@/features/identity'
 import { Link, useRoute } from '@/lib/router'
+import { AuditPage } from '@/pages/audit'
 import { ConnectorsPage } from '@/pages/connectors'
 import { KnowledgePage } from '@/pages/knowledge'
 import { OperationsPage } from '@/pages/operations'
@@ -189,6 +190,10 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     if (route === 'roles') {
       return can('identity.manage') ? <RolePermissionsPage session={session} sessionClient={sessionClient} />
         : <Alert><AlertDescription>当前角色无法管理角色权限</AlertDescription></Alert>
+    }
+    if (route === 'audit') {
+      return can('identity.audit') ? <AuditPage sessionClient={sessionClient} />
+        : <Alert><AlertDescription>当前角色无法查看安全审计</AlertDescription></Alert>
     }
     if (route === 'platform')
       return <PlatformSettingsPage scope={scope}

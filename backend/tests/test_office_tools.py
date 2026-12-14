@@ -82,12 +82,12 @@ def test_chat_office_capability_and_live_permission(tmp_path):
 
     from app.chat import ChatSession, ChatTurn, router
     from app.identity.http import get_principal, token_digest
-    from app.identity.models import LoginSession, Role, Tenant, User
+    from app.identity.models import AuditEvent, LoginSession, Role, Tenant, User
     from app.uploads.service import Upload, now
     from test_platform_providers import make_client
 
     app, _, engine = make_client(tmp_path)
-    for model in (ChatSession, ChatTurn, LoginSession, Upload):
+    for model in (ChatSession, ChatTurn, LoginSession, Upload, AuditEvent):
         model.__table__.create(engine)
     app.include_router(router, prefix="/api/v1")
     del app.dependency_overrides[get_principal]

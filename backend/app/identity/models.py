@@ -59,6 +59,27 @@ class User(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
+class AuditEvent(Base):
+    __tablename__ = "identity_audit_events"
+    __table_args__ = (Index("ix_identity_audit_events_tenant_created", "tenant_id", "created_at", "id"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    actor_id: Mapped[str] = mapped_column(String(32))
+    actor_username: Mapped[str] = mapped_column(String(254))
+    actor_display_name: Mapped[str] = mapped_column(String(128))
+    actor_role: Mapped[str] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(48))
+    kind: Mapped[str] = mapped_column(String(8))
+    domains: Mapped[str] = mapped_column(String(128))
+    target_type: Mapped[str] = mapped_column(String(16))
+    target_id: Mapped[str] = mapped_column(String(64))
+    target_name: Mapped[str] = mapped_column(String(254))
+    changes: Mapped[dict] = mapped_column(JSON)
+    request_id: Mapped[str] = mapped_column(String(80))
+
+
 class LoginSession(Base):
     __tablename__ = "identity_sessions"
     __table_args__ = (ForeignKeyConstraint(["tenant_id", "user_id"], [User.tenant_id, User.id]),)

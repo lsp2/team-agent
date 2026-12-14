@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, or_, select, update
 
 from app.identity import Principal, require
+from app.identity.audit import record
 from app.identity.creator_names import usernames_by_id
 from app.identity.models import User
 from app.sharing import (
@@ -196,6 +197,8 @@ def create_library(request: Request, payload: LibraryInput, principal: Principal
     with db.session() as session, session.begin():
         session.add(row)
         session.flush()
+        record(session, request, action="knowledge.create", kind="新增", target_type="knowledge",
+               target_id=row.id, target_name=row.name, changes={"visibility": row.visibility})
         result = library_row(row, "manage", principal.username or None, principal)
     return result
 
@@ -253,6 +256,8 @@ def update_library(request: Request, library_id: str, payload: LibraryUpdate, pr
         row.name, row.description, row.updated_at = payload.name.strip(), payload.description.strip(), now()
         if not row.name:
             raise HTTPException(422, "名称不能为空")
+        record(session, request, action="knowledge.update", kind="变更", target_type="knowledge",
+               target_id=row.id, target_name=row.name, changes={"name": row.name})
         creators = usernames_by_id(session, principal.tenant_id, [row.created_by])
         return library_row(row, "manage", creators.get(row.created_by), principal)
 
@@ -271,6 +276,8 @@ def delete_library(request: Request, library_id: str, principal: Principal = wri
         if mode == "approval":
             submit(session, principal, "knowledge", row.id, row.name, "delete")
             return Response(status_code=202)
+        record(session, request, action="knowledge.delete", kind="删除", target_type="knowledge",
+               target_id=row.id, target_name=row.name)
         session.delete(row)
     # Uploaded bytes remain managed by the upload object lifecycle.
     return Response(status_code=204)
@@ -285,6 +292,8 @@ def unshare_library(request: Request, library_id: str, principal: Principal = wr
         if row.visibility == "private":
             raise HTTPException(409, "该知识库已是个人")
         submit(session, principal, "knowledge", row.id, row.name, "unshare")
+        record(session, request, action="knowledge.unshare", kind="变更", target_type="knowledge",
+               target_id=row.id, target_name=row.name, changes={"visibility": "private"})
     return Response(status_code=202)
 
 
@@ -324,6 +333,8 @@ def create_folder(request: Request, library_id: str, payload: FolderInput, princ
         folder = LibraryFolder(id=uuid4().hex, library_id=row.id, parent_id=payload.parent_id, name=name)
         session.add(folder)
         session.flush()
+        record(session, request, action="knowledge.folder", kind="新增", target_type="knowledge",
+               target_id=row.id, target_name=row.name, changes={"folder": folder.name})
         return {"id": folder.id, "name": folder.name, "parent_id": folder.parent_id}
 
 
@@ -339,6 +350,8 @@ def delete_folder(request: Request, library_id: str, folder_id: str, principal: 
             raise HTTPException(404, "目录不存在")
         if session.scalar(select(LibraryFolder.id).where(LibraryFolder.parent_id == folder.id)) or session.scalar(select(LibraryDocument.id).where(LibraryDocument.folder_id == folder.id)):
             raise HTTPException(409, "目录非空")
+        record(session, request, action="knowledge.folder", kind="删除", target_type="knowledge",
+               target_id=row.id, target_name=row.name, changes={"folder": folder.name})
         session.delete(folder)
     return Response(status_code=204)
 
@@ -396,9 +409,12 @@ def attach_document(request: Request, library_id: str, payload: AttachInput, pri
         upload = owned_upload(session, payload.upload_id, principal, lock=True, shared_only=True)
         if upload.status != "completed":
             raise HTTPException(409, "上传尚未完成")
-        return register_document(session, library, principal, str(upload.id), payload.folder_id, {
+        result = register_document(session, library, principal, str(upload.id), payload.folder_id, {
             "name": upload.name, "content_type": upload.content_type, "size": upload.size, "key": upload.object_key,
         })
+        record(session, request, action="knowledge.document", kind="新增", target_type="knowledge",
+               target_id=library.id, target_name=library.name, changes={"document": result["name"]})
+        return result
 
 
 @router.post("/libraries/{library_id}/documents/from-personal-file", status_code=201)
@@ -411,7 +427,10 @@ def import_personal_file(request: Request, library_id: str, payload: ImportPerso
         require_document_folder(session, library.id, payload.folder_id)
         file = read_file_references(session, principal, [payload.entry_id])[0]
         reference = uuid5(NAMESPACE_URL, f"knowledge:{library.id}:{payload.folder_id or ''}:{payload.entry_id}")
-        return register_document(session, library, principal, str(reference), payload.folder_id, file)
+        result = register_document(session, library, principal, str(reference), payload.folder_id, file)
+        record(session, request, action="knowledge.document", kind="新增", target_type="knowledge",
+               target_id=library.id, target_name=library.name, changes={"document": result["name"]})
+        return result
 
 
 def get_document(session, library_id, document_id, principal):
@@ -470,6 +489,8 @@ def delete_document(request: Request, library_id: str, document_id: str, princip
         doc = get_document(session, library_id, document_id, principal)
         if access(session, session.get(Library, library_id), principal, "write") == "read":
             raise HTTPException(403, "知识库权限不足")
+        record(session, request, action="knowledge.document", kind="删除", target_type="knowledge",
+               target_id=library_id, changes={"document": doc.name})
         session.delete(doc)
     return Response(status_code=204)
 
@@ -526,6 +547,10 @@ def grant_access(request: Request, library_id: str, payload: GrantInput, princip
             session.add(grant)
         else:
             grant.permission, grant.expires_at = payload.permission, expires_at
+        record(session, request, action="knowledge.grant", kind="变更", target_type="knowledge",
+               target_id=row.id, target_name=row.name, changes={
+                   "subject_type": grant.subject_type, "subject_id": grant.subject_id,
+                   "permission": grant.permission})
         return {"subject_type": grant.subject_type, "subject_id": grant.subject_id, "permission": grant.permission,
                 "expires_at": grant.expires_at.isoformat() if grant.expires_at else None}
 
@@ -564,6 +589,8 @@ def revoke_grant(request: Request, library_id: str, subject_type: str, subject_i
             grant.permission, grant.expires_at = REVOKED_AGENT_GRANT, None
         else:
             session.delete(grant)
+        record(session, request, action="knowledge.grant", kind="删除", target_type="knowledge",
+               target_id=row.id, target_name=row.name, changes={"subject_type": subject_type, "subject_id": subject_id})
     return Response(status_code=204)
 
 
@@ -622,6 +649,8 @@ def set_sync_target(request: Request, library_id: str, payload: SyncInput, princ
         row, _ = get_library(session, library_id, principal, "manage")
         row.sync_destination = payload.destination
         session.query(KnowledgeDelivery).filter(KnowledgeDelivery.library_id == row.id, KnowledgeDelivery.status == "waiting", KnowledgeDelivery.destination == "unconfigured").update({KnowledgeDelivery.destination: payload.destination})
+        record(session, request, action="knowledge.sync", kind="变更", target_type="knowledge",
+               target_id=row.id, target_name=row.name, changes={"destination": payload.destination})
         configured = callable(getattr(request.app.state, "knowledge_delivery", None))
     return {"destination": payload.destination, "status": "configured" if configured else "adapter_unconfigured"}
 
@@ -638,6 +667,8 @@ def sync_document(request: Request, library_id: str, document_id: str, principal
                                 destination=row.sync_destination or "unconfigured", status="waiting")
         session.add(job)
         session.flush()
+        record(session, request, action="knowledge.sync", kind="新增", target_type="knowledge",
+               target_id=row.id, target_name=row.name, changes={"document": doc.name})
         return {"id": job.id, "document_id": job.document_id, "destination": job.destination,
                 "status": job.status, "attempts": job.attempts, "last_error": job.last_error}
 
@@ -661,6 +692,8 @@ def retry_delivery(request: Request, library_id: str, delivery_id: str, principa
         if not item or item.status not in {"failed", "waiting"}:
             raise HTTPException(409, "同步任务当前不可重试")
         item.status, item.last_error = "waiting", None
+        record(session, request, action="knowledge.sync", kind="变更", target_type="knowledge",
+               target_id=row.id, target_name=row.name, changes={"status": item.status})
         return {"id": item.id, "status": item.status}
 
 

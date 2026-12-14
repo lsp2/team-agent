@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import and_, or_, select
 
 from app.identity import Principal, require
+from app.identity.audit import record
 from app.identity.creator_names import usernames_by_id
 from app.knowledge.models import Library
 from app.data_extension.config import CONNECTOR, CONNECTOR_NAME
@@ -215,7 +216,7 @@ def validate_shared_capabilities(session, tenant_id, capabilities):
                 raise HTTPException(422, message)
 
 
-def _insert(session, principal, values, payload, *, direct=False):
+def _insert(session, principal, values, payload, *, request: Request, audit_action: str, direct=False):
     values["profiles"] = {"agents": values["profiles"].get("agents", "")}
     row = AgentRecord(id=uuid4().hex, tenant_id=principal.tenant_id, owner_id=principal.user_id, **values)
     sharing_permissions = {
@@ -245,6 +246,8 @@ def _insert(session, principal, values, payload, *, direct=False):
     action = None
     if row.status == "pending":
         action = submit(session, principal, "agent", row.id, row.name, "publish")
+    record(session, request, action=audit_action, kind="新增", target_type="agent", target_id=row.id,
+           target_name=row.name, changes={"visibility": row.visibility})
     session.commit()
     return _detail(row, principal, pending_action=action)
 
@@ -258,7 +261,8 @@ def create_agent(request: Request, payload: Definition, principal: Writer):
             values["visibility"] = "private_template"
         if payload.visibility == "private" and "visibility" in payload.model_fields_set and "status" not in payload.model_fields_set:
             values["status"] = "published"
-        return _insert(session, principal, values, payload, direct=payload.direct)
+        return _insert(session, principal, values, payload, request=request,
+                       audit_action="agent.create", direct=payload.direct)
 
 
 @router.get("/{agent_id}", response_model=Detail)
@@ -321,6 +325,8 @@ def edit_agent(agent_id: str, request: Request, payload: EditFields, principal: 
             sync_agent_skill_bindings(session, row, ids)
         approval = submit(session, principal, "agent", row.id, row.name, action) if action else None
         creators = usernames_by_id(session, principal.tenant_id, [row.owner_id])
+        record(session, request, action="agent.update", kind="变更", target_type="agent", target_id=row.id,
+               target_name=row.name, changes={"visibility": row.visibility})
         session.commit()
         return _detail(row, principal, creators.get(row.owner_id), approval)
 
@@ -348,6 +354,8 @@ def delete_agent(agent_id: str, request: Request, principal: Writer, version: An
             raise _conflict()
         check_delete_mode(mode, expected_mode)
         reject_member_change(session, row, principal)
+        record(session, request, action="agent.delete", kind="删除", target_type="agent", target_id=row.id,
+               target_name=row.name, changes={"mode": mode})
         if mode == "approval":
             submit(session, principal, "agent", row.id, row.name, "delete")
             status = 202
@@ -359,14 +367,15 @@ def delete_agent(agent_id: str, request: Request, principal: Writer, version: An
         return Response(status_code=status)
 
 
-def _copy_agent(session, principal, source, payload, visibility, *, direct=False):
+def _copy_agent(session, principal, source, payload, visibility, *, request: Request, audit_action: str,
+                direct=False):
     protect_pending_request(session, principal, "agent", source.id)
     if source.version != payload.version:
         raise _conflict()
     values = _patch(source, _dump(payload, partial=True))
     defaults = {key: getattr(source, key) for key in ("name", "description", "runtime", "tags", *CONFIG_FIELDS)}
     return _insert(session, principal, defaults | values | {"visibility": visibility, "status": "published"},
-                   payload, direct=direct)
+                   payload, request=request, audit_action=audit_action, direct=direct)
 
 
 @router.post("/{agent_id}/instantiate", response_model=Detail, status_code=201)
@@ -376,7 +385,8 @@ def instantiate_template(agent_id: str, request: Request, payload: Instantiate, 
         source = _record(session, principal, agent_id, lock=True)
         if source.visibility not in TEMPLATE_VISIBILITIES or source.status in ("pending", "rejected"):
             raise HTTPException(409, "请选择可用的模板")
-        return _copy_agent(session, principal, source, payload, payload.visibility or "private", direct=payload.direct)
+        return _copy_agent(session, principal, source, payload, payload.visibility or "private",
+                           request=request, audit_action="agent.instantiate", direct=payload.direct)
 
 
 @router.post("/{agent_id}/save-template", response_model=Detail, status_code=201)
@@ -386,7 +396,8 @@ def save_agent_template(agent_id: str, request: Request, payload: EditFields, pr
         source = _record(session, principal, agent_id, lock=True)
         if source.visibility in TEMPLATE_VISIBILITIES:
             raise HTTPException(409, "请选择智能体作为来源")
-        return _copy_agent(session, principal, source, payload, "private_template")
+        return _copy_agent(session, principal, source, payload, "private_template",
+                           request=request, audit_action="agent.template")
 
 
 @router.post("/{agent_id}/publish-template", response_model=Detail, status_code=201)
@@ -396,7 +407,8 @@ def publish_team_template(agent_id: str, request: Request, payload: PublishTempl
         source = _record(session, principal, agent_id, lock=True)
         if source.visibility != "private_template" or source.owner_id != principal.user_id:
             raise HTTPException(409, "只能从自己的个人模板创建团队版")
-        return _copy_agent(session, principal, source, payload, "template", direct=payload.direct)
+        return _copy_agent(session, principal, source, payload, "template", request=request,
+                           audit_action="agent.publish_template", direct=payload.direct)
 
 
 @router.post("/{agent_id}/share", response_model=Detail, status_code=201)
@@ -407,7 +419,8 @@ def share_agent(agent_id: str, request: Request, payload: Instantiate, principal
         source = _record(session, principal, agent_id, lock=True)
         if source.owner_id != principal.user_id or source.visibility != "private" or source.status != "published":
             raise HTTPException(409, "只能共享自己已发布的个人智能体")
-        return _copy_agent(session, principal, source, payload, "team", direct=payload.direct)
+        return _copy_agent(session, principal, source, payload, "team", request=request,
+                           audit_action="agent.share", direct=payload.direct)
 
 
 def apply_agent_decision(session, approval, approved):

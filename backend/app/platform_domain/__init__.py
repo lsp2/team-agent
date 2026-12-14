@@ -15,6 +15,7 @@ from app.agents_domain.schemas import Detail, HttpUrl, ModelConfig, Name, Payloa
 from app.agents_domain.secrets import seal, unseal
 from app.db import Base
 from app.identity import Principal, require
+from app.identity.audit import record
 from app.identity.creator_names import usernames_by_id
 from app.identity.models import Tenant
 from app.providers import ModelProvider
@@ -240,6 +241,8 @@ def create_provider(request: Request, payload: ProviderInput, principal: Writer)
     row.secret = _write_key(row, payload)
     with _db(request).session() as session:
         session.add(row)
+        record(session, request, action="platform.provider", kind="新增", target_type="provider",
+               target_id=row.id, target_name=data["display_name"], changes={"models": len(data["models"])})
         session.commit()
         return _provider_view(row, principal, session)
 
@@ -258,6 +261,8 @@ def edit_provider(provider_id: str, request: Request, payload: ProviderEdit, pri
         data["changes"] = _change(principal, "edited", row.data["changes"])
         new = _save(session, row, principal, payload.version, data, _write_key(row, payload))
         view = _provider_view(new, principal, session)
+        record(session, request, action="platform.provider", kind="变更", target_type="provider",
+               target_id=new.id, target_name=data["display_name"], changes={"version": new.version})
         session.commit()
         return view
 
@@ -271,6 +276,8 @@ def remove_provider(provider_id: str, request: Request, principal: Writer, versi
         ).returning(PlatformRecord.id))
         if removed is None:
             raise HTTPException(409, "配置已更新，请重新加载后再试")
+        record(session, request, action="platform.provider", kind="删除", target_type="provider",
+               target_id=provider_id, target_name=provider_id)
         session.commit()
     return Response(status_code=204)
 
@@ -365,6 +372,12 @@ async def test_provider_model(provider_id: str, payload: ModelProbeInput, reques
 @router.post("/providers/{provider_id}/discover")
 async def discover_provider(provider_id: str, request: Request, principal: Writer):
     _, items = await _discover(request, principal, provider_id)
+    with _db(request).session() as session:
+        row = _find(session, principal, "provider", provider_id)
+        record(session, request, action="platform.provider", kind="变更", target_type="provider",
+               target_id=provider_id, target_name=row.data["display_name"] if row else provider_id,
+               changes={"models": len(items)})
+        session.commit()
     return {"items": items}
 
 
@@ -384,6 +397,8 @@ async def sync_provider(provider_id: str, request: Request, principal: Writer) -
                 "changes": _change(principal, "synced", row.data["changes"])}
         new = _save(session, row, principal, version, data, row.secret)
         view = _provider_view(new, principal, session)
+        record(session, request, action="platform.provider", kind="变更", target_type="provider",
+               target_id=new.id, target_name=data["display_name"], changes={"models": len(data["models"])})
         session.commit()
         return view
 
@@ -422,6 +437,8 @@ def edit_configuration(kind: Literal["memory", "search"], request: Request, payl
             else:
                 row = _save(session, row, principal, payload.version, data, _write_key(row, payload))
         view = ConfigView(**row.data, version=row.version, api_key_configured=bool(row.secret))
+        record(session, request, action="platform.config", kind="变更", target_type="platform",
+               target_id="settings", target_name=kind, changes={"version": row.version})
         session.commit()
         return view
 
@@ -507,6 +524,8 @@ def save_platform_context(payload: UserContextInput, request: Request, principal
         else:
             row = _save(session, row, principal, payload.version, content, None)
         result = context_defaults(session, principal, user_record=row)
+        record(session, request, action="platform.context", kind="变更", target_type="platform",
+               target_id=principal.user_id, target_name=principal.username, changes={"field": "user"})
         session.commit()
         return result
 
@@ -532,6 +551,8 @@ def save_platform_soul(payload: SoulContextInput, request: Request, principal: W
             if updated is None:
                 raise HTTPException(409, "全局 SOUL 已更新，请重新加载后再保存")
         result = context_defaults(session, principal)
+        record(session, request, action="platform.context", kind="变更", target_type="platform",
+               target_id="_global", target_name="SOUL", changes={"field": "soul"})
         session.commit()
         return result
 
@@ -564,6 +585,8 @@ def create_credential(request: Request, payload: CredentialInput, principal: Wri
                              data=payload.model_dump(mode="json", exclude={"value"}))
         row.secret = seal(payload.value.get_secret_value(), context=_context(row))
         session.add(row)
+        record(session, request, action="platform.credential", kind="新增", target_type="credential",
+               target_id=row.id, target_name=row.data["name"], changes={"scope": row.data["scope"]})
         session.commit()
         return CredentialView(id=row.id, **row.data)
 
@@ -573,5 +596,7 @@ def remove_credential(credential_id: str, request: Request, principal: Writer):
     with _db(request).session() as session:
         row = _required(session, principal, "credential", credential_id)
         session.delete(row)
+        record(session, request, action="platform.credential", kind="删除", target_type="credential",
+               target_id=row.id, target_name=row.data["name"], changes={"scope": row.data["scope"]})
         session.commit()
     return Response(status_code=204)

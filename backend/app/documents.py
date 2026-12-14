@@ -10,6 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base, Document
 from .identity import Principal, require
+from .identity.audit import record
 from .schemas import DocumentPayload
 
 
@@ -79,6 +80,8 @@ def create_document(request: Request, payload: DocumentPayload, principal: write
                 tenant_id=principal.tenant_id, id=document_id, name=payload.name,
                 object_key=object_key, size=size,
             ))
+            record(session, request, action="document.create", kind="新增", target_type="document",
+                   target_id=document_id, target_name=payload.name)
             session.commit()
     except Exception:
         # After an uncertain commit, leaving the object intact avoids broken document pointers.

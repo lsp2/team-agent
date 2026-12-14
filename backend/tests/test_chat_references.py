@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from app.chat import ChatSession, ChatTurn, require_chat_library, router
 from app.identity import Principal
 from app.identity.http import get_principal, token_digest
-from app.identity.models import LoginSession, Role, Tenant, User
+from app.identity.models import AuditEvent, LoginSession, Role, Tenant, User
 from app.knowledge.models import Library, LibraryDocument, LibraryGrant
 from app.knowledge.routes import router as knowledge_router
 from app.knowledge.bm25 import IndexEntry, Passage, Posting, replace_document_index
@@ -23,7 +23,7 @@ from test_platform_providers import make_client
 
 def test_chat_uses_session_file_and_authorized_library_references(tmp_path):
     app, _, engine = make_client(tmp_path)
-    for model in (ChatSession, ChatTurn, LoginSession, Upload, Library, LibraryGrant, LibraryDocument, IndexEntry, Passage, Posting):
+    for model in (ChatSession, ChatTurn, LoginSession, Upload, Library, LibraryGrant, LibraryDocument, IndexEntry, Passage, Posting, AuditEvent):
         model.__table__.create(engine)
     app.include_router(router, prefix="/api/v1")
     app.include_router(knowledge_router, prefix="/api/v1")

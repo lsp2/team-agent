@@ -18,7 +18,7 @@
 | 智能体 | 智能体与模板目录、专家团目录、会话与工具预览 | src/features/agents/、src/pages/resource-list.tsx、src/pages/chat.tsx |
 | 能力中心 | 技能库与智能体分组、连接器接入方式、知识库文档与检索 | src/pages/connectors.tsx、src/pages/knowledge.tsx |
 | 任务运营 | 四阶段协作看板、三栏单智能体定时任务、工作流画布、业务、任务与进化 | src/pages/operations.tsx、src/pages/workflow.tsx、src/config/resource-views.ts |
-| 平台治理 | 平台设置、租户、用户、角色、外部服务、审批、审计、链路、服务账号和运行时 | src/pages/platform-settings.tsx、src/pages/user-directory.tsx、src/pages/role-permissions.tsx |
+| 平台治理 | 平台设置、租户、用户、角色、外部服务、审批、审计、链路、服务账号和运行时 | src/pages/platform-settings.tsx、src/pages/user-directory.tsx、src/pages/role-permissions.tsx、src/pages/audit.tsx |
 
 页面位于 frontend/src/pages/，路由映射在 src/App.tsx。新增业务页时，在 backend/app/catalog.json 登记模块，在 src/components/layout/data/sidebar-data.ts 中指定所属工作区，在 src/components/module-icon.tsx 映射图标，并在 App.tsx 增加分支。模块 ID 作为哈希地址，沿用可保持收藏和深链接有效。
 

@@ -10,6 +10,7 @@ from app.agents_domain.models import AgentRecord
 from app.agents_domain.routes import Reader, Writer, _db, _visible
 from app.agents_domain.schemas import Name, Payload, Reference, Version
 from app.db import Base
+from app.identity.audit import record
 from app.identity.creator_names import usernames_by_id
 from app.sharing import (
     DeleteMode, cancel_publication, check_delete_mode, lock_sharing, pending_for, pending_requests, permits,
@@ -165,7 +166,7 @@ def _check_version(row, version):
         raise HTTPException(409, "专家团已更新，请重新加载")
 
 
-def _insert(session, principal, payload, *, direct=False):
+def _insert(session, principal, payload, *, request: Request, audit_action: str, direct=False):
     if direct and payload.visibility != "tenant":
         raise HTTPException(422, "直接创建权限只用于团队版")
     if payload.visibility == "tenant":
@@ -178,6 +179,8 @@ def _insert(session, principal, payload, *, direct=False):
     row = Team(id=uuid4().hex, tenant_id=principal.tenant_id, owner_id=principal.user_id, definition=definition)
     session.add(row)
     approval = submit(session, principal, "team", row.id, payload.name, "publish") if needs_review else None
+    record(session, request, action=audit_action, kind="新增", target_type="team", target_id=row.id,
+           target_name=row.definition["name"], changes={"visibility": row.definition["visibility"]})
     session.commit()
     return _view(row, principal, approval)
 
@@ -195,7 +198,8 @@ def list_teams(request: Request, principal: Reader):
 def create_team(request: Request, payload: TeamCreate, principal: Writer):
     with _db(request).session() as session:
         lock_sharing(session, principal.tenant_id)
-        return _insert(session, principal, payload, direct=payload.direct)
+        return _insert(session, principal, payload, request=request,
+                       audit_action="team.create", direct=payload.direct)
 
 
 @router.get("/{team_id}", response_model=TeamView)
@@ -232,6 +236,8 @@ def edit_team(team_id: str, request: Request, payload: TeamUpdate, principal: Wr
         row.definition, row.version = definition, row.version + 1
         approval = submit(session, principal, "team", row.id, payload.name, action) if action else None
         creators = usernames_by_id(session, principal.tenant_id, [row.owner_id])
+        record(session, request, action="team.update", kind="变更", target_type="team", target_id=row.id,
+               target_name=row.definition["name"], changes={"visibility": row.definition["visibility"]})
         session.commit()
         return _view(row, principal, approval, creators.get(row.owner_id))
 
@@ -246,7 +252,8 @@ def share_team(team_id: str, request: Request, payload: TeamShare, principal: Wr
         protect_pending_request(session, principal, "team", row.id)
         if row.owner_id != principal.user_id or row.definition["visibility"] != "private" or _status(row) != "published":
             raise HTTPException(409, "只能共享自己已发布的个人专家团")
-        return _insert(session, principal, payload.model_copy(update={"visibility": "tenant"}), direct=payload.direct)
+        return _insert(session, principal, payload.model_copy(update={"visibility": "tenant"}),
+                       request=request, audit_action="team.share", direct=payload.direct)
 
 
 @router.delete("/{team_id}", status_code=204, responses={202: {"description": "已提交删除申请"}})
@@ -268,6 +275,8 @@ def remove_team(team_id: str, request: Request, principal: Writer, version: Anno
                 raise HTTPException(409, "待审核期间仅可撤消申请")
         _check_version(row, version)
         check_delete_mode(mode, expected_mode)
+        record(session, request, action="team.delete", kind="删除", target_type="team", target_id=row.id,
+               target_name=row.definition["name"], changes={"mode": mode})
         if mode == "approval":
             submit(session, principal, "team", row.id, row.definition["name"], "delete")
             status = 202

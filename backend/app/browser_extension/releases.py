@@ -24,6 +24,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db import Base
 from app.extension_versions import VERSION_PATTERN, next_release_number, release_number, version_order
 from app.identity import Principal, require
+from app.identity.audit import record
 from app.identity.models import Tenant
 from app.uploads.service import MAX_SIZE, owned_upload
 
@@ -220,6 +221,9 @@ def publish_release(request: Request, payload: PublishRelease, principal: Princi
                                  object_key=staged_key or key, size=size, description=payload.description.strip(),
                                  published_at=datetime.now(timezone.utc))
             session.add(row)
+            record(session, request, action="connector.publish", kind="新增", target_type="connector",
+                   target_id=payload.version, target_name="浏览器操作扩展",
+                   changes={"version": version_of(row), "size": size})
             return metadata(row, principal)
     except (HTTPException, IntegrityError):
         if staged_key:

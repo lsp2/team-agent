@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from .audit import record
 from .governance import ensure_manager, manages_identity
 from .http import DatabaseSession, NewPassword, Principal, principal_in_session, require
 from .models import Role, Tenant, User
@@ -135,6 +136,8 @@ def add_user(payload: UserFields, request: Request, actor: MutationPrincipal, db
             db, actor.tenant_id, payload.username, payload.display_name,
             password, role.slug,
         )
+        record(db, request, action="user.create", kind="新增", target_type="user", target_id=user.id,
+               target_name=user.username, changes={"role": role.slug})
         result = view(user, role, actor)
         db.commit()
         return result
@@ -154,7 +157,8 @@ def existing_user(db: DatabaseSession, actor: Principal, user_id: str) -> User:
 
 
 @router.patch("/{user_id}", response_model=UserView)
-def edit_user(user_id: str, payload: UserEdit, actor: UserStatusPrincipal, db: DatabaseSession):
+def edit_user(user_id: str, payload: UserEdit, request: Request, actor: UserStatusPrincipal,
+              db: DatabaseSession):
     user = existing_user(db, actor, user_id)
     current_role = assignable_role(db, actor, user.role)
     role = current_role if payload.role is None else assignable_role(db, actor, payload.role)
@@ -166,6 +170,7 @@ def edit_user(user_id: str, payload: UserEdit, actor: UserStatusPrincipal, db: D
     ):
         ensure_manager(db, actor.tenant_id, exempt_user=user.id)
 
+    previous_role, previous_status = user.role, user.enabled
     if payload.username is not None:
         username = normalize_username(payload.username)
         if not username or len(username) > 254:
@@ -180,6 +185,12 @@ def edit_user(user_id: str, payload: UserEdit, actor: UserStatusPrincipal, db: D
     try:
         # Holding the account row during session revocation serializes it with login.
         update_user(db, actor.tenant_id, user.id, role=role.slug, enabled=payload.enabled)
+        if previous_role != role.slug:
+            record(db, request, action="user.role", kind="变更", target_type="user", target_id=user.id,
+                   target_name=user.username, changes={"from": previous_role, "to": role.slug})
+        if payload.enabled is not None and payload.enabled != previous_status:
+            record(db, request, action="user.status", kind="变更", target_type="user", target_id=user.id,
+                   target_name=user.username, changes={"enabled": payload.enabled})
         result = view(user, role, actor)
         db.commit()
         return result
@@ -199,13 +210,15 @@ def reset_user_password(user_id: str, payload: NewPassword, actor: UserStatusPri
 
 
 @router.delete("/{user_id}", status_code=204)
-def delete_user(user_id: str, actor: UserStatusPrincipal, db: DatabaseSession):
+def delete_user(user_id: str, request: Request, actor: UserStatusPrincipal, db: DatabaseSession):
     user = existing_user(db, actor, user_id)
     role = assignable_role(db, actor, user.role)
     if user.id == actor.user_id:
         raise HTTPException(409, "不能删除自己的账号")
     if user.enabled and manages_identity(role.permissions):
         ensure_manager(db, actor.tenant_id, exempt_user=user.id)
+    record(db, request, action="user.delete", kind="删除", target_type="user", target_id=user.id,
+           target_name=user.username, changes={"role": role.slug})
     update_user(db, actor.tenant_id, user.id, enabled=False)
     user.archived_role = role.slug
     user.role = None

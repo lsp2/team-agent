@@ -81,6 +81,19 @@ class Database:
                         "ALTER TABLE IF EXISTS collaboration_boards ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ"
                     )
                     inspector = inspect(connection)
+                    if inspector.has_table("identity_audit_events"):
+                        audit_columns = {column["name"] for column in inspector.get_columns("identity_audit_events")}
+                        if "kind" not in audit_columns:
+                            connection.exec_driver_sql(
+                                "ALTER TABLE identity_audit_events ADD COLUMN kind VARCHAR(8) NOT NULL DEFAULT '变更'"
+                            )
+                        if "domains" not in audit_columns:
+                            connection.exec_driver_sql(
+                                "ALTER TABLE identity_audit_events ADD COLUMN domains VARCHAR(128) NOT NULL DEFAULT ''"
+                            )
+                            connection.exec_driver_sql(
+                                "UPDATE identity_audit_events SET domains = '治理与安全' WHERE domains = ''"
+                            )
                     if inspector.has_table("chat_sessions"):
                         session_columns = {column["name"] for column in inspector.get_columns("chat_sessions")}
                         if "unread_turn_id" not in session_columns:

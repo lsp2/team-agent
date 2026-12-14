@@ -14,6 +14,7 @@ from .agents_domain.schemas import Name, Payload, Reference, Version
 from .chat import agent_access
 from .db import Base
 from .expert_teams import Team, _accessible, _status
+from .identity.audit import record
 from .sharing import pending_requests
 
 router = APIRouter(prefix="/collaboration", tags=["collaboration"])
@@ -257,6 +258,8 @@ def create(payload: BoardInput, request: Request, actor: Writer):
         set_definition(db, actor, row, payload)
         db.add(row)
         db.flush()
+        record(db, request, action="collaboration.create", kind="新增", target_type="collaboration",
+               target_id=row.id, target_name=row.definition["name"], changes={"state": row.state})
         return view(row, actor)
 
 
@@ -270,6 +273,9 @@ def edit(board_id: str, payload: BoardUpdate, request: Request, actor: Writer):
             raise HTTPException(409, "已分解或执行的任务无法修改配置")
         set_definition(db, actor, row, payload)
         row.version += 1
+        record(db, request, action="collaboration.update", kind="变更", target_type="collaboration",
+               target_id=row.id, target_name=row.definition["name"],
+               changes={"version": row.version, "state": row.state})
         return view(row, actor)
 
 
@@ -289,6 +295,9 @@ def restart(board_id: str, payload: BoardUpdate, request: Request, actor: Writer
             row.steps = [step(payload.name, payload.goal, payload.executor_id)]
             enqueue(row, "execute")
         row.version += 1
+        record(db, request, action="collaboration.action", kind="变更", target_type="collaboration",
+               target_id=row.id, target_name=row.definition["name"],
+               changes={"version": row.version, "action": "restart"})
         return view(row, actor)
 
 
@@ -320,6 +329,9 @@ def operate(board_id: str, payload: BoardAction, request: Request, actor: Writer
         else:
             queue_board_action(db, actor, row, payload.action)
         row.version += 1
+        record(db, request, action="collaboration.action", kind="变更", target_type="collaboration",
+               target_id=row.id, target_name=row.definition["name"],
+               changes={"version": row.version, "action": payload.action})
         return view(row, actor)
 
 
@@ -384,6 +396,9 @@ def operate_step(board_id: str, index: int, payload: StepAction, request: Reques
             elif action == "resume" and row.state == "waiting":
                 schedule_ready(row)
         row.version += 1
+        record(db, request, action="collaboration.action", kind="变更", target_type="collaboration",
+               target_id=row.id, target_name=row.definition["name"],
+               changes={"version": row.version, "index": index, "action": action})
         return view(row, actor)
 
 
@@ -395,5 +410,7 @@ def remove(board_id: str, request: Request, actor: Writer, version: Annotated[in
         checked_version(row, version)
         if row.state in ("queued", "running") or row.claim_id:
             raise HTTPException(409, "排队或运行中的任务暂不能删除")
+        record(db, request, action="collaboration.delete", kind="删除", target_type="collaboration",
+               target_id=row.id, target_name=row.definition["name"], changes={"state": row.state})
         db.delete(row)
     return Response(status_code=204)

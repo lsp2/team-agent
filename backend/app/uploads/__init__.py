@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Path, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.identity import Principal, require
+from app.identity.audit import record
 
 from .formats import supports_personal_upload
 from .service import (
@@ -66,7 +67,11 @@ def dependencies(request):
 @router.post("", status_code=201)
 def initiate(request: Request, payload: InitiateUpload, principal: Principal = write_uploads):
     database, store = dependencies(request)
-    return start_upload(database, store, principal, payload)
+    result = start_upload(database, store, principal, payload)
+    with database.session() as session, session.begin():
+        record(session, request, action="upload.create", kind="新增", target_type="upload",
+               target_id=str(result["id"]), target_name=result["name"])
+    return result
 
 
 @router.get("/{upload_id}")
@@ -117,10 +122,18 @@ async def put_part(
 @router.post("/{upload_id}/complete")
 def complete(request: Request, upload_id: UUID, principal: Principal = write_uploads):
     database, store = dependencies(request)
-    return finalize_upload(database, store, principal, upload_id)
+    result = finalize_upload(database, store, principal, upload_id)
+    with database.session() as session, session.begin():
+        record(session, request, action="upload.complete", kind="新增", target_type="upload",
+               target_id=str(result["id"]), target_name=result["name"])
+    return result
 
 
 @router.delete("/{upload_id}")
 def abort(request: Request, upload_id: UUID, principal: Principal = write_uploads):
     database, store = dependencies(request)
-    return abort_upload(database, store, principal, upload_id)
+    result = abort_upload(database, store, principal, upload_id)
+    with database.session() as session, session.begin():
+        record(session, request, action="upload.delete", kind="删除", target_type="upload",
+               target_id=str(result["id"]), target_name=result["name"])
+    return result

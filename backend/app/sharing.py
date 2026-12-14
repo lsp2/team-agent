@@ -11,6 +11,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.agents_domain.models import now
 from app.db import Base
 from app.identity import Principal, require
+from app.identity.audit import record
 from app.identity.creator_names import usernames_by_id
 
 from app.sharing_permissions import REVIEW_PERMISSION
@@ -243,6 +244,8 @@ def withdraw(approval_id: str, request: Request, actor: Annotated[Principal, Dep
                     raise HTTPException(409, "发布记录已更新，请刷新列表")
                 db.delete(target)
         row.status, row.updated_at, row.version = "withdrawn", now(), row.version + 1
+        record(db, request, action="approval.withdraw", kind="变更", target_type="approval", target_id=row.id,
+               target_name=row.name, changes={"kind": row.kind, "action": row.action, "status": "withdrawn"})
         db.commit()
     return Response(status_code=204)
 
@@ -274,5 +277,7 @@ def decide(approval_id: str, payload: Decision, request: Request,
             payload.status, actor.user_id, payload.note.strip() or None, now(),
         )
         result = view(db, row)
+        record(db, request, action="approval.decide", kind="变更", target_type="approval", target_id=row.id,
+               target_name=row.name, changes={"kind": row.kind, "action": row.action, "status": payload.status})
         db.commit()
         return result
