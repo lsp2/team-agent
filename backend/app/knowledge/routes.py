@@ -22,7 +22,7 @@ from app.integrations import authorize
 from app.personal_files.entries import lock_tree, read_file_references
 from app.uploads.service import Upload, owned_upload
 from .bm25 import IndexEntry, PENDING_INDEX_STATES, search_index
-from .models import KnowledgeDelivery, Library, LibraryDocument, LibraryFolder, LibraryGrant
+from .models import Library, LibraryDocument, LibraryFolder, LibraryGrant
 
 router = APIRouter(tags=["knowledge libraries"])
 agent_router = APIRouter(prefix="/agent-knowledge", dependencies=[Depends(authorize)], tags=["agent knowledge"])
@@ -137,10 +137,6 @@ class ImportPersonalFile(BaseModel):
 
     entry_id: str = Field(pattern=r"^[a-f0-9]{32}$")
     folder_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
-
-
-class SyncInput(BaseModel):
-    destination: str = Field(min_length=1, max_length=255)
 
 
 def get_library(db, library_id, principal, level="read", *, lock=False):
@@ -395,8 +391,6 @@ def register_document(session, library, principal, upload_id, folder_id, file):
                               object_key=file["key"], uploaded_by=principal.user_id)
         session.add(doc)
         session.flush()
-        destination = library.sync_destination or "unconfigured"
-        session.add(KnowledgeDelivery(id=uuid4().hex, library_id=library.id, document_id=doc.id, destination=destination))
     return {"id": doc.id, "name": doc.name, "size": doc.size, "folder_id": doc.folder_id}
 
 
@@ -612,12 +606,9 @@ def connection_check(request: Request, library_id: str, principal: Principal = D
 def service_status(request: Request, library_id: str, principal: Principal = Depends(require("knowledge.read"))):
     db = db_for(request)
     with db.session() as session:
-        row, _ = get_library(session, library_id, principal)
+        get_library(session, library_id, principal)
         graph = getattr(request.app.state, "knowledge_graph", None)
-        sync = getattr(request.app.state, "knowledge_delivery", None)
-        return {"graph_configured": callable(getattr(graph, "get_graph", None)),
-                "sync_configured": callable(sync), "destination_configured": bool(row.sync_destination),
-                "destination": row.sync_destination}
+        return {"graph_configured": callable(getattr(graph, "get_graph", None))}
 
 
 @router.get("/libraries/{library_id}/graph")
@@ -640,98 +631,6 @@ async def graph(request: Request, library_id: str, principal: Principal = Depend
                 result = await result
             return {"configured": True, **result}
         return {"configured": False, "nodes": nodes, "edges": edges}
-
-
-@router.put("/libraries/{library_id}/sync-target")
-def set_sync_target(request: Request, library_id: str, payload: SyncInput, principal: Principal = writer):
-    db = db_for(request)
-    with db.session() as session, session.begin():
-        row, _ = get_library(session, library_id, principal, "manage")
-        row.sync_destination = payload.destination
-        session.query(KnowledgeDelivery).filter(KnowledgeDelivery.library_id == row.id, KnowledgeDelivery.status == "waiting", KnowledgeDelivery.destination == "unconfigured").update({KnowledgeDelivery.destination: payload.destination})
-        record(session, request, action="knowledge.sync", kind="变更", target_type="knowledge",
-               target_id=row.id, target_name=row.name, changes={"destination": payload.destination})
-        configured = callable(getattr(request.app.state, "knowledge_delivery", None))
-    return {"destination": payload.destination, "status": "configured" if configured else "adapter_unconfigured"}
-
-
-@router.post("/libraries/{library_id}/documents/{document_id}/sync", status_code=201)
-def sync_document(request: Request, library_id: str, document_id: str, principal: Principal = writer):
-    db = db_for(request)
-    with db.session() as session, session.begin():
-        row, _ = get_library(session, library_id, principal, "write")
-        doc = session.scalar(select(LibraryDocument).where(LibraryDocument.id == document_id, LibraryDocument.library_id == row.id))
-        if doc is None:
-            raise HTTPException(404, "文档不存在")
-        job = KnowledgeDelivery(id=uuid4().hex, library_id=row.id, document_id=doc.id,
-                                destination=row.sync_destination or "unconfigured", status="waiting")
-        session.add(job)
-        session.flush()
-        record(session, request, action="knowledge.sync", kind="新增", target_type="knowledge",
-               target_id=row.id, target_name=row.name, changes={"document": doc.name})
-        return {"id": job.id, "document_id": job.document_id, "destination": job.destination,
-                "status": job.status, "attempts": job.attempts, "last_error": job.last_error}
-
-
-@router.get("/libraries/{library_id}/deliveries")
-def deliveries(request: Request, library_id: str, principal: Principal = Depends(require("knowledge.read"))):
-    db = db_for(request)
-    with db.session() as session:
-        row, _ = get_library(session, library_id, principal)
-        items = list(session.scalars(select(KnowledgeDelivery).where(KnowledgeDelivery.library_id == row.id).order_by(KnowledgeDelivery.created_at.desc())))
-        return {"items": [{"id": x.id, "document_id": x.document_id, "destination": x.destination,
-                           "status": x.status, "attempts": x.attempts, "last_error": x.last_error} for x in items]}
-
-
-@router.post("/libraries/{library_id}/deliveries/{delivery_id}/retry")
-def retry_delivery(request: Request, library_id: str, delivery_id: str, principal: Principal = writer):
-    db = db_for(request)
-    with db.session() as session, session.begin():
-        row, _ = get_library(session, library_id, principal, "write")
-        item = session.scalar(select(KnowledgeDelivery).where(KnowledgeDelivery.id == delivery_id, KnowledgeDelivery.library_id == row.id))
-        if not item or item.status not in {"failed", "waiting"}:
-            raise HTTPException(409, "同步任务当前不可重试")
-        item.status, item.last_error = "waiting", None
-        record(session, request, action="knowledge.sync", kind="变更", target_type="knowledge",
-               target_id=row.id, target_name=row.name, changes={"status": item.status})
-        return {"id": item.id, "status": item.status}
-
-
-def process_delivery(database, store, deliver=None):
-    """Atomically claim a durable delivery and stream its source to an injected connector."""
-    if not database.available or deliver is None:
-        return False
-    with database.session() as session, session.begin():
-        candidate = select(KnowledgeDelivery.id).where(
-            KnowledgeDelivery.status.in_(["waiting", "failed"])
-        ).order_by(KnowledgeDelivery.created_at).limit(1).scalar_subquery()
-        try:
-            claimed_id = session.execute(update(KnowledgeDelivery).where(
-                KnowledgeDelivery.id == candidate,
-                KnowledgeDelivery.status.in_(["waiting", "failed"]),
-            ).values(status="sending", attempts=KnowledgeDelivery.attempts + 1).returning(KnowledgeDelivery.id)).scalar_one_or_none()
-        except Exception:
-            return False
-        if not claimed_id:
-            return False
-        job = session.get(KnowledgeDelivery, claimed_id)
-        job_id, dest, doc_id = job.id, job.destination, job.document_id
-        doc = session.get(LibraryDocument, doc_id)
-        key = doc.object_key if doc else None
-        if key is None:
-            job.status, job.last_error = "failed", "文档记录不存在"
-            return True
-    try:
-        deliver(job_id, dest, doc, object_stream(store, key))
-    except Exception as error:
-        with database.session() as session, session.begin():
-            job = session.get(KnowledgeDelivery, job_id)
-            job.status, job.last_error = "failed", str(error)[:1000]
-    else:
-        with database.session() as session, session.begin():
-            job = session.get(KnowledgeDelivery, job_id)
-            job.status, job.last_error = "sent", None
-    return True
 
 
 def agent_grant(session, library_id, agent_id):

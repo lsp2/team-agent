@@ -66,7 +66,6 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "knowledge.folder": ("调整知识库目录", "知识库"),
     "knowledge.document": ("调整知识库文档", "知识库"),
     "knowledge.grant": ("调整知识库授权", "知识库"),
-    "knowledge.sync": ("调整知识库同步", "知识库"),
     "document.create": ("新建文档", "文档"),
     "upload.create": ("上传文件", "文件"),
     "upload.complete": ("完成文件上传", "文件"),

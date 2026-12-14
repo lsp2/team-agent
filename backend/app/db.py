@@ -324,7 +324,7 @@ class Database:
 
     @staticmethod
     def _migrate_knowledge(connection: Connection) -> None:
-        """Apply additive knowledge-library migrations while startup holds the advisory lock."""
+        """Apply knowledge-library migrations while startup holds the advisory lock."""
         inspector = inspect(connection)
         if not inspector.has_table("knowledge_libraries"):
             return
@@ -332,11 +332,11 @@ class Database:
             connection.exec_driver_sql(
                 "CREATE INDEX IF NOT EXISTS ix_knowledge_documents_object_key ON knowledge_library_documents (object_key)"
             )
+        if inspector.has_table("knowledge_deliveries"):
+            connection.exec_driver_sql("DROP TABLE knowledge_deliveries")
         columns = {column["name"] for column in inspector.get_columns("knowledge_libraries")}
-        if "sync_destination" not in columns:
-            connection.exec_driver_sql(
-                "ALTER TABLE knowledge_libraries ADD COLUMN sync_destination VARCHAR(255)"
-            )
+        if "sync_destination" in columns:
+            connection.exec_driver_sql("ALTER TABLE knowledge_libraries DROP COLUMN sync_destination")
 
     @staticmethod
     def _migrate_identity_users(connection: Connection) -> None:

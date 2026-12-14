@@ -15,7 +15,6 @@ from app.db import Base
 from app.identity import Principal, get_principal
 from app.identity.models import Role, Tenant, User
 from app.knowledge import router
-from app.knowledge.delivery import process_delivery
 from app.uploads.service import Upload
 
 OWNER = "owner"
@@ -148,38 +147,3 @@ def test_library_visibility_acl_directory_preview_and_search(environment):
     identity.user = MEMBER
     assert client.get(f"/libraries/{shared}").status_code == 404
     assert client.get("/libraries/search", params={"q": "roadmap"}).json()["items"] == []
-
-
-def test_library_delivery_is_durable_and_retries(environment):
-    client, _, database, store, data = environment
-    library = create_library(client, "Sync", "private")
-    assert client.put(f"/libraries/{library}/sync-target", json={"destination": "team-workspace"}).status_code == 200
-    upload = create_upload(database, data["upload/file"])
-    attached = client.post(f"/libraries/{library}/documents", json={"upload_id": upload})
-    assert attached.status_code == 201
-    deliveries = f"/libraries/{library}/deliveries"
-    job, = client.get(deliveries).json()["items"]
-    assert job["status"] == "waiting"
-    assert process_delivery(database, store, None) is False
-
-    attempts = []
-
-    def deliver(job_id, destination, document, stream):
-        assert job_id == job["id"]
-        assert destination == "team-workspace"
-        assert b"".join(stream) == data["upload/file"]
-        attempts.append(document.id)
-        if len(attempts) == 1:
-            raise RuntimeError("fixture network failure")
-
-    client.app.state.knowledge_delivery = deliver
-    assert process_delivery(database, store, deliver) is True
-    failed, = client.get(deliveries).json()["items"]
-    assert failed["status"] == "failed"
-    assert failed["attempts"] == 1
-    assert client.post(f"{deliveries}/{job['id']}/retry").status_code == 200
-    assert process_delivery(database, store, deliver) is True
-    assert process_delivery(database, store, deliver) is False
-    sent, = client.get(deliveries).json()["items"]
-    assert sent["status"] == "sent"
-    assert sent["attempts"] == 2

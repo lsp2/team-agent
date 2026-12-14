@@ -1,6 +1,5 @@
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { formatTableDate } from '@/lib/table-date'
-import { StatusBadge, type StatusTone } from '@/components/status-badge'
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
@@ -14,7 +13,7 @@ import { EmptyView } from '@/components/empty-view'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { libraryPath, libraryPermissionLabels, request, type Delivery, type Grant, type GrantSubject, type GrantSubjectType, type KnowledgeGraph, type Library } from './api'
+import { libraryPath, libraryPermissionLabels, request, type Grant, type GrantSubject, type GrantSubjectType, type KnowledgeGraph, type Library } from './api'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 const enc = encodeURIComponent
@@ -164,62 +163,6 @@ export function GrantsPanel({ library }: { library: Library }) {
   </section>
 }
 
-export function SyncPanel({ library }: { library: Library }) {
-  const [status, setStatus] = useState<{ sync_configured: boolean; destination_configured: boolean; destination: string | null }>()
-  const [destination, setDestination] = useState('')
-  const [items, setItems] = useState<Delivery[]>([])
-  const [jobStatus, setJobStatus] = useState('all')
-  const rows = items.filter(job => jobStatus === 'all' || job.status === jobStatus)
-  const jobStatuses = Object.fromEntries(Object.entries(deliveryStatuses).map(([key, value]) => [key, value.label]))
-  const [documents, setDocuments] = useState<{ id: string; name: string }[]>([])
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const [savingTarget, setSavingTarget] = useState(false)
-  const [loadFailed, setLoadFailed] = useState(false)
-  const [loading, setLoading] = useState(true)
-  const refresh = async () => {
-    setLoadFailed(false); setLoading(true)
-    try {
-      const [services, jobs, docs] = await Promise.all([
-        request<{ sync_configured: boolean; destination_configured: boolean; destination: string | null }>(libraryPath(library.id) + '/service-status'),
-        request<{ items: Delivery[] }>(libraryPath(library.id) + '/deliveries'),
-        request<{ items: { id: string; name: string }[] }>(libraryPath(library.id) + '/documents'),
-      ])
-      setStatus(services); setDestination(services.destination || ''); setItems(jobs.items); setDocuments(docs.items)
-    } catch (failure) { setLoadFailed(true); report('资料同步状态加载失败，请重试。', failure) }
-    finally { setLoading(false) }
-  }
-  useEffect(() => { void refresh() }, [library.id])
-  async function setTarget(event: FormEvent) {
-    event.preventDefault(); setSavingTarget(true)
-    try { await request(libraryPath(library.id) + '/sync-target', { method: 'PUT', body: JSON.stringify({ destination }) }); setDialogOpen(false); toast.success('同步目标已保存'); await refresh() }
-    catch (failure) { report('保存同步目标失败，请重试。', failure) }
-    finally { setSavingTarget(false) }
-  }
-  async function resync(documentId: string) {
-    try { await request(libraryPath(library.id) + '/documents/' + enc(documentId) + '/sync', { method: 'POST' }); toast.success('已加入投递队列'); await refresh() }
-    catch (failure) { report('创建重同步任务失败，请重试。', failure) }
-  }
-  async function retry(job: Delivery) {
-    try { await request(libraryPath(library.id) + '/deliveries/' + enc(job.id) + '/retry', { method: 'POST' }); await refresh() }
-    catch (failure) { report('重试投递失败，请重试。', failure) }
-  }
-  return <section className='space-y-4 pt-3'>
-    <div className='flex flex-wrap items-center gap-2'><Badge variant='secondary'>{status ? (status.sync_configured ? '资料投递服务已配置' : '连接器资料投递服务未配置') : '正在检查资料投递服务…'}</Badge><Badge variant='outline'>{status ? (status.destination_configured ? '目标已保存' : '未设置目标') : '检查目标状态…'}</Badge></div>
-    <p className='text-sm text-muted-foreground'>连接器当前暂停。上传和手动重同步会创建持久队列任务；服务接入后由投递适配器继续处理。</p>
-    {library.access === 'manage' && <Button variant='outline' onClick={() => setDialogOpen(true)}>设置同步目标</Button>}
-    {library.access !== 'read' && <div className='space-y-2'><h3 className='text-sm font-semibold'>重新同步资料</h3>{documents.map((doc) => <div key={doc.id} className='flex items-center gap-2 rounded-md border px-3 py-2 text-sm'><span className='min-w-0 flex-1 truncate'>{doc.name}</span><Button size='sm' variant='outline' onClick={() => void resync(doc.id)}>重新同步</Button></div>)}</div>}
-    <div className='flex flex-wrap items-center gap-2'>
-      <TableFilter label='投递状态' allLabel='全部状态' options={jobStatuses} value={jobStatus} onChange={setJobStatus} />
-      <TableRefresh busy={loading} refresh={() => void refresh()} />
-    </div>
-    {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载投递任务…</p> : rows.length ? <Table><TableHeader><TableRow><TableHead>文档</TableHead><TableHead>状态</TableHead><TableHead>尝试次数</TableHead><TableHead>目标</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader><TableBody>{rows.map((job) => <TableRow key={job.id}><TableCell>{documents.find((doc) => doc.id === job.document_id)?.name || job.document_id}</TableCell><TableCell><StatusBadge tone={deliveryStatuses[job.status]?.tone ?? 'neutral'}>{deliveryStatuses[job.status]?.label ?? job.status}</StatusBadge></TableCell><TableCell>{job.attempts}</TableCell><TableCell>{job.destination}</TableCell><TableCell className='text-right'>{job.status === 'failed' && library.access !== 'read' && <Button size='sm' variant='outline' onClick={() => void retry(job)}>重试</Button>}</TableCell></TableRow>)}</TableBody></Table> : !loadFailed ? <EmptyView text='当前筛选下暂无投递任务' /> : null}
-    <Dialog open={dialogOpen} onOpenChange={setDialogOpen}><DialogContent><DialogHeader><DialogTitle>设置同步目标</DialogTitle><DialogDescription>该目标会存入队列；当前连接器服务未接入。</DialogDescription></DialogHeader>
-      <form id='sync-target-form' onSubmit={setTarget}><Input aria-label='目标标识' placeholder='工作区或连接器目标标识' value={destination} onChange={(event) => setDestination(event.target.value)} required /></form>
-      <DialogFooter><Button variant='outline' onClick={() => setDialogOpen(false)}>取消</Button><Button type='submit' form='sync-target-form' disabled={savingTarget}>{savingTarget ? '保存中…' : '保存目标'}</Button></DialogFooter>
-    </DialogContent></Dialog>
-  </section>
-}
-
 export function SettingsPanel({ library, onSaved, onDeleted }: { library: Library; onSaved: (library: Library) => void; onDeleted: () => void }) {
   const [name, setName] = useState(library.name)
   const [description, setDescription] = useState(library.description)
@@ -280,14 +223,6 @@ export function SettingsPanel({ library, onSaved, onDeleted }: { library: Librar
       consequence={confirming === 'unshare' || library.delete_mode === 'approval' ? '管理员通过审核后生效。' : '目录与知识库索引也会删除。'}
       close={() => setConfirming(undefined)} remove={() => confirmAction(confirming)} />}
   </section>
-}
-
-const deliveryStatuses: Record<Delivery['status'], { label: string; tone: StatusTone }> = {
-  waiting: { label: '排队中', tone: 'warning' },
-  sending: { label: '投递中', tone: 'info' },
-  sent: { label: '已投递', tone: 'success' },
-  failed: { label: '失败', tone: 'danger' },
-  blocked: { label: '已阻塞', tone: 'danger' },
 }
 
 function Row({ label, value }: { label: string; value: string }) {

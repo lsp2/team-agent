@@ -43,19 +43,6 @@ export type KnowledgeGraph = {
   nodes: { id: string; name: string; type: 'folder' | 'document' }[]
   edges: { from: string; to: string; relation: string }[]
 }
-export type Delivery = {
-  id: string
-  document_id: string
-  destination: string
-  status: 'waiting' | 'sending' | 'failed' | 'sent' | 'blocked'
-  attempts: number
-  last_error: string | null
-}
-export type ServiceStatus = {
-  graph_configured: boolean
-  sync_configured: boolean
-  destination_configured: boolean
-}
 
 const root = '/api/v1'
 const enc = encodeURIComponent

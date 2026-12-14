@@ -21,7 +21,6 @@ class Library(Base):
     description: Mapped[str] = mapped_column(Text, default="")
     visibility: Mapped[str] = mapped_column(String(16), default="private")
     status: Mapped[str] = mapped_column(String(16), default="active")
-    sync_destination: Mapped[str | None] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
 
@@ -73,22 +72,3 @@ class LibraryDocument(Base):
     object_key: Mapped[str] = mapped_column(String(256))
     uploaded_by: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-
-
-class KnowledgeDelivery(Base):
-    __tablename__ = "knowledge_deliveries"
-    __table_args__ = (
-        ForeignKeyConstraint(["library_id"], ["knowledge_libraries.id"], ondelete="CASCADE"),
-        ForeignKeyConstraint(["document_id"], ["knowledge_library_documents.id"], ondelete="CASCADE"),
-        Index("ix_knowledge_deliveries_status", "status", "created_at"),
-    )
-
-    id: Mapped[str] = mapped_column(String(32), primary_key=True)
-    library_id: Mapped[str] = mapped_column(String(32))
-    document_id: Mapped[str] = mapped_column(String(32))
-    destination: Mapped[str] = mapped_column(String(255))
-    status: Mapped[str] = mapped_column(String(16), default="waiting")
-    attempts: Mapped[int] = mapped_column(Integer, default=0)
-    last_error: Mapped[str | None] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
