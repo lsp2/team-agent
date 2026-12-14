@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import {
-  Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious,
+  Pagination, PaginationContent, PaginationEllipsis, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious,
 } from '@/components/ui/pagination'
 
 type TablePaginationProps = {
@@ -13,11 +13,13 @@ type TablePaginationProps = {
 
 export function TablePagination({ page, pageCount, hasNext, pending = false, onPageChange }: TablePaginationProps) {
   const canNext = hasNext ?? (pageCount !== undefined && page + 1 < pageCount)
+  const lastPage = Math.max(page, (pageCount ?? page + 1) - 1)
+  const firstVisible = pageCount === undefined ? page : Math.max(0, Math.min(page - 1, lastPage - 2))
+  const lastVisible = pageCount === undefined ? page : Math.min(lastPage, firstVisible + 2)
 
   const navigation = (target: number, enabled: boolean) => ({
     href: enabled ? window.location.href : undefined,
     'aria-disabled': !enabled || undefined,
-    className: 'aria-disabled:pointer-events-none aria-disabled:opacity-50',
     onClick: (event: React.MouseEvent<HTMLAnchorElement>) => {
       event.preventDefault()
       if (enabled) onPageChange(target)
@@ -27,15 +29,21 @@ export function TablePagination({ page, pageCount, hasNext, pending = false, onP
   return <Pagination aria-label='表格分页'>
     <PaginationContent>
       <PaginationItem>
-        <PaginationPrevious {...navigation(page - 1, !pending && page > 0)} aria-label='上一页' text='上一页' />
+        <PaginationPrevious {...navigation(page - 1, !pending && page > 0)} aria-label='上一页' />
       </PaginationItem>
-      <PaginationItem aria-live='polite'>
-        <PaginationLink isActive aria-label={pageCount === undefined ? `第 ${page + 1} 页` : `第 ${page + 1} 页，共 ${pageCount} 页`}>
-          {page + 1}
-        </PaginationLink>
-      </PaginationItem>
+      {firstVisible > 0 && <PaginationItem><PaginationEllipsis /></PaginationItem>}
+      {Array.from({ length: lastVisible - firstVisible + 1 }, (_, index) => {
+        const target = firstVisible + index
+        const active = target === page
+        return <PaginationItem key={target}>
+          <PaginationLink {...navigation(target, !pending && !active)} isActive={active} aria-label={`第 ${target + 1} 页`}>
+            {target + 1}
+          </PaginationLink>
+        </PaginationItem>
+      })}
+      {lastVisible < lastPage && <PaginationItem><PaginationEllipsis /></PaginationItem>}
       <PaginationItem>
-        <PaginationNext {...navigation(page + 1, !pending && canNext)} aria-label='下一页' text='下一页' />
+        <PaginationNext {...navigation(page + 1, !pending && canNext)} aria-label='下一页' />
       </PaginationItem>
     </PaginationContent>
   </Pagination>
