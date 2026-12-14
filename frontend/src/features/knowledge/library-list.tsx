@@ -1,7 +1,7 @@
 import { WithdrawApprovalConfirmation } from '@/features/approvals/withdraw-confirmation'
 import { StatusBadge } from '@/components/status-badge'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
-import { ResourceCreator } from '@/components/username-avatar'
+import { UserDisplay } from '@/components/user-display'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Search, Plus, ChevronRight, RotateCw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -108,7 +108,7 @@ export function LibraryList({ scope, onOpen, canWrite, canShare }: { scope: stri
               {item.name}
               {item.pending_action && <StatusBadge tone='warning'>{item.pending_action === 'delete' ? '待审核删除' : '待审核取消共享'}</StatusBadge>}
             </div></TableCell><TableCell className='max-w-[28rem] truncate'>{item.description || '—'}</TableCell>
-            <TableCell><ResourceCreator username={item.creator_username} /></TableCell>
+            <TableCell><UserDisplay user={item.creator} fallbackUsername={item.creator_username} /></TableCell>
             <TableCell>{item.visibility === 'private' ? <ScopeBadge scope='private' /> : <Badge variant='outline'>{labels[item.visibility]}</Badge>}</TableCell><TableCell>{libraryPermissionLabels[item.access]}</TableCell>
             <TableCell><div className='flex justify-end gap-1'>
               <Button size='sm' variant='outline' disabled={Boolean(item.pending_action)} onClick={() => onOpen(item)}>打开<ChevronRight className='ml-1 size-4' /></Button>
@@ -136,4 +136,3 @@ export function LibraryList({ scope, onOpen, canWrite, canShare }: { scope: stri
     </Dialog>
   </div>
 }
-

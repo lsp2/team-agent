@@ -12,7 +12,7 @@ from app.agents_domain.models import now
 from app.db import Base
 from app.identity import Principal, require
 from app.identity.audit import record
-from app.identity.creator_names import usernames_by_id
+from app.identity.creator_names import identities_by_id
 
 from app.sharing_permissions import REVIEW_PERMISSION
 
@@ -116,13 +116,17 @@ def protect_pending_request(db, actor, kind, target_id):
         raise HTTPException(409, "待审核期间仅可撤消申请")
 
 
-def view(db, row, names=None):
-    if names is None:
-        names = usernames_by_id(db, row.tenant_id, [user for user in (row.applicant_id, row.reviewer_id) if user])
+def view(db, row, users=None):
+    if users is None:
+        users = identities_by_id(db, row.tenant_id, [user for user in (row.applicant_id, row.reviewer_id) if user])
+    applicant = users.get(row.applicant_id)
+    reviewer = users.get(row.reviewer_id)
     return {
         "id": row.id, "kind": row.kind, "target_id": row.target_id, "name": row.name,
         "action": row.action, "status": row.status, "version": row.version,
-        "applicant": names.get(row.applicant_id), "reviewer": names.get(row.reviewer_id),
+        "applicant": applicant.username if applicant else None, "reviewer": reviewer.username if reviewer else None,
+        "applicant_user": applicant.model_dump() if applicant else None,
+        "reviewer_user": reviewer.model_dump() if reviewer else None,
         "created_at": row.created_at, "updated_at": row.updated_at, "note": row.note,
     }
 
@@ -151,8 +155,8 @@ def list_approvals(
         if action:
             query = query.where(Approval.action == action)
         rows = db.scalars(query.order_by(Approval.updated_at.desc(), Approval.id).offset(offset).limit(51)).all()
-        names = usernames_by_id(db, actor.tenant_id, {u for row in rows for u in (row.applicant_id, row.reviewer_id) if u})
-        return {"items": [view(db, row, names) for row in rows[:50]], "has_more": len(rows) > 50}
+        users = identities_by_id(db, actor.tenant_id, {u for row in rows for u in (row.applicant_id, row.reviewer_id) if u})
+        return {"items": [view(db, row, users) for row in rows[:50]], "has_more": len(rows) > 50}
 
 
 @router.get("/{approval_id}")

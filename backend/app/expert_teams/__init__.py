@@ -11,7 +11,7 @@ from app.agents_domain.routes import Reader, Writer, _db, _visible
 from app.agents_domain.schemas import Name, Payload, Reference, Version
 from app.db import Base
 from app.identity.audit import record
-from app.identity.creator_names import usernames_by_id
+from app.identity.creator_names import UserIdentity, identities_by_id, identity_from_principal
 from app.sharing import (
     DeleteMode, cancel_publication, check_delete_mode, lock_sharing, pending_for, pending_requests, permits,
     protect_pending_request, require_permission, submit, team_delete_mode, withdraw_approval_id,
@@ -57,6 +57,7 @@ class TeamShare(TeamUpdate):
 
 class TeamView(TeamInput):
     id: str
+    creator: UserIdentity | None = None
     creator_username: str | None = None
     version: int
     status: Literal["draft", "published", "pending", "rejected"]
@@ -115,20 +116,21 @@ def _delete_mode(row, principal) -> DeleteMode | None:
     return None
 
 
-def _view(row, principal, action=None, creator_username=None):
+def _view(row, principal, action=None, creator: UserIdentity | None = None):
     pending = action is not None or _status(row) == "pending"
     delete_mode = None if pending else _delete_mode(row, principal)
     definition = dict(row.definition)
     if definition["visibility"] == "platform_template":
         definition["visibility"] = "tenant"
     definition["status"] = _status(row)
-    if creator_username is None and row.owner_id == principal.user_id:
-        creator_username = principal.username or None
+    if creator is None and row.owner_id == principal.user_id:
+        creator = identity_from_principal(principal)
     owns_published_team = (row.owner_id == principal.user_id and definition["visibility"] == "private"
                            and _status(row) == "published" and principal.allows("agents.write"))
     return TeamView(
         id=row.id, version=row.version, pending_action=action.action if action else None,
-        withdraw_approval_id=withdraw_approval_id(action, principal), creator_username=creator_username,
+        withdraw_approval_id=withdraw_approval_id(action, principal), creator=creator,
+        creator_username=(creator.username or None) if creator else None,
         can_edit=_can_edit(row, principal) and not pending,
         can_delete=delete_mode is not None, delete_mode=delete_mode,
         can_share=owns_published_team and permits(principal, "teams.share"),
@@ -190,7 +192,7 @@ def list_teams(request: Request, principal: Reader):
     with _db(request).session() as session:
         rows = session.scalars(select(Team).where(*_accessible(principal)).order_by(Team.id)).all()
         actions = pending_requests(session, principal.tenant_id, "team", [row.id for row in rows])
-        creators = usernames_by_id(session, principal.tenant_id, (row.owner_id for row in rows))
+        creators = identities_by_id(session, principal.tenant_id, (row.owner_id for row in rows))
         return TeamList(items=[_view(row, principal, actions.get(row.id), creators.get(row.owner_id)) for row in rows])
 
 
@@ -207,7 +209,7 @@ def read_team(team_id: str, request: Request, principal: Reader):
     with _db(request).session() as session:
         row = _team(session, team_id, principal)
         actions = pending_requests(session, principal.tenant_id, "team", [row.id])
-        creators = usernames_by_id(session, principal.tenant_id, [row.owner_id])
+        creators = identities_by_id(session, principal.tenant_id, [row.owner_id])
         return _view(row, principal, actions.get(row.id), creators.get(row.owner_id))
 
 
@@ -235,7 +237,7 @@ def edit_team(team_id: str, request: Request, payload: TeamUpdate, principal: Wr
                 definition["status"], action = "pending", "publish"
         row.definition, row.version = definition, row.version + 1
         approval = submit(session, principal, "team", row.id, payload.name, action) if action else None
-        creators = usernames_by_id(session, principal.tenant_id, [row.owner_id])
+        creators = identities_by_id(session, principal.tenant_id, [row.owner_id])
         record(session, request, action="team.update", kind="变更", target_type="team", target_id=row.id,
                target_name=row.definition["name"], changes={"visibility": row.definition["visibility"]})
         session.commit()

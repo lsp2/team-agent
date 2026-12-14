@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.agents_domain.models import AgentRecord
 from app.identity import Principal, require
 from app.identity.audit import record
-from app.identity.creator_names import usernames_by_id
+from app.identity.creator_names import UserIdentity, identities_by_id, identity_from_principal
 from .bindings import check_hub_publish, copy_skill, team_skill_ids
 from .models import SkillBinding, SkillRecord, now
 from .schemas import AgentList, AgentSkills, BindingUpdate, HubImport, SkillList, SkillSummary, SkillView, UrlImport
@@ -182,19 +182,20 @@ def _can_delete(row: SkillRecord, principal: Principal):
     )
 
 
-def _skill_summary(row: SkillRecord, principal: Principal, used: bool, creator_username: str | None = None,
+def _skill_summary(row: SkillRecord, principal: Principal, used: bool, creator: UserIdentity | None = None,
                    *, added=False):
-    if creator_username is None and row.owner_id == principal.user_id:
-        creator_username = principal.username or None
+    if creator is None and row.owner_id == principal.user_id:
+        creator = identity_from_principal(principal)
     return SkillSummary(id=row.id, name=row.name, description=row.description,
                         source="team" if row.visibility == "team" else "personal",
                         is_builtin=row.source == "builtin", from_skillhub=row.from_skillhub, is_added=added,
                         can_delete=_can_delete(row, principal), owner_id=row.owner_id, used=used,
-                        creator_username=creator_username, can_edit=row.owner_id == principal.user_id)
+                        creator=creator, creator_username=(creator.username or None) if creator else None,
+                        can_edit=row.owner_id == principal.user_id)
 
 
-def _skill_view(row: SkillRecord, principal: Principal, used: bool, creator_username: str | None = None):
-    return SkillView(**_skill_summary(row, principal, used, creator_username).model_dump(), content=row.content)
+def _skill_view(row: SkillRecord, principal: Principal, used: bool, creator: UserIdentity | None = None):
+    return SkillView(**_skill_summary(row, principal, used, creator).model_dump(), content=row.content)
 
 
 def _insert_skill(session: Session, principal: Principal, raw: bytes, fallback: str, source_url: str | None):
@@ -230,7 +231,7 @@ def list_skills(request: Request, principal: Principal = Reader,
         used_ids = set(session.scalars(select(SkillBinding.skill_id).where(
             SkillBinding.tenant_id == principal.tenant_id
         )).all())
-        creators = usernames_by_id(session, principal.tenant_id, (row.owner_id for row in rows))
+        creators = identities_by_id(session, principal.tenant_id, (row.owner_id for row in rows))
         added_ids = set(session.scalars(select(SkillRecord.copied_from).where(
             SkillRecord.tenant_id == principal.tenant_id, SkillRecord.owner_id == principal.user_id,
             SkillRecord.visibility == "private", SkillRecord.copied_from.is_not(None),
@@ -612,5 +613,5 @@ def skill_detail(skill_id: str, request: Request, principal: Principal = Reader)
         row = _visible_skill(session, principal, skill_id)
         used = bool(session.scalar(select(SkillBinding.skill_id).where(
             SkillBinding.tenant_id == principal.tenant_id, SkillBinding.skill_id == row.id).limit(1)))
-        creators = usernames_by_id(session, principal.tenant_id, [row.owner_id])
+        creators = identities_by_id(session, principal.tenant_id, [row.owner_id])
         return _skill_view(row, principal, used, creators.get(row.owner_id))

@@ -1,5 +1,5 @@
 import { WithdrawApprovalConfirmation } from '@/features/approvals/withdraw-confirmation'
-import { ResourceCreator } from '@/components/username-avatar'
+import { UserDisplay, type UserIdentity } from '@/components/user-display'
 import { publicationFilterOptions, publicationFilterValue } from '@/features/agents/list-filters'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { TableRowActions } from '@/components/table-row-actions'
@@ -37,7 +37,7 @@ type TeamInput = {
   status: 'published'
 }
 type Team = Omit<TeamInput, 'status'> & {
-  id: string; creator_username?: string | null; version: number; status: keyof typeof publicationLabels
+  id: string; creator?: UserIdentity | null; creator_username?: string | null; version: number; status: keyof typeof publicationLabels
   can_edit: boolean; can_delete: boolean; can_share: boolean; can_create_team: boolean
   delete_mode: 'direct' | 'approval' | null
   pending_action: 'publish' | 'delete' | null
@@ -138,7 +138,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
                   <div className='font-medium'>{team.name}</div>
                   {team.description && <div className='mt-1 max-w-sm truncate text-xs text-muted-foreground'>{team.description}</div>}
                 </TableCell>
-                <TableCell><ResourceCreator username={team.creator_username} /></TableCell>
+                <TableCell><UserDisplay user={team.creator} fallbackUsername={team.creator_username} /></TableCell>
                 <TableCell>{team.category || <span className='text-muted-foreground'>未分类</span>}</TableCell>
                 <TableCell><ScopeBadge scope={team.visibility === 'tenant' ? 'team' : 'private'} /></TableCell>
                 <TableCell>{team.pending_action === 'delete'

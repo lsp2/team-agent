@@ -4,7 +4,7 @@ import { TableRowActions } from '@/components/table-row-actions'
 import { TableEmptyState } from '@/components/table-empty-state'
 import { formatTableDate } from '@/lib/table-date'
 import { StatusBadge } from '@/components/status-badge'
-import { ResourceCreator } from '@/components/username-avatar'
+import { UserDisplay } from '@/components/user-display'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { useId, useState } from 'react'
@@ -179,7 +179,7 @@ function AgentRow({ row, canWrite, canShare, canCreateTeam, onOpen, onRemove }: 
         {row.description && <p className='truncate text-sm text-muted-foreground' title={row.description}>{row.description}</p>}
         {row.tags.length > 0 && <p className='truncate text-xs text-muted-foreground'>{row.tags.join('、')}</p>}
       </TableCell>
-      <TableCell><ResourceCreator username={row.creator_username} /></TableCell>
+      <TableCell><UserDisplay user={row.creator} fallbackUsername={row.creator_username} /></TableCell>
       <TableCell className='whitespace-nowrap'><ScopeBadge scope={visibilityGroup(row.visibility)} /></TableCell>
       {!template && <TableCell className='whitespace-nowrap'>{status ?? '—'}</TableCell>}
       <TableCell className='whitespace-nowrap'><time dateTime={row.created_at}>{formatTableDate(row.created_at)}</time></TableCell>

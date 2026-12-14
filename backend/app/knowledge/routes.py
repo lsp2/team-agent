@@ -12,7 +12,7 @@ from sqlalchemy import func, or_, select, update
 
 from app.identity import Principal, require
 from app.identity.audit import record
-from app.identity.creator_names import usernames_by_id
+from app.identity.creator_names import UserIdentity, identities_by_id, identity_from_principal
 from app.identity.models import User
 from app.sharing import (
     DeleteMode, check_delete_mode, lock_sharing, pending_requests, permits, protect_pending_request,
@@ -90,7 +90,7 @@ def _delete_mode(row, principal) -> DeleteMode | None:
     return "direct" if row.visibility == "private" else team_delete_mode(principal, "knowledge.delete_team")
 
 
-def library_row(row, access_level, creator_username=None, principal=None, pending_action=None):
+def library_row(row, access_level, creator: UserIdentity | None = None, principal=None, pending_action=None):
     manage = access_level == "manage" and principal is not None and principal.allows("knowledge.write")
     shared = row.visibility != "private"
     delete_mode = _delete_mode(row, principal) if manage and not pending_action else None
@@ -98,7 +98,9 @@ def library_row(row, access_level, creator_username=None, principal=None, pendin
             "can_delete": delete_mode is not None, "delete_mode": delete_mode,
             "can_unshare": manage and shared and permits(principal, "knowledge.unshare_team") and not pending_action,
             "pending_action": pending_action.action if pending_action else None,
-            "withdraw_approval_id": withdraw_approval_id(pending_action, principal) if principal else None, "creator_username": creator_username, "id": row.id, "name": row.name, "description": row.description, "visibility": row.visibility,
+            "withdraw_approval_id": withdraw_approval_id(pending_action, principal) if principal else None,
+            "creator": creator.model_dump() if creator else None, "creator_username": (creator.username or None) if creator else None,
+            "id": row.id, "name": row.name, "description": row.description, "visibility": row.visibility,
             "status": row.status, "access": access_level, "created_at": row.created_at.isoformat(),
             "updated_at": row.updated_at.isoformat()}
 
@@ -174,7 +176,7 @@ def list_libraries(request: Request, visibility: str | None = None, q: str | Non
                 continue
             items.append((row, level))
         visible = items[offset:offset + limit]
-        creators = usernames_by_id(session, principal.tenant_id, (row.created_by for row, _ in visible))
+        creators = identities_by_id(session, principal.tenant_id, (row.created_by for row, _ in visible))
         actions = pending_requests(session, principal.tenant_id, "knowledge", [row.id for row, _ in visible])
         result = [library_row(row, level, creators.get(row.created_by), principal, actions.get(row.id))
                   for row, level in visible]
@@ -195,7 +197,7 @@ def create_library(request: Request, payload: LibraryInput, principal: Principal
         session.flush()
         record(session, request, action="knowledge.create", kind="新增", target_type="knowledge",
                target_id=row.id, target_name=row.name, changes={"visibility": row.visibility})
-        result = library_row(row, "manage", principal.username or None, principal)
+        result = library_row(row, "manage", identity_from_principal(principal), principal)
     return result
 
 
@@ -235,7 +237,7 @@ def get_library_route(request: Request, library_id: str, principal: Principal = 
     db = db_for(request)
     with db.session() as session:
         row, level = get_library(session, library_id, principal)
-        creators = usernames_by_id(session, principal.tenant_id, [row.created_by])
+        creators = identities_by_id(session, principal.tenant_id, [row.created_by])
         actions = pending_requests(session, principal.tenant_id, "knowledge", [row.id])
         return library_row(row, level, creators.get(row.created_by), principal, actions.get(row.id))
 
@@ -254,7 +256,7 @@ def update_library(request: Request, library_id: str, payload: LibraryUpdate, pr
             raise HTTPException(422, "名称不能为空")
         record(session, request, action="knowledge.update", kind="变更", target_type="knowledge",
                target_id=row.id, target_name=row.name, changes={"name": row.name})
-        creators = usernames_by_id(session, principal.tenant_id, [row.created_by])
+        creators = identities_by_id(session, principal.tenant_id, [row.created_by])
         return library_row(row, "manage", creators.get(row.created_by), principal)
 
 

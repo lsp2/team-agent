@@ -81,7 +81,7 @@ def test_protected_routers_and_tenant_documents(database):
     assert signed_in("other", "archivist").get("/api/v1/documents/legacy").status_code == 404
 
 
-def test_resource_lists_show_the_authorized_creators_username(database):
+def test_governance_and_resource_lists_include_authorized_user_display_details(database):
     from io import BytesIO
     from zipfile import ZipFile
 
@@ -91,6 +91,7 @@ def test_resource_lists_show_the_authorized_creators_username(database):
         create_tenant(db, "workspace", "Workspace")
         create_tenant(db, "other", "Other")
         create_user(db, "workspace", "creator", "Display Name", "test-only-password", "admin")
+        create_user(db, "workspace", "approver", "Approval Reviewer", "test-only-password", "admin")
         create_user(db, "workspace", "reader", "Reader", "test-only-password", "viewer")
         create_user(db, "other", "reader", "Other Reader", "test-only-password", "viewer")
         db.commit()
@@ -104,13 +105,27 @@ def test_resource_lists_show_the_authorized_creators_username(database):
         return client
 
     creator = signed_in("workspace", "creator")
+    approver = signed_in("workspace", "approver")
+    creator_identity = {"username": "creator", "display_name": "Display Name", "role": "admin"}
+    reviewer_identity = {"username": "approver", "display_name": "Approval Reviewer", "role": "admin"}
     assert creator.get("/api/v1/auth/me").json()["username"] == "creator"
     agent = creator.post("/api/v1/agents", json={"name": "Agent", "visibility": "team"})
     assert agent.status_code == 201, agent.text
     approval = creator.get("/api/v1/approvals?status=pending").json()["items"][0]
-    assert creator.patch("/api/v1/approvals/" + approval["id"], json={
+    assert approval["applicant_user"] == creator_identity
+    assert approval["reviewer_user"] is None
+    decided = approver.patch("/api/v1/approvals/" + approval["id"], json={
         "status": "approved", "version": approval["version"],
-    }).status_code == 200
+    })
+    assert decided.status_code == 200, decided.text
+    assert decided.json()["reviewer_user"] == reviewer_identity
+    approval_detail = creator.get("/api/v1/approvals/" + approval["id"]).json()
+    assert approval_detail["applicant_user"] == creator_identity
+    assert approval_detail["reviewer_user"] == reviewer_identity
+    team = creator.post("/api/v1/expert-teams", json={
+        "name": "Team", "visibility": "tenant", "direct": True, "members": [agent.json()["id"]],
+    })
+    assert team.status_code == 201, team.text
     library = creator.post("/api/v1/libraries", json={"name": "Library", "visibility": "tenant"})
     assert library.status_code == 201, library.text
     archive = BytesIO()
@@ -122,7 +137,9 @@ def test_resource_lists_show_the_authorized_creators_username(database):
 
     member = signed_in("workspace", "reader")
     outsider = signed_in("other", "reader")
-    for path in ("/agents", "/skills", "/libraries"):
+    for path in ("/agents", "/skills", "/libraries", "/expert-teams"):
         items = member.get("/api/v1" + path).json()["items"]
         assert [row["creator_username"] for row in items] == ["creator"]
+        assert [row["creator"] for row in items] == [creator_identity]
         assert outsider.get("/api/v1" + path).json()["items"] == []
+    assert outsider.get("/api/v1/approvals/" + approval["id"]).status_code == 404

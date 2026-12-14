@@ -3,6 +3,8 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, StringConstraints, field_validator, model_validator
 
+from app.identity.creator_names import UserIdentity
+
 Visibility = Literal["private", "team", "private_template", "template"]
 PublishStatus = Literal["draft", "published"]
 Runtime = Literal["agent", "user"]
@@ -125,6 +127,7 @@ class Summary(AgentFields):
     can_create_team: bool
     pending_action: str | None = None
     withdraw_approval_id: str | None = None
+    creator: UserIdentity | None = None
     creator_username: str | None = None
     id: str
     version: int

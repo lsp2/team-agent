@@ -1,6 +1,8 @@
+import type { UserIdentity } from '@/components/user-display'
 export type Visibility = 'private' | 'shared' | 'tenant'
 export type GrantPermission = 'read' | 'write' | 'manage'
 export type Library = {
+  creator?: UserIdentity | null
   creator_username?: string | null
   id: string
   name: string

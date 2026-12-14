@@ -6,7 +6,7 @@ from sqlalchemy import and_, or_, select
 
 from app.identity import Principal, require
 from app.identity.audit import record
-from app.identity.creator_names import usernames_by_id
+from app.identity.creator_names import UserIdentity, identities_by_id, identity_from_principal
 from app.knowledge.models import Library
 from app.data_extension.config import CONNECTOR, CONNECTOR_NAME
 from app.data_extension.releases import catalog_from, latest
@@ -87,10 +87,10 @@ def _conflict():
     return HTTPException(409, "配置已更新，请重新加载后再试")
 
 
-def _summary(row: AgentRecord, principal: Principal, creator_username: str | None = None,
+def _summary(row: AgentRecord, principal: Principal, creator: UserIdentity | None = None,
              pending_action=None) -> dict:
-    if creator_username is None and row.owner_id == principal.user_id:
-        creator_username = principal.username or None
+    if creator is None and row.owner_id == principal.user_id:
+        creator = identity_from_principal(principal)
     pending = pending_action is not None or row.status == "pending"
     delete_mode = None if pending else _delete_mode(row, principal)
     owns_personal_template = (row.visibility == "private_template" and row.owner_id == principal.user_id
@@ -109,14 +109,15 @@ def _summary(row: AgentRecord, principal: Principal, creator_username: str | Non
         "can_create_team": owns_personal_agent and permits(principal, "agents.create_team"),
         "pending_action": pending_action.action if pending_action else None,
         "withdraw_approval_id": withdraw_approval_id(pending_action, principal),
-        "creator_username": creator_username,
+        "creator": creator,
+        "creator_username": (creator.username or None) if creator else None,
     }
 
 
-def _detail(row: AgentRecord, principal: Principal, creator_username: str | None = None,
+def _detail(row: AgentRecord, principal: Principal, creator: UserIdentity | None = None,
             pending_action=None) -> Detail:
     return Detail(
-        **_summary(row, principal, creator_username, pending_action),
+        **_summary(row, principal, creator, pending_action),
         model={**row.model, "api_key_configured": bool(row.model_secret)},
         capabilities=row.capabilities,
         profiles={"agents": row.profiles.get("agents", "")},
@@ -193,7 +194,7 @@ def list_agents(request: Request, principal: Reader):
         rows = session.scalars(select(AgentRecord).where(*_visible(principal)).order_by(
             AgentRecord.updated_at.desc(), AgentRecord.id
         )).all()
-        creators = usernames_by_id(session, principal.tenant_id, (row.owner_id for row in rows))
+        creators = identities_by_id(session, principal.tenant_id, (row.owner_id for row in rows))
         actions = pending_requests(session, principal.tenant_id, "agent", [row.id for row in rows])
         return AgentList(items=[
             Summary(**_summary(row, principal, creators.get(row.owner_id), actions.get(row.id))) for row in rows
@@ -275,7 +276,7 @@ def create_agent(request: Request, payload: Definition, principal: Writer):
 def read_agent(agent_id: str, request: Request, principal: Reader):
     with _db(request).session() as session:
         row = _record(session, principal, agent_id)
-        creators = usernames_by_id(session, principal.tenant_id, [row.owner_id])
+        creators = identities_by_id(session, principal.tenant_id, [row.owner_id])
         actions = pending_requests(session, principal.tenant_id, "agent", [row.id])
         return _detail(row, principal, creators.get(row.owner_id), actions.get(row.id))
 
@@ -333,7 +334,7 @@ def edit_agent(agent_id: str, request: Request, payload: EditFields, principal: 
             ids = lock_selectable_skill_ids(session, principal, payload.capabilities.skills)
             sync_agent_skill_bindings(session, row, ids)
         approval = submit(session, principal, "agent", row.id, row.name, action) if action else None
-        creators = usernames_by_id(session, principal.tenant_id, [row.owner_id])
+        creators = identities_by_id(session, principal.tenant_id, [row.owner_id])
         record(session, request, action="agent.update", kind="变更", target_type="agent", target_id=row.id,
                target_name=row.name, changes={"visibility": row.visibility, "skills": row.capabilities.get("skills", [])})
         session.commit()

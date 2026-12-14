@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { EmptyView } from '@/components/empty-view'
-import { ResourceCreator } from '@/components/username-avatar'
+import { UserDisplay, type UserIdentity } from '@/components/user-display'
 import { StatusBadge, type StatusTone } from '@/components/status-badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { formatTableDate } from '@/lib/table-date'
@@ -35,6 +35,8 @@ type Approval = {
   status: keyof typeof statuses
   applicant: string | null
   reviewer: string | null
+  applicant_user?: UserIdentity | null
+  reviewer_user?: UserIdentity | null
   note: string | null
   version: number
   created_at: string
@@ -115,7 +117,7 @@ export function ApprovalsPage({ scope, canReview }: { scope: string; canReview: 
         </TableRow></TableHeader>
         <TableBody>{list.data.items.map((row) => <TableRow key={row.id}>
           <TableCell><span className='font-medium'>{row.name}</span><div className='text-xs text-muted-foreground'>{kinds[row.kind]} · {actions[row.action]}</div></TableCell>
-          <TableCell><ResourceCreator username={row.applicant} /></TableCell>
+          <TableCell><UserDisplay user={row.applicant_user} fallbackUsername={row.applicant} /></TableCell>
           <TableCell><StatusBadge tone={statusTones[row.status]}>{statuses[row.status]}</StatusBadge></TableCell>
           <TableCell className='whitespace-nowrap'><time dateTime={row.created_at}>{formatTableDate(row.created_at)}</time></TableCell>
           <TableCell className='whitespace-nowrap'><time dateTime={row.updated_at}>{formatTableDate(row.updated_at)}</time></TableCell>
@@ -142,10 +144,10 @@ export function ApprovalsPage({ scope, canReview }: { scope: string; canReview: 
         {detail.data && <ScrollArea className='min-h-0 flex-1 px-2 py-2' viewportClassName='p-2'>
           <div className='grid gap-4'>
             <dl className='grid grid-cols-[auto_1fr] items-start gap-x-4 gap-y-3 break-words text-sm'>
-              <dt className='text-muted-foreground'>申请人</dt><dd><ResourceCreator username={detail.data.applicant} /></dd>
+              <dt className='text-muted-foreground'>申请人</dt><dd><UserDisplay user={detail.data.applicant_user} fallbackUsername={detail.data.applicant} /></dd>
               <dt className='text-muted-foreground'>状态</dt><dd><StatusBadge tone={statusTones[detail.data.status]}>{statuses[detail.data.status]}</StatusBadge></dd>
               <dt className='text-muted-foreground'>申请时间</dt><dd><time dateTime={detail.data.created_at}>{formatTableDate(detail.data.created_at)}</time></dd>
-              {detail.data.reviewer && <><dt className='text-muted-foreground'>审核人</dt><dd><ResourceCreator username={detail.data.reviewer} /></dd></>}
+              {(detail.data.reviewer_user || detail.data.reviewer) && <><dt className='text-muted-foreground'>审核人</dt><dd><UserDisplay user={detail.data.reviewer_user} fallbackUsername={detail.data.reviewer} /></dd></>}
               {detail.data.note && <><dt className='text-muted-foreground'>审核意见</dt><dd className='min-w-0 whitespace-pre-wrap'>{detail.data.note}</dd></>}
             </dl>
             {detail.data.status === 'pending' && <Card className='gap-3 py-4'>

@@ -1,3 +1,4 @@
+import type { UserIdentity } from '@/components/user-display'
 import type { StatusTone } from '@/components/status-badge'
 
 export const publicationLabels = { draft: '草稿', published: '已发布', pending: '待审核', rejected: '未通过' }
@@ -26,6 +27,7 @@ export type AgentSummary = Omit<AgentFields, 'status'> & {
   can_create_team: boolean
   pending_action: 'publish' | 'delete' | null
   withdraw_approval_id: string | null
+  creator?: UserIdentity | null
   creator_username?: string | null
   id: string
   version: number

@@ -1,6 +1,7 @@
+import type { UserIdentity } from '@/components/user-display'
 import type { Visibility } from '@/features/agents/api'
 
-export type SkillSummary={creator_username?:string|null;id:string;name:string;description:string;source:'personal'|'team';is_builtin:boolean;from_skillhub:boolean;is_added:boolean;can_delete:boolean;owner_id:string;used:boolean;can_edit:boolean}
+export type SkillSummary={creator?:UserIdentity|null;creator_username?:string|null;id:string;name:string;description:string;source:'personal'|'team';is_builtin:boolean;from_skillhub:boolean;is_added:boolean;can_delete:boolean;owner_id:string;used:boolean;can_edit:boolean}
 export type Skill=SkillSummary&{content:string}
 export type SkillAgent={id:string;name:string;visibility:Visibility;bindings:number;enabled_bindings:number;can_edit:boolean;pending_action:'publish'|'delete'|null;withdraw_approval_id:string|null}
 export type BoundSkill = Pick<SkillSummary, 'id' | 'name' | 'description' | 'source' | 'is_builtin'>

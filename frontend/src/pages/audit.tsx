@@ -1,5 +1,5 @@
 import { TableFilter, TableRefresh } from '@/components/table-filter'
-import { UsernameAvatar } from '@/components/username-avatar'
+import { UserDisplay, type UserIdentity } from '@/components/user-display'
 import { useQuery, type QueryClient } from '@tanstack/react-query'
 import { CalendarIcon } from 'lucide-react'
 import { Fragment, useState } from 'react'
@@ -38,7 +38,7 @@ type AuditEntry = {
   target_type: string
   target_id: string
   target_name: string
-  actor: { id: string; username: string; display_name: string; role: string }
+  actor: UserIdentity & { id: string }
   changes: Changes
   domains: string[]
 }
@@ -141,22 +141,7 @@ export function AuditPage({ sessionClient }: { sessionClient: QueryClient }) {
                   : <span className='text-muted-foreground'>—</span>}
               </TableCell>
               <TableCell>
-                <HoverCard openDelay={200} closeDelay={100}>
-                  <HoverCardTrigger asChild>
-                    <button type='button' className='flex items-center gap-2 text-start'>
-                      <UsernameAvatar username={entry.actor.username} />
-                      <span className='max-w-36 break-words font-medium'>{entry.actor.display_name}</span>
-                    </button>
-                  </HoverCardTrigger>
-                  <HoverCardContent align='start'>
-                    <dl className='grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5'>
-                      <dt className='text-muted-foreground'>显示名</dt><dd>{entry.actor.display_name}</dd>
-                      <dt className='text-muted-foreground'>邮箱或用户名</dt>
-                      <dd className='break-all'>{entry.actor.username}</dd>
-                      <dt className='text-muted-foreground'>操作时角色</dt><dd>{roleLabel(entry.actor.role)}</dd>
-                    </dl>
-                  </HoverCardContent>
-                </HoverCard>
+                <UserDisplay user={entry.actor} roleTitle='操作时角色' />
               </TableCell>
               <TableCell>
                 <HoverCard openDelay={200} closeDelay={100}>

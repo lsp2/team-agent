@@ -3,6 +3,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints
 from typing import Annotated
 
+from app.identity.creator_names import UserIdentity
+
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
 
 
@@ -23,6 +25,7 @@ class BindingUpdate(Payload):
 
 
 class SkillSummary(Payload):
+    creator: UserIdentity | None = None
     creator_username: str | None = None
     id: str
     name: str

@@ -3,7 +3,7 @@ import { useRef, useState, type FormEvent } from 'react'
 import { CircleCheck, FileArchive, Link2, Plus, Share2, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
-import { ResourceCreator } from '@/components/username-avatar'
+import { UserDisplay } from '@/components/user-display'
 import { StatusBadge } from '@/components/status-badge'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -68,7 +68,7 @@ export function SkillsPage({ scope, userId, canWrite, canShare, canManage }: {
 
   const term = search.trim().toLocaleLowerCase()
   const rows = (list.data?.items ?? []).filter(skill =>
-    !hub || !term || [skill.name, skill.description, skill.creator_username].some(value => value?.toLocaleLowerCase().includes(term)),
+    !hub || !term || [skill.name, skill.description, skill.creator?.display_name, skill.creator_username].some(value => value?.toLocaleLowerCase().includes(term)),
   )
 
   const sections = hub ? [
@@ -129,7 +129,7 @@ export function SkillsPage({ scope, userId, canWrite, canShare, canManage }: {
                 </div>
                 {skill.description && <p className='max-w-md truncate text-sm text-muted-foreground'>{skill.description}</p>}
               </TableCell>
-              <TableCell><ResourceCreator username={skill.creator_username} /></TableCell>
+              <TableCell><UserDisplay user={skill.creator} fallbackUsername={skill.creator_username} /></TableCell>
               <TableCell><StatusBadge tone={skill.used ? 'success' : 'neutral'}>{skill.used ? '已绑定' : '未使用'}</StatusBadge></TableCell>
               <TableCell><div className='flex flex-wrap items-center justify-end gap-2'>
                 {hub && !skill.is_added && canWrite && <Button size='sm' variant='outline' disabled={mutation.isPending}
