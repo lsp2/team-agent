@@ -25,6 +25,11 @@ POLITE_REQUEST = re.compile(
     r"(?:帮我|替我)?\s*(?:以后|今后|长期)?\s*(?:记住|记下|牢记)\s*[：:，,]?\s*"
     r"(?P<rule>.+?)(?:可以吗|行吗|好吗|吗|么)?[?？。！!]?\s*$",
 )
+TRAILING_REQUEST = re.compile(
+    r"(?:请|麻烦)?(?:你)?(?:可以|能不能|能否|能)?(?:帮我|替我)?(?:长期|以后|今后)?"
+    r"(?:记住|记下来|记下|记一下|牢记|保存为经验|存到进化中心)"
+    r"(?:它|这(?:条|个)(?:规则|偏好|经验)?)?(?:可以吗|行吗|好吗|吗|么)?",
+)
 POLITE_RULE = re.compile(r"^(?:我(?:喜欢|不喜欢|偏好|习惯|希望|讨厌|不吃|不喝)|(?:以后|今后|每次|永远|始终))")
 SENSITIVE_RULE = re.compile(
     r"(?i)(?:密码|口令|验证码|访问令牌|api[_ -]?key|password|access[_ -]?token)\s*(?:是|为|[:：=])\s*\S"
@@ -64,6 +69,10 @@ def request_content(text):
         rule = match["rule"].strip()
         if POLITE_RULE.match(rule) or REFERENCE.match(rule):
             return rule
+    sentence = text.rstrip().rstrip("?？。！!").rstrip()
+    boundary = max(sentence.rfind(mark) for mark in "，,。；;\n")
+    if boundary > 0 and TRAILING_REQUEST.fullmatch("".join(sentence[boundary + 1:].split())):
+        return sentence[:boundary].strip()
     return None
 
 

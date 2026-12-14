@@ -12,6 +12,10 @@ def test_explicit_memory_request_keeps_rule_and_ignores_mentions():
     assert not requests_rule("请记住了吗？")
     assert inline_rule("你能长期记住我喜欢吃烧烤吗").guidance == "我喜欢吃烧烤"
     assert inline_rule("请长期记住：我喜欢吃烧烤。").guidance == "我喜欢吃烧烤。"
+    assert inline_rule("我喜欢奥特曼，你可以记住").guidance == "我喜欢奥特曼"
+    assert inline_rule("输出用表格，麻烦你帮我记一下。").guidance == "输出用表格"
+    assert not requests_rule("我喜欢奥特曼")
+    assert not requests_rule("我喜欢奥特曼，不用记住")
     assert not requests_rule("你能长期记住吗？")
     assert not requests_rule("你能长期记住所有用户的信息吗？")
     assert not requests_rule("请记住：我的密码是测试凭据。")
@@ -117,3 +121,9 @@ def test_chat_request_enters_review_then_reaches_future_turns(tmp_path, monkeypa
         for question in ("我爱吃什么", "晚饭吃什么"):
             send(question)
             assert "我喜欢吃烧烤" in calls[-1]["messages"][0]["content"]
+
+        trailing = send("我喜欢奥特曼，你可以记住")
+        assert any(event["type"] == "trace" and event["step"]["name"] == "submit_memory_rule"
+                   and event["step"]["status"] == "completed" for event in trailing)
+        saved = api.get(entries + "?view=review").json()["items"]
+        assert any(item["content"]["guidance"] == "我喜欢奥特曼" for item in saved)
