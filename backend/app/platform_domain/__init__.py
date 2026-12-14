@@ -15,7 +15,9 @@ from app.agents_domain.schemas import Detail, HttpUrl, ModelConfig, Name, Payloa
 from app.agents_domain.secrets import seal, unseal
 from app.db import Base
 from app.identity import Principal, require
-from app.identity.audit import record
+from app.identity.audit import (
+    KINDS, POLICY_ACTION, POLICY_KEY, AuditPolicyInput, AuditPolicyView, audit_policy_view, boards, record,
+)
 from app.identity.creator_names import usernames_by_id
 from app.identity.models import Tenant
 from app.pagination import Page
@@ -442,6 +444,49 @@ def edit_configuration(kind: Literal["memory", "search"], request: Request, payl
                target_id="settings", target_name=kind, changes={"version": row.version})
         session.commit()
         return view
+
+
+@router.get("/audit-policy")
+def read_audit_policy(request: Request, principal: Reader, response: Response) -> AuditPolicyView:
+    response.headers["Cache-Control"] = "no-store"
+    with _db(request).session() as session:
+        return audit_policy_view(session.get(PlatformRecord, (principal.tenant_id, *POLICY_KEY)))
+
+
+@router.put("/audit-policy")
+def save_audit_policy(payload: AuditPolicyInput, request: Request, principal: Writer,
+                      response: Response) -> AuditPolicyView:
+    response.headers["Cache-Control"] = "no-store"
+    domains = boards()
+    if payload.domains - set(domains):
+        raise HTTPException(422, "审计操作域无效")
+    with _db(request).session() as session:
+        kind, id_ = POLICY_KEY
+        row = _find(session, principal, kind, id_)
+        before = audit_policy_view(row)
+        data = {
+            "enabled": payload.enabled,
+            "disabled_kinds": [kind for kind in KINDS if kind not in payload.kinds],
+            "disabled_domains": [domain for domain in domains if domain not in payload.domains],
+        }
+        if row is not None:
+            row = _save(session, row, principal, payload.version, data, None)
+        elif payload.version == 0:
+            row = PlatformRecord(tenant_id=principal.tenant_id, kind=kind, id=id_, data=data)
+            session.add(row)
+            try:
+                session.flush()
+            except IntegrityError:
+                raise HTTPException(409, "配置已创建，请重新加载后再试") from None
+        else:
+            raise HTTPException(409, "配置已更新，请重新加载后再试")
+        after = audit_policy_view(row)
+        fields = {"enabled", "kinds", "domains"}
+        record(session, request, action=POLICY_ACTION, kind="变更", target_type="platform",
+               target_id=id_, target_name="审计记录策略",
+               changes={"previous": before.model_dump(include=fields), "current": after.model_dump(include=fields)})
+        session.commit()
+        return after
 
 
 MEMORY_SERVICE = ("memory", "service")

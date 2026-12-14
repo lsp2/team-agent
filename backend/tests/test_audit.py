@@ -163,3 +163,44 @@ def test_audit_filters_by_kind_domain_and_time_range(workspace):
     assert admin.get(AUDIT, params={"start": later}).json()["items"] == []
     assert admin.get(AUDIT, params={"end": earlier}).json()["items"] == []
     assert admin.get(AUDIT, params={"start": "2026-13-40"}).status_code == 422
+
+
+def test_audit_policy_filters_new_events_and_preserves_policy_changes(workspace):
+    admin, viewer, external = workspace("admin"), workspace("viewer"), workspace("admin", "other")
+    path = "/api/v1/platform/audit-policy"
+    default = admin.get(path).json()
+    assert default["enabled"] and default["version"] == 0
+    assert default["kinds"] == default["available_kinds"] == ["新增", "变更", "删除"]
+    assert default["domains"] == default["available_domains"] == admin.get(AUDIT).json()["domains"]
+
+    assert admin.post(ROLES, json={"slug": "historical", "permissions": []}).status_code == 201
+    selection = {"enabled": True, "kinds": ["新增"], "domains": ["智能体"], "version": 0}
+    assert viewer.put(path, json=selection).status_code == 403
+    assert admin.put(path, json={**selection, "kinds": ["归档"]}).status_code == 422
+    assert admin.put(path, json={**selection, "domains": ["未知"]}).status_code == 422
+    assert admin.put(path, json=selection).json()["version"] == 1
+    assert admin.put(path, json=selection).status_code == 409
+
+    team = admin.post(ROLES, json={"slug": "mixed", "permissions": ["agents.read", "uploads.read"]}).json()
+    assert admin.post(ROLES, json={"slug": "files", "permissions": ["uploads.read"]}).status_code == 201
+    assert admin.patch(ROLES + "/mixed", headers={"If-Match": team["version"]},
+                       json={"permissions": ["uploads.read"]}).status_code == 200
+    assert [item["target_name"] for item in admin.get(AUDIT, params={"action": "role.create"}).json()["items"]] == [
+        "mixed", "historical",
+    ]
+    assert admin.get(AUDIT, params={"action": "role.update"}).json()["items"] == []
+
+    paused = admin.put(path, json={**selection, "enabled": False, "version": 1}).json()
+    assert paused["kinds"] == ["新增"] and paused["domains"] == ["智能体"]
+    assert admin.post(ROLES, json={"slug": "paused", "permissions": ["agents.read"]}).status_code == 201
+    assert external.get(path).json() == default
+    assert external.post(ROLES, json={"slug": "other-tenant", "permissions": []}).status_code == 201
+    assert len(external.get(AUDIT).json()["items"]) == 1
+
+    assert admin.put(path, json={**selection, "version": paused["version"]}).status_code == 200
+    assert admin.post(ROLES, json={"slug": "resumed", "permissions": ["agents.read"]}).status_code == 201
+    policy_events = admin.get(AUDIT, params={"action": "platform.audit_policy"}).json()["items"]
+    assert [event["changes"]["current"]["enabled"] for event in policy_events] == [True, False, True]
+    assert [item["target_name"] for item in admin.get(AUDIT, params={"action": "role.create"}).json()["items"]] == [
+        "resumed", "mixed", "historical",
+    ]

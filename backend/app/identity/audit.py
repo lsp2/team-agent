@@ -3,12 +3,12 @@
 记录只追加，不随对象删除而消失；读取范围限于当前租户。
 """
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel
-from sqlalchemy import and_, or_, select
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import and_, literal, or_, select
 from sqlalchemy.orm import Session
 
 from .http import DatabaseSession, Principal, require
@@ -19,7 +19,10 @@ from .service import now
 router = APIRouter(prefix="/governance/audit", tags=["audit"])
 AuditReader = Annotated[Principal, Depends(require("identity.audit"))]
 GOVERNANCE = "治理与安全"
+AuditKind = Literal["新增", "变更", "删除"]
 KINDS = ("新增", "变更", "删除")
+POLICY_KEY = ("audit", "policy")
+POLICY_ACTION = "platform.audit_policy"
 
 # Action code -> (label, operation board). The board mirrors the permission catalog groups.
 ACTIONS: dict[str, tuple[str, str]] = {
@@ -79,9 +82,55 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "platform.provider": ("调整模型供应商", "平台"),
     "platform.config": ("修改平台配置", "平台"),
     "platform.context": ("修改智能体上下文", "平台"),
+    "platform.memory": ("调整租户记忆服务", "平台"),
+    "platform.memory.agent": ("调整智能体长期记忆", "平台"),
+    POLICY_ACTION: ("调整审计记录策略", "平台"),
     "platform.credential": ("调整密钥凭证", "平台"),
     "connector.publish": ("发布连接器工具", "连接器"),
 }
+
+
+class AuditPolicyInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+    kinds: set[AuditKind]
+    domains: set[str] = Field(max_length=64)
+    version: int = Field(ge=0)
+
+
+class AuditPolicyView(BaseModel):
+    enabled: bool
+    kinds: list[AuditKind]
+    domains: list[str]
+    version: int
+    available_kinds: list[AuditKind]
+    available_domains: list[str]
+
+
+def audit_policy_view(row) -> AuditPolicyView:
+    data = row.data if row else {}
+    domains = boards()
+    return AuditPolicyView(
+        enabled=data.get("enabled", True),
+        kinds=[kind for kind in KINDS if kind not in data.get("disabled_kinds", [])],
+        domains=[domain for domain in domains if domain not in data.get("disabled_domains", [])],
+        version=row.version if row else 0, available_kinds=list(KINDS), available_domains=domains,
+    )
+
+
+def records_event(db, tenant_id, kind, domains):
+    from app.platform_domain import PlatformRecord
+
+    with db.no_autoflush:
+        row = db.get(PlatformRecord, (tenant_id, *POLICY_KEY), populate_existing=True)
+    if row is None:
+        return True
+    data = row.data
+    if not data.get("enabled", True) or kind in data.get("disabled_kinds", ()):
+        return False
+    disabled = set(data.get("disabled_domains", ()))
+    return any(domain not in disabled for domain in domains) if domains else not disabled
 
 
 class AuditActor(BaseModel):
@@ -129,11 +178,15 @@ def record(
     if principal is None:
         return
     detail = changes or {}
+    domains = resolve_domains(action, detail)
+    # Policy changes stay auditable even when the resulting policy pauses recording.
+    if action != POLICY_ACTION and not records_event(db, principal.tenant_id, kind, domains):
+        return
     db.add(AuditEvent(
         id=uuid4().hex, tenant_id=principal.tenant_id, created_at=now(),
         actor_id=principal.user_id, actor_username=principal.username,
         actor_display_name=principal.display_name, actor_role=principal.role,
-        action=action, kind=kind, domains=",".join(resolve_domains(action, detail)),
+        action=action, kind=kind, domains=",".join(domains),
         target_type=target_type, target_id=target_id,
         target_name=target_name or target_id, changes=detail,
         request_id=getattr(request.state, "request_id", ""),
@@ -166,14 +219,14 @@ def resolve_domains(action: str, changes: dict[str, Any]) -> list[str]:
     if action.startswith("role."):
         _, groups, order = permission_catalog()
         found = {groups[item] for item in changed_permissions(changes) if item in groups}
-        return [group for group in order if group in found]
+        return [group for group in order if group in found] or [GOVERNANCE]
     entry = ACTIONS.get(action)
     return [entry[1]] if entry else []
 
 
 def boards() -> list[str]:
     _, _, order = permission_catalog()
-    return order
+    return list(dict.fromkeys([*order, *(domain for _, domain in ACTIONS.values())]))
 
 
 def encode_cursor(event: AuditEvent) -> str:
@@ -214,7 +267,7 @@ def audit_events(
     actor: AuditReader, db: DatabaseSession, response: Response,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
     before: str | None = None,
-    action: Annotated[str | None, Query(pattern=r"^[a-z]+\.[a-z_]+$")] = None,
+    action: Annotated[str | None, Query(pattern=r"^[a-z]+(?:\.[a-z_]+)+$")] = None,
     kind: Annotated[str | None, Query(pattern=r"^(新增|变更|删除)$")] = None,
     domain: str | None = None,
     start: str | None = None,
@@ -227,10 +280,9 @@ def audit_events(
     if kind is not None:
         query = query.where(AuditEvent.kind == kind)
     if domain is not None:
-        # Board names never overlap, and the value must be one of them.
         if domain not in boards():
             raise HTTPException(422, "审计操作域无效")
-        query = query.where(AuditEvent.domains.like(f"%{domain}%"))
+        query = query.where((literal(",") + AuditEvent.domains + literal(",")).contains(f",{domain},", autoescape=True))
     if start is not None:
         query = query.where(AuditEvent.created_at >= parse_moment(start, "开始时间"))
     if end is not None:

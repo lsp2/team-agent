@@ -44,3 +44,12 @@ export const memoryApi = {
   updateAgent: (id: string, input: MemorySetting) =>
     platformRequest<MemoryAgent>(memoryPath + '/agents/' + encodeURIComponent(id), 'PUT', input),
 }
+
+export type AuditPolicyInput = { enabled: boolean; kinds: string[]; domains: string[]; version: number }
+export type AuditPolicy = AuditPolicyInput & { available_kinds: string[]; available_domains: string[] }
+
+const auditPolicyPath = '/platform/audit-policy'
+export const auditPolicyApi = {
+  read: () => platformRequest<AuditPolicy>(auditPolicyPath),
+  save: (input: AuditPolicyInput) => platformRequest<AuditPolicy>(auditPolicyPath, 'PUT', input),
+}
