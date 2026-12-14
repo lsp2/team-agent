@@ -20,6 +20,7 @@ from .models import Experience, Revision, Term, Usage
 
 logger = logging.getLogger(__name__)
 ALWAYS_TERM = "_evolution_always_"
+FOOD_PREFERENCE_QUERY = re.compile(r"吃什么|[早午晚]饭|[早午晚]餐|口味|忌口")
 SETTINGS_KEY = ("evolution", "defaults")
 BUDGETS = {"compact": (1, 256), "standard": (3, 768), "full": (5, 1500)}
 
@@ -85,7 +86,10 @@ def publish_revision(db, item, content, source, reviewer):
 
 def recall(db, principal, agent, query, kind, run_id, context_id, *, allow_personal=True, business=""):
     """Select released versions, then persist exactly the fragments added to MEMORY."""
-    keywords = list(dict.fromkeys(terms(query[:1000], query=True)))[:48]
+    search_text = query[:1000].replace("爱吃", "喜欢吃")
+    if FOOD_PREFERENCE_QUERY.search(search_text):
+        search_text = "喜欢吃 不吃 过敏 " + search_text
+    keywords = list(dict.fromkeys(terms(search_text, query=True)))[:48]
     keywords.append(ALWAYS_TERM)
     # A missing/temporarily unavailable module must not block the application run.
     try:

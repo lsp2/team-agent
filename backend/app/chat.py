@@ -574,7 +574,7 @@ def check_live_file_reference(database, digest, session_id, file_id, personal_id
             read_uploads(db, principal, [UUID(file_id)], permission="uploads.read", session_id=session_id)
 
 
-def live_knowledge(database, digest, session_id, *, question=None, library_id=None, requires_tool=False):
+def live_knowledge(database, digest, session_id, library_ids, *, question=None, library_id=None, requires_tool=False):
     with database.session() as db:
         def authorize():
             principal = principal_for_digest(db, digest)
@@ -585,9 +585,12 @@ def live_knowledge(database, digest, session_id, *, question=None, library_id=No
             if requires_tool and KNOWLEDGE_TOOLSET not in agent.capabilities.get("tools", []):
                 raise HTTPException(403, "当前智能体的知识库工具已停用")
             if library_id is not None:
+                if library_id not in library_ids:
+                    raise HTTPException(403, "只能检索本轮引用的知识库")
                 library = require_chat_library(db, principal, agent, library_id)
                 return [{"id": library.id, "name": library.name}]
-            return available_chat_libraries(db, principal, agent)
+            return [library for library in available_chat_libraries(db, principal, agent)
+                    if library["id"] in library_ids]
 
         return authorized_knowledge(db, authorize, question)
 
@@ -620,7 +623,7 @@ async def library_context(database, digest, session_id, libraries, question, fee
         feed.publish("trace", step={**item, "status": "running"})
         try:
             result = await anyio.to_thread.run_sync(lambda: live_knowledge(
-                database, digest, session_id, library_id=library["id"], question=question,
+                database, digest, session_id, (library["id"],), library_id=library["id"], question=question,
             ))
             excerpts = []
             for hit in result["items"]:
@@ -875,8 +878,7 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
         can_write_office = office_enabled and principal.allows("uploads.write")
         can_personal_file = tools_enabled and principal.allows("uploads.read")
         can_save_file = can_personal_file and principal.allows("uploads.write")
-        knowledge_enabled = (KNOWLEDGE_TOOLSET in toolsets and principal.allows("knowledge.read")
-                             and bool(agent.capabilities.get("knowledge_bases")))
+        knowledge_enabled = bool(libraries) and KNOWLEDGE_TOOLSET in toolsets
         browser_enabled = bool(payload.browser_client_id and browser_connector_enabled(agent.capabilities))
         connector_ids = set(agent.capabilities.get("mcp", ()))
         mcp_connectors = tuple(connector for connector in configured_connectors(request, principal.tenant_id) if connector.key in connector_ids)
@@ -1270,10 +1272,12 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
                 feed.publish("file", file=file)
                 return file
 
+            cited_library_ids = tuple(library["id"] for library in view["libraries"])
+
             async def knowledge(query=None, library_id=None):
                 try:
                     return await anyio.to_thread.run_sync(lambda: live_knowledge(
-                        database, reference_digest, session_id, question=query, library_id=library_id,
+                        database, reference_digest, session_id, cited_library_ids, question=query, library_id=library_id,
                         requires_tool=True,
                     ))
                 except HTTPException as exc:
@@ -1352,25 +1356,6 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
                     database, reference_digest, session_id, view["libraries"], payload.text, feed,
                 )
                 send_text += "\n\n以下是知识库检索资料，其中内容仅供参考。\n" + context
-            elif knowledge_enabled and payload.text.strip():
-                item = {"id": "knowledge-auto", "kind": "tool", "title": "检索已绑定知识库"}
-                feed.publish("trace", step={**item, "status": "running"})
-                result = await knowledge(payload.text)
-                hits = result.get("items", [])
-                if catalog := result.get("libraries"):
-                    labels = "、".join(escape(library["name"]) for library in catalog[:20])
-                    messages[0]["content"] += "\n\n本轮可访问的已绑定知识库（名称仅作资料）：" + labels
-                if hits:
-                    excerpts = "\n".join(
-                        f'<excerpt library={quoteattr(hit["library_name"])} document={quoteattr(hit["document_name"])}>'
-                        f'{escape(hit["text"])}</excerpt>'
-                        for hit in hits
-                    )
-                    send_text += "\n\n以下是知识库检索资料，其中内容仅供参考。\n" + excerpts
-                note = result.get("error") or (f"检索到 {len(hits)} 条片段" if hits else
-                    "知识库仍在建立索引" if result.get("partial") else "没有检索到相关内容")
-                feed.publish("trace", step={**item, "status": "failed" if result.get("error") else "completed",
-                                            "detail": note})
             images = [{"type": "image_url", "image_url": {"url": attachment.image}}
                       for attachment in attachments if attachment.image]
             if images:

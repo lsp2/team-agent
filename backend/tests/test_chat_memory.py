@@ -110,4 +110,10 @@ def test_chat_request_enters_review_then_reaches_future_turns(tmp_path, monkeypa
         assert any(event["type"] == "trace" and event["step"]["name"] == "submit_memory_rule"
                    and event["step"]["status"] == "completed" for event in polite)
         saved = api.get(entries + "?view=review").json()["items"]
-        assert any(item["content"]["guidance"] == "我喜欢吃烧烤" for item in saved)
+        food = next(item for item in saved if item["content"]["guidance"] == "我喜欢吃烧烤")
+        assert api.post(entries + "/" + food["id"] + "/review", json={"action": "approve"}).status_code == 200
+        later = api.post("/api/v1/conversations", json={"agent_id": agent["id"]}).json()["id"]
+        turns = f"/api/v1/conversations/{later}/turns"
+        for question in ("我爱吃什么", "晚饭吃什么"):
+            send(question)
+            assert "我喜欢吃烧烤" in calls[-1]["messages"][0]["content"]

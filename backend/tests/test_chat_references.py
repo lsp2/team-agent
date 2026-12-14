@@ -50,15 +50,19 @@ def test_chat_uses_session_file_and_authorized_library_references(tmp_path):
                       object_key="sample", expires_at=now() + timedelta(hours=1)))
         db.add_all([
             Library(id="bound", tenant_id="tenant-a", created_by="owner", name="规章", visibility="shared"),
+            Library(id="unmentioned", tenant_id="tenant-a", created_by="owner", name="未引用", visibility="tenant"),
             Library(id="other", tenant_id="tenant-a", created_by="owner", name="其他", visibility="tenant"),
         ])
         db.flush()
         db.add(LibraryDocument(id="policy", library_id="bound", name="政策.txt", size=6,
                                object_key="policy", content_type="text/plain", upload_id=str(uuid4()), uploaded_by="owner"))
+        db.add(LibraryDocument(id="unmentioned-doc", library_id="unmentioned", name="未引用.txt", size=6,
+                               object_key="unmentioned", content_type="text/plain", upload_id=str(uuid4()), uploaded_by="owner"))
         db.add(LibraryDocument(id="outside", library_id="other", name="外部.txt", size=6, object_key="outside",
                                content_type="text/plain", upload_id=str(uuid4()), uploaded_by="owner"))
         db.flush()
         replace_document_index(db, "policy", "规章规定：命中知识片段")
+        replace_document_index(db, "unmentioned-doc", "规章规定：未引用的知识片段")
         replace_document_index(db, "outside", "规章规定：越权结果")
         db.commit()
 
@@ -101,7 +105,7 @@ def test_chat_uses_session_file_and_authorized_library_references(tmp_path):
                 {"index": 1, "id": "knowledge-search", "type": "function",
                  "function": {"name": "search_knowledge", "arguments": '{"query":"规章规定","library_id":"bound"}'}},
                 {"index": 2, "id": "knowledge-denied", "type": "function",
-                 "function": {"name": "search_knowledge", "arguments": '{"query":"规章规定","library_id":"other"}'}},
+                 "function": {"name": "search_knowledge", "arguments": '{"query":"规章规定","library_id":"unmentioned"}'}},
             ]}, "finish_reason": "tool_calls"}
         data = json.dumps({"choices": [choice]}, ensure_ascii=False)
         return httpx.Response(200, headers={"Content-Type": "text/event-stream"},
@@ -116,12 +120,12 @@ def test_chat_uses_session_file_and_authorized_library_references(tmp_path):
         assert provider.status_code == 201, provider.text
         agent = api.post("/api/v1/agents", json={
             "name": "Assistant", "status": "published", "model": {"provider_id": provider.json()["id"]},
-            "capabilities": {"knowledge_bases": ["bound"], "tools": ["platform.files", "knowledge.search"]},
+            "capabilities": {"knowledge_bases": ["bound", "unmentioned"], "tools": ["platform.files", "knowledge.search"]},
         })
         assert agent.status_code == 201, agent.text
         agent_id = agent.json()["id"]
         options = api.get("/api/v1/conversations/agents/" + agent_id)
-        assert options.json()["libraries"] == [{"id": "bound", "name": "规章"}]
+        assert {item["id"] for item in options.json()["libraries"]} == {"bound", "unmentioned"}
         one, two = [api.post("/api/v1/conversations", json={"agent_id": agent_id}).json()["id"] for _ in range(2)]
         endpoint = "/api/v1/conversations/" + one
         first = api.post(endpoint + "/turns", json={"request_id": str(uuid4()), "text": "上传附件",
@@ -139,7 +143,7 @@ def test_chat_uses_session_file_and_authorized_library_references(tmp_path):
                                                    "file_references": [reference], "library_ids": ["bound"]})
         assert '"done"' in result.text, result.text
         content = upstream[-1]["messages"][-1]["content"]
-        assert "命中知识片段" in content and "越权结果" not in content
+        assert "命中知识片段" in content and "越权结果" not in content and "未引用的知识片段" not in content
         assert "会话文件正文" in content
         turns = api.get(endpoint).json()["turns"]
         assert turns[-1]["libraries"] == [{"id": "bound", "name": "规章"}]
@@ -162,19 +166,19 @@ def test_chat_uses_session_file_and_authorized_library_references(tmp_path):
         })
         assert json.loads(retry.text.splitlines()[-1])["type"] == "done"
 
-        automatic = api.post(endpoint + "/turns", json={
+        ordinary = api.post(endpoint + "/turns", json={
             "request_id": str(uuid4()), "text": "请检索规章规定",
         })
-        assert '"done"' in automatic.text, automatic.text
+        assert '"done"' in ordinary.text, ordinary.text
+        assert "knowledge-auto" not in ordinary.text
         content = upstream[-1]["messages"][-1]["content"]
-        assert "命中知识片段" in content and "越权结果" not in content
-        assert "规章" in upstream[-1]["messages"][0]["content"]
-        assert {"list_knowledge_libraries", "search_knowledge"} <= {
+        assert content == "请检索规章规定"
+        assert {"list_knowledge_libraries", "search_knowledge"}.isdisjoint(
             tool["function"]["name"] for tool in upstream[-1]["tools"]
-        }
+        )
 
         tool_run = api.post(endpoint + "/turns", json={
-            "request_id": str(uuid4()), "text": "列出知识库",
+            "request_id": str(uuid4()), "text": "列出知识库", "library_ids": ["bound"],
         })
         assert '"done"' in tool_run.text, tool_run.text
         tool_results = {message["tool_call_id"]: json.loads(message["content"])
@@ -207,7 +211,7 @@ def test_chat_uses_session_file_and_authorized_library_references(tmp_path):
                                              "permission": "read"}).status_code == 200
         assert api.delete(grant_endpoint + "/agent/" + agent_id).status_code == 204
         assert api.get(grant_endpoint).json()["items"] == []
-        assert api.get("/api/v1/conversations/agents/" + agent_id).json()["libraries"] == []
+        assert api.get("/api/v1/conversations/agents/" + agent_id).json()["libraries"] == [{"id": "unmentioned", "name": "未引用"}]
         assert api.post(endpoint + "/turns", json={"request_id": str(uuid4()), "text": "已撤权",
                                                     "library_ids": ["bound"]}).status_code == 403
 
