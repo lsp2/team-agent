@@ -18,8 +18,8 @@ import { AgentSkillGroups } from './agent-skill-groups'
 import { SkillDetailLink } from './skill-detail-link'
 import { skillsApi, type SkillSummary } from './api'
 
-export function SkillsPage({ scope, canWrite, canShare, canManage }: {
-  scope: string; canWrite: boolean; canShare: boolean; canManage: boolean
+export function SkillsPage({ scope, userId, canWrite, canShare, canManage }: {
+  scope: string; userId: string; canWrite: boolean; canShare: boolean; canManage: boolean
 }) {
   const client = useQueryClient()
   const fileInput = useRef<HTMLInputElement>(null)
@@ -62,6 +62,11 @@ export function SkillsPage({ scope, canWrite, canShare, canManage }: {
     !hub || !term || [skill.name, skill.description, skill.creator_username].some(value => value?.toLocaleLowerCase().includes(term)),
   )
 
+  const sections = hub ? [
+    { title: '我发布的', rows: rows.filter(skill => skill.owner_id === userId) },
+    { title: '其他人发布的', rows: rows.filter(skill => skill.owner_id !== userId) },
+  ] : [{ title: '个人库', rows }]
+
   return <Tabs value={tab} onValueChange={setTab}>
     <TabsList aria-label='技能视图'>
       <TabsTrigger value='personal'>个人库</TabsTrigger>
@@ -93,40 +98,44 @@ export function SkillsPage({ scope, canWrite, canShare, canManage }: {
       </div>
       {list.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载技能…</p>}
       {list.isError && <Alert variant='destructive'><AlertDescription>{list.error.message}</AlertDescription></Alert>}
-      {list.isSuccess && <Table aria-label={hub ? 'SkillHub' : '个人库'}>
-        <TableHeader><TableRow><TableHead>技能名称</TableHead><TableHead>创建者</TableHead><TableHead>使用情况</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
-        <TableBody>
-          {rows.map(skill => <TableRow key={skill.id}>
-            <TableCell className='min-w-48'>
-              <div className='flex items-center gap-2'>
-                <SkillDetailLink scope={scope} skill={skill} />
-                {skill.is_builtin && <Badge variant='outline'>内置</Badge>}
-              </div>
-              {skill.description && <p className='max-w-md truncate text-sm text-muted-foreground'>{skill.description}</p>}
-            </TableCell>
-            <TableCell><ResourceCreator username={skill.creator_username} /></TableCell>
-            <TableCell><StatusBadge tone={skill.used ? 'success' : 'neutral'}>{skill.used ? '已绑定' : '未使用'}</StatusBadge></TableCell>
-            <TableCell><div className='flex flex-wrap items-center justify-end gap-2'>
-              {hub && (skill.is_added ? (
-                <Tooltip>
-                  <TooltipTrigger asChild><span role='img' aria-label='已添加到个人库' tabIndex={0}>
-                    <CircleCheck className='size-4 text-muted-foreground' aria-hidden='true' />
-                  </span></TooltipTrigger>
-                  <TooltipContent>已添加到个人库</TooltipContent>
-                </Tooltip>
-              ) : canWrite && <Button size='sm' variant='outline' disabled={mutation.isPending}
-                onClick={() => mutation.mutate({ run: () => skillsApi.addToLibrary(skill.id), message: '已添加到个人库' })}><Plus />添加到个人库</Button>)}
-              {!hub && canWrite && canShare && !skill.is_builtin && <Button size='sm' variant='outline' disabled={mutation.isPending}
-                onClick={() => mutation.mutate({ run: () => skillsApi.publish(skill.id), message: '已共享到 SkillHub' })}><Share2 />共享</Button>}
-              {skill.can_delete && (canWrite || canManage) && <Button size='icon-sm' variant='destructive' aria-label={'删除 ' + skill.name}
-                disabled={mutation.isPending} onClick={() => setRemoving(skill)}><Trash2 /></Button>}
-            </div></TableCell>
-          </TableRow>)}
-          {!rows.length && <TableRow><TableCell colSpan={4} className='h-24 text-center text-muted-foreground'>暂无结果</TableCell></TableRow>}
-        </TableBody>
-      </Table>}
+      {list.isSuccess && sections.map(section => <section key={section.title} className='space-y-2'>
+        {hub && <h2 className='text-sm font-medium'>{section.title}</h2>}
+        <Table aria-label={section.title}>
+          <TableHeader><TableRow><TableHead>技能名称</TableHead><TableHead>创建者</TableHead><TableHead>使用情况</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
+          <TableBody>
+            {section.rows.map(skill => <TableRow key={skill.id}>
+              <TableCell className='min-w-48'>
+                <div className='flex items-center gap-2'>
+                  <SkillDetailLink scope={scope} skill={skill} />
+                  {skill.is_builtin && <Badge variant='outline'>内置</Badge>}
+                  {!hub && skill.from_skillhub && <Badge variant='secondary'>来自 SkillHub</Badge>}
+                </div>
+                {skill.description && <p className='max-w-md truncate text-sm text-muted-foreground'>{skill.description}</p>}
+              </TableCell>
+              <TableCell><ResourceCreator username={skill.creator_username} /></TableCell>
+              <TableCell><StatusBadge tone={skill.used ? 'success' : 'neutral'}>{skill.used ? '已绑定' : '未使用'}</StatusBadge></TableCell>
+              <TableCell><div className='flex flex-wrap items-center justify-end gap-2'>
+                {hub && (skill.is_added ? (
+                  <Tooltip>
+                    <TooltipTrigger asChild><span role='img' aria-label='已添加到个人库' tabIndex={0}>
+                      <CircleCheck className='size-4 text-muted-foreground' aria-hidden='true' />
+                    </span></TooltipTrigger>
+                    <TooltipContent>已添加到个人库</TooltipContent>
+                  </Tooltip>
+                ) : canWrite && <Button size='sm' variant='outline' disabled={mutation.isPending}
+                  onClick={() => mutation.mutate({ run: () => skillsApi.addToLibrary(skill.id), message: '已添加到个人库' })}><Plus />添加到个人库</Button>)}
+                {!hub && canWrite && canShare && !skill.is_builtin && !skill.from_skillhub && <Button size='sm' variant='outline' disabled={mutation.isPending}
+                  onClick={() => mutation.mutate({ run: () => skillsApi.publish(skill.id), message: '已共享到 SkillHub' })}><Share2 />共享</Button>}
+                {skill.can_delete && (canWrite || canManage) && <Button size='icon-sm' variant='destructive' aria-label={'删除 ' + skill.name}
+                  disabled={mutation.isPending} onClick={() => setRemoving(skill)}><Trash2 /></Button>}
+              </div></TableCell>
+            </TableRow>)}
+            {!section.rows.length && <TableRow><TableCell colSpan={4} className='h-24 text-center text-muted-foreground'>暂无结果</TableCell></TableRow>}
+          </TableBody>
+        </Table>
+      </section>)}
     </TabsContent>
-    <TabsContent value='agents' className='mt-4'><AgentSkillGroups scope={scope} canWrite={canWrite} /></TabsContent>
+    <TabsContent value='agents' className='mt-4'><AgentSkillGroups scope={scope} /></TabsContent>
     {removing && <DeleteConfirmation title='删除技能' name={removing.name}
       consequence='当前引用此技能的智能体将解除绑定。' close={() => setRemoving(undefined)}
       remove={() => mutation.mutateAsync({ run: () => skillsApi.remove(removing.id), message: '已删除技能' }).then(() => undefined)} />}

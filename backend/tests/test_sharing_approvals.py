@@ -152,25 +152,30 @@ def test_destructive_team_requests_apply_only_after_approval_and_protect_members
     assert api.get(path).status_code == 404
 
 
-def test_private_dependencies_block_shared_agent_and_skill_unshare_removes_all_bindings(client):
+def test_private_libraries_block_sharing_and_hub_deletion_preserves_the_personal_skill(client):
     api, factory = client
     with factory.begin() as db:
         db.add(SkillRecord(id="skill", tenant_id="tenant", owner_id="developer", name="Test skill",
                            description="", content="Test content", source="tenant", visibility="private"))
-    library_response = api.post("/libraries", json={"name": "Private library"})
-    library_id = library_response.json()["id"]
-    for capabilities in ({"skills": ["skill"]}, {"knowledge_bases": [library_id]}):
-        assert api.post("/agents", json={"name": "Denied", "visibility": "team", "capabilities": capabilities}).status_code == 422
-    assert api.post("/skills/skill/publish").status_code == 200
-    pending = create_agent(api)
+    library_id = api.post("/libraries", json={"name": "Private library"}).json()["id"]
+    assert api.post("/agents", json={
+        "name": "Denied", "visibility": "team", "capabilities": {"knowledge_bases": [library_id]},
+    }).status_code == 422
+    pending = create_agent(api, capabilities={"skills": ["skill"]})
     binding_path = "/skills/agents/" + pending["id"] + "/skill"
     assert api.put(binding_path, json={"enabled": True}).status_code == 409
+    assert api.get("/skills?library=hub").json()["items"] == []
+    assert decide(api, latest(api, pending["id"])).status_code == 200
+    shared, = api.get("/skills?library=hub").json()["items"]
+    assert shared["id"] != "skill"
+
     owner = create_agent(api, "private", capabilities={"skills": ["skill"]})
     other = api.post("/agents", headers=headers("peer"), json={
-        "name": "Peer", "capabilities": {"skills": ["skill"]},
+        "name": "Peer", "capabilities": {"skills": [shared["id"]]},
     }).json()
-    assert api.post("/skills/skill/publish?shared=false").status_code == 200
-    for row, actor in ((owner, "developer"), (other, "peer")):
+    assert api.delete("/skills/" + shared["id"]).status_code == 204
+    assert api.get("/agents/" + owner["id"]).json()["capabilities"]["skills"] == ["skill"]
+    for row, actor in ((pending, "developer"), (other, "peer")):
         assert api.get("/agents/" + row["id"], headers=headers(actor)).json()["capabilities"]["skills"] == []
 
 

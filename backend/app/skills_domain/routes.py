@@ -188,7 +188,7 @@ def _skill_summary(row: SkillRecord, principal: Principal, used: bool, creator_u
         creator_username = principal.username or None
     return SkillSummary(id=row.id, name=row.name, description=row.description,
                         source="team" if row.visibility == "team" else "personal",
-                        is_builtin=row.source == "builtin", is_added=added,
+                        is_builtin=row.source == "builtin", from_skillhub=row.from_skillhub, is_added=added,
                         can_delete=_can_delete(row, principal), owner_id=row.owner_id, used=used,
                         creator_username=creator_username, can_edit=row.owner_id == principal.user_id)
 
@@ -545,14 +545,15 @@ def list_agents(request: Request, principal: Principal = Reader,
 def agent_skills(agent_id: str, request: Request, principal: Principal = Reader):
     with _session(_db(request)) as session:
         _owned_agent(session, principal, agent_id)
-        rows = session.execute(select(SkillRecord, SkillBinding.enabled).join(
+        rows = session.scalars(select(SkillRecord).join(
             SkillBinding, and_(SkillBinding.skill_id == SkillRecord.id,
                                SkillBinding.tenant_id == SkillRecord.tenant_id)
         ).where(SkillBinding.tenant_id == principal.tenant_id, SkillBinding.agent_id == agent_id,
-                *_principal_visible(principal)).order_by(SkillRecord.name)).all()
+                SkillBinding.enabled.is_(True), *_principal_visible(principal)).order_by(SkillRecord.name, SkillRecord.id)).all()
         return AgentSkills(agent_id=agent_id, items=[
-            {"id": skill.id, "name": skill.name, "description": skill.description, "enabled": enabled}
-            for skill, enabled in rows
+            {"id": skill.id, "name": skill.name, "description": skill.description, "enabled": True,
+             "source": "team" if skill.visibility == "team" else "personal", "is_builtin": skill.source == "builtin"}
+            for skill in rows
         ])
 
 

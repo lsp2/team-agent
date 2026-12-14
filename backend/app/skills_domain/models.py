@@ -27,6 +27,10 @@ class SkillRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
+    @property
+    def from_skillhub(self) -> bool:
+        return self.visibility == "private" and self.copied_from is not None
+
 
 class SkillBinding(Base):
     __tablename__ = "skill_agent_bindings"

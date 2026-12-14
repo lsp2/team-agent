@@ -29,6 +29,7 @@ class SkillSummary(Payload):
     description: str
     source: Literal["personal", "team"]
     is_builtin: bool
+    from_skillhub: bool = False
     is_added: bool = False
     can_delete: bool = False
     owner_id: str
@@ -64,6 +65,8 @@ class SkillBindingView(Payload):
     name: str
     description: str
     enabled: bool
+    source: Literal["personal", "team"]
+    is_builtin: bool
 
 
 class AgentSkills(Payload):

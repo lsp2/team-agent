@@ -17,6 +17,8 @@ def lock_selectable_skill_ids(session, principal, references):
 
 
 def copy_skill(session, skill, owner_id, visibility, *, request=None):
+    if visibility == "team" and skill.from_skillhub:
+        raise HTTPException(422, "从 SkillHub 添加的技能不能再次共享")
     existing = session.scalar(select(SkillRecord).where(
         SkillRecord.tenant_id == skill.tenant_id, SkillRecord.owner_id == owner_id,
         SkillRecord.visibility == visibility, SkillRecord.copied_from == skill.id,
@@ -47,14 +49,23 @@ def team_skill_ids(session, tenant_id, owner_id, references, *, publish, request
     ).order_by(SkillRecord.id).with_for_update())}
     if rows.keys() != set(references):
         raise HTTPException(422, "团队版包含当前无法共享的技能")
+    hub_sources = {skill.copied_from for skill in rows.values() if skill.from_skillhub}
+    if hub_sources:
+        available = set(session.scalars(select(SkillRecord.id).where(
+            SkillRecord.tenant_id == tenant_id, SkillRecord.visibility == "team", SkillRecord.id.in_(hub_sources),
+        )))
+        if available != hub_sources:
+            raise HTTPException(422, "团队版绑定的部分技能已从 SkillHub 移除，请替换后再发布")
+
     result = []
     for skill_id in references:
         skill = rows[skill_id]
-        if publish and skill.visibility != "team" and skill.source != "builtin":
-            original = session.get(SkillRecord, skill.copied_from) if skill.copied_from else None
-            skill = (original if original and original.tenant_id == tenant_id and original.visibility == "team"
-                     else copy_skill(session, skill, owner_id, "team", request=request))
-        result.append(skill.id)
+        if publish and skill.from_skillhub:
+            result.append(skill.copied_from)
+        elif publish and skill.visibility != "team" and skill.source != "builtin":
+            result.append(copy_skill(session, skill, owner_id, "team", request=request).id)
+        else:
+            result.append(skill.id)
     return list(dict.fromkeys(result))
 
 

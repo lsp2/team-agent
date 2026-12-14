@@ -191,11 +191,14 @@ def test_publish_and_agent_binding_are_tenant_scoped_and_update_agent_capabiliti
     enabled = api.put(PREFIX + f"/agents/{agent_id}/{imported['id']}", json={"enabled": True})
     assert enabled.status_code == 200, enabled.text
     assert api.get(PREFIX + "/agents?filter=enabled").json()["items"][0]["enabled_bindings"] == 1
-    assert api.get(PREFIX + f"/agents/{agent_id}").json()["items"][0]["enabled"] is True
+    bound_skill, = api.get(PREFIX + f"/agents/{agent_id}").json()["items"]
+    assert bound_skill["id"] == imported["id"] and bound_skill["enabled"] is True
+    assert bound_skill["source"] == "personal" and not bound_skill["is_builtin"]
     with session_factory() as db:
         assert imported["id"] in db.get(AgentRecord, agent_id).capabilities["skills"]
     disabled = api.put(PREFIX + f"/agents/{agent_id}/{imported['id']}", json={"enabled": False})
     assert disabled.status_code == 200
+    assert api.get(PREFIX + f"/agents/{agent_id}").json()["items"] == []
     assert api.get(PREFIX + "?filter=unused&library=personal").json()["items"] == []
     assert api.get(PREFIX + "?library=personal").json()["items"][0]["used"] is True
     assert api.put(PREFIX + f"/agents/{agent_id}/{imported['id']}", json={"enabled": False},
@@ -310,3 +313,39 @@ def test_builtin_skill_cannot_be_deleted_or_shared(client):
     assert detail["is_builtin"] and not detail["can_delete"]
     assert api.delete(PREFIX + f"/{skill_id}", headers={"x-skill-manager": "yes"}).status_code == 403
     assert api.post(PREFIX + f"/{skill_id}/publish").status_code == 422
+
+
+def test_skillhub_copy_cannot_be_reshared_or_recreated_by_team_publication(client):
+    api, _, actors = client
+    member = {"x-test-user": "b"}
+    imported = api.post(PREFIX + "/import/zip?filename=custom.md", content=SKILL).json()
+    assert not imported["from_skillhub"]
+    shared = api.post(PREFIX + f"/{imported['id']}/publish").json()
+    assert not shared["from_skillhub"] and shared["owner_id"] == actors["a"]
+    personal = api.post(PREFIX + f"/{shared['id']}/add-to-library", headers=member).json()
+    assert personal["from_skillhub"] and personal["owner_id"] == actors["b"]
+    items = api.get(PREFIX + "?library=personal", headers=member).json()["items"]
+    assert [(item["id"], item["from_skillhub"]) for item in items] == [(personal["id"], True)]
+    assert api.post(PREFIX + f"/{personal['id']}/publish", headers=member).status_code == 422
+
+    agents_path = "/api/v1/agents"
+    original = api.post(agents_path, headers=member, json={
+        "name": "Personal", "status": "published", "capabilities": {"skills": [personal["id"]]},
+    }).json()
+    share_path = agents_path + f"/{original['id']}/share"
+    payload = {"name": "Team", "version": original["version"]}
+    direct = api.post(share_path, headers=member, json={**payload, "direct": True})
+    assert direct.status_code == 201, direct.text
+    assert direct.json()["capabilities"]["skills"] == [shared["id"]]
+    pending = api.post(share_path, headers=member, json=payload)
+    assert pending.status_code == 201, pending.text
+    assert [item["id"] for item in api.get(PREFIX + "?library=hub").json()["items"]] == [shared["id"]]
+
+    assert api.delete(PREFIX + f"/{shared['id']}").status_code == 204
+    detail = api.get(PREFIX + f"/{personal['id']}", headers=member).json()
+    assert detail["from_skillhub"] and detail["content"] == SKILL
+    assert api.post(PREFIX + f"/{personal['id']}/publish", headers=member).status_code == 422
+    assert api.post(share_path, headers=member, json=payload).status_code == 422
+    approval = pending.json()["withdraw_approval_id"]
+    assert api.patch(f"/api/v1/approvals/{approval}", json={"status": "approved", "version": 1}).status_code == 422
+    assert api.get(PREFIX + "?library=hub").json()["items"] == []
