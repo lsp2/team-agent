@@ -19,6 +19,7 @@ export function TablePagination({ page, pageCount, hasNext, pending = false, onP
 
   const navigation = (target: number, enabled: boolean) => ({
     href: enabled ? window.location.href : undefined,
+    className: enabled ? 'cursor-pointer' : undefined,
     'aria-disabled': !enabled || undefined,
     onClick: (event: React.MouseEvent<HTMLAnchorElement>) => {
       event.preventDefault()
