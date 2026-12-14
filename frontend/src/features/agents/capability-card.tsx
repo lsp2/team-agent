@@ -1,16 +1,18 @@
 import { useId, type ReactNode } from 'react'
-import { ResourceCreator } from '@/components/username-avatar'
+import { UsernameAvatar } from '@/components/username-avatar'
 import {
   Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle,
 } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
+import { formatTableDate } from '@/lib/table-date'
 import { cn } from '@/lib/utils'
 
 type CapabilityCardProps = {
   title: string
   description?: string
   creator?: string | null
+  createdAt?: string
   checked: boolean
   disabled?: boolean
   onCheckedChange: (checked: boolean) => void
@@ -18,7 +20,7 @@ type CapabilityCardProps = {
 }
 
 export function CapabilityCard({
-  title, description, creator, checked, disabled, onCheckedChange, children,
+  title, description, creator, createdAt, checked, disabled, onCheckedChange, children,
 }: CapabilityCardProps) {
   const id = useId()
 
@@ -38,10 +40,14 @@ export function CapabilityCard({
         {description && <CardDescription className='col-span-2 break-words text-xs'>{description}</CardDescription>}
       </CardHeader>
       {children && <CardContent className='min-w-0 px-3'>{children}</CardContent>}
-      {creator !== undefined && (
-        <CardFooter className='mt-auto gap-2 border-t px-3 pt-2.5'>
-          <span className='shrink-0 text-xs text-muted-foreground'>创建者</span>
-          <ResourceCreator username={creator} />
+      {(creator !== undefined || createdAt) && (
+        <CardFooter className='mt-auto flex-wrap items-center gap-2 border-t px-3 pt-2.5'>
+          {creator !== undefined && <span className='flex min-w-0 items-center gap-2' title='创建者'>
+            <UsernameAvatar username={creator || '未记录'} />
+            <span className='max-w-36 truncate text-sm'>{creator || '未记录'}</span>
+          </span>}
+          {createdAt && <time className='text-xs text-muted-foreground' dateTime={createdAt}
+            title='创建时间'>{formatTableDate(createdAt)}</time>}
         </CardFooter>
       )}
     </Card>

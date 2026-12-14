@@ -253,8 +253,9 @@ def _insert(session, principal, values, payload, *, request: Request, audit_acti
     action = None
     if row.status == "pending":
         action = submit(session, principal, "agent", row.id, row.name, "publish")
-    record(session, request, action=audit_action, kind="新增", target_type="agent", target_id=row.id,
-           target_name=row.name, changes={"visibility": row.visibility, "skills": row.capabilities.get("skills", [])})
+    if row.visibility in ("team", "template"):
+        record(session, request, action=audit_action, kind="新增", target_type="agent", target_id=row.id,
+               target_name=row.name, changes={"visibility": row.visibility, "skills": row.capabilities.get("skills", [])})
     session.commit()
     return _detail(row, principal, pending_action=action)
 
@@ -335,8 +336,9 @@ def edit_agent(agent_id: str, request: Request, payload: EditFields, principal: 
             sync_agent_skill_bindings(session, row, ids)
         approval = submit(session, principal, "agent", row.id, row.name, action) if action else None
         creators = identities_by_id(session, principal.tenant_id, [row.owner_id])
-        record(session, request, action="agent.update", kind="变更", target_type="agent", target_id=row.id,
-               target_name=row.name, changes={"visibility": row.visibility, "skills": row.capabilities.get("skills", [])})
+        if row.visibility in ("team", "template"):
+            record(session, request, action="agent.update", kind="变更", target_type="agent", target_id=row.id,
+                   target_name=row.name, changes={"visibility": row.visibility, "skills": row.capabilities.get("skills", [])})
         session.commit()
         return _detail(row, principal, creators.get(row.owner_id), approval)
 
@@ -364,8 +366,9 @@ def delete_agent(agent_id: str, request: Request, principal: Writer, version: An
             raise _conflict()
         check_delete_mode(mode, expected_mode)
         reject_member_change(session, row, principal)
-        record(session, request, action="agent.delete", kind="删除", target_type="agent", target_id=row.id,
-               target_name=row.name, changes={"mode": mode})
+        if row.visibility in ("team", "template"):
+            record(session, request, action="agent.delete", kind="删除", target_type="agent", target_id=row.id,
+                   target_name=row.name, changes={"mode": mode})
         if mode == "approval":
             submit(session, principal, "agent", row.id, row.name, "delete")
             status = 202

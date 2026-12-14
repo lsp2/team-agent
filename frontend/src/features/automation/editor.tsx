@@ -15,6 +15,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
+import { formatTableDate } from '@/lib/table-date'
 import { chatApi } from '@/features/chat/api'
 import { automationApi, type AutomationAgent, type Schedule, type Task } from './api'
 import { frequencyLabels, periodLabels, unitLabels, weekdayLabels } from './schedule'
@@ -204,6 +205,7 @@ export function TaskEditor({ task, agents, initialAgentId, timezone, close, onSa
                                 {skill.is_builtin && <Badge variant='outline'>内置</Badge>}
                                 <ScopeBadge scope={skill.source === 'team' ? 'team' : 'private'} />
                                 {!skill.is_builtin && <ResourceCreator username={skill.creator_username} />}
+                                <span className='text-xs text-muted-foreground'>创建时间 <time dateTime={skill.created_at}>{formatTableDate(skill.created_at)}</time></span>
                               </div>
                             </ItemContent>
                             <ItemActions className='w-4 shrink-0' aria-hidden='true'>

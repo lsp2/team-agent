@@ -14,15 +14,17 @@ type Resource = {
   id: string
   name: string
   description: string
+  creator?: { display_name?: string } | null
   creator_username?: string | null
+  created_at?: string
   source?: string
   is_builtin?: boolean
   visibility?: string
 }
 const visibilityNames: Record<string, string> = { shared: '共享', tenant: '租户' }
 
-export function ResourcePicker({ kind, selected, disabled, onToggle }: {
-  kind: 'skills' | 'knowledge_bases'; selected: string[]; disabled: boolean
+export function ResourcePicker({ kind, visibility, selected, disabled, onToggle }: {
+  kind: 'skills' | 'knowledge_bases'; visibility?: string; selected: string[]; disabled: boolean
   onToggle: (id: string, checked: boolean) => void
 }) {
   const [query, setQuery] = useState('')
@@ -36,11 +38,13 @@ export function ResourcePicker({ kind, selected, disabled, onToggle }: {
   const items: Resource[] = current.data?.items ?? []
   const term = query.trim().toLocaleLowerCase()
   const title = isSkills ? '技能' : '知识库'
+  const scopeSource = isSkills && visibility ? (visibility === 'private' || visibility === 'private_template' ? 'personal' : 'team') : undefined
   const visible = items.filter((item) => {
-    const matchesText = !term || [item.name, item.description, item.id, item.creator_username]
+    const matchesText = !term || [item.name, item.description, item.id, item.creator?.display_name, item.creator_username]
       .join(' ').toLocaleLowerCase().includes(term)
+    const matchesScope = !scopeSource || item.source === scopeSource
     const matchesFilter = filter === 'all' || filter === item.visibility || filter === item.source
-    return matchesText && matchesFilter
+    return matchesText && matchesScope && matchesFilter
   })
 
   useEffect(() => {
@@ -52,17 +56,15 @@ export function ResourcePicker({ kind, selected, disabled, onToggle }: {
       <div className='flex flex-wrap items-center gap-2'>
         <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={'搜索' + title}
           aria-label={'搜索' + title} className='min-w-32 flex-1' />
-        <Select value={filter} onValueChange={setFilter}>
+        {!isSkills && <Select value={filter} onValueChange={setFilter}>
           <SelectTrigger aria-label={'筛选' + title}><SelectValue /></SelectTrigger>
           <SelectContent>
-            <SelectItem value='all'>{isSkills ? '全部来源' : '全部可见性'}</SelectItem>
-            <SelectItem value={isSkills ? 'personal' : 'private'}>个人</SelectItem>
-            {isSkills ? <SelectItem value='team'>团队</SelectItem> : <>
-              <SelectItem value='tenant'>租户</SelectItem>
-              <SelectItem value='shared'>共享</SelectItem>
-            </>}
+            <SelectItem value='all'>全部可见性</SelectItem>
+            <SelectItem value='private'>个人</SelectItem>
+            <SelectItem value='tenant'>租户</SelectItem>
+            <SelectItem value='shared'>共享</SelectItem>
           </SelectContent>
-        </Select>
+        </Select>}
         <span className='text-xs text-muted-foreground'>已选 {selected.length}</span>
       </div>
 
@@ -72,7 +74,9 @@ export function ResourcePicker({ kind, selected, disabled, onToggle }: {
         <div className='grid min-w-0 gap-3 sm:grid-cols-2'>
           {visible.map((item) => (
             <CapabilityCard key={item.id} title={item.name} description={item.description}
-              creator={item.creator_username ?? null} checked={selected.includes(item.id)}
+              creator={isSkills ? item.creator?.display_name ?? item.creator_username ?? null : item.creator_username ?? null}
+              createdAt={isSkills ? item.created_at : undefined}
+              checked={selected.includes(item.id)}
               disabled={disabled} onCheckedChange={(checked) => onToggle(item.id, checked)}>
               <div className='flex flex-wrap gap-1.5'>
                 {item.source && <ScopeBadge scope={item.source === 'team' ? 'team' : 'private'} />}

@@ -3,8 +3,8 @@ import { useRef, useState, type FormEvent } from 'react'
 import { CircleCheck, FileArchive, Link2, Plus, Share2, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
+import { formatTableDate } from '@/lib/table-date'
 import { UserDisplay } from '@/components/user-display'
-import { StatusBadge } from '@/components/status-badge'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
@@ -17,7 +17,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { AgentSkillGroups } from './agent-skill-groups'
 import { SkillDetailLink } from './skill-detail-link'
-import { skillsApi, type SkillSummary } from './api'
+import { skillsApi, type PublishCheck, type SkillSummary } from './api'
 
 export function SkillsPage({ scope, userId, canWrite, canShare, canManage }: {
   scope: string; userId: string; canWrite: boolean; canShare: boolean; canManage: boolean
@@ -30,7 +30,7 @@ export function SkillsPage({ scope, userId, canWrite, canShare, canManage }: {
   const [search, setSearch] = useState('')
   const [url, setUrl] = useState('')
   const [file, setFile] = useState<File>()
-  const [sharing, setSharing] = useState<SkillSummary>()
+  const [sharing, setSharing] = useState<{ skill: SkillSummary; check: PublishCheck }>()
   const [removing, setRemoving] = useState<SkillSummary>()
   const hub = tab === 'hub'
   const library = hub ? 'hub' : 'personal'
@@ -51,7 +51,7 @@ export function SkillsPage({ scope, userId, canWrite, canShare, canManage }: {
   })
   const shareCheck = useMutation({
     mutationFn: (skill: SkillSummary) => skillsApi.checkPublish(skill.id),
-    onSuccess: (_, skill) => setSharing(skill),
+    onSuccess: (check, skill) => setSharing({ skill, check }),
     onError: error => toast.error(error.message),
   })
 
@@ -110,7 +110,7 @@ export function SkillsPage({ scope, userId, canWrite, canShare, canManage }: {
       {list.isSuccess && sections.map(section => <section key={section.title} className='space-y-2'>
         {hub && <h2 className='text-sm font-medium'>{section.title}</h2>}
         <Table aria-label={section.title}>
-          <TableHeader><TableRow><TableHead>技能名称</TableHead><TableHead>创建者</TableHead><TableHead>使用情况</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
+          <TableHeader><TableRow><TableHead>技能名称</TableHead><TableHead>创建者</TableHead><TableHead>创建时间</TableHead><TableHead>绑定智能体</TableHead><TableHead className='w-px whitespace-nowrap text-right'>操作</TableHead></TableRow></TableHeader>
           <TableBody>
             {section.rows.map(skill => <TableRow key={skill.id}>
               <TableCell className='min-w-48'>
@@ -130,20 +130,22 @@ export function SkillsPage({ scope, userId, canWrite, canShare, canManage }: {
                 {skill.description && <p className='max-w-md truncate text-sm text-muted-foreground'>{skill.description}</p>}
               </TableCell>
               <TableCell><UserDisplay user={skill.creator} fallbackUsername={skill.creator_username} /></TableCell>
-              <TableCell><StatusBadge tone={skill.used ? 'success' : 'neutral'}>{skill.used ? '已绑定' : '未使用'}</StatusBadge></TableCell>
-              <TableCell><div className='flex flex-wrap items-center justify-end gap-2'>
+              <TableCell className='whitespace-nowrap'><time dateTime={skill.created_at}>{formatTableDate(skill.created_at)}</time></TableCell>
+              <TableCell className='tabular-nums'>{skill.bound_agents}</TableCell>
+              <TableCell className='whitespace-nowrap'><div className='flex items-center justify-end gap-2'>
                 {hub && !skill.is_added && canWrite && <Button size='sm' variant='outline' disabled={mutation.isPending}
                   onClick={() => mutation.mutate({ run: () => skillsApi.addToLibrary(skill.id), message: '已添加到个人库' })}><Plus />添加到个人库</Button>}
-                {!hub && canWrite && canShare && !skill.is_builtin && !skill.from_skillhub && <Button size='sm' variant='outline'
+                {!hub && canWrite && canShare && !skill.is_builtin && !skill.from_skillhub && <Button size='icon-sm' variant='outline'
+                  aria-label={'共享 ' + skill.name} title='共享到 SkillHub'
                   disabled={mutation.isPending || shareCheck.isPending} onClick={event => {
                     shareTrigger.current = event.currentTarget
                     shareCheck.mutate(skill)
-                  }}><Share2 />共享</Button>}
+                  }}><Share2 /></Button>}
                 {skill.can_delete && (canWrite || canManage) && <Button size='icon-sm' variant='destructive' aria-label={'删除 ' + skill.name}
                   disabled={mutation.isPending} onClick={() => setRemoving(skill)}><Trash2 /></Button>}
               </div></TableCell>
             </TableRow>)}
-            {!section.rows.length && <TableRow><TableCell colSpan={4} className='h-24 text-center text-muted-foreground'>暂无结果</TableCell></TableRow>}
+            {!section.rows.length && <TableRow><TableCell colSpan={5} className='h-24 text-center text-muted-foreground'>暂无结果</TableCell></TableRow>}
           </TableBody>
         </Table>
       </section>)}
@@ -155,14 +157,28 @@ export function SkillsPage({ scope, userId, canWrite, canShare, canManage }: {
         shareTrigger.current?.focus()
       }}>
         <AlertDialogHeader>
-          <AlertDialogTitle>共享到 SkillHub</AlertDialogTitle>
-          <AlertDialogDescription>名称检查通过。共享后，同一租户的成员可以使用「{sharing.name}」。</AlertDialogDescription>
+          <AlertDialogTitle>{sharing.check.status === 'duplicate' ? '覆盖 SkillHub 同名技能'
+            : sharing.check.status === 'blocked' ? '无法共享到 SkillHub' : '共享到 SkillHub'}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {sharing.check.status === 'duplicate'
+              ? `SkillHub 已有你发布的同名技能「${sharing.check.conflict_name ?? sharing.skill.name}」，共享将用当前个人技能覆盖 SkillHub 中的现有技能。`
+              : sharing.check.status === 'blocked'
+                ? `当前技能与 SkillHub 中他人发布的「${sharing.check.conflict_name ?? sharing.skill.name}」同名，无法共享。`
+                : `名称检查通过。共享后，同一租户的成员可以使用「${sharing.skill.name}」。`}
+          </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel asChild><Button variant='outline' disabled={mutation.isPending}>取消</Button></AlertDialogCancel>
-          <Button disabled={mutation.isPending} onClick={() => mutation.mutate({
-            run: () => skillsApi.publish(sharing.id), message: '已共享到 SkillHub',
-          }, { onSuccess: () => setSharing(undefined) })}>{mutation.isPending ? '共享中…' : '确认共享'}</Button>
+          {sharing.check.status === 'blocked'
+            ? <AlertDialogCancel asChild><Button variant='outline'>知道了</Button></AlertDialogCancel>
+            : <>
+              <AlertDialogCancel asChild><Button variant='outline' disabled={mutation.isPending}>取消</Button></AlertDialogCancel>
+              <Button disabled={mutation.isPending} onClick={() => mutation.mutate({
+                run: () => skillsApi.publish(sharing.skill.id, sharing.check.status === 'duplicate'),
+                message: sharing.check.status === 'duplicate' ? '已覆盖 SkillHub 同名技能' : '已共享到 SkillHub',
+              }, { onSuccess: () => setSharing(undefined) })}>
+                {mutation.isPending ? '处理中…' : sharing.check.status === 'duplicate' ? '确认覆盖并共享' : '确认共享'}
+              </Button>
+            </>}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>}

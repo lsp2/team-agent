@@ -1,3 +1,5 @@
+import { AtSign, ShieldCheck, UserRound } from 'lucide-react'
+
 import { UsernameAvatar } from '@/components/username-avatar'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
 import { roleLabel } from '@/features/identity/governance'
@@ -22,14 +24,30 @@ export function UserDisplay({ user, fallbackUsername, roleTitle = '角色' }: {
     <HoverCardTrigger asChild>
       <button type='button' className='flex min-w-0 items-center gap-2 text-start'>
         <UsernameAvatar username={displayName} />
-        <span className='max-w-36 break-words font-medium'>{displayName}</span>
+        <span className='max-w-36 truncate font-medium'>{displayName}</span>
       </button>
     </HoverCardTrigger>
-    <HoverCardContent align='start'>
-      <dl className='grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5'>
-        <dt className='text-muted-foreground'>显示名</dt><dd className='break-words'>{displayName}</dd>
-        {username && <><dt className='text-muted-foreground'>邮箱或用户名</dt><dd className='break-all'>{username}</dd></>}
-        {user?.role && <><dt className='text-muted-foreground'>{roleTitle}</dt><dd className='break-words'>{roleLabel(user.role)}</dd></>}
+    <HoverCardContent align='start' className='w-auto max-w-[calc(100vw-2rem)]'>
+      <dl className='grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1.5 whitespace-nowrap'>
+        <dt className='flex text-muted-foreground' title='显示名'>
+          <UserRound className='size-4' aria-hidden='true' />
+          <span className='sr-only'>显示名</span>
+        </dt>
+        <dd className='whitespace-nowrap'>{displayName}</dd>
+        {username && <>
+          <dt className='flex text-muted-foreground' title='邮箱或用户名'>
+            <AtSign className='size-4' aria-hidden='true' />
+            <span className='sr-only'>邮箱或用户名</span>
+          </dt>
+          <dd className='whitespace-nowrap'>{username}</dd>
+        </>}
+        {user?.role && <>
+          <dt className='flex text-muted-foreground' title={roleTitle}>
+            <ShieldCheck className='size-4' aria-hidden='true' />
+            <span className='sr-only'>{roleTitle}</span>
+          </dt>
+          <dd className='whitespace-nowrap'>{roleLabel(user.role)}</dd>
+        </>}
       </dl>
     </HoverCardContent>
   </HoverCard>

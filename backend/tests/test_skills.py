@@ -363,7 +363,7 @@ def test_skillhub_rejects_duplicate_names_after_successful_preflight(client):
     another_tenant = api.post(PREFIX + "/import/zip?filename=other.md", headers=outsider, content=SKILL).json()
     candidates = [(first, {}), (second, member)]
     for skill, actor in candidates:
-        assert api.get(PREFIX + f"/{skill['id']}/publish-check", headers=actor).status_code == 204
+        assert api.get(PREFIX + f"/{skill['id']}/publish-check", headers=actor).json()["status"] == "ok"
 
     def publish(skill, actor):
         return api.post(PREFIX + f"/{skill['id']}/publish", headers=actor)
@@ -375,15 +375,15 @@ def test_skillhub_rejects_duplicate_names_after_successful_preflight(client):
 
     for (skill, actor), response in zip(candidates, responses):
         check = api.get(PREFIX + f"/{skill['id']}/publish-check", headers=actor)
-        assert check.status_code == 409
+        assert check.status_code == 200
         if response.status_code == 200:
-            assert "已共享" in check.json()["detail"]
+            assert check.json()["status"] == "duplicate"
             assert publish(skill, actor).json()["id"] == response.json()["id"]
         else:
-            assert "同名技能" in check.json()["detail"]
+            assert check.json()["status"] == "blocked"
 
     assert len(api.get(PREFIX + "?library=hub").json()["items"]) == 1
-    assert api.get(PREFIX + f"/{another_tenant['id']}/publish-check", headers=outsider).status_code == 204
+    assert api.get(PREFIX + f"/{another_tenant['id']}/publish-check", headers=outsider).json()["status"] == "ok"
     assert publish(another_tenant, outsider).status_code == 200
 
 
@@ -407,3 +407,30 @@ def test_team_approval_rechecks_skillhub_names_and_rejects_duplicate_draft_bindi
     assert decision.status_code == 409 and "同名技能" in decision.json()["detail"]
     assert api.get(endpoint + f"/{pending.json()['id']}", headers=member).json()["status"] == "pending"
     assert len(api.get(PREFIX + "?library=hub").json()["items"]) == 1
+
+
+def test_hub_conflict_allows_owner_overwrite_and_blocks_other_publishers(client):
+    api, _, _ = client
+    member = {"x-test-user": "b"}
+    first = api.post(PREFIX + "/import/zip?filename=first.md", content=SKILL).json()
+    shared = api.post(PREFIX + f"/{first['id']}/publish").json()
+
+    updated = api.post(PREFIX + "/import/zip?filename=second.md",
+                       content=SKILL.replace("Do not execute.", "Updated body.")).json()
+    conflicts = api.post(PREFIX + "/hub-conflicts", json={"skill_ids": [updated["id"]]}).json()["items"]
+    assert [(item["owner"], item["conflict_name"]) for item in conflicts] == [("self", "Example Skill")]
+    assert api.post(PREFIX + f"/{updated['id']}/publish").status_code == 409
+
+    replaced = api.post(PREFIX + f"/{updated['id']}/publish?overwrite=true")
+    assert replaced.status_code == 200, replaced.text
+    assert replaced.json()["id"] == shared["id"] and "Updated body." in replaced.json()["content"]
+    assert replaced.json()["created_at"] != shared["created_at"]
+    assert len(api.get(PREFIX + "?library=hub").json()["items"]) == 1
+
+    other = api.post(PREFIX + "/import/zip?filename=other.md", headers=member,
+                     content=SKILL.replace("Do not execute.", "Someone else.")).json()
+    other_conflicts = api.post(PREFIX + "/hub-conflicts", headers=member,
+                               json={"skill_ids": [other["id"]]}).json()["items"]
+    assert [item["owner"] for item in other_conflicts] == ["other"]
+    blocked = api.post(PREFIX + f"/{other['id']}/publish", headers=member)
+    assert blocked.status_code == 409 and "同名技能" in blocked.json()["detail"]

@@ -126,6 +126,9 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
     })
   }
 
+  const personalScope = (value?: Visibility) => value === 'private' || value === 'private_template'
+  const skillScope: Visibility = personalScope(detail?.visibility) || personalScope(input.visibility) ? 'private' : 'team'
+
   return (
     <>
     <form id={formId} noValidate className='flex min-h-0 flex-1 flex-col' onSubmit={(event: FormEvent) => { event.preventDefault(); save() }}>
@@ -250,7 +253,7 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
               </div>}
             </TabsContent>
             <TabsContent value='skills' className='mt-0'>
-              <ResourcePicker kind='skills' selected={parseReferences(references.skills)} disabled={!!readOnly || busy}
+              <ResourcePicker kind='skills' visibility={skillScope} selected={parseReferences(references.skills)} disabled={!!readOnly || busy}
                 onToggle={(id, checked) => setReferences(current => ({...current, skills: (checked ? [...parseReferences(current.skills), id] : parseReferences(current.skills).filter(value => value !== id)).join('\n')}))} />
             </TabsContent>
             <TabsContent value='knowledge_bases' className='mt-0'>
@@ -272,8 +275,7 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
                         onCheckedChange={(checked) => setSelectedConnectors((current) => checked
                           ? [...new Set([...current, connector.id])]
                           : current.filter((id) => id !== connector.id))}>
-                        <Badge variant='outline'>{connector.protocol === 'mcp' ? 'MCP' : '浏览器扩展'}</Badge>
-                        {connector.tools.length > 0 && (
+                        {connector.protocol !== 'browser' && connector.tools.length > 0 && (
                           <ul className='mt-2 space-y-0.5 break-all font-mono text-xs text-muted-foreground'>
                             {connector.tools.map((tool) => <li key={tool}>{tool}</li>)}
                           </ul>

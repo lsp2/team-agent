@@ -356,7 +356,7 @@ def agent_options(agent_id: str, request: Request, principal: Reader):
             "skills": [{
                 "id": skill.id, "name": skill.name, "description": skill.description,
                 "source": "team" if skill.visibility == "team" else "personal", "is_builtin": skill.source == "builtin",
-                "creator_username": creators.get(skill.owner_id),
+                "creator_username": creators.get(skill.owner_id), "created_at": skill.created_at,
             } for skill in skills],
             "libraries": available_chat_libraries(db, principal, agent),
         }

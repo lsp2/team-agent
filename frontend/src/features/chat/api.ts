@@ -6,6 +6,7 @@ type BoundSkill = Skill & {
   source: 'personal' | 'team'
   is_builtin: boolean
   creator_username: string | null
+  created_at: string
 }
 export type ChatModel = { name: string; display_name: string; context_window?: number | null }
 export type ChatLibrary = { id: string; name: string }

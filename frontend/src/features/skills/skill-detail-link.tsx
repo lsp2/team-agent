@@ -3,9 +3,10 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { formatTableDate } from '@/lib/table-date'
 import { skillsApi, type SkillSummary } from './api'
 
-export function SkillDetailLink({ scope, skill }: { scope: string; skill: Pick<SkillSummary, 'id' | 'name' | 'description'> }) {
+export function SkillDetailLink({ scope, skill }: { scope: string; skill: Pick<SkillSummary, 'id' | 'name' | 'description' | 'created_at'> }) {
   return <Dialog>
     <DialogTrigger asChild>
       <Button variant='link' size='sm' className='h-auto max-w-full whitespace-normal p-0 text-start text-foreground'>
@@ -17,6 +18,7 @@ export function SkillDetailLink({ scope, skill }: { scope: string; skill: Pick<S
         <DialogTitle>{skill.name}</DialogTitle>
         <DialogDescription>{skill.description || '技能正文'}</DialogDescription>
       </DialogHeader>
+      <p className='shrink-0 text-xs text-muted-foreground'>创建时间 <time dateTime={skill.created_at}>{formatTableDate(skill.created_at)}</time></p>
       <SkillBody scope={scope} id={skill.id} />
     </DialogContent>
   </Dialog>

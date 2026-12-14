@@ -1,4 +1,5 @@
 import { WithdrawApprovalConfirmation } from '@/features/approvals/withdraw-confirmation'
+import { formatTableDate } from '@/lib/table-date'
 import { Trash2 } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
@@ -107,7 +108,7 @@ function AgentSkillsDialog({ target, scope, close, restoreFocus }: {
       {bindings.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载技能…</p>}
       {bindings.isSuccess && (rows.length ? <ScrollArea className='min-h-0 flex-auto' viewportClassName='max-h-[55vh]'>
         <Table aria-label='技能绑定列表'>
-          <TableHeader><TableRow><TableHead>技能</TableHead><TableHead>来源</TableHead></TableRow></TableHeader>
+          <TableHeader><TableRow><TableHead>技能</TableHead><TableHead>来源</TableHead><TableHead>创建时间</TableHead></TableRow></TableHeader>
           <TableBody>{rows.map(skill => (
             <TableRow key={skill.id}>
               <TableCell className='min-w-32 font-medium'>
@@ -118,6 +119,7 @@ function AgentSkillsDialog({ target, scope, close, restoreFocus }: {
                 {skill.description && <p className='max-w-xs truncate text-xs text-muted-foreground' title={skill.description}>{skill.description}</p>}
               </TableCell>
               <TableCell><ScopeBadge scope={skill.source === 'team' ? 'team' : 'private'} /></TableCell>
+              <TableCell className='whitespace-nowrap'><time dateTime={skill.created_at}>{formatTableDate(skill.created_at)}</time></TableCell>
             </TableRow>
           ))}</TableBody>
         </Table>

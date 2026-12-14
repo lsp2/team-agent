@@ -11,12 +11,14 @@ import { useId, useState } from 'react'
 import { toast } from 'sonner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { ScopeBadge } from '@/components/scope-badge'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { skillsApi, type HubConflict } from '@/features/skills/api'
 import { agentApi, isTemplate, publicationLabels, publicationTones, type AgentDetail, type AgentInput, type AgentSummary } from './api'
 import { publicationFilterOptions, publicationFilterValue, visibilityGroup, visibilityOptions } from './list-filters'
 import { AgentEditor } from './editor'
@@ -230,6 +232,9 @@ function AgentConfigSheet({ mode, scope, canWrite, tagOptions, onClose, onSaved 
     mode.kind === 'save-template' ? '存为个人模板' : mode.kind === 'publish-template' ? '发布团队模板' :
     mode.kind === 'new' ? isTemplate(mode.visibility) ? '新建模板' : '新建智能体' : '配置详情'
   const [trigger] = useState(() => document.activeElement)
+  const [conflict, setConflict] = useState<{ blocking: boolean; items: HubConflict[] }>()
+  const [pendingSave, setPendingSave] = useState<{ input: AgentInput; version?: number }>()
+  const [overwriting, setOverwriting] = useState(false)
   const description = mode.kind === 'share' || mode.kind === 'publish-template' ? '创建独立的团队副本。' :
     mode.kind === 'copy' ? '基于此模板配置新智能体。' :
     '配置模型、能力和运行参数。'
@@ -241,6 +246,39 @@ function AgentConfigSheet({ mode, scope, canWrite, tagOptions, onClose, onSaved 
     await detail.refetch()
     setGeneration((value) => value + 1)
     setReloading(false)
+  }
+
+  async function submit(input: AgentInput, version?: number) {
+    const publishingTeam = mode.kind === 'share' || mode.kind === 'publish-template'
+      || (mode.kind === 'copy' && mode.visibility === 'team')
+    if (!publishingTeam) return mutation.mutate({ input, version })
+    const ids = input.capabilities.skills
+    if (!ids.length) return mutation.mutate({ input, version })
+    try {
+      const { items } = await skillsApi.hubConflicts(ids)
+      if (!items.length) return mutation.mutate({ input, version })
+      setConflict({ blocking: items.some((item) => item.owner === 'other'), items })
+      setPendingSave({ input, version })
+    } catch (error) {
+      toast.error('技能同名检查失败', { description: error instanceof Error ? error.message : '请重试。' })
+    }
+  }
+
+  async function confirmOverwrite() {
+    if (!pendingSave || !conflict) return
+    setOverwriting(true)
+    try {
+      for (const item of conflict.items) {
+        if (item.owner === 'self') await skillsApi.publish(item.skill_id, true)
+      }
+      setConflict(undefined)
+      mutation.mutate(pendingSave)
+      setPendingSave(undefined)
+    } catch (error) {
+      toast.error('覆盖 SkillHub 技能失败', { description: error instanceof Error ? error.message : '请重试。' })
+    } finally {
+      setOverwriting(false)
+    }
   }
 
   return (
@@ -274,8 +312,29 @@ function AgentConfigSheet({ mode, scope, canWrite, tagOptions, onClose, onSaved 
             error={mutation.error}
             onCancel={onClose}
             onReload={() => void reload()}
-            onSave={(input, version) => mutation.mutate({ input, version })} formId={formId} />
+            onSave={(input, version) => void submit(input, version)} formId={formId} />
         )}
+        {conflict && <AlertDialog open onOpenChange={(open) => { if (!open && !overwriting) { setConflict(undefined); setPendingSave(undefined) } }}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>{conflict.blocking ? '无法共享到团队版' : '覆盖 SkillHub 同名技能'}</AlertDialogTitle>
+              <AlertDialogDescription>
+                {conflict.blocking
+                  ? '当前绑定的个人技能存在和 SkillHub 的同名技能，无法共享：'
+                  : '以下个人技能与你在 SkillHub 发布的技能同名，发布团队版将用个人版本覆盖 SkillHub 中的现有技能：'}
+                {conflict.items.map((item) => item.name).join('、')}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel asChild>
+                <Button variant='outline' disabled={overwriting}>{conflict.blocking ? '知道了' : '取消'}</Button>
+              </AlertDialogCancel>
+              {!conflict.blocking && <Button disabled={overwriting} onClick={() => void confirmOverwrite()}>
+                {overwriting ? '处理中…' : '确认覆盖并发布'}
+              </Button>}
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>}
       </SheetContent>
     </Sheet>
   )

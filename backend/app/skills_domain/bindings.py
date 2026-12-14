@@ -16,8 +16,13 @@ def lock_selectable_skill_ids(session, principal, references):
     ).order_by(SkillRecord.id).with_for_update()))
 
 
-def duplicate_hub_name(name):
-    return HTTPException(409, f"SkillHub 已有同名技能「{name}」，请使用已有技能，或修改 SKILL.md 中的名称后重新导入")
+def hub_conflict(session, skill, owner_id):
+    """返回与个人技能同名的团队技能，同一来源的副本优先。"""
+    same_copy = and_(SkillRecord.owner_id == owner_id, SkillRecord.copied_from == skill.id)
+    return session.scalar(select(SkillRecord).where(
+        SkillRecord.tenant_id == skill.tenant_id, SkillRecord.visibility == "team",
+        or_(same_copy, func.lower(func.trim(SkillRecord.name)) == func.lower(func.trim(skill.name))),
+    ).order_by(same_copy.desc().nulls_last(), SkillRecord.id).limit(1))
 
 
 def check_hub_publish(session, skill, owner_id):
@@ -25,17 +30,10 @@ def check_hub_publish(session, skill, owner_id):
         raise HTTPException(422, "从 SkillHub 添加的技能不能再次共享")
     if skill.source == "builtin" or skill.visibility != "private":
         raise HTTPException(422, "仅可共享个人库中的非内置技能")
-    same_copy = and_(SkillRecord.owner_id == owner_id, SkillRecord.copied_from == skill.id)
-    existing = session.scalar(select(SkillRecord).where(
-        SkillRecord.tenant_id == skill.tenant_id, SkillRecord.visibility == "team",
-        or_(same_copy, func.lower(func.trim(SkillRecord.name)) == func.lower(func.trim(skill.name))),
-    ).order_by(same_copy.desc().nulls_last(), SkillRecord.id).limit(1))
-    if existing is not None and (existing.owner_id, existing.copied_from) != (owner_id, skill.id):
-        raise duplicate_hub_name(existing.name)
-    return existing
+    return hub_conflict(session, skill, owner_id)
 
 
-def copy_skill(session, skill, owner_id, visibility, *, request=None):
+def copy_skill(session, skill, owner_id, visibility, *, request=None, overwrite=False):
     if visibility == "team":
         existing = check_hub_publish(session, skill, owner_id)
     else:
@@ -44,6 +42,21 @@ def copy_skill(session, skill, owner_id, visibility, *, request=None):
             SkillRecord.visibility == visibility, SkillRecord.copied_from == skill.id,
         ).order_by(SkillRecord.id).limit(1))
     if existing is not None:
+        if visibility == "team" and existing.owner_id != owner_id:
+            raise HTTPException(409, f"当前绑定的个人技能「{skill.name}」存在和 SkillHub 的同名技能，无法共享")
+        if visibility == "team" and existing.copied_from != skill.id and not overwrite:
+            raise HTTPException(409, f"SkillHub 已有你发布的同名技能「{existing.name}」，确认后将用个人版本覆盖")
+        if overwrite:
+            existing.name, existing.description = skill.name, skill.description
+            existing.content, existing.source_url = skill.content, skill.source_url
+            existing.copied_from = skill.id
+            existing.created_at = existing.updated_at = now()
+            if request is not None:
+                from app.identity.audit import record
+
+                record(session, request, action="skill.publish", kind="变更", target_type="skill",
+                       target_id=existing.id, target_name=existing.name,
+                       changes={"copied_from": skill.id, "overwritten": True})
         return existing
     copy = SkillRecord(id=uuid4().hex, tenant_id=skill.tenant_id, owner_id=owner_id,
                        name=skill.name, description=skill.description, content=skill.content,

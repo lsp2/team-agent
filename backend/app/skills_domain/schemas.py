@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints
@@ -37,7 +38,9 @@ class SkillSummary(Payload):
     can_delete: bool = False
     owner_id: str
     used: bool
+    bound_agents: int = 0
     can_edit: bool
+    created_at: datetime
 
 
 class SkillView(SkillSummary):
@@ -63,6 +66,26 @@ class AgentList(Payload):
     items: list[AgentView]
 
 
+class HubConflictQuery(Payload):
+    skill_ids: list[str]
+
+
+class HubConflict(Payload):
+    skill_id: str
+    name: str
+    conflict_name: str
+    owner: Literal["self", "other"]
+
+
+class HubConflictList(Payload):
+    items: list[HubConflict]
+
+
+class PublishCheck(Payload):
+    status: Literal["ok", "duplicate", "blocked"]
+    conflict_name: str | None = None
+
+
 class SkillBindingView(Payload):
     id: str
     name: str
@@ -70,6 +93,7 @@ class SkillBindingView(Payload):
     enabled: bool
     source: Literal["personal", "team"]
     is_builtin: bool
+    created_at: datetime
 
 
 class AgentSkills(Payload):

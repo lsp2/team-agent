@@ -17,9 +17,10 @@ from app.agents_domain.models import AgentRecord
 from app.identity import Principal, require
 from app.identity.audit import record
 from app.identity.creator_names import UserIdentity, identities_by_id, identity_from_principal
-from .bindings import check_hub_publish, copy_skill, team_skill_ids
+from .bindings import check_hub_publish, copy_skill, hub_conflict, team_skill_ids
 from .models import SkillBinding, SkillRecord, now
-from .schemas import AgentList, AgentSkills, BindingUpdate, HubImport, SkillList, SkillSummary, SkillView, UrlImport
+from .schemas import (AgentList, AgentSkills, BindingUpdate, HubConflict, HubConflictList, HubConflictQuery,
+                      HubImport, PublishCheck, SkillList, SkillSummary, SkillView, UrlImport)
 
 router = APIRouter(prefix="/skills", tags=["skills"])
 Reader = Depends(require("agents.read"))
@@ -182,20 +183,21 @@ def _can_delete(row: SkillRecord, principal: Principal):
     )
 
 
-def _skill_summary(row: SkillRecord, principal: Principal, used: bool, creator: UserIdentity | None = None,
+def _skill_summary(row: SkillRecord, principal: Principal, bound_agents: int, creator: UserIdentity | None = None,
                    *, added=False):
     if creator is None and row.owner_id == principal.user_id:
         creator = identity_from_principal(principal)
     return SkillSummary(id=row.id, name=row.name, description=row.description,
                         source="team" if row.visibility == "team" else "personal",
                         is_builtin=row.source == "builtin", from_skillhub=row.from_skillhub, is_added=added,
-                        can_delete=_can_delete(row, principal), owner_id=row.owner_id, used=used,
+                        can_delete=_can_delete(row, principal), owner_id=row.owner_id, used=bound_agents > 0,
+                        bound_agents=bound_agents,
                         creator=creator, creator_username=(creator.username or None) if creator else None,
-                        can_edit=row.owner_id == principal.user_id)
+                        can_edit=row.owner_id == principal.user_id, created_at=row.created_at)
 
 
-def _skill_view(row: SkillRecord, principal: Principal, used: bool, creator: UserIdentity | None = None):
-    return SkillView(**_skill_summary(row, principal, used, creator).model_dump(), content=row.content)
+def _skill_view(row: SkillRecord, principal: Principal, bound_agents: int, creator: UserIdentity | None = None):
+    return SkillView(**_skill_summary(row, principal, bound_agents, creator).model_dump(), content=row.content)
 
 
 def _insert_skill(session: Session, principal: Principal, raw: bytes, fallback: str, source_url: str | None):
@@ -228,9 +230,10 @@ def list_skills(request: Request, principal: Principal = Reader,
         elif filter == "tenant":
             query = query.where(SkillRecord.source == "tenant")
         rows = session.scalars(query.order_by(SkillRecord.updated_at.desc(), SkillRecord.id)).all()
-        used_ids = set(session.scalars(select(SkillBinding.skill_id).where(
-            SkillBinding.tenant_id == principal.tenant_id
-        )).all())
+        bound = dict(session.execute(
+            select(SkillBinding.skill_id, func.count()).where(SkillBinding.tenant_id == principal.tenant_id)
+            .group_by(SkillBinding.skill_id)
+        ).all())
         creators = identities_by_id(session, principal.tenant_id, (row.owner_id for row in rows))
         added_ids = set(session.scalars(select(SkillRecord.copied_from).where(
             SkillRecord.tenant_id == principal.tenant_id, SkillRecord.owner_id == principal.user_id,
@@ -242,10 +245,10 @@ def list_skills(request: Request, principal: Principal = Reader,
         ))) if library == "hub" else set()
         items = []
         for row in rows:
-            used = row.id in used_ids
-            if filter == "unused" and used:
+            count = bound.get(row.id, 0)
+            if filter == "unused" and count:
                 continue
-            items.append(_skill_summary(row, principal, used, creators.get(row.owner_id), added=library == "hub" and (row.id in added_ids or row.copied_from in personal_ids or row.source == "builtin")))
+            items.append(_skill_summary(row, principal, count, creators.get(row.owner_id), added=library == "hub" and (row.id in added_ids or row.copied_from in personal_ids or row.source == "builtin")))
         return SkillList(items=items)
 
 
@@ -273,8 +276,7 @@ async def import_url(payload: UrlImport, request: Request, principal: Principal 
         record(session, request, action="skill.import", kind="新增", target_type="skill", target_id=row.id,
                target_name=row.name, changes={"source_url": source_url})
         session.commit()
-        used = False
-        return _skill_view(row, principal, used)
+        return _skill_view(row, principal, 0)
 
 
 def _hub_base(request: Request):
@@ -359,7 +361,7 @@ async def import_hub(payload: HubImport, request: Request, principal: Principal 
         record(session, request, action="skill.import", kind="新增", target_type="skill", target_id=row.id,
                target_name=row.name, changes={"hub_id": payload.id})
         session.commit()
-        return _skill_view(row, principal, False)
+        return _skill_view(row, principal, 0)
 
 
 async def _read_limited(request: Request):
@@ -429,22 +431,44 @@ async def import_zip(request: Request, principal: Principal = Writer,
         record(session, request, action="skill.import", kind="新增", target_type="skill", target_id=row.id,
                target_name=row.name, changes={"filename": filename})
         session.commit()
-        return _skill_view(row, principal, False)
+        return _skill_view(row, principal, 0)
 
 
-@router.get("/{skill_id}/publish-check", status_code=204)
+@router.get("/{skill_id}/publish-check", response_model=PublishCheck)
 def check_skill_publication(skill_id: str, request: Request, principal: Principal = Writer):
     from app.sharing import require_permission
 
     require_permission(principal, "skills.share")
     with _session(_db(request)) as session:
         row = _visible_skill(session, principal, skill_id, write=True)
-        if check_hub_publish(session, row, principal.user_id) is not None:
-            raise HTTPException(409, "该技能已共享到 SkillHub")
+        existing = check_hub_publish(session, row, principal.user_id)
+        if existing is None:
+            return PublishCheck(status="ok")
+        if existing.owner_id == principal.user_id:
+            return PublishCheck(status="duplicate", conflict_name=existing.name)
+        return PublishCheck(status="blocked", conflict_name=existing.name)
+
+
+@router.post("/hub-conflicts", response_model=HubConflictList)
+def hub_conflicts(payload: HubConflictQuery, request: Request, principal: Principal = Reader):
+    with _session(_db(request)) as session:
+        rows = session.scalars(select(SkillRecord).where(
+            SkillRecord.tenant_id == principal.tenant_id, SkillRecord.id.in_(payload.skill_ids),
+            SkillRecord.visibility == "private",
+        ).order_by(SkillRecord.id)).all()
+        items = []
+        for row in rows:
+            existing = hub_conflict(session, row, principal.user_id)
+            if existing is None:
+                continue
+            items.append(HubConflict(skill_id=row.id, name=row.name, conflict_name=existing.name,
+                                     owner="self" if existing.owner_id == principal.user_id else "other"))
+        return HubConflictList(items=items)
 
 
 @router.post("/{skill_id}/publish", response_model=SkillView)
-def publish_skill(skill_id: str, request: Request, principal: Principal = Writer, shared: bool = True):
+def publish_skill(skill_id: str, request: Request, principal: Principal = Writer, shared: bool = True,
+                  overwrite: bool = False):
     from app.sharing import lock_sharing, require_permission
 
     require_permission(principal, "skills.share")
@@ -453,9 +477,9 @@ def publish_skill(skill_id: str, request: Request, principal: Principal = Writer
     with _session(_db(request)) as session:
         lock_sharing(session, principal.tenant_id)
         row = _visible_skill(session, principal, skill_id, write=True, lock=True)
-        shared = copy_skill(session, row, principal.user_id, "team", request=request)
+        shared = copy_skill(session, row, principal.user_id, "team", request=request, overwrite=overwrite)
         session.commit()
-        return _skill_view(shared, principal, False)
+        return _skill_view(shared, principal, 0)
 
 
 @router.post("/{skill_id}/add-to-library", response_model=SkillView, status_code=201)
@@ -475,7 +499,7 @@ def add_to_library(skill_id: str, request: Request, principal: Principal = Write
         else:
             copy = copy_skill(session, row, principal.user_id, "private", request=request)
         session.commit()
-        return _skill_view(copy, principal, False)
+        return _skill_view(copy, principal, 0)
 
 
 @router.delete("/{skill_id}", status_code=204)
@@ -562,7 +586,8 @@ def agent_skills(agent_id: str, request: Request, principal: Principal = Reader)
                 SkillBinding.enabled.is_(True), *_principal_visible(principal)).order_by(SkillRecord.name, SkillRecord.id)).all()
         return AgentSkills(agent_id=agent_id, items=[
             {"id": skill.id, "name": skill.name, "description": skill.description, "enabled": True,
-             "source": "team" if skill.visibility == "team" else "personal", "is_builtin": skill.source == "builtin"}
+             "source": "team" if skill.visibility == "team" else "personal", "is_builtin": skill.source == "builtin",
+             "created_at": skill.created_at}
             for skill in rows
         ])
 
@@ -611,7 +636,7 @@ def set_binding(agent_id: str, skill_id: str, payload: BindingUpdate, request: R
 def skill_detail(skill_id: str, request: Request, principal: Principal = Reader):
     with _session(_db(request)) as session:
         row = _visible_skill(session, principal, skill_id)
-        used = bool(session.scalar(select(SkillBinding.skill_id).where(
-            SkillBinding.tenant_id == principal.tenant_id, SkillBinding.skill_id == row.id).limit(1)))
+        bound_agents = session.scalar(select(func.count()).select_from(SkillBinding).where(
+            SkillBinding.tenant_id == principal.tenant_id, SkillBinding.skill_id == row.id)) or 0
         creators = identities_by_id(session, principal.tenant_id, [row.owner_id])
-        return _skill_view(row, principal, used, creators.get(row.owner_id))
+        return _skill_view(row, principal, bound_agents, creators.get(row.owner_id))
