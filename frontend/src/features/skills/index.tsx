@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState, type FormEvent } from 'react'
-import { FileArchive, Link2, Plus, Share2, Trash2 } from 'lucide-react'
+import { CircleCheck, FileArchive, Link2, Plus, Share2, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { ResourceCreator } from '@/components/username-avatar'
@@ -9,13 +9,13 @@ import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { ScrollArea } from '@/components/ui/scroll-area'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { AgentSkillGroups } from './agent-skill-groups'
+import { SkillDetailLink } from './skill-detail-link'
 import { skillsApi, type SkillSummary } from './api'
 
 export function SkillsPage({ scope, canWrite, canShare, canManage }: {
@@ -28,7 +28,6 @@ export function SkillsPage({ scope, canWrite, canShare, canManage }: {
   const [search, setSearch] = useState('')
   const [url, setUrl] = useState('')
   const [file, setFile] = useState<File>()
-  const [opened, setOpened] = useState<SkillSummary>()
   const [removing, setRemoving] = useState<SkillSummary>()
   const hub = tab === 'hub'
   const library = hub ? 'hub' : 'personal'
@@ -36,11 +35,6 @@ export function SkillsPage({ scope, canWrite, canShare, canManage }: {
     queryKey: ['skills', scope, library, hub ? 'all' : filter],
     queryFn: () => skillsApi.list(hub ? 'all' : filter, library),
     enabled: tab !== 'agents',
-  })
-  const detail = useQuery({
-    queryKey: ['skill-detail', scope, opened?.id],
-    queryFn: () => skillsApi.detail(opened!.id),
-    enabled: !!opened,
   })
   const mutation = useMutation({
     mutationFn: ({ run }: { run: () => Promise<unknown>; message: string }) => run(),
@@ -105,7 +99,7 @@ export function SkillsPage({ scope, canWrite, canShare, canManage }: {
           {rows.map(skill => <TableRow key={skill.id}>
             <TableCell className='min-w-48'>
               <div className='flex items-center gap-2'>
-                <Button variant='link' size='sm' className='h-auto max-w-full whitespace-normal p-0 text-start text-foreground' onClick={() => setOpened(skill)}>{skill.name}</Button>
+                <SkillDetailLink scope={scope} skill={skill} />
                 {skill.is_builtin && <Badge variant='outline'>内置</Badge>}
               </div>
               {skill.description && <p className='max-w-md truncate text-sm text-muted-foreground'>{skill.description}</p>}
@@ -113,7 +107,14 @@ export function SkillsPage({ scope, canWrite, canShare, canManage }: {
             <TableCell><ResourceCreator username={skill.creator_username} /></TableCell>
             <TableCell><StatusBadge tone={skill.used ? 'success' : 'neutral'}>{skill.used ? '已绑定' : '未使用'}</StatusBadge></TableCell>
             <TableCell><div className='flex flex-wrap items-center justify-end gap-2'>
-              {hub && (skill.is_added ? <Badge variant='secondary'>已添加</Badge> : canWrite && <Button size='sm' variant='outline' disabled={mutation.isPending}
+              {hub && (skill.is_added ? (
+                <Tooltip>
+                  <TooltipTrigger asChild><span role='img' aria-label='已添加到个人库' tabIndex={0}>
+                    <CircleCheck className='size-4 text-muted-foreground' aria-hidden='true' />
+                  </span></TooltipTrigger>
+                  <TooltipContent>已添加到个人库</TooltipContent>
+                </Tooltip>
+              ) : canWrite && <Button size='sm' variant='outline' disabled={mutation.isPending}
                 onClick={() => mutation.mutate({ run: () => skillsApi.addToLibrary(skill.id), message: '已添加到个人库' })}><Plus />添加到个人库</Button>)}
               {!hub && canWrite && canShare && !skill.is_builtin && <Button size='sm' variant='outline' disabled={mutation.isPending}
                 onClick={() => mutation.mutate({ run: () => skillsApi.publish(skill.id), message: '已共享到 SkillHub' })}><Share2 />共享</Button>}
@@ -129,15 +130,5 @@ export function SkillsPage({ scope, canWrite, canShare, canManage }: {
     {removing && <DeleteConfirmation title='删除技能' name={removing.name}
       consequence='当前引用此技能的智能体将解除绑定。' close={() => setRemoving(undefined)}
       remove={() => mutation.mutateAsync({ run: () => skillsApi.remove(removing.id), message: '已删除技能' }).then(() => undefined)} />}
-    {opened && <Dialog open onOpenChange={open => { if (!open) setOpened(undefined) }}>
-      <DialogContent className='flex max-h-[85vh] flex-col sm:max-w-3xl'>
-        <DialogHeader><DialogTitle>{opened.name}</DialogTitle><DialogDescription>{opened.description || '技能正文'}</DialogDescription></DialogHeader>
-        <ScrollArea className='pr-3' viewportClassName='!h-auto max-h-[calc(85dvh-8rem)]'>
-          {detail.isPending && <p role='status'>正在加载技能正文…</p>}
-          {detail.isError && <Alert variant='destructive'><AlertDescription>{detail.error.message}</AlertDescription></Alert>}
-          {detail.data && <pre className='whitespace-pre-wrap rounded-md bg-muted p-4 text-xs leading-5'>{detail.data.content}</pre>}
-        </ScrollArea>
-      </DialogContent>
-    </Dialog>}
   </Tabs>
 }

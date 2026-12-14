@@ -12,12 +12,15 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { Switch } from '@/components/ui/switch'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { isTemplate } from '@/features/agents/api'
 import { visibilityGroup, visibilityOptions } from '@/features/agents/list-filters'
 import { skillsApi, type SkillAgent } from './api'
+import { SkillDetailLink } from './skill-detail-link'
+
+const sourceOptions = { personal: '个人', team: '团队' }
 
 export function AgentSkillGroups({ scope, canWrite }: { scope: string; canWrite: boolean }) {
   const [group, setGroup] = useState('agents')
@@ -44,7 +47,7 @@ export function AgentSkillGroups({ scope, canWrite }: { scope: string; canWrite:
       </TabsList>
     </Tabs>
     <div className='flex flex-wrap items-center gap-2'>
-      <TableFilter label='绑定对象可见性' allLabel='全部' options={visibilityOptions} value={visibility} onChange={setVisibility} />
+      <TableFilter label='绑定对象来源' allLabel='全部来源' options={visibilityOptions} value={visibility} onChange={setVisibility} />
       <TableFilter label='绑定启用情况' allLabel='全部启用情况' options={{ enabled: '已启用', disabled: '未启用' }} value={enabled} onChange={setEnabled} />
       <TableRefresh busy={groups.isFetching} refresh={() => void groups.refetch()} />
     </div>
@@ -86,8 +89,7 @@ function SkillBindingDialog({ target, scope, canWrite, close, restoreFocus }: {
   restoreFocus: () => void
 }) {
   const client = useQueryClient()
-  const [filter, setFilter] = useState('all')
-  const [visibility, setVisibility] = useState('all')
+  const [source, setSource] = useState('all')
   const writable = canWrite && target.can_edit
   const skills = useQuery({ queryKey: ['skills', scope, 'all'], queryFn: () => skillsApi.list('all') })
   const bindings = useQuery({
@@ -100,16 +102,12 @@ function SkillBindingDialog({ target, scope, canWrite, close, restoreFocus }: {
       await Promise.all(['skills', 'skill-agents', 'skill-agent-bindings', 'agents', 'approvals'].map(
         key => client.invalidateQueries({ queryKey: [key, scope] }),
       ))
-      toast.success('技能状态已更新')
+      toast.success('已更新技能绑定')
     },
     onError: error => toast.error(error.message),
   })
   const bound = new Map((bindings.data?.items ?? []).map(item => [item.id, item.enabled]))
-  const rows = (skills.data?.items ?? []).filter(skill =>
-    (visibility === 'all' || (skill.source === 'personal' ? 'private' : 'team') === visibility) &&
-    (filter === 'all' || (filter === 'enabled' && bound.get(skill.id) === true) ||
-      (filter === 'disabled' && bound.get(skill.id) === false) || (filter === 'unbound' && !bound.has(skill.id))),
-  )
+  const rows = (skills.data?.items ?? []).filter(skill => source === 'all' || skill.source === source)
   const error = skills.error ?? bindings.error
   const loading = skills.isPending || bindings.isPending
 
@@ -118,32 +116,31 @@ function SkillBindingDialog({ target, scope, canWrite, close, restoreFocus }: {
       onCloseAutoFocus={event => { event.preventDefault(); restoreFocus() }}>
       <DialogHeader>
         <DialogTitle>管理技能</DialogTitle>
-        <DialogDescription>{target.name} · {writable ? '切换后立即保存' : '查看技能绑定'}</DialogDescription>
+        <DialogDescription>{target.name} · {writable ? '勾选后立即保存' : '查看技能绑定'}</DialogDescription>
       </DialogHeader>
       <div className='flex shrink-0 flex-wrap items-center gap-2'>
-        <TableFilter label='技能来源' allLabel='全部来源' options={visibilityOptions} value={visibility} onChange={setVisibility} />
-        <TableFilter label='技能绑定状态' allLabel='全部状态' options={{ enabled: '已启用', disabled: '已停用', unbound: '未绑定' }} value={filter} onChange={setFilter} />
+        <TableFilter label='技能来源' allLabel='全部来源' options={sourceOptions} value={source} onChange={setSource} />
         <TableRefresh busy={skills.isFetching || bindings.isFetching} refresh={() => { void skills.refetch(); void bindings.refetch() }} />
       </div>
       {error && <Alert variant='destructive'><AlertDescription>{error.message}</AlertDescription></Alert>}
       {loading && <p role='status' className='text-sm text-muted-foreground'>正在加载技能…</p>}
       {!loading && !error && (rows.length ? <ScrollArea className='min-h-0 flex-auto' viewportClassName='max-h-[55vh]'>
         <Table aria-label='技能绑定列表'>
-          <TableHeader><TableRow><TableHead>技能</TableHead><TableHead>可见性</TableHead><TableHead>状态</TableHead><TableHead>启用</TableHead></TableRow></TableHeader>
+          <TableHeader><TableRow><TableHead>技能</TableHead><TableHead>来源</TableHead></TableRow></TableHeader>
           <TableBody>{rows.map(skill => {
             const enabled = bound.get(skill.id) === true
-            const status = enabled ? '已启用' : bound.has(skill.id) ? '已停用' : '未绑定'
             return <TableRow key={skill.id}>
               <TableCell className='min-w-32 font-medium'>
-                <div className='flex items-center gap-2'>{skill.name}{skill.is_builtin && <Badge variant='outline'>内置</Badge>}</div>
+                <div className='flex items-center gap-2'>
+                  <Checkbox checked={enabled} disabled={!writable || mutation.isPending}
+                    aria-label={'绑定 ' + skill.name}
+                    onCheckedChange={value => mutation.mutate({ id: skill.id, enabled: value === true })} />
+                  <SkillDetailLink scope={scope} skill={skill} />
+                  {skill.is_builtin && <Badge variant='outline'>内置</Badge>}
+                </div>
                 {skill.description && <p className='max-w-xs truncate text-xs text-muted-foreground' title={skill.description}>{skill.description}</p>}
               </TableCell>
               <TableCell><ScopeBadge scope={skill.source === 'team' ? 'team' : 'private'} /></TableCell>
-              <TableCell><StatusBadge tone={enabled ? 'success' : 'neutral'}>{status}</StatusBadge></TableCell>
-              <TableCell><Switch checked={enabled}
-                disabled={!writable || mutation.isPending}
-                aria-label={(enabled ? '停用 ' : '启用 ') + skill.name}
-                onCheckedChange={value => mutation.mutate({ id: skill.id, enabled: value })} /></TableCell>
             </TableRow>
           })}</TableBody>
         </Table>
