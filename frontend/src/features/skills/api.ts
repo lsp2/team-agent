@@ -15,6 +15,7 @@ export const skillsApi={
  importUrl:(url:string)=>request<Skill>('/import/url',{method:'POST',body:JSON.stringify({url})}),
  importFile:(file:File)=>request<Skill>('/import/zip?filename='+encodeURIComponent(file.name),{method:'POST',headers:{'Content-Type':file.name.toLowerCase().endsWith('.md')?'text/markdown':'application/zip'},body:file}),
  addToLibrary:(id:string)=>request<Skill>('/'+encodeURIComponent(id)+'/add-to-library',{method:'POST'}),
+ checkPublish:(id:string)=>request<void>('/'+encodeURIComponent(id)+'/publish-check'),
  publish:(id:string)=>request<Skill>('/'+encodeURIComponent(id)+'/publish',{method:'POST'}),
  remove:(id:string)=>request<void>('/'+encodeURIComponent(id),{method:'DELETE'}),
  agents:(filter:string)=>request<{items:SkillAgent[]}>('/agents?filter='+filter),

@@ -17,7 +17,7 @@ from app.agents_domain.models import AgentRecord
 from app.identity import Principal, require
 from app.identity.audit import record
 from app.identity.creator_names import usernames_by_id
-from .bindings import copy_skill, team_skill_ids
+from .bindings import check_hub_publish, copy_skill, team_skill_ids
 from .models import SkillBinding, SkillRecord, now
 from .schemas import AgentList, AgentSkills, BindingUpdate, HubImport, SkillList, SkillSummary, SkillView, UrlImport
 
@@ -86,7 +86,7 @@ def _owned_agent(session: Session, principal: Principal, agent_id: str):
 def _visible_skill(session: Session, principal: Principal, skill_id: str, *, write: bool = False,
                    lock: bool = False):
     query = select(SkillRecord).where(SkillRecord.id == skill_id, *_principal_visible(principal))
-    row = session.scalar(query.with_for_update() if write or lock else query)
+    row = session.scalar(query.with_for_update() if lock else query)
     if row is None:
         raise HTTPException(404, "技能不存在")
     if write and row.owner_id != principal.user_id:
@@ -431,6 +431,17 @@ async def import_zip(request: Request, principal: Principal = Writer,
         return _skill_view(row, principal, False)
 
 
+@router.get("/{skill_id}/publish-check", status_code=204)
+def check_skill_publication(skill_id: str, request: Request, principal: Principal = Writer):
+    from app.sharing import require_permission
+
+    require_permission(principal, "skills.share")
+    with _session(_db(request)) as session:
+        row = _visible_skill(session, principal, skill_id, write=True)
+        if check_hub_publish(session, row, principal.user_id) is not None:
+            raise HTTPException(409, "该技能已共享到 SkillHub")
+
+
 @router.post("/{skill_id}/publish", response_model=SkillView)
 def publish_skill(skill_id: str, request: Request, principal: Principal = Writer, shared: bool = True):
     from app.sharing import lock_sharing, require_permission
@@ -440,9 +451,7 @@ def publish_skill(skill_id: str, request: Request, principal: Principal = Writer
         raise HTTPException(422, "请在 SkillHub 中删除共享技能")
     with _session(_db(request)) as session:
         lock_sharing(session, principal.tenant_id)
-        row = _visible_skill(session, principal, skill_id, write=True)
-        if row.source == "builtin" or row.visibility != "private":
-            raise HTTPException(422, "仅可共享个人库中的非内置技能")
+        row = _visible_skill(session, principal, skill_id, write=True, lock=True)
         shared = copy_skill(session, row, principal.user_id, "team", request=request)
         session.commit()
         return _skill_view(shared, principal, False)

@@ -349,3 +349,61 @@ def test_skillhub_copy_cannot_be_reshared_or_recreated_by_team_publication(clien
     approval = pending.json()["withdraw_approval_id"]
     assert api.patch(f"/api/v1/approvals/{approval}", json={"status": "approved", "version": 1}).status_code == 422
     assert api.get(PREFIX + "?library=hub").json()["items"] == []
+
+
+def test_skillhub_rejects_duplicate_names_after_successful_preflight(client):
+    from concurrent.futures import ThreadPoolExecutor
+
+    api, _, _ = client
+    member = {"x-test-user": "b"}
+    outsider = {"x-test-user": "outsider"}
+    first = api.post(PREFIX + "/import/zip?filename=first.md", content=SKILL).json()
+    second = api.post(PREFIX + "/import/zip?filename=second.md", headers=member,
+                      content=SKILL.replace("Example Skill", "example skill")).json()
+    another_tenant = api.post(PREFIX + "/import/zip?filename=other.md", headers=outsider, content=SKILL).json()
+    candidates = [(first, {}), (second, member)]
+    for skill, actor in candidates:
+        assert api.get(PREFIX + f"/{skill['id']}/publish-check", headers=actor).status_code == 204
+
+    def publish(skill, actor):
+        return api.post(PREFIX + f"/{skill['id']}/publish", headers=actor)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [pool.submit(publish, skill, actor) for skill, actor in candidates]
+        responses = [result.result() for result in results]
+    assert sorted(response.status_code for response in responses) == [200, 409]
+
+    for (skill, actor), response in zip(candidates, responses):
+        check = api.get(PREFIX + f"/{skill['id']}/publish-check", headers=actor)
+        assert check.status_code == 409
+        if response.status_code == 200:
+            assert "已共享" in check.json()["detail"]
+            assert publish(skill, actor).json()["id"] == response.json()["id"]
+        else:
+            assert "同名技能" in check.json()["detail"]
+
+    assert len(api.get(PREFIX + "?library=hub").json()["items"]) == 1
+    assert api.get(PREFIX + f"/{another_tenant['id']}/publish-check", headers=outsider).status_code == 204
+    assert publish(another_tenant, outsider).status_code == 200
+
+
+def test_team_approval_rechecks_skillhub_names_and_rejects_duplicate_draft_bindings(client):
+    api, _, _ = client
+    member = {"x-test-user": "b"}
+    original = api.post(PREFIX + "/import/zip?filename=original.md", content=SKILL).json()
+    personal = api.post(PREFIX + "/import/zip?filename=personal.md", content=SKILL, headers=member).json()
+    duplicate = api.post(PREFIX + "/import/zip?filename=duplicate.md", content=SKILL, headers=member).json()
+    endpoint = "/api/v1/agents"
+    payload = {"name": "Team agent", "visibility": "team", "capabilities": {"skills": [personal["id"]]}}
+    two_skills = {**payload, "capabilities": {"skills": [personal["id"], duplicate["id"]]}}
+    conflict = api.post(endpoint, headers=member, json=two_skills)
+    assert conflict.status_code == 409 and "同名技能" in conflict.json()["detail"]
+
+    pending = api.post(endpoint, headers=member, json=payload)
+    assert pending.status_code == 201, pending.text
+    approval = pending.json()["withdraw_approval_id"]
+    assert api.post(PREFIX + f"/{original['id']}/publish").status_code == 200
+    decision = api.patch(f"/api/v1/approvals/{approval}", json={"status": "approved", "version": 1})
+    assert decision.status_code == 409 and "同名技能" in decision.json()["detail"]
+    assert api.get(endpoint + f"/{pending.json()['id']}", headers=member).json()["status"] == "pending"
+    assert len(api.get(PREFIX + "?library=hub").json()["items"]) == 1

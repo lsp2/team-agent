@@ -7,6 +7,7 @@ import { ResourceCreator } from '@/components/username-avatar'
 import { StatusBadge } from '@/components/status-badge'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field, FieldLabel } from '@/components/ui/field'
@@ -23,11 +24,13 @@ export function SkillsPage({ scope, userId, canWrite, canShare, canManage }: {
 }) {
   const client = useQueryClient()
   const fileInput = useRef<HTMLInputElement>(null)
+  const shareTrigger = useRef<HTMLButtonElement>(null)
   const [tab, setTab] = useState('personal')
   const [filter, setFilter] = useState('all')
   const [search, setSearch] = useState('')
   const [url, setUrl] = useState('')
   const [file, setFile] = useState<File>()
+  const [sharing, setSharing] = useState<SkillSummary>()
   const [removing, setRemoving] = useState<SkillSummary>()
   const hub = tab === 'hub'
   const library = hub ? 'hub' : 'personal'
@@ -46,6 +49,12 @@ export function SkillsPage({ scope, userId, canWrite, canShare, canManage }: {
     },
     onError: (error) => toast.error(error.message),
   })
+  const shareCheck = useMutation({
+    mutationFn: (skill: SkillSummary) => skillsApi.checkPublish(skill.id),
+    onSuccess: (_, skill) => setSharing(skill),
+    onError: error => toast.error(error.message),
+  })
+
   function importUrl(event: FormEvent) {
     event.preventDefault()
     mutation.mutate({ run: () => skillsApi.importUrl(url.trim()), message: '已导入个人库' }, { onSuccess: () => setUrl('') })
@@ -106,6 +115,14 @@ export function SkillsPage({ scope, userId, canWrite, canShare, canManage }: {
             {section.rows.map(skill => <TableRow key={skill.id}>
               <TableCell className='min-w-48'>
                 <div className='flex items-center gap-2'>
+                  {hub && skill.owner_id !== userId && skill.is_added && (
+                    <Tooltip>
+                      <TooltipTrigger asChild><span role='img' aria-label='已添加到个人库' tabIndex={0}>
+                        <CircleCheck className='size-4 text-emerald-700 dark:text-emerald-300' aria-hidden='true' />
+                      </span></TooltipTrigger>
+                      <TooltipContent>已添加到个人库</TooltipContent>
+                    </Tooltip>
+                  )}
                   <SkillDetailLink scope={scope} skill={skill} />
                   {skill.is_builtin && <Badge variant='outline'>内置</Badge>}
                   {!hub && skill.from_skillhub && <Badge variant='secondary'>来自 SkillHub</Badge>}
@@ -115,17 +132,13 @@ export function SkillsPage({ scope, userId, canWrite, canShare, canManage }: {
               <TableCell><ResourceCreator username={skill.creator_username} /></TableCell>
               <TableCell><StatusBadge tone={skill.used ? 'success' : 'neutral'}>{skill.used ? '已绑定' : '未使用'}</StatusBadge></TableCell>
               <TableCell><div className='flex flex-wrap items-center justify-end gap-2'>
-                {hub && (skill.is_added ? (
-                  <Tooltip>
-                    <TooltipTrigger asChild><span role='img' aria-label='已添加到个人库' tabIndex={0}>
-                      <CircleCheck className='size-4 text-muted-foreground' aria-hidden='true' />
-                    </span></TooltipTrigger>
-                    <TooltipContent>已添加到个人库</TooltipContent>
-                  </Tooltip>
-                ) : canWrite && <Button size='sm' variant='outline' disabled={mutation.isPending}
-                  onClick={() => mutation.mutate({ run: () => skillsApi.addToLibrary(skill.id), message: '已添加到个人库' })}><Plus />添加到个人库</Button>)}
-                {!hub && canWrite && canShare && !skill.is_builtin && !skill.from_skillhub && <Button size='sm' variant='outline' disabled={mutation.isPending}
-                  onClick={() => mutation.mutate({ run: () => skillsApi.publish(skill.id), message: '已共享到 SkillHub' })}><Share2 />共享</Button>}
+                {hub && !skill.is_added && canWrite && <Button size='sm' variant='outline' disabled={mutation.isPending}
+                  onClick={() => mutation.mutate({ run: () => skillsApi.addToLibrary(skill.id), message: '已添加到个人库' })}><Plus />添加到个人库</Button>}
+                {!hub && canWrite && canShare && !skill.is_builtin && !skill.from_skillhub && <Button size='sm' variant='outline'
+                  disabled={mutation.isPending || shareCheck.isPending} onClick={event => {
+                    shareTrigger.current = event.currentTarget
+                    shareCheck.mutate(skill)
+                  }}><Share2 />共享</Button>}
                 {skill.can_delete && (canWrite || canManage) && <Button size='icon-sm' variant='destructive' aria-label={'删除 ' + skill.name}
                   disabled={mutation.isPending} onClick={() => setRemoving(skill)}><Trash2 /></Button>}
               </div></TableCell>
@@ -136,6 +149,23 @@ export function SkillsPage({ scope, userId, canWrite, canShare, canManage }: {
       </section>)}
     </TabsContent>
     <TabsContent value='agents' className='mt-4'><AgentSkillGroups scope={scope} /></TabsContent>
+    {sharing && <AlertDialog open onOpenChange={open => { if (!open && !mutation.isPending) setSharing(undefined) }}>
+      <AlertDialogContent onCloseAutoFocus={event => {
+        event.preventDefault()
+        shareTrigger.current?.focus()
+      }}>
+        <AlertDialogHeader>
+          <AlertDialogTitle>共享到 SkillHub</AlertDialogTitle>
+          <AlertDialogDescription>名称检查通过。共享后，同一租户的成员可以使用「{sharing.name}」。</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel asChild><Button variant='outline' disabled={mutation.isPending}>取消</Button></AlertDialogCancel>
+          <Button disabled={mutation.isPending} onClick={() => mutation.mutate({
+            run: () => skillsApi.publish(sharing.id), message: '已共享到 SkillHub',
+          }, { onSuccess: () => setSharing(undefined) })}>{mutation.isPending ? '共享中…' : '确认共享'}</Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>}
     {removing && <DeleteConfirmation title='删除技能' name={removing.name}
       consequence='当前引用此技能的智能体将解除绑定。' close={() => setRemoving(undefined)}
       remove={() => mutation.mutateAsync({ run: () => skillsApi.remove(removing.id), message: '已删除技能' }).then(() => undefined)} />}
