@@ -64,7 +64,7 @@ export function SkillsPage({ scope, userId, canWrite, canShare, canManage }: {
 
   const sections = hub ? [
     { title: '我发布的', rows: rows.filter(skill => skill.owner_id === userId) },
-    { title: '其他人发布的', rows: rows.filter(skill => skill.owner_id !== userId) },
+    { title: '团队发布的', rows: rows.filter(skill => skill.owner_id !== userId) },
   ] : [{ title: '个人库', rows }]
 
   return <Tabs value={tab} onValueChange={setTab}>
