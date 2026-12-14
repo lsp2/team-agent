@@ -26,8 +26,6 @@ from .automation.tools import AUTOMATION_TOOLSET, execute_automation_tool
 from .browser_extension.jobs import execute_browser
 from .data_extension.config import CONNECTOR as DATA_CONNECTOR
 from .data_extension.jobs import DataTool, PrivateDataCatalog, call_data_tool, configured_data_tools
-from .browser_scripts.catalog import CONNECTOR as SCRIPT_CONNECTOR
-from .browser_scripts.jobs import ScriptTool, call_script_tool, configured_tools as configured_script_tools
 from .chat_attachments import AttachmentContent, MAX_ATTACHMENT_TEXT, MAX_IMAGE_BYTES, attachment_text, open_attachment, prepare_attachment
 from .chat_files import SAVE_FILE_TOOLSET, publish_session_file, save_session_file, saved_file_view
 from .chat_runtime import MAX_ANSWER, MAX_HISTORY, RUN_BUDGETS, RunDifficulty, initial_rounds, run_agent, system_prompt
@@ -190,7 +188,6 @@ class RetryTurn(BaseModel):
     continue_reply: bool = False
     browser_client_id: UUID | None = None
     data_client_id: UUID | None = None
-    script_client_id: UUID | None = None
     private_data_catalog: PrivateDataCatalog | None = None
 
 
@@ -202,7 +199,6 @@ class NewTurn(BaseModel):
     max_steps: int | None = Field(default=None, ge=1, le=32)
     browser_client_id: UUID | None = None
     data_client_id: UUID | None = None
-    script_client_id: UUID | None = None
     private_data_catalog: PrivateDataCatalog | None = None
     continuation_of: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None = None
     skill_ids: list[Annotated[str, Field(min_length=1, max_length=32)]] = Field(default_factory=list, max_length=8)
@@ -751,7 +747,7 @@ def retry_input(db, session_id, turn_id, request):
         }
     return root, NewTurn(
         **{**inputs, "continuation_of": source.id if request.continue_reply else None, "data_client_id": request.data_client_id,
-           "private_data_catalog": request.private_data_catalog, "script_client_id": request.script_client_id},
+           "private_data_catalog": request.private_data_catalog},
         request_id=request.request_id, browser_client_id=request.browser_client_id,
         text=root.text, model=root.model, skill_ids=[item["id"] for item in root.skills],
         library_ids=[item["id"] for item in root.libraries],
@@ -834,7 +830,7 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
         turn = claimed_turn or ChatTurn(id=uuid4().hex, conversation_id=session_id, request_id=str(payload.request_id),
                         text=payload.text, model=model, max_steps=payload.initial_steps,
                         retry_of=root.id if root else None,
-                        run_input=payload.model_dump(mode="json", include={"difficulty", "max_steps", "upload_ids", "file_references", "personal_file_ids", "continuation_of", "data_client_id", "private_data_catalog", "script_client_id"}),
+                        run_input=payload.model_dump(mode="json", include={"difficulty", "max_steps", "upload_ids", "file_references", "personal_file_ids", "continuation_of", "data_client_id", "private_data_catalog"}),
                         skills=[{"id": skill.id, "name": skill.name} for skill in skill_rows], attachments=files, libraries=libraries)
         if claimed_turn is None:
             if continuation is not None:
@@ -887,8 +883,6 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
         data_tools = configured_data_tools(
             db, principal.tenant_id, payload.private_data_catalog if payload.data_client_id else None,
         ) if DATA_CONNECTOR in connector_ids else {}
-        if SCRIPT_CONNECTOR in connector_ids:
-            data_tools.update(configured_script_tools(db, principal.tenant_id))
         automation_zone = request.app.state.config.automation_timezone if AUTOMATION_TOOLSET in toolsets else None
         needs_identity = can_personal_file or automation_zone or office_files or can_write_office or libraries or payload.file_references or payload.personal_file_ids or can_save_file or knowledge_enabled or browser_enabled or mcp_connectors or data_tools
         can_remember = continuation is None and requests_rule(payload.text) and principal.allows("agents.write")
@@ -1194,8 +1188,6 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
                 )
 
             async def invoke_mcp(tool, arguments):
-                if isinstance(tool, ScriptTool):
-                    return await call_script_tool(database, reference_digest, payload.script_client_id, session_id, turn_id, tool, arguments)
                 if isinstance(tool, DataTool):
                     return await call_data_tool(database, reference_digest, payload.data_client_id, session_id, turn_id, tool, arguments)
                 try:

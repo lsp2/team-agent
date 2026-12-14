@@ -22,7 +22,6 @@ for node_dir in "$HOME"/.nvm/versions/node/v2*/bin; do
   fi
 done
 (cd frontend && node node_modules/vite/bin/vite.js build --config extension.vite.config.ts)
-(cd frontend && node node_modules/vite/bin/vite.js build --config browser-scripts.vite.config.ts)
 
 docker compose up -d --wait --wait-timeout 90 postgres minio
 for app in agent-dev-api agent-dev-chat-worker agent-dev-web; do

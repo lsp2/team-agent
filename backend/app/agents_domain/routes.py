@@ -9,8 +9,6 @@ from app.identity.creator_names import usernames_by_id
 from app.knowledge.models import Library
 from app.data_extension.config import CONNECTOR, CONNECTOR_NAME
 from app.data_extension.releases import catalog_from, latest
-from app.browser_scripts.catalog import CONNECTOR as SCRIPT_CONNECTOR, NAME as SCRIPT_CONNECTOR_NAME
-from app.browser_scripts.jobs import configured_tools as configured_script_tools
 from app.local_connectors import configured_connectors, connector_catalog
 from app.sharing import (
     DeleteMode, cancel_publication, check_delete_mode, lock_sharing, pending_for, pending_requests, permits,
@@ -162,16 +160,12 @@ def agent_local_connectors(request: Request, principal: Reader):
     items = connector_catalog(configured_connectors(request, principal.tenant_id))
     with _db(request).session() as db:
         tools = catalog_from(latest(db, principal.tenant_id)).tools
-        scripts = configured_script_tools(db, principal.tenant_id)
     description = ("通过当前浏览器已登录的平台查询业务数据。"
                    if tools else "发布包含业务工具的数据接口扩展版本后，智能体即可查询已连接的平台。")
     items.append({
         "id": CONNECTOR, "name": CONNECTOR_NAME, "protocol": "mcp",
         "description": description, "tools": [tool.name for tool in tools],
     })
-    items.insert(len(items) - 1, {"id": SCRIPT_CONNECTOR, "name": SCRIPT_CONNECTOR_NAME, "protocol": "mcp",
-                                 "description": "在授权业务页面运行独立扩展中打包的浏览器脚本。",
-                                 "tools": [entry.tool.name for entry in scripts.values()]})
     return {"items": items}
 
 

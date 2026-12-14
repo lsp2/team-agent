@@ -4,7 +4,6 @@ import { browserApi, extensionRequest, type BrowserConnectorKind, type BrowserJo
 import type { ClaimWorkerMessage } from './claim-worker'
 import { useBrowserStatus } from './use-browser-status'
 import { dataExtensionRequest, useDataConnection } from '@/features/data-extension/api'
-import { scriptExtensionRequest, useScriptConnection } from '@/features/browser-scripts/api'
 
 function workspaceClient(scope: string, kind: BrowserConnectorKind, replace = false) {
   const key = kind + '-workspace:' + scope
@@ -21,7 +20,7 @@ function workspaceClient(scope: string, kind: BrowserConnectorKind, replace = fa
 
 async function executeJob(job: BrowserJob, clientId: string, signal: AbortSignal, verified: boolean, kind: BrowserConnectorKind) {
   if (signal.aborted) return
-  const request = kind === 'script' ? scriptExtensionRequest<BrowserResult> : kind === 'data' ? dataExtensionRequest<BrowserResult> : extensionRequest<BrowserResult>
+  const request = kind === 'data' ? dataExtensionRequest<BrowserResult> : extensionRequest<BrowserResult>
   const result = verified
     ? await request('execute', { job_id: job.id, client_id: clientId })
       .catch((error: Error): BrowserResult => ({ error: error.message }))
@@ -38,11 +37,6 @@ export function useChatBrowser(scope: string, active: boolean) {
 export function useChatDataConnector(scope: string, active: boolean) {
   const status = useDataConnection(active)
   return useBrowserBridge(scope, active && !!status.data, !!(status.data?.fingerprint || status.data?.privateCatalog), 'data')
-}
-
-export function useChatScriptConnector(scope: string, active: boolean) {
-  const status = useScriptConnection(active)
-  return useBrowserBridge(scope, active && !!status.data, !!status.data, 'script')
 }
 
 function useBrowserBridge(scope: string, active: boolean, verified: boolean, kind: BrowserConnectorKind) {

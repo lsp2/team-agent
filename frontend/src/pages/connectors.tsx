@@ -1,4 +1,4 @@
-import { Blocks, Database, FileCode2, RefreshCw } from 'lucide-react'
+import { Blocks, Database, RefreshCw } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { BrowserConnectorCard } from '@/features/browser-extension/connector-card'
@@ -8,7 +8,6 @@ import { dataApi, dataDownloadUrl, dataKey, useDataConnection, useDataConnection
 
 import { DataConfigurationPublish } from '@/features/data-extension/configuration-publish'
 import { formatTableDate } from '@/lib/table-date'
-import { scriptApi, scriptDownloadUrl, scriptReleaseKey, useScriptConnection } from '@/features/browser-scripts/api'
 
 export function ConnectorsPage() {
   const client = useQueryClient()
@@ -17,9 +16,7 @@ export function ConnectorsPage() {
   const data = useQuery({ queryKey: dataKey, queryFn: ({ signal }) => dataApi.release(signal) })
   const dataStatus = useDataConnection()
   const dataConnecting = useDataConnectionProgress()
-  const script = useQuery({ queryKey: scriptReleaseKey, queryFn: ({ signal }) => scriptApi.release(signal) })
-  const scriptStatus = useScriptConnection()
-  const refreshing = browser.isFetching || data.isFetching || script.isFetching
+  const refreshing = browser.isFetching || data.isFetching
 
   return (
     <div className='space-y-3'>
@@ -61,17 +58,6 @@ export function ConnectorsPage() {
           downloadUrl={dataDownloadUrl} uploadPackage={dataApi.publish} fileLimit={768 * 1024}
           onPublished={() => {
             void client.invalidateQueries({ queryKey: dataKey })
-            void client.invalidateQueries({ queryKey: ['agent-local-connectors'] })
-          }} />
-        <BrowserConnectorCard name='浏览器远程执行扩展' icon={FileCode2}
-          description='编写、生成和测试独立脚本工具，供智能体读取授权业务页面。'
-          tip='加载扩展并在工作台启用，再从扩展菜单打开工具配置。'
-          release={script.data} installedVersion={scriptStatus.data?.version}
-          compareVersion={false} updateRequired={!!script.data && !!scriptStatus.data &&
-            scriptStatus.data.packageRevision !== script.data.package_revision} showPublishedDate={false}
-          failed={script.isError} downloadUrl={scriptDownloadUrl} uploadPackage={scriptApi.publish} fileLimit={768 * 1024}
-          onPublished={() => {
-            void client.invalidateQueries({ queryKey: scriptReleaseKey })
             void client.invalidateQueries({ queryKey: ['agent-local-connectors'] })
           }} />
       </div>

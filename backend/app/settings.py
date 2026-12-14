@@ -32,9 +32,6 @@ class Settings:
     initial_admin_password: str = field(default="", repr=False)
     automation_timezone: str = "Asia/Shanghai"
     default_user_password: str = field(default=DEFAULT_USER_PASSWORD, repr=False)
-    browser_script_model_url: str = ""
-    browser_script_model_key: str = field(default="", repr=False)
-    browser_script_model_name: str = ""
 
     def __post_init__(self):
         ZoneInfo(self.automation_timezone)
@@ -53,9 +50,6 @@ class Settings:
         return cls(
             model_url=os.getenv("MODEL_BASE_URL", ""),
             model_key=os.getenv("MODEL_API_KEY", ""),
-            browser_script_model_url=os.getenv("BROWSER_SCRIPT_MODEL_BASE_URL", ""),
-            browser_script_model_key=os.getenv("BROWSER_SCRIPT_MODEL_API_KEY", ""),
-            browser_script_model_name=os.getenv("BROWSER_SCRIPT_MODEL_NAME", ""),
             kb_url=os.getenv("KB_BASE_URL", ""),
             kb_key=os.getenv("KB_API_KEY", ""),
             token=os.getenv("INTEGRATION_TOKEN", ""),

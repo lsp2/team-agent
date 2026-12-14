@@ -59,6 +59,11 @@ class Capabilities(Payload):
     def remove_retired_memory_toolset(cls, value):
         return [tool for tool in value if tool != "memory.manage"]
 
+    @field_validator("mcp")
+    @classmethod
+    def remove_retired_browser_connector(cls, value):
+        return [connector for connector in value if connector != "local.browser_scripts"]
+
 
 class Profiles(Payload):
     agents: Profile = ""
