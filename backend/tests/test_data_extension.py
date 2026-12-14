@@ -114,7 +114,7 @@ def test_publisher_can_upload_studio_package_and_download_published_catalog(tmp_
 
     root = "/api/v1/connectors/data-extension"
     catalog = Catalog.model_validate(sample())
-    first_version = "1.1.2"
+    first_version = releases.next_release_number(releases.BUILTIN_PATCH)
     package = unsigned_package(catalog, first_version)
     try:
         with TestClient(app) as client:
@@ -126,7 +126,7 @@ def test_publisher_can_upload_studio_package_and_download_published_catalog(tmp_
             response = client.post(endpoint, content=package)
             assert response.status_code == 201, response.text
             assert response.json()["tool_count"] == 1
-            assert response.json()["next_version"] == "1.1.3"
+            assert response.json()["next_version"] == releases.next_release_number(releases.version_order(first_version))
             assert client.get(root, headers={"x-test-user": "outsider"}).json()["version"] == releases.BUILTIN
             content = client.get(root + "/download").content
             assert archive_catalog(content, first_version) == catalog
@@ -136,6 +136,28 @@ def test_publisher_can_upload_studio_package_and_download_published_catalog(tmp_
             assert items[-1]["id"] == "local.data" and items[-1]["tools"] == ["Find"]
             other = client.get("/api/v1/agents/local-connectors", headers={"x-test-user": "outsider"}).json()["items"]
             assert next(item for item in other if item["id"] == "local.data")["tools"] == []
+
+            remote = root + "/catalog.json"
+            reader = {"x-test-user": "reader"}
+            current = client.get(remote, headers=reader)
+            assert current.headers["cache-control"] == "private, no-store"
+            assert current.json()["catalog"] == catalog.model_dump(mode="json")
+            assert not current.json()["can_publish"]
+            assert client.get(remote, headers={"x-test-user": "outsider"}).json()["catalog"] is None
+            params = {"tenant_id": "tenant-a", "user_id": "owner", "revision": current.json()["revision"]}
+            changed = sample()
+            changed["tools"][0]["name"] = "New tool name"
+            assert client.put(remote, json=changed, params=params, headers=reader).status_code == 403
+            assert client.put(remote, json=changed, params={**params, "user_id": "other"}).status_code == 409
+            assert client.put(remote, json=sample(headers={"Authorization": "Bearer fixture"}), params=params).status_code == 422
+            published = client.put(remote, json=changed, params=params)
+            assert published.status_code == 200, published.text
+            assert published.json()["catalog"]["tools"][0]["name"] == "New tool name"
+            assert client.put(remote, json=changed, params=params).json()["revision"] == published.json()["revision"]
+            assert client.put(remote, json=sample(), params=params).status_code == 409
+            assert client.get(remote, headers=reader).json()["revision"] == published.json()["revision"]
+            items = client.get("/api/v1/agents/local-connectors").json()["items"]
+            assert items[-1]["tools"] == ["New tool name"]
     finally:
         engine.dispose()
 
@@ -249,18 +271,21 @@ def test_bundled_upgrade_keeps_existing_catalog_and_allocates_next_version():
     from types import SimpleNamespace
 
     existing = SimpleNamespace(patch=1, catalog=Catalog.model_validate(sample()).model_dump(mode="json"))
-    assert releases.release_version(None) == "1.1.1"
-    assert releases.release_version(existing) == "1.1.1"
+    version = releases.BUILTIN
+    assert releases.release_version(None) == version
+    assert releases.release_version(existing) == version
     assert releases.catalog_from(existing).tools[0].id == "find"
-    assert releases.expected_version(existing, "1.1.2") == releases.BUILTIN_PATCH + 1
+    next_version = releases.next_release_number(releases.BUILTIN_PATCH)
+    assert releases.expected_version(existing, next_version) == releases.BUILTIN_PATCH + 1
     catalog = releases.catalog_from(existing)
     upgraded = package_catalog(catalog, releases.release_version(existing))
-    assert archive_catalog(upgraded, "1.1.1") == catalog
+    assert archive_catalog(upgraded, version) == catalog
     with ZipFile(BytesIO(upgraded)) as archive:
         bundle = json.loads(archive.read("tools.json"))
         assert bundle["platforms"][0]["name"] == "Sales"
         assert bundle["tools"][0]["name"] == "Find"
-        assert bundle["fingerprint"] == releases.fingerprint(catalog, "1.1.1")
+        assert bundle["fingerprint"] == releases.fingerprint(catalog, version)
+        assert bundle["package_revision"] == releases.package_revision()
 
 
 def test_tool_fields_accept_types_and_aliases_while_upgrading_legacy_definitions():

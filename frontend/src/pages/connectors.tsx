@@ -37,8 +37,12 @@ export function ConnectorsPage() {
           tip='将下载的 ZIP 拖入 Chrome 扩展管理页，再通过扩展菜单在当前页启用。'
           release={data.data} installedVersion={dataStatus.data?.version}
           showPublishedDate={false} connecting={dataConnecting}
-          updateRequired={!!dataStatus.data && (!dataStatus.data.fingerprint ||
-            !!data.data && dataStatus.data.fingerprint !== data.data.fingerprint)}
+          compareVersion={!dataStatus.data?.packageRevision}
+          updateRequired={!!dataStatus.data && (!dataStatus.data.fingerprint || !!data.data && (
+            dataStatus.data.packageRevision && data.data.package_revision
+              ? dataStatus.data.packageRevision !== data.data.package_revision
+              : dataStatus.data.fingerprint !== data.data.fingerprint
+          ))}
           failed={data.isError}
           downloadUrl={dataDownloadUrl} uploadPackage={dataApi.publish} fileLimit={768 * 1024}
           onPublished={() => {

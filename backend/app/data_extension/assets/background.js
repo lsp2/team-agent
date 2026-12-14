@@ -150,11 +150,13 @@ const privateCatalogKey = (scope) => 'private-data-catalog:' + JSON.stringify(sc
 async function privateCatalog(scope) {
   if (!scope) return null;
   const key = privateCatalogKey(scope);
+  const stored = await sessionStorageRequest('readonly', (store) => store.get(key), 'catalogs');
+  if (stored) return stored;
+  // Keep legacy values readable across an in-place extension update.
   return (await chrome.storage.local.get(key))[key] ?? null;
 }
 
-async function savePrivateCatalog(scope, catalog) {
-  if (!scope) return { pending: true };
+function validatePrivateCatalog(scope, catalog) {
   if (!Array.isArray(catalog?.platforms) || catalog.platforms.length > 12 ||
       !Array.isArray(catalog.tools) || catalog.tools.length > 32) throw new Error('平台或工具定义无效');
   const encoded = new TextEncoder().encode(stableJSON([scope, catalog]));
@@ -177,11 +179,18 @@ async function savePrivateCatalog(scope, catalog) {
     }
     ids.add(tool.id);
   }
+  return encoded;
+}
+
+async function savePrivateCatalog(scope, catalog) {
+  if (!scope) return { pending: true };
+  const encoded = validatePrivateCatalog(scope, catalog);
   const digest = await crypto.subtle.digest('SHA-256', encoded);
   const fingerprint = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
   const key = privateCatalogKey(scope);
   const baseline = await privateCatalog(scope) ?? await configReady;
-  await chrome.storage.local.set({ [key]: { platforms: catalog.platforms, tools: catalog.tools, fingerprint } });
+  const next = { platforms: catalog.platforms, tools: catalog.tools, fingerprint };
+  await sessionStorageRequest('readwrite', (store) => store.put(next, key), 'catalogs');
   await Promise.all((baseline.platforms || []).filter((platform) => platform.api_login).map(async (previous) => {
     const replacement = catalog.platforms.find((platform) => platform.id === previous.id);
     const oldKey = await rememberedLoginKey(previous, scope);
@@ -189,6 +198,27 @@ async function savePrivateCatalog(scope, catalog) {
     if (oldKey !== newKey) await forgetLogin(oldKey).catch(() => {});
   }));
   return { saved: true };
+}
+
+async function remoteCatalog(scope, tabId, update) {
+  const [origin, [tenantId, userId]] = scope;
+  const tab = await currentWorkbenchTab(origin, tabId);
+  if (!tab) throw new Error('请在 Chrome 中保留已登录的工作台标签页');
+  let payload;
+  if (update) {
+    validatePrivateCatalog(scope, update.catalog);
+    const query = { tenant_id: tenantId, user_id: userId };
+    if (Number.isInteger(update.revision)) query.revision = String(update.revision);
+    payload = { query, catalog: update.catalog };
+  }
+  const [{ result } = {}] = await chrome.scripting.executeScript({
+    target: { tabId: tab.id }, world: 'ISOLATED', func: requestWorkbenchCatalog, args: [origin, payload ?? null],
+  });
+  if (result?.error) throw new Error(result.error);
+  if (result?.account?.[0] !== tenantId || result.account?.[1] !== userId) {
+    throw new Error('工作台账号已切换，请重新打开扩展配置页');
+  }
+  return { catalog: result.catalog, canPublish: result.can_publish, revision: result.revision, nextVersion: result.next_version };
 }
 
 function privateToolContract(bundle) {
@@ -333,7 +363,7 @@ async function dispatch(message, sender) {
     }
   }
   if (sender.url?.split('#')[0] === chrome.runtime.getURL(studio) && sender.tab && !sender.tab.incognito &&
-      ['studio-request', 'studio-connect', 'studio-status', 'studio-forget-login', 'studio-save-catalog', 'studio-load-catalog'].includes(message.type)) {
+      ['studio-request', 'studio-connect', 'studio-status', 'studio-forget-login', 'studio-save-catalog', 'studio-load-catalog', 'studio-remote-catalog', 'studio-import-catalog', 'studio-publish-catalog'].includes(message.type)) {
     const scope = await studioScope(sender.tab.id);
     if (message.type === 'studio-load-catalog') {
       const saved = await privateCatalog(scope);
@@ -341,6 +371,18 @@ async function dispatch(message, sender) {
         catalog: saved ? { platforms: saved.platforms, tools: saved.tools } : null };
     }
     if (message.type === 'studio-save-catalog') return savePrivateCatalog(scope, message.catalog);
+    if (['studio-remote-catalog', 'studio-import-catalog', 'studio-publish-catalog'].includes(message.type)) {
+      if (!scope) throw new Error('请先登录工作台，并在工作台页面启用扩展');
+      if (message.scopeKey !== JSON.stringify(scope)) throw new Error('工作台账号已切换，请重新打开扩展配置页');
+      if (message.type === 'studio-import-catalog') {
+        const remote = await remoteCatalog(scope, sender.tab.id);
+        if (!remote.catalog) throw new Error('当前租户尚未发布工具配置');
+        if (remote.revision !== message.revision) throw new Error('远程配置已更新，请重新打开导入弹窗');
+        await savePrivateCatalog(scope, remote.catalog);
+        return remote;
+      }
+      return remoteCatalog(scope, sender.tab.id, message.type === 'studio-publish-catalog' ? message : null);
+    }
     if (message.type === 'studio-forget-login') {
       if (!scope) throw new Error('请先启用当前工作台');
       await forgetLogin(await rememberedLoginKey(message.platform, scope));
@@ -376,7 +418,8 @@ async function dispatch(message, sender) {
   const workbenchOrigin = await workbench(sender);
   if (message.type === 'status') {
     const bundle = await configReady;
-    return { version: bundle.version, fingerprint: bundle.fingerprint ?? null, privateCatalog: true };
+    return { version: bundle.version, fingerprint: bundle.fingerprint ?? null,
+      packageRevision: bundle.package_revision ?? null, privateCatalog: true };
   }
   if (message.type === 'catalog') {
     const account = await currentWorkbenchAccount(workbenchOrigin, sender.tab.id);

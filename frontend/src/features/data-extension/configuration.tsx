@@ -13,8 +13,9 @@ import { useRoute } from '@/lib/router'
 import { loginFields, type ApiLogin, type Catalog, type DataRequest, type Platform, type ProbeSuccess } from './catalog'
 import { Checkbox } from '@/components/ui/checkbox'
 import { FetchImport, InlineFeedback, errorText, type Feedback } from './editor-controls'
-import { connectPlatform, forgetPlatformLogin, packExtension, platformStatuses, syncPrivateCatalog, type ConnectionStatus, type StudioReply } from './studio-api'
+import { connectPlatform, forgetPlatformLogin, packExtension, platformStatuses, syncPrivateCatalog, workbenchCatalog, type ConnectionStatus, type StudioReply } from './studio-api'
 import { PlatformConnection } from './platform-connection'
+import { RemoteConfiguration } from './remote-configuration'
 import { formId, identifierPattern, toolDraftKey } from './tool-draft'
 import { ToolForm } from './tool-form'
 
@@ -235,6 +236,13 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
       const saved = localStorage.getItem(draftKey)
       if (local) return local
       if (saved) return JSON.parse(saved) as Catalog
+      const previousPatch = Object.keys(localStorage)
+        .filter((key) => key.startsWith(draftPrefix))
+        .map((key) => Number(key.slice(draftPrefix.length)))
+        .filter((number) => Number.isInteger(number) && number >= 0 && number < patch)
+        .sort((left, right) => right - left)[0]
+      const previousDraft = localStorage.getItem(draftPrefix + previousPatch)
+      if (previousDraft) return JSON.parse(previousDraft) as Catalog
       const ownerKey = 'data-extension-legacy-owner'
       const legacyOwner = localStorage.getItem(ownerKey)
       if (!scopeKey || (legacyOwner && legacyOwner !== scopeKey)) return initial
@@ -361,17 +369,19 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
   }
 
   async function pack() {
-    if (!nextVersion || saving) return
+    if (saving) return
     setSaving(true)
     setFeedback(undefined)
     try {
-      const blob = await packExtension(draft, nextVersion)
+      const targetVersion = scopeKey ? (await workbenchCatalog(scopeKey)).nextVersion : nextVersion
+      if (!targetVersion) throw new Error('扩展版本已达到上限')
+      const blob = await packExtension(draft, targetVersion)
       const link = document.createElement('a')
       link.href = URL.createObjectURL(blob)
-      link.download = '数据接口扩展-' + nextVersion + '.zip'
+      link.download = '数据接口扩展-' + targetVersion + '.zip'
       link.click()
       window.setTimeout(() => URL.revokeObjectURL(link.href), 10_000)
-      setFeedback({ message: '已打包 ' + nextVersion + '，可在工作台连接器页面上传发布。' })
+      setFeedback({ message: '已打包 ' + targetVersion + '，可在工作台连接器页面上传发布。' })
     } catch (error) { setFeedback({ error: true, message: errorText(error) }) }
     finally { setSaving(false) }
   }
@@ -388,9 +398,15 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
           </div>
         ) : <h2 className='font-medium'>平台接入</h2>}
         <div className='flex flex-wrap gap-2'>
+          {!openPlatform && <RemoteConfiguration catalog={draft} scopeKey={scopeKey} onImported={(catalog) => {
+            setDraft(catalog)
+            setStatuses({})
+            setEditing(undefined)
+            setFeedback({ message: '已导入远程配置并保存到当前浏览器。' })
+          }} />}
           {!openPlatform && <Button variant='outline' size='icon' disabled={refreshing} onClick={() => void refreshConnections()} aria-label='刷新连接状态' title='刷新连接状态'><RefreshCw /></Button>}
-          <Button variant='outline' disabled={!nextVersion || saving} onClick={() => void pack()}>
-            <Download />{saving ? '正在打包…' : '打包 ' + (nextVersion ?? '新版本')}
+          <Button variant='outline' disabled={(!nextVersion && !scopeKey) || saving} onClick={() => void pack()}>
+            <Download />{saving ? '正在打包…' : '打包新版本'}
           </Button>
           <Button onClick={() => setEditing({ route })}><Plus />{openPlatform ? '添加业务工具' : '添加平台'}</Button>
         </div>

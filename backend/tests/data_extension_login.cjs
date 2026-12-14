@@ -11,7 +11,7 @@ const ready = {
 };
 const pending = { id: 'pending', login_url: 'https://pending.test/#/login' };
 
-function fixture({ signedIn = true, allowPending = true, onRequest } = {}) {
+function fixture({ signedIn = true, allowPending = true, onRequest, remoteCatalog } = {}) {
   const own = new Map();
   const consent = new Map();
   const pages = new Map([
@@ -37,7 +37,8 @@ function fixture({ signedIn = true, allowPending = true, onRequest } = {}) {
       },
       update: async (id, options) => Object.assign(pages.get(id), options),
     },
-    scripting: { executeScript: async ({ target, args }) => {
+    scripting: { executeScript: async ({ target, args, func }) => {
+      if (target.tabId === 1 && func?.name === 'requestWorkbenchCatalog') return [{ result: remoteCatalog }];
       if (target.tabId === 1) return [{ result: signedIn ? ['team', 'actor'] : null }];
       if (onRequest) return [{ result: await onRequest(args) }];
       assert.equal(args[0].method, 'POST');
@@ -49,6 +50,11 @@ function fixture({ signedIn = true, allowPending = true, onRequest } = {}) {
   for (const file of ['request.js', 'platform-login.js', 'remembered-session.js', 'platform-session.js']) {
     runInContext(readFileSync(require('node:path').join(__dirname, '../app/data_extension/assets', file), 'utf8'), context);
   }
+  const catalogs = new Map();
+  context.sessionStorageRequest = async (_mode, operation, storeName) => {
+    assert.equal(storeName, 'catalogs');
+    return operation({ get: (key) => catalogs.get(key), put: (value, key) => catalogs.set(key, value) });
+  };
   if (onRequest) context.requestJSON = (plan, expectedOrigin, bearer, extensionFetch) => {
     assert.equal(extensionFetch, true);
     return onRequest([plan, expectedOrigin, bearer]);
@@ -383,7 +389,9 @@ test('private edits run in their own browser account without publishing the exte
     parameters: [{ name: 'active', type: 'boolean', required: true, body_pointer: '/filters/active' }],
     fields: ['/items'], script: '',
   };
-  const { context, consent } = fixture({ onRequest: ([plan]) => {
+  const { context, consent } = fixture({
+    remoteCatalog: { catalog: { platforms: [ready], tools: [tool] }, account: ['team', 'actor'], revision: 6 },
+    onRequest: ([plan]) => {
     if (plan.url === ready.probe.url) return { data: { active: true } };
     assert.equal(plan.method, 'POST');
     assert.deepEqual(JSON.parse(JSON.stringify(plan.body)), { filters: { scope: 'mine', active: false } });
@@ -396,8 +404,14 @@ test('private edits run in their own browser account without publishing the exte
   runInContext(readFileSync(require('node:path').join(__dirname, '../app/data_extension/assets/background.js'), 'utf8'), context);
   const studio = { id: 'fixture', url: 'chrome-extension://fixture/studio/extension-studio.html', tab: { id: 8 } };
   const page = { id: 'fixture', url: office + '/#chat', tab: { id: 1 }, frameId: 0 };
-  assert.equal((await context.dispatch({ type: 'studio-connect', platform: ready,
-    catalog: { platforms: [ready], tools: [tool] } }, studio)).status, 'connected');
+  const scopeKey = JSON.stringify(scope);
+  const importMessage = { type: 'studio-import-catalog', scopeKey, revision: 6 };
+  await assert.rejects(context.dispatch({ ...importMessage, revision: 5 }, studio), /远程配置已更新/);
+  await assert.rejects(context.dispatch({ ...importMessage, scopeKey: '{}' }, studio), /工作台账号已切换/);
+  await context.dispatch(importMessage, studio);
+  assert.equal((await context.dispatch({ type: 'studio-load-catalog' }, studio)).catalog.tools[0].id, tool.id);
+  assert.equal(consent.has('private-data-catalog:' + scopeKey), false);
+  assert.equal((await context.dispatch({ type: 'studio-connect', platform: ready }, studio)).status, 'connected');
   const { catalog } = await context.dispatch({ type: 'catalog' }, page);
   assert.match(catalog.revision, /^[0-9a-f]{64}$/);
   assert.equal(catalog.tools[0].id, tool.id);

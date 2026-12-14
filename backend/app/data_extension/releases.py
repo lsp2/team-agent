@@ -11,6 +11,7 @@ from urllib.parse import quote
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, select
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -73,7 +74,7 @@ def metadata(row, principal):
         "version": release_version(row), "next_version": next_release_number(patch),
         "description": row.description if row else "", "published_at": row.published_at.isoformat() if row else None,
         "can_publish": can_publish(principal), "tool_count": len(catalog.tools),
-        "fingerprint": fingerprint(catalog, release_version(row)),
+        "fingerprint": fingerprint(catalog, release_version(row)), "package_revision": package_revision(),
     }
 
 
@@ -104,7 +105,8 @@ def manifest_for(version):
 
 def package_catalog(catalog, version, *, starter=False):
     files = package_files()
-    bundle = {"version": version, "fingerprint": fingerprint(catalog, version), **catalog.model_dump(mode="json")}
+    bundle = {"version": version, "fingerprint": fingerprint(catalog, version),
+              "package_revision": package_revision(), **catalog.model_dump(mode="json")}
     if starter:
         bundle["starter"] = True
     output = BytesIO()
@@ -140,6 +142,7 @@ def archive_catalog(data, version):
                 raise ValueError
             digest = bundle.pop("fingerprint", None)
             bundle.pop("starter", None)
+            bundle.pop("package_revision", None)
             catalog = Catalog.model_validate(bundle)
             if digest is not None and digest != fingerprint(catalog, version):
                 raise ValueError
@@ -159,6 +162,62 @@ def download(data, version):
 def status(request: Request, actor: Principal = Depends(require())):
     with database(request).session() as db:
         return metadata(latest(db, actor.tenant_id), actor)
+
+
+@router.get("/catalog.json")
+def download_catalog(request: Request, actor: Principal = Depends(require("agents.read"))):
+    with database(request).session() as db:
+        row = latest(db, actor.tenant_id)
+        payload = catalog_payload(row, actor)
+    return Response(json.dumps(payload, ensure_ascii=False), media_type="application/json",
+                    headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
+def catalog_payload(row, actor):
+    return {
+        "catalog": catalog_from(row).model_dump(mode="json") if row else None,
+        "can_publish": can_publish(actor),
+        "revision": row.patch if row else None,
+        "next_version": next_release_number(release_patch(row)),
+        "account": [actor.tenant_id, actor.user_id],
+    }
+
+
+def publish_catalog(request, data, revision, actor):
+    try:
+        catalog = Catalog.model_validate_json(data)
+    except (ValueError, RecursionError):
+        raise HTTPException(422, "平台或业务工具定义无效，请检查配置") from None
+
+    with database(request).session() as db, db.begin():
+        db.scalar(select(Tenant.id).where(Tenant.id == actor.tenant_id).with_for_update())
+        current = latest(db, actor.tenant_id)
+        if current and catalog_from(current) == catalog:
+            return catalog_payload(current, actor)
+        if (current.patch if current else None) != revision:
+            raise HTTPException(409, "远程配置已更新，请先查看最新配置")
+        version = next_release_number(release_patch(current))
+        if version is None:
+            raise HTTPException(409, "配置版本已达到上限")
+        row = DataRelease(tenant_id=actor.tenant_id, patch=expected_version(current, version),
+                          catalog=catalog.model_dump(mode="json"), description="更新工具配置",
+                          published_at=datetime.now(timezone.utc))
+        db.add(row)
+        return catalog_payload(row, actor)
+
+
+@router.put("/catalog.json")
+async def upload_catalog(request: Request, tenant_id: str, user_id: str, revision: int | None = None,
+                         actor: Principal = Depends(require(PUBLISH_PERMISSION))):
+    require_publish(actor)
+    if actor.tenant_id != tenant_id or actor.user_id != user_id:
+        raise HTTPException(409, "工作台账号已切换，请重新打开扩展配置页")
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > MAX_CATALOG:
+            raise HTTPException(413, "工具配置不能超过 512 KiB")
+        data.extend(chunk)
+    return await run_in_threadpool(publish_catalog, request, data, revision, actor)
 
 
 @router.get("/download")
@@ -199,8 +258,6 @@ def publish(request, data, version, description, actor):
 @router.post("/releases", status_code=201)
 async def upload_release(request: Request, version: str = Query(pattern=VERSION_PATTERN), description: str = Query("", max_length=2000),
                          actor: Principal = Depends(require(PUBLISH_PERMISSION))):
-    from starlette.concurrency import run_in_threadpool
-
     require_publish(actor)
     data = bytearray()
     async for chunk in request.stream():

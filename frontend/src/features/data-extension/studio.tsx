@@ -11,7 +11,7 @@ void Promise.all([installedCatalog(), loadPrivateCatalog().catch(() => undefined
     <main className='mx-auto max-w-5xl space-y-4 p-6'>
       <header className='space-y-1'>
         <h1 className='text-lg font-semibold'>数据接口工具配置</h1>
-        <p className='text-sm text-muted-foreground'>当前版本 {catalog.version}。打包后可在工作台连接器页面上传发布。</p>
+        <p className='text-sm text-muted-foreground'>当前扩展版本 {catalog.version}</p>
       </header>
       <DataExtensionConfiguration initial={{ platforms: catalog.platforms, tools: catalog.tools }} local={local?.catalog ?? undefined} scopeKey={local?.scopeKey ?? undefined} version={catalog.version} starter={catalog.starter} />
     </main>,

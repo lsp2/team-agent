@@ -10,8 +10,8 @@ const statusKey = ['connectors', 'data-extension-local'] as const
 const base = '/api/v1/connectors/data-extension'
 export const dataDownloadUrl = base + '/download'
 
-export type DataRelease = BrowserRelease & { tool_count: number; fingerprint: string }
-export type DataConnection = { version: string; fingerprint: string | null; privateCatalog?: boolean }
+export type DataRelease = BrowserRelease & { tool_count: number; fingerprint: string; package_revision?: string }
+export type DataConnection = { version: string; fingerprint: string | null; packageRevision?: string; privateCatalog?: boolean }
 export type PrivateDataCatalog = {
   revision: string
   tools: { id: string; name: string; description: string; parameters: QueryParameter[] }[]
@@ -74,7 +74,8 @@ export function useDataConnection(enabled = true) {
       const connection = await dataExtensionRequest<DataConnection>('status').catch(() => null)
       if (typeof connection?.version !== 'string') return null
       return { version: connection.version, fingerprint: typeof connection.fingerprint === 'string' ? connection.fingerprint : null,
-        ...(connection.privateCatalog === true ? { privateCatalog: true } : {}) }
+        ...(connection.privateCatalog === true ? { privateCatalog: true } : {}),
+        ...(typeof connection.packageRevision === 'string' ? { packageRevision: connection.packageRevision } : {}) }
     },
   })
 }

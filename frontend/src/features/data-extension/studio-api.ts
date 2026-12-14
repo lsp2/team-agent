@@ -55,6 +55,16 @@ export async function loadPrivateCatalog() {
   return await runtime.sendMessage({ type: 'studio-load-catalog' }) as { catalog?: Catalog | null; scopeKey?: string | null } | undefined
 }
 
+export type RemoteCatalog = { catalog: Catalog | null; canPublish: boolean; revision: number | null; nextVersion: string | null }
+
+export async function workbenchCatalog(scopeKey: string | undefined, action?: { revision: number | null; catalog?: Catalog }) {
+  if (!scopeKey) throw new Error('请先登录工作台，在工作台页面启用扩展后重新打开工具配置')
+  const type = action ? (action.catalog ? 'studio-publish-catalog' : 'studio-import-catalog') : 'studio-remote-catalog'
+  const result = await runtime.sendMessage({ type, scopeKey, ...action }) as (RemoteCatalog & { error?: string }) | undefined
+  if (!result || result.error) throw new Error(result?.error ?? '扩展未响应')
+  return result
+}
+
 export async function installedCatalog(): Promise<Catalog & { version: string; starter?: boolean }> {
   return (await load('tools.json')).json()
 }

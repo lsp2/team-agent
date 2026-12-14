@@ -85,16 +85,41 @@ async function readWorkbenchAccount(expectedOrigin) {
   }
 }
 
-async function currentWorkbenchAccount(origin, currentTabId) {
+async function currentWorkbenchTab(origin, currentTabId) {
   if (!origin || !await chrome.permissions.contains(permission(origin))) return null;
   const tabs = (await chrome.tabs.query({ url: permission(origin).origins })).filter((tab) => sameOriginTab(tab, origin));
-  const workbench = tabs.find((tab) => tab.id === currentTabId) ?? tabs.find((tab) => tab.active) ?? tabs[0];
+  return tabs.find((tab) => tab.id === currentTabId) ?? tabs.find((tab) => tab.active) ?? tabs[0];
+}
+
+async function currentWorkbenchAccount(origin, currentTabId) {
+  const workbench = await currentWorkbenchTab(origin, currentTabId);
   if (!workbench) return null;
   const [{ result } = {}] = await chrome.scripting.executeScript({
     target: { tabId: workbench.id }, world: 'ISOLATED', func: readWorkbenchAccount, args: [origin],
   }).catch(() => []);
   return Array.isArray(result) && result.length === 2 &&
     result.every((part) => typeof part === 'string' && part.length && part.length <= 64) ? result : null;
+}
+
+/* Executed in the isolated world of the already enabled workbench tab. */
+async function requestWorkbenchCatalog(origin, update) {
+  if (location.origin !== origin) return { error: '工作台页面已更改' };
+  const path = '/api/v1/connectors/data-extension/catalog.json';
+  const options = { credentials: 'same-origin', cache: 'no-store', redirect: 'error' };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(path + (update ? '?' + new URLSearchParams(update.query) : ''), {
+      ...options, signal: controller.signal,
+      ...(update ? { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(update.catalog) } : {}),
+    });
+    const data = await response.json();
+    return response.ok ? data : { error: typeof data.detail === 'string' ? data.detail : '无法访问远程配置' };
+  } catch {
+    return { error: '无法读取工作台配置，请检查工作台与版本' };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function loginTargets(platforms, drafts, workbench) {

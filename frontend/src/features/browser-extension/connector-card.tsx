@@ -9,7 +9,7 @@ import { BrowserReleaseDrawer } from './release-drawer'
 
 export function BrowserConnectorCard({
   name, icon: Icon, description, tip, release, installedVersion, updateRequired,
-  failed, downloadUrl, onPublished, uploadPackage, fileLimit, showPublishedDate = true, connecting = false,
+  failed, downloadUrl, onPublished, uploadPackage, fileLimit, showPublishedDate = true, connecting = false, compareVersion = true,
 }: {
   name: string
   icon: LucideIcon
@@ -20,6 +20,7 @@ export function BrowserConnectorCard({
   updateRequired: boolean
   failed: boolean
   showPublishedDate?: boolean
+  compareVersion?: boolean
   connecting?: boolean
   downloadUrl: string
   onPublished: (release: BrowserRelease) => void
@@ -27,7 +28,7 @@ export function BrowserConnectorCard({
   fileLimit?: number
 }) {
   const [uploading, setUploading] = useState(false)
-  const update = !!installedVersion && (updateRequired || !!release && installedVersion !== release.version)
+  const update = !!installedVersion && (updateRequired || compareVersion && !!release && installedVersion !== release.version)
   const status = connecting ? '连接中' : update ? '待更新' : installedVersion ? '已连接' : '未连接'
   return (
     <Card>

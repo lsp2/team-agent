@@ -5,20 +5,30 @@ let encryptionKey;
 function openSessionDatabase() {
   if (!sessionDatabase) {
     sessionDatabase = new Promise((resolve, reject) => {
-      const request = indexedDB.open('agent-data-sessions', 1);
-      request.onupgradeneeded = () => request.result.createObjectStore('sessions');
-      request.onsuccess = () => resolve(request.result);
+      const request = indexedDB.open('agent-data-sessions', 2);
+      request.onupgradeneeded = (event) => {
+        if (event.oldVersion < 1) request.result.createObjectStore('sessions');
+        request.result.createObjectStore('catalogs');
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => {
+          db.close();
+          sessionDatabase = undefined;
+        };
+        resolve(db);
+      };
       request.onerror = () => reject(request.error);
     }).catch((error) => { sessionDatabase = undefined; throw error; });
   }
   return sessionDatabase;
 }
 
-async function sessionStorageRequest(mode, operation) {
+async function sessionStorageRequest(mode, operation, storeName = 'sessions') {
   const db = await openSessionDatabase();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction('sessions', mode);
-    const request = operation(tx.objectStore('sessions'));
+    const tx = db.transaction(storeName, mode);
+    const request = operation(tx.objectStore(storeName));
     tx.oncomplete = () => resolve(request.result);
     tx.onabort = () => reject(tx.error);
     tx.onerror = () => reject(tx.error);
