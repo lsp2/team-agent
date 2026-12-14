@@ -28,16 +28,16 @@ export function ConnectorsPage() {
       </div>
       <div className='grid gap-3'>
         <BrowserConnectorCard name='浏览器操作扩展' icon={Blocks}
-          description='通过当前 Chrome 操作任务网页。'
-          tip='将下载的 ZIP 拖入 Chrome 扩展管理页，再连接工作台。'
+          description='在 Chrome 任务窗口中打开网页、读取页面、点击和填写表单。'
+          tip='加载后在工作台页启用扩展，再到智能体能力配置中勾选。登录或验证码可在 Chrome 中处理。'
           release={browser.data} installedVersion={browserStatus.data?.version}
           updateRequired={!!browserStatus.data && (!browserStatus.data.taskWindows || !browserStatus.data.verifiedJobs)}
           failed={browser.isError}
           downloadUrl={downloadUrl}
           onPublished={(next) => client.setQueryData(releaseKey, next)} />
         <BrowserConnectorCard name='数据接口扩展' icon={Database}
-          description='使用 Chrome 的登录状态查询已发布的业务接口。'
-          tip='将下载的 ZIP 拖入 Chrome 扩展管理页，再通过扩展菜单在当前页启用。'
+          description='通过已配置的业务接口查询资产、订单或库存等结构化数据。'
+          tip='加载后在工作台页启用扩展，在工具配置中接入业务平台，再到智能体能力配置中勾选。'
           release={data.data} installedVersion={dataStatus.data?.version}
           showPublishedDate={false} connecting={dataConnecting}
           compareVersion={!dataStatus.data?.packageRevision}

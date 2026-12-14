@@ -107,7 +107,7 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
             ],
         }).json()
         agent = api.post("/api/v1/agents", json={
-            "name": "Assistant", "status": "published", "model": {"provider_id": provider["id"]},
+            "name": "Assistant", "status": "published", "model": {"provider_id": provider["id"], "long_term_memory": True},
             "profiles": {"agents": "agent profile"},
             "capabilities": {"tools": ["skills.manage", "platform.files"]},
         }).json()

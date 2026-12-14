@@ -89,8 +89,11 @@ def test_chat_request_enters_review_then_reaches_future_turns(tmp_path, monkeypa
         direct = api.get(entries + "?view=review").json()["items"][0]
         assert direct["content"]["guidance"] == "以后每次回复都用简体中文。"
         assert direct["source"]["name"] == "对话记忆请求" and direct["scope"] == "private"
-        assert "待审核区" in calls[-1]["messages"][0]["content"]
+        prompt = calls[-1]["messages"][0]["content"]
+        assert "已提交本轮记忆到进化中心待审核区" in prompt
+        assert "连接器选择" in prompt and "数据接口扩展工具" in prompt and "browser_action" in prompt
         send("你好")
+        assert "未召回与当前问题匹配的经验" in calls[-1]["messages"][0]["content"]
         assert '<agent_context type="MEMORY">' not in calls[-1]["messages"][0]["content"]
         assert api.post(entries + "/" + direct["id"] + "/review", json={"action": "approve"}).status_code == 200
         later = api.post("/api/v1/conversations", json={"agent_id": agent["id"]}).json()["id"]
@@ -103,6 +106,8 @@ def test_chat_request_enters_review_then_reaches_future_turns(tmp_path, monkeypa
         assert [item["content"]["title"] for item in referenced] == ["用标题结尾"]
         memory_path = "/api/v1/platform/memory"
         assert api.put(memory_path, json={"version": 0, "enabled": False}).status_code == 200
+        send("你能长期记住吗？")
+        assert "本轮长期记忆未启用" in calls[-1]["messages"][0]["content"]
         assert "长期记忆未启用" in str(send("请记住：每次结尾附上日期。"))
         assert '<agent_context type="MEMORY">' not in calls[-1]["messages"][0]["content"]
         assert api.get(entries + "?view=review").json()["items"][0]["id"] == referenced[0]["id"]

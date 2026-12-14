@@ -888,12 +888,12 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
         automation_zone = request.app.state.config.automation_timezone if AUTOMATION_TOOLSET in toolsets else None
         needs_identity = can_personal_file or automation_zone or office_files or can_write_office or libraries or payload.file_references or payload.personal_file_ids or can_save_file or knowledge_enabled or browser_enabled or mcp_connectors or data_tools
         wants_memory = continuation is None and requests_rule(payload.text)
+        memory_on = agent_memory_enabled(db, agent)
         memory_denial = None
-        if wants_memory:
-            if not principal.allows("agents.write"):
-                memory_denial = "当前账号没有提交个人经验的权限"
-            elif not agent_memory_enabled(db, agent):
-                memory_denial = "当前智能体的长期记忆未启用"
+        if not memory_on:
+            memory_denial = "当前智能体的长期记忆未启用"
+        elif not principal.allows("agents.write"):
+            memory_denial = "当前账号没有提交个人经验的权限"
         reference_digest = authorization_digest
         if reference_digest is None and (needs_identity or (wants_memory and memory_denial is None)):
             reference_digest = token_digest(token_from_request(request))
@@ -912,8 +912,17 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
             )})
         from .evolution.service import recall
 
-        memory = recall(db, principal, agent, payload.text, "chat", turn.id, session_id)
+        memory = recall(db, principal, agent, payload.text, "chat", turn.id, session_id) if memory_on else ""
         instructions = system_prompt(agent, skill_rows, soul=context.soul, user=context.user, memory=memory)
+        if not memory_on:
+            memory_state = "本轮长期记忆未启用，没有已发布的经验注入。"
+        elif memory:
+            memory_state = "本轮长期记忆已启用，MEMORY 中是当前可参考的已发布经验。"
+        else:
+            memory_state = "本轮长期记忆已启用，但未召回与当前问题匹配的经验。"
+        if memory_on and memory_denial:
+            memory_state += memory_denial + "。"
+        instructions += "\n\n" + memory_state
         db.flush()
         view = turn_view(turn)
         db.commit()
@@ -1170,9 +1179,9 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
                 feed.publish("trace", step={**trace, "status": "failed" if memory_error else "completed",
                                             "detail": memory_error or "已记录到进化中心 · " + result["name"]})
                 if memory_error:
-                    prompt = "用户要求记住规则，提交进化中心失败。请如实告知用户。"
+                    prompt = f"本轮记忆提交失败。请告知用户实际原因。{memory_error}"
                 elif result["status"] == "pending":
-                    prompt = "平台已将用户这条规则提交到进化中心的待审核区，审核通过后生效。请如实告知用户。"
+                    prompt = "平台已提交本轮记忆到进化中心待审核区。请确认已提交并说明审核通过后才会生效，无需再调用工具。"
                 else:
                     prompt = "平台已处理过这条记忆请求。请提示用户到进化中心查看状态。"
                 messages[0]["content"] += "\n\n" + prompt

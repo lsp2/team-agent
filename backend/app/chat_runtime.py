@@ -376,8 +376,9 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
         )
     if MEMORY_TOOL_NAME in names:
         availability += (
-            "本轮用户明确要求记住规则。若能从用户自己的话确定规则，须先调用 submit_memory_rule。"
-            "只有工具确认提交成功后，才可告知用户去进化中心的待审核区；通过前不能声称已长期生效。"
+            "本轮用户明确要求记住规则。请从当前或此前用户亲口确认的信息中确定要保存的内容。"
+            "若内容明确，先调用 submit_memory_rule；若不明确，只询问缺失的信息。"
+            "提交后按工具返回的状态回复。已提交待审核时无须重复调用，也不要声称已经生效。"
         )
     if tools:
         availability += (
