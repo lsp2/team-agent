@@ -1,5 +1,6 @@
+import { TablePagination } from '@/components/table-pagination'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronDown, ChevronLeft, ChevronRight, FileText, Search } from 'lucide-react'
+import { ChevronDown, FileText, Search } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -126,15 +127,7 @@ export function SearchResults({ hits, partial, global, keyword, onPreview }: {
           </Collapsible>
         )
       })}
-      {pages > 1 && (
-        <div className='flex items-center justify-end gap-2'>
-          <Button type='button' size='icon-sm' variant='outline' aria-label='上一页'
-            disabled={activePage === 0} onClick={() => { setPage(activePage - 1); setExpanded(undefined) }}><ChevronLeft /></Button>
-          <span className='text-xs tabular-nums text-muted-foreground'>{activePage + 1} / {pages}</span>
-          <Button type='button' size='icon-sm' variant='outline' aria-label='下一页'
-            disabled={activePage === pages - 1} onClick={() => { setPage(activePage + 1); setExpanded(undefined) }}><ChevronRight /></Button>
-        </div>
-      )}
+      <TablePagination page={activePage} pageCount={pages} onPageChange={(next) => { setPage(next); setExpanded(undefined) }} />
     </div>
   )
 }

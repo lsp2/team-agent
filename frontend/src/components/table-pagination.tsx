@@ -1,5 +1,7 @@
 import { useState } from 'react'
-import { Button } from '@/components/ui/button'
+import {
+  Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious,
+} from '@/components/ui/pagination'
 
 type TablePaginationProps = {
   page: number
@@ -11,15 +13,32 @@ type TablePaginationProps = {
 
 export function TablePagination({ page, pageCount, hasNext, pending = false, onPageChange }: TablePaginationProps) {
   const canNext = hasNext ?? (pageCount !== undefined && page + 1 < pageCount)
-  if (page === 0 && !canNext) return null
 
-  return <nav aria-label='表格分页' className='flex items-center justify-end gap-2 py-4'>
-    <span className='me-2 text-sm text-muted-foreground' aria-live='polite'>
-      第 {page + 1} 页{pageCount !== undefined && ' / ' + pageCount}
-    </span>
-    <Button variant='outline' size='sm' type='button' disabled={pending || page === 0} onClick={() => onPageChange(page - 1)}>上一页</Button>
-    <Button variant='outline' size='sm' type='button' disabled={pending || !canNext} onClick={() => onPageChange(page + 1)}>下一页</Button>
-  </nav>
+  const navigation = (target: number, enabled: boolean) => ({
+    href: enabled ? window.location.href : undefined,
+    'aria-disabled': !enabled || undefined,
+    className: 'aria-disabled:pointer-events-none aria-disabled:opacity-50',
+    onClick: (event: React.MouseEvent<HTMLAnchorElement>) => {
+      event.preventDefault()
+      if (enabled) onPageChange(target)
+    },
+  })
+
+  return <Pagination aria-label='表格分页'>
+    <PaginationContent>
+      <PaginationItem>
+        <PaginationPrevious {...navigation(page - 1, !pending && page > 0)} aria-label='上一页' text='上一页' />
+      </PaginationItem>
+      <PaginationItem aria-live='polite'>
+        <PaginationLink isActive aria-label={pageCount === undefined ? `第 ${page + 1} 页` : `第 ${page + 1} 页，共 ${pageCount} 页`}>
+          {page + 1}
+        </PaginationLink>
+      </PaginationItem>
+      <PaginationItem>
+        <PaginationNext {...navigation(page + 1, !pending && canNext)} aria-label='下一页' text='下一页' />
+      </PaginationItem>
+    </PaginationContent>
+  </Pagination>
 }
 
 export const TABLE_PAGE_SIZE = 20
