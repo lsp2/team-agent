@@ -10,6 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, JsonValue, StrictBoo
 
 CONNECTOR = "local.data"
 CONNECTOR_NAME = "数据接口扩展"
+SCRIPT_CONNECTOR = "local.browser_scripts"
+SCRIPT_CONNECTOR_NAME = "浏览器远程执行"
 Identifier = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,27}$")]
 Parameter = Annotated[str, StringConstraints(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,48}$")]
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
@@ -236,6 +238,12 @@ class Tool(DataRequest):
     parameters: tuple[QueryParameter, ...] = Field(default=(), max_length=32)
     fields: tuple[ReturnField, ...] = Field(min_length=1, max_length=24)
     script: str = Field(default="", max_length=8000)
+    browser_script: Literal["page_headings", "table_rows"] | None = None
+
+    @field_validator("url")
+    @classmethod
+    def check_url(cls, url):
+        return url
 
     @field_validator("parameters", "fields", mode="before")
     @classmethod
@@ -247,6 +255,15 @@ class Tool(DataRequest):
 
     @model_validator(mode="after")
     def unique_fields(self):
+        check_url(self.url, allow_fragment=self.browser_script is not None)
+        if self.browser_script:
+            if self.method != "GET" or self.headers or self.dynamic_headers or self.body is not None or self.script:
+                raise ValueError("浏览器脚本工具只接受扩展内置入口和页面地址")
+            expected = () if self.browser_script == "page_headings" else ("table_number",)
+            if (tuple(parameter.name for parameter in self.parameters) != expected or any(
+                    parameter.type != "integer" or parameter.body_pointer is not None or not parameter.required
+                    or parameter.default is not None for parameter in self.parameters)):
+                raise ValueError("浏览器脚本参数必须匹配内置入口")
         if len({parameter.name for parameter in self.parameters}) != len(self.parameters):
             raise ValueError("请求参数名称不能重复")
         body_paths = [parameter.body_path for parameter in self.parameters if parameter.body_pointer is not None]

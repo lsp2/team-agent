@@ -47,7 +47,8 @@ function fixture({ signedIn = true, allowPending = true, onRequest, remoteCatalo
     } },
   };
   const context = createContext({ chrome, URL, URLSearchParams, crypto: webcrypto, TextEncoder, TextDecoder, atob });
-  for (const file of ['request.js', 'platform-login.js', 'remembered-session.js', 'platform-session.js']) {
+  for (const file of ['request.js', 'platform-login.js', 'remembered-session.js', 'platform-session.js',
+    'browser-page-headings.js', 'browser-table-rows.js', 'browser-scripts.js']) {
     runInContext(readFileSync(require('node:path').join(__dirname, '../app/data_extension/assets', file), 'utf8'), context);
   }
   const catalogs = new Map();
@@ -420,6 +421,33 @@ test('private edits run in their own browser account without publishing the exte
   const action = { action: 'data_call', catalog: catalog.revision, account: scope[1], tool_id: tool.id, arguments: { active: false } };
   assert.deepEqual(JSON.parse((await context.dispatch({ type: 'execute', action }, page)).text), { '/items': ['private'] });
   await assert.rejects(context.dispatch({ type: 'execute', action: { ...action, account: ['team', 'other'] } }, page), /版本已变更/);
+});
+
+test('packaged browser scripts require an exact business page and accept only their typed arguments', async () => {
+  const { context, pages } = fixture();
+  const uri = 'https://ready.test/#/assets';
+  const tool = {
+    name: 'Assets', browser_script: 'table_rows', parameters: [{ name: 'table_number' }],
+    fields: [{ pointer: '/rows', name: 'rows' }],
+  };
+  let calls = 0;
+  context.chrome.scripting.executeScript = async ({ target, func, args, world }) => {
+    calls++;
+    assert.equal(target.tabId, 2);
+    assert.equal(world, 'ISOLATED');
+    assert.equal(func.name, 'tableRows');
+    assert.deepEqual(Array.from(args), [uri, 2]);
+    return [{ result: { data: { rows: [['Asset 2']], columns: ['Name'] } } }];
+  };
+  assert.match((await context.runBrowserScript(new URL(uri), tool, { table_number: 2 }, {})).error, /目标页面/);
+  assert.equal(calls, 0);
+  pages.get(2).url = uri;
+  assert.match((await context.runBrowserScript(new URL(uri), tool, { table_number: 21 }, {})).error, /整数/);
+  assert.match((await context.runBrowserScript(new URL(uri), { ...tool, browser_script: 'custom' }, {}, {})).error, /不支持/);
+  assert.equal(calls, 0);
+  const result = await context.runBrowserScript(new URL(uri), tool, { table_number: 2 }, {});
+  assert.deepEqual(JSON.parse(result.text), { rows: [['Asset 2']] });
+  assert.equal(calls, 1);
 });
 
 test('remembered login fields are encrypted and used to obtain a new Bearer after the browser restarts', async () => {

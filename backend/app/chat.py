@@ -24,7 +24,7 @@ from .agents_domain.models import AgentRecord, now
 from .agents_domain.routes import Reader, Writer, _db, _visible
 from .automation.tools import AUTOMATION_TOOLSET, execute_automation_tool
 from .browser_extension.jobs import execute_browser
-from .data_extension.config import CONNECTOR as DATA_CONNECTOR
+from .data_extension.config import CONNECTOR as DATA_CONNECTOR, SCRIPT_CONNECTOR
 from .data_extension.jobs import DataTool, PrivateDataCatalog, call_data_tool, configured_data_tools
 from .chat_attachments import AttachmentContent, MAX_ATTACHMENT_TEXT, MAX_IMAGE_BYTES, attachment_text, open_attachment, prepare_attachment
 from .chat_files import SAVE_FILE_TOOLSET, publish_session_file, save_session_file, saved_file_view
@@ -344,7 +344,7 @@ def agent_options(agent_id: str, request: Request, principal: Reader):
         creators = usernames_by_id(db, agent.tenant_id, (skill.owner_id for skill in skills))
         return {
             "default_model": default["name"] if default else None,
-            "data_connector_enabled": DATA_CONNECTOR in agent.capabilities.get("mcp", ()),
+            "data_connector_enabled": bool({DATA_CONNECTOR, SCRIPT_CONNECTOR}.intersection(agent.capabilities.get("mcp", ()))),
             "execution_levels": {
                 level: {"initial_rounds": budget[0], "max_rounds": budget[1]}
                 for level, budget in RUN_BUDGETS.items()
@@ -881,8 +881,8 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
         connector_ids = set(agent.capabilities.get("mcp", ()))
         mcp_connectors = tuple(connector for connector in configured_connectors(request, principal.tenant_id) if connector.key in connector_ids)
         data_tools = configured_data_tools(
-            db, principal.tenant_id, payload.private_data_catalog if payload.data_client_id else None,
-        ) if DATA_CONNECTOR in connector_ids else {}
+            db, principal.tenant_id, payload.private_data_catalog if payload.data_client_id else None, connector_ids,
+        ) if connector_ids & {DATA_CONNECTOR, SCRIPT_CONNECTOR} else {}
         automation_zone = request.app.state.config.automation_timezone if AUTOMATION_TOOLSET in toolsets else None
         needs_identity = can_personal_file or automation_zone or office_files or can_write_office or libraries or payload.file_references or payload.personal_file_ids or can_save_file or knowledge_enabled or browser_enabled or mcp_connectors or data_tools
         can_remember = continuation is None and requests_rule(payload.text) and principal.allows("agents.write")

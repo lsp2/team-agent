@@ -1,4 +1,5 @@
-importScripts('request.js', 'platform-login.js', 'remembered-session.js', 'platform-session.js');
+importScripts('request.js', 'platform-login.js', 'remembered-session.js', 'platform-session.js',
+  'browser-page-headings.js', 'browser-table-rows.js', 'browser-scripts.js');
 
 const configReady = fetch(chrome.runtime.getURL('tools.json')).then((response) => response.json());
 const offscreen = 'offscreen.html';
@@ -171,10 +172,13 @@ function validatePrivateCatalog(scope, catalog) {
   }
   const ids = new Set();
   for (const tool of catalog.tools) {
-    const url = httpURL(tool.url);
+    const url = httpURL(tool.url, !!tool.browser_script);
+    if (tool.browser_script && (!browserScripts.has(tool.browser_script) || tool.script || tool.body || tool.method !== 'GET')) {
+      throw new Error('浏览器脚本必须使用扩展内置入口');
+    }
     if (!validId(tool.id) || ids.has(tool.id) || !['GET', 'POST'].includes(tool.method) ||
         platforms.get(tool.platform_id) !== url.origin || containsCredentials(tool.body) ||
-        catalog.platforms.some((platform) => platform.api_login && endpointMatches(platform.api_login.url, url.href))) {
+        catalog.platforms.some((platform) => platform.api_login && endpointMatches(platform.api_login.url, url.origin + url.pathname))) {
       throw new Error('请检查业务工具的地址、标识和请求正文');
     }
     ids.add(tool.id);
@@ -225,15 +229,15 @@ function privateToolContract(bundle) {
   if (!bundle) return null;
   return {
     revision: bundle.fingerprint,
-    tools: bundle.tools.map(({ id, name, description, parameters }) => ({
-      id, name, description,
+    tools: bundle.tools.map(({ id, name, description, parameters, browser_script }) => ({
+      id, name, description, ...(browser_script ? { browser_script: true } : {}),
       parameters: parameters.map((parameter) => typeof parameter === 'string' ? { name: parameter } : parameter),
     })),
   };
 }
 
 async function runRequest(platform, tool, arguments_, { preview = false, transform = true, windowId, scope = null, catalog = null } = {}) {
-  const url = httpURL(tool.url);
+  const url = httpURL(tool.url, !!tool.browser_script);
   if (!['GET', 'POST'].includes(tool.method) || url.origin !== httpURL(platform.login_url, true).origin ||
       !Array.isArray(tool.dynamic_headers) || tool.dynamic_headers.some((name) => name !== 'x-client') ||
       Object.keys(tool.headers).some((name) => !['accept', 'accept-language', 'content-type'].includes(name))) {
@@ -241,12 +245,13 @@ async function runRequest(platform, tool, arguments_, { preview = false, transfo
   }
   const bundle = await configReady;
   const loginEndpoints = [platform, ...(bundle.platforms || []), ...(catalog?.platforms || [])].map((item) => item.api_login?.url).filter(Boolean);
-  if (loginEndpoints.some((endpoint) => endpointMatches(endpoint, url.href))) return { error: '登录接口不能作为业务工具执行' };
+  if (loginEndpoints.some((endpoint) => endpointMatches(endpoint, url.origin + url.pathname))) return { error: '登录接口不能作为业务工具执行' };
   if (!await chrome.permissions.contains(permission(url.origin))) return { error: '请在 Chrome 中授予此平台站点访问权限' };
   if (activePlatformConnections.has(url.origin)) return { error: '该平台正在连接，请稍后重试' };
   const session = await connectedSession(platform, scope);
   if (platform.api_login && !session.saved?.verified) return { error: '请先在数据接口扩展的「平台接入」中连接此平台' };
   const bearer = session?.saved?.bearer;
+  if (tool.browser_script) return runBrowserScript(url, tool, arguments_, { preview, windowId, bearer });
   const tabId = bearer ? undefined : await platformRequestTab(platform, windowId);
   if (!tabId && !bearer) return { login: true, error: '请先在 Chrome 打开并登录目标平台' };
   if (containsCredentials(tool.body)) return { error: '固定正文不能包含凭据' };
@@ -302,7 +307,7 @@ async function execute(workbenchOrigin, action, windowId) {
   }
   const tool = bundle.tools.find((item) => item.id === action.tool_id);
   const platform = tool && bundle.platforms.find((item) => item.id === tool.platform_id);
-  if (!platform) throw new Error('当前扩展没有此工具');
+  if (!platform || !!tool.browser_script !== !!action.browser_script) throw new Error('当前扩展没有此工具');
   const { origin } = httpURL(platform.login_url, true);
   if (origin === workbenchOrigin) throw new Error('数据工具不能访问工作台自身的接口');
   const { saved } = await connectedSession(platform, scope);
@@ -363,7 +368,7 @@ async function dispatch(message, sender) {
     }
   }
   if (sender.url?.split('#')[0] === chrome.runtime.getURL(studio) && sender.tab && !sender.tab.incognito &&
-      ['studio-request', 'studio-connect', 'studio-status', 'studio-forget-login', 'studio-save-catalog', 'studio-load-catalog', 'studio-remote-catalog', 'studio-import-catalog', 'studio-publish-catalog'].includes(message.type)) {
+      ['studio-request', 'studio-connect', 'studio-status', 'studio-forget-login', 'studio-save-catalog', 'studio-load-catalog', 'studio-remote-catalog', 'studio-import-catalog', 'studio-publish-catalog', 'studio-script-draft'].includes(message.type)) {
     const scope = await studioScope(sender.tab.id);
     if (message.type === 'studio-load-catalog') {
       const saved = await privateCatalog(scope);
@@ -371,6 +376,18 @@ async function dispatch(message, sender) {
         catalog: saved ? { platforms: saved.platforms, tools: saved.tools } : null };
     }
     if (message.type === 'studio-save-catalog') return savePrivateCatalog(scope, message.catalog);
+    if (message.type === 'studio-script-draft') {
+      if (!scope || message.scopeKey !== JSON.stringify(scope)) throw new Error('请在已登录的工作台启用扩展，并重新打开工具配置');
+      if (typeof message.task !== 'string' || !message.task.trim() || message.task.length > 1200) {
+        throw new Error('请描述浏览器工具用途，最多 1200 字符');
+      }
+      const tab = await currentWorkbenchTab(scope[0], sender.tab.id);
+      if (!tab) throw new Error('请保留已登录的工作台标签页');
+      const [{ result } = {}] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id }, world: 'ISOLATED', func: requestBrowserScriptDraft, args: [scope[0], message.task],
+      });
+      return result ?? { error: '脚本工具草稿模型暂时未响应' };
+    }
     if (['studio-remote-catalog', 'studio-import-catalog', 'studio-publish-catalog'].includes(message.type)) {
       if (!scope) throw new Error('请先登录工作台，并在工作台页面启用扩展');
       if (message.scopeKey !== JSON.stringify(scope)) throw new Error('工作台账号已切换，请重新打开扩展配置页');

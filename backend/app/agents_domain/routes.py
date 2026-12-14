@@ -7,7 +7,7 @@ from sqlalchemy import and_, or_, select
 from app.identity import Principal, require
 from app.identity.creator_names import usernames_by_id
 from app.knowledge.models import Library
-from app.data_extension.config import CONNECTOR, CONNECTOR_NAME
+from app.data_extension.config import CONNECTOR, CONNECTOR_NAME, SCRIPT_CONNECTOR, SCRIPT_CONNECTOR_NAME
 from app.data_extension.releases import catalog_from, latest
 from app.local_connectors import configured_connectors, connector_catalog
 from app.sharing import (
@@ -160,6 +160,10 @@ def agent_local_connectors(request: Request, principal: Reader):
     items = connector_catalog(configured_connectors(request, principal.tenant_id))
     with _db(request).session() as db:
         tools = catalog_from(latest(db, principal.tenant_id)).tools
+    script_tools = [tool.name for tool in tools if tool.browser_script]
+    tools = [tool for tool in tools if not tool.browser_script]
+    items.append({"id": SCRIPT_CONNECTOR, "name": SCRIPT_CONNECTOR_NAME, "protocol": "mcp",
+                  "description": "调用数据接口扩展中已发布的浏览器脚本，读取指定业务页面。", "tools": script_tools})
     description = ("通过当前浏览器已登录的平台查询业务数据。"
                    if tools else "发布包含业务工具的数据接口扩展版本后，智能体即可查询已连接的平台。")
     items.append({

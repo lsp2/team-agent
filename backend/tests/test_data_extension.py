@@ -38,6 +38,7 @@ def test_package_contains_definitions_and_only_built_in_executable_assets():
         manifest = json.loads(files.read("manifest.json"))
         assert manifest["version"] == "1.0.3"
         assert manifest["minimum_chrome_version"] == "109"
+        assert {"browser-page-headings.js", "browser-table-rows.js"} <= set(files.namelist())
         assert "cookies" not in manifest["permissions"]
         assert "host_permissions" not in manifest
         assert manifest["background"]["service_worker"] in files.namelist()
@@ -265,6 +266,68 @@ def test_login_preserves_spa_route_and_accepts_a_same_origin_post_probe():
         Catalog.model_validate(data | {"platforms": [platform | {"login_url": "https://sales.example/#/auth/login?access_token=example"}]})
     with pytest.raises(ValidationError):
         Catalog.model_validate(data | {"platforms": [platform | {"probe": platform["probe"] | {"body": {"code2fa": "example"}}}]})
+
+
+def test_draft_model_uses_an_independent_provider_and_rejects_executable_source(monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.identity.http import get_principal
+
+    calls = []
+    result = {"id": "read_assets", "name": "Read assets", "description": "Read business table", "browser_script": "table_rows"}
+
+    class Provider:
+        def __init__(self, client, base, key):
+            calls.append((base, key))
+
+        async def chat(self, payload):
+            calls.append(payload)
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(result)))])
+
+    monkeypatch.setattr(releases, "ModelProvider", Provider)
+    app = FastAPI()
+    app.include_router(releases.router)
+    app.state.skills_client = None
+    app.state.config = SimpleNamespace(browser_script_model_url="https://draft.example/v1",
+                                       browser_script_model_key="fixture", browser_script_model_name="draft-model")
+    app.dependency_overrides[get_principal] = lambda: SimpleNamespace(allows=lambda permission: permission in {"agents.read", "agents.write"})
+    with TestClient(app) as client:
+        response = client.post("/connectors/data-extension/script-draft", json={"task": "Read the asset list"})
+        assert response.status_code == 200
+        assert response.json() == result
+        assert calls[0] == ("https://draft.example/v1", "fixture")
+        assert calls[1].model == "draft-model"
+        result["script"] = "return document.cookie"
+        assert client.post("/connectors/data-extension/script-draft", json={"task": "Read assets"}).status_code == 422
+
+
+def test_browser_script_catalog_is_read_only_and_capability_is_independent():
+    from app.data_extension.config import CONNECTOR, SCRIPT_CONNECTOR
+    from app.data_extension.jobs import PrivateDataCatalog, configured_data_tools
+
+    body = sample()
+    entry = {**body["tools"][0], "id": "page_title", "browser_script": "page_headings",
+             "url": "https://sales.example/#/assets", "fields": ["/title"], "parameters": [], "dynamic_headers": []}
+    catalog = Catalog.model_validate({**body, "tools": [*body["tools"], entry]})
+    assert catalog.tools[1].browser_script == "page_headings"
+    for changes in ({"browser_script": "any_javascript"}, {"script": "return 1"},
+                    {"url": "https://other.example/#/assets"}, {"method": "POST"},
+                    {"url": "https://sales.example/#/assets?token=fixture"}):
+        with pytest.raises(ValidationError):
+            Catalog.model_validate({**body, "tools": [{**entry, **changes}]})
+
+    local = PrivateDataCatalog.model_validate({
+        "revision": "a" * 64, "tools": [
+            {"id": "find", "name": "Find", "description": "HTTP query"},
+            {"id": "page_title", "name": "Title", "description": "Read page", "browser_script": True},
+        ],
+    })
+    assert set(configured_data_tools(None, "tenant-a", local, {CONNECTOR})) == {"mcp_browserdata__find"}
+    tools = configured_data_tools(None, "tenant-a", local, {SCRIPT_CONNECTOR})
+    assert list(tools) == ["mcp_browserscript__page_title"]
+    assert tools["mcp_browserscript__page_title"].connector.key == SCRIPT_CONNECTOR
 
 
 def test_bundled_upgrade_keeps_existing_catalog_and_allocates_next_version():

@@ -1,5 +1,5 @@
 import { strToU8, zipSync } from 'fflate'
-import type { Catalog, DataTool, Platform } from './catalog'
+import type { BrowserScriptId, Catalog, DataTool, Platform } from './catalog'
 
 type ExtensionRuntime = { getURL: (path: string) => string; sendMessage: (message: object) => Promise<unknown> }
 const { runtime, permissions } = (globalThis as unknown as { chrome: {
@@ -63,6 +63,14 @@ export async function workbenchCatalog(scopeKey: string | undefined, action?: { 
   const result = await runtime.sendMessage({ type, scopeKey, ...action }) as (RemoteCatalog & { error?: string }) | undefined
   if (!result || result.error) throw new Error(result?.error ?? '扩展未响应')
   return result
+}
+
+export async function draftBrowserScript(scopeKey: string | undefined, task: string) {
+  if (!scopeKey) throw new Error('请在已登录的工作台启用扩展，并重新打开工具配置')
+  const reply = await runtime.sendMessage({ type: 'studio-script-draft', scopeKey, task }) as
+    { id: string; browser_script: BrowserScriptId; name: string; description: string; error?: string } | undefined
+  if (!reply || reply.error) throw new Error(reply?.error ?? '扩展未响应')
+  return reply
 }
 
 export async function installedCatalog(): Promise<Catalog & { version: string; starter?: boolean }> {

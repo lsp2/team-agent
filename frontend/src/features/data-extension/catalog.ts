@@ -16,9 +16,11 @@ export type Platform = {
 export type QueryParameter = { name: string; type: 'string' | 'integer' | 'number' | 'boolean'
   required?: boolean; description?: string; default?: string | number | boolean | null; body_pointer?: string | null }
 export type ReturnField = { pointer: string; name?: string | null }
+export type BrowserScriptId = 'page_headings' | 'table_rows'
 export type DataTool = DataRequest & {
   id: string; platform_id: string; name: string; description: string
   parameters: (string | QueryParameter)[]; fields: (string | ReturnField)[]; script: string
+  browser_script?: BrowserScriptId | null
 }
 export type Catalog = { platforms: Platform[]; tools: DataTool[] }
 

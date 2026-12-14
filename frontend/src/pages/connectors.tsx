@@ -33,7 +33,7 @@ export function ConnectorsPage() {
           downloadUrl={downloadUrl}
           onPublished={(next) => client.setQueryData(releaseKey, next)} />
         <BrowserConnectorCard name='数据接口扩展' icon={Database}
-          description='使用 Chrome 的登录状态查询已发布的业务接口。'
+          description='查询已发布的业务接口，并运行绑定到业务页面的内置脚本。'
           tip='将下载的 ZIP 拖入 Chrome 扩展管理页，再通过扩展菜单在当前页启用。'
           release={data.data} installedVersion={dataStatus.data?.version}
           showPublishedDate={false} connecting={dataConnecting}
