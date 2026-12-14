@@ -39,7 +39,7 @@ export function ResourcePicker({ kind, selected, disabled, onToggle }: {
   const visible = items.filter((item) => {
     const matchesText = !term || [item.name, item.description, item.id, item.creator_username]
       .join(' ').toLocaleLowerCase().includes(term)
-    const matchesFilter = filter === 'all' || filter === item.visibility || filter === item.source || (filter === 'builtin' && item.is_builtin)
+    const matchesFilter = filter === 'all' || filter === item.visibility || filter === item.source
     return matchesText && matchesFilter
   })
 
@@ -56,9 +56,6 @@ export function ResourcePicker({ kind, selected, disabled, onToggle }: {
           <SelectTrigger aria-label={'筛选' + title}><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value='all'>{isSkills ? '全部来源' : '全部可见性'}</SelectItem>
-            {isSkills && <>
-              <SelectItem value='builtin'>内置</SelectItem>
-            </>}
             <SelectItem value={isSkills ? 'personal' : 'private'}>个人</SelectItem>
             {isSkills ? <SelectItem value='team'>团队</SelectItem> : <>
               <SelectItem value='tenant'>租户</SelectItem>
