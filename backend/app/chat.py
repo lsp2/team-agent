@@ -45,7 +45,7 @@ from .office_writes import OFFICE_WRITE_INPUTS, build_office_file
 from .personal_files.entries import origin_entry, lock_tree, read_file_references
 from .personal_files.sources import chat_origin, conversation_folder
 from .personal_files.tools import FILE_TOOLSETS, execute_personal_tool
-from .platform_domain import PlatformRecord, _model_service, _provider_origin, context_defaults, default_agent_model
+from .platform_domain import PlatformRecord, _model_service, _provider_origin, agent_memory_enabled, context_defaults, default_agent_model
 from .skills_domain.models import SkillBinding, SkillRecord
 from .uploads.service import AUTOMATION_FILE_PREFIX, CHAT_FILE_PREFIX, Upload
 
@@ -885,9 +885,15 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
         ) if DATA_CONNECTOR in connector_ids else {}
         automation_zone = request.app.state.config.automation_timezone if AUTOMATION_TOOLSET in toolsets else None
         needs_identity = can_personal_file or automation_zone or office_files or can_write_office or libraries or payload.file_references or payload.personal_file_ids or can_save_file or knowledge_enabled or browser_enabled or mcp_connectors or data_tools
-        can_remember = continuation is None and requests_rule(payload.text) and principal.allows("agents.write")
+        wants_memory = continuation is None and requests_rule(payload.text)
+        memory_denial = None
+        if wants_memory:
+            if not principal.allows("agents.write"):
+                memory_denial = "当前账号没有提交个人经验的权限"
+            elif not agent_memory_enabled(db, agent):
+                memory_denial = "当前智能体的长期记忆未启用"
         reference_digest = authorization_digest
-        if reference_digest is None and (needs_identity or can_remember):
+        if reference_digest is None and (needs_identity or (wants_memory and memory_denial is None)):
             reference_digest = token_digest(token_from_request(request))
         skill_names = None
         if "skills.manage" in toolsets:
@@ -913,7 +919,7 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
         supplement_base = len((continuation.supplements or {}).get("messages", [])) if continuation else 0
         return payload, (service, model, files, [{"role": "system", "content": instructions}, *history], view,
                 selected.get("context_window"), bool(selected.get("multimodal")), tools_enabled, session_files, skill_names, show_provider_reasoning,
-                office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone, can_personal_file, can_remember, supplement_base, data_tools)
+                office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone, can_personal_file, memory_denial, supplement_base, data_tools)
 
 
 def complete_turn(db, turn_id, status, answer, source, trace=None, context_usage=None, failure_message=None):
@@ -1126,7 +1132,7 @@ _file_write_slots = anyio.CapacityLimiter(8)
 
 async def generate_turn(database, store, payload, reservation, feed, *, managed_lease=False):
     (service, model, files, messages, view, model_window, vision, tools_enabled, session_files, skill_names,
-     show_provider_reasoning, office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone, can_personal_file, can_remember, supplement_base, data_tools) = reservation
+     show_provider_reasoning, office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone, can_personal_file, memory_denial, supplement_base, data_tools) = reservation
     turn_id = view["id"]
     previous_answer = view["answer"] if payload.continuation_of else ""
     if previous_answer:
@@ -1138,6 +1144,7 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
     try:
         async with asyncio.timeout(RUN_TIMEOUT) as deadline:
             requested_memory = payload.continuation_of is None and requests_rule(payload.text)
+            can_remember = requested_memory and memory_denial is None
             rule = inline_rule(payload.text) if can_remember else None
             saved_memory = None
             memory_error = None
@@ -1167,8 +1174,8 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
                 else:
                     prompt = "平台已处理过这条记忆请求。请提示用户到进化中心查看状态。"
                 messages[0]["content"] += "\n\n" + prompt
-            elif requested_memory and not can_remember:
-                memory_error = "当前账号没有提交个人经验的权限"
+            elif requested_memory and memory_denial:
+                memory_error = memory_denial
                 messages[0]["content"] += "\n\n" + memory_error + "。请如实告知用户。"
 
             async def ask_user(question):

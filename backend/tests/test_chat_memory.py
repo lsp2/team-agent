@@ -61,7 +61,7 @@ def test_chat_request_enters_review_then_reaches_future_turns(tmp_path, monkeypa
             "models": [{"name": "mock", "display_name": "Mock", "kind": "llm", "enabled_by_default": True}],
         }).json()
         agent = api.post("/api/v1/agents", json={
-            "name": "助手", "status": "published", "model": {"provider_id": provider["id"]},
+            "name": "助手", "status": "published", "model": {"provider_id": provider["id"], "long_term_memory": True},
         }).json()
         session = api.post("/api/v1/conversations", json={"agent_id": agent["id"]}).json()["id"]
         turns = f"/api/v1/conversations/{session}/turns"
@@ -92,3 +92,11 @@ def test_chat_request_enters_review_then_reaches_future_turns(tmp_path, monkeypa
         send("请记住这条规则")
         referenced = api.get(entries + "?view=review").json()["items"]
         assert [item["content"]["title"] for item in referenced] == ["用标题结尾"]
+        memory_path = "/api/v1/platform/memory"
+        assert api.put(memory_path, json={"version": 0, "enabled": False}).status_code == 200
+        assert "长期记忆未启用" in str(send("请记住：每次结尾附上日期。"))
+        assert '<agent_context type="MEMORY">' not in calls[-1]["messages"][0]["content"]
+        assert api.get(entries + "?view=review").json()["items"][0]["id"] == referenced[0]["id"]
+        assert api.put(memory_path, json={"version": 1, "enabled": True}).status_code == 200
+        send("数学题")
+        assert "以后每次回复都用简体中文。" in calls[-1]["messages"][0]["content"]

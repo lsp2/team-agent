@@ -16,7 +16,7 @@ def test_recall_is_scoped_and_tracks_actual_version():
     engine = create_engine("sqlite://")
     for model in (Direction, Experience, Revision, Term, Usage, PlatformRecord):
         model.__table__.create(engine)
-    agent = SimpleNamespace(id="report", visibility="team")
+    agent = SimpleNamespace(id="report", tenant_id="alpha", visibility="team", model={"long_term_memory": True})
     with Session(engine) as db, db.begin():
         for id_, tenant, owner, scope in (
             ("personal", "alpha", "a", "private"), ("team", "alpha", "a", "team"),
@@ -31,6 +31,13 @@ def test_recall_is_scoped_and_tracks_actual_version():
         second = recall(db, actor("b"), agent, "月度报表", "chat", "second", "session")
         assert "team" in second and "personal" not in second and "outside" not in second
         assert "personal" not in recall(db, actor("a"), agent, "月度报表", "automation", "job", "task", allow_personal=False)
+        agent.model["long_term_memory"] = False
+        assert not recall(db, actor("a"), agent, "月度报表", "automation", "disabled-agent", "task")
+        agent.model["long_term_memory"] = True
+        db.add(PlatformRecord(tenant_id="alpha", kind="memory", id="service", data={"enabled": False}))
+        db.flush()
+        assert not recall(db, actor("a"), agent, "月度报表", "automation", "disabled-tenant", "task")
+        db.get(PlatformRecord, ("alpha", "memory", "service")).data = {"enabled": True}
         db.get(Experience, "team").enabled = False
         assert not recall(db, actor("b"), agent, "月度报表", "chat", "third", "session")
         assert {(row.experience_id, row.version) for row in db.query(Usage)} == {("personal", 1), ("team", 1)}
@@ -81,7 +88,7 @@ def test_learning_review_team_release_and_rollback(tmp_path, monkeypatch):
     with app.state.db.session() as db, db.begin():
         db.add(AgentRecord(id="report", tenant_id="tenant-a", owner_id="owner", name="运营", description="",
                           visibility="team", status="published", runtime="agent", tags=[],
-                          model={}, capabilities={}, profiles={}))
+                          model={"long_term_memory": True}, capabilities={}, profiles={}))
         db.add(Upload(id=upload_id, request_id=uuid4(), tenant_id="tenant-a", user_id="owner", name="规范.txt",
                       size=len(original.encode()), content_type="text/plain", object_key="uploads/sop",
                       status="completed", expires_at=now() + timedelta(hours=1)))

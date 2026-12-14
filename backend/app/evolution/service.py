@@ -13,7 +13,7 @@ from app.agents_domain.models import now
 from app.knowledge.bm25 import terms
 from app.knowledge.routes import get_document
 from app.personal_files.entries import read_file_references
-from app.platform_domain import PlatformRecord
+from app.platform_domain import PlatformRecord, agent_memory_enabled
 from app.uploads.service import owned_upload
 
 from .models import Experience, Revision, Term, Usage
@@ -90,6 +90,8 @@ def recall(db, principal, agent, query, kind, run_id, context_id, *, allow_perso
     # A missing/temporarily unavailable module must not block the application run.
     try:
         with db.begin_nested():
+            if not agent_memory_enabled(db, agent):
+                return ""
             return _recall(db, principal, agent, query, kind, run_id, context_id, allow_personal, business, keywords)
     except SQLAlchemyError as exc:
         logger.debug("Evolution recall unavailable (%s)", type(exc).__name__)

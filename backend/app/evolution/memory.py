@@ -69,6 +69,7 @@ def inline_rule(text):
 
 def submit_rule(database, digest, session_id, turn_id, rule):
     from app.chat import ChatTurn, get_agent, owned_session
+    from app.platform_domain import agent_memory_enabled
     from .service import candidate
 
     with database.session() as db, db.begin():
@@ -77,6 +78,8 @@ def submit_rule(database, digest, session_id, turn_id, rule):
             raise HTTPException(403, "当前账号没有提交个人经验的权限")
         session = owned_session(db, actor, session_id)
         agent = get_agent(db, actor, session.agent_id)
+        if not agent_memory_enabled(db, agent):
+            raise HTTPException(409, "当前智能体的长期记忆未启用")
         turn = db.scalar(select(ChatTurn).where(ChatTurn.id == turn_id, ChatTurn.conversation_id == session_id)
                          .with_for_update())
         if turn is None or turn.stop_requested or turn.status != "running" or not requests_rule(turn.text):

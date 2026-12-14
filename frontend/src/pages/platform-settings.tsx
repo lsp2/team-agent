@@ -3,10 +3,11 @@ import { ModuleTabs } from '@/components/module-tabs'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { ModelProviders } from '@/features/platform/providers'
 import { PlatformAgentContext } from '@/features/platform/agent-context'
+import { PlatformMemory } from '@/features/platform/memory'
 
 const settings = [
   { name: '模型管理', fields: ['供应商与服务地址', 'LLM 模型列表', '接入情况与最近变更'] },
-  { name: '长期记忆', fields: ['租户级记忆服务', '智能体独立开关'] },
+  { name: '长期记忆', fields: [] },
   { name: '联网搜索', fields: ['搜索引擎', '自托管地址与授权凭证'] },
   { name: '网关与限流', fields: ['网关策略与调用限额'] },
   { name: '智能体上下文', fields: [] },
@@ -30,16 +31,20 @@ export function PlatformSettingsPage({ scope, canRead, canWrite }: {
           ? canRead
             ? <ModelProviders scope={scope} canWrite={canWrite} />
             : <Alert><AlertDescription>当前角色无法查看平台配置</AlertDescription></Alert>
-          : isContext
-            ? <PlatformAgentContext scope={scope} canWrite={canWrite} />
-            : <>
-              <h2 className='mb-2 text-sm font-semibold'>{active.name}</h2>
-              <ul className='divide-y'>
-                {active.fields.map((field) => (
-                  <li key={field} className='flex min-h-11 items-center py-2 text-sm'>{field}</li>
-                ))}
-              </ul>
-            </>}
+          : selected === '长期记忆'
+            ? canRead
+              ? <PlatformMemory scope={scope} canWrite={canWrite} />
+              : <Alert><AlertDescription>当前角色无法查看平台配置</AlertDescription></Alert>
+            : isContext
+              ? <PlatformAgentContext scope={scope} canWrite={canWrite} />
+              : <>
+                <h2 className='mb-2 text-sm font-semibold'>{active.name}</h2>
+                <ul className='divide-y'>
+                  {active.fields.map((field) => (
+                    <li key={field} className='flex min-h-11 items-center py-2 text-sm'>{field}</li>
+                  ))}
+                </ul>
+              </>}
       </div>
     </div>
   )

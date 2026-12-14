@@ -5,12 +5,12 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import Field, SecretStr, field_validator, model_validator
-from sqlalchemy import JSON, Integer, String, Text, delete, select, update, and_, or_
+from sqlalchemy import JSON, Integer, String, Text, delete, func, select, update, and_, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.agents_domain.models import AgentRecord, now
-from app.agents_domain.routes import _db, _detail, _published_template, _visible
+from app.agents_domain.models import AgentRecord, TEMPLATE_VISIBILITIES, now
+from app.agents_domain.routes import _db, _detail, _published_template, _record, _visible
 from app.agents_domain.schemas import Detail, HttpUrl, ModelConfig, Name, Payload, Profile, Runtime, Version, Visibility
 from app.agents_domain.secrets import seal, unseal
 from app.db import Base
@@ -18,8 +18,9 @@ from app.identity import Principal, require
 from app.identity.audit import record
 from app.identity.creator_names import usernames_by_id
 from app.identity.models import Tenant
+from app.pagination import Page
 from app.providers import ModelProvider
-from app.sharing import pending_requests
+from app.sharing import lock_sharing, pending_requests, protect_pending_request
 
 router = APIRouter(prefix="/platform", tags=["platform"])
 Reader = Annotated[Principal, Depends(require("platform.read"))]
@@ -441,6 +442,103 @@ def edit_configuration(kind: Literal["memory", "search"], request: Request, payl
                target_id="settings", target_name=kind, changes={"version": row.version})
         session.commit()
         return view
+
+
+MEMORY_SERVICE = ("memory", "service")
+
+
+class MemorySwitch(Payload):
+    enabled: bool
+    version: int = Field(ge=0)
+
+
+def tenant_memory_state(session, tenant_id: str) -> MemorySwitch:
+    row = session.get(PlatformRecord, (tenant_id, *MEMORY_SERVICE))
+    return MemorySwitch(enabled=row.data["enabled"], version=row.version) if row else MemorySwitch(enabled=True, version=0)
+
+
+def agent_memory_enabled(session, agent: AgentRecord) -> bool:
+    return bool((agent.model or {}).get("long_term_memory", False)) and tenant_memory_state(session, agent.tenant_id).enabled
+
+
+@router.get("/memory")
+def read_memory(request: Request, principal: Reader) -> MemorySwitch:
+    with _db(request).session() as session:
+        return tenant_memory_state(session, principal.tenant_id)
+
+
+@router.put("/memory")
+def save_memory(request: Request, payload: MemorySwitch, principal: Writer) -> MemorySwitch:
+    with _db(request).session() as session:
+        kind, id_ = MEMORY_SERVICE
+        row = _find(session, principal, kind, id_)
+        data = {"enabled": payload.enabled}
+        if row:
+            row = _save(session, row, principal, payload.version, data, None)
+        elif payload.version == 0:
+            row = PlatformRecord(tenant_id=principal.tenant_id, kind=kind, id=id_, data=data)
+            session.add(row)
+            try:
+                session.flush()
+            except IntegrityError:
+                raise HTTPException(409, "配置已创建，请重新加载后再试") from None
+        else:
+            raise HTTPException(409, "配置已更新，请重新加载后再试")
+        record(session, request, action="platform.memory", kind="变更", target_type="platform",
+               target_id=id_, target_name="长期记忆", changes=data)
+        result = MemorySwitch(enabled=payload.enabled, version=row.version)
+        session.commit()
+        return result
+
+
+def _memory_agent(row, pending=False):
+    return {"id": row.id, "name": row.name, "description": row.description, "visibility": row.visibility,
+            "enabled": bool(row.model.get("long_term_memory", False)), "version": row.version,
+            "editable": row.status != "pending" and not pending}
+
+
+@router.get("/memory/agents")
+def memory_agents(request: Request, principal: Reader, page: Annotated[Page, Depends()],
+                  q: str = Query(default="", max_length=128),
+                  visibility: Literal["private", "team"] | None = None, enabled: bool | None = None):
+    with _db(request).session() as session:
+        query = select(AgentRecord).where(*_visible(principal), ~AgentRecord.visibility.in_(TEMPLATE_VISIBILITIES))
+        if term := q.strip():
+            query = query.where(AgentRecord.name.icontains(term, autoescape=True))
+        if visibility is not None:
+            query = query.where(AgentRecord.visibility == visibility)
+        if enabled is not None:
+            query = query.where(func.coalesce(AgentRecord.model["long_term_memory"].as_boolean(), False) == enabled)
+        query, total = page.apply(session, query.order_by(AgentRecord.name, AgentRecord.id))
+        rows = session.scalars(query).all()
+        pending = pending_requests(session, principal.tenant_id, "agent", [row.id for row in rows])
+        return {"items": [_memory_agent(row, row.id in pending) for row in rows],
+                "total": total if total is not None else len(rows)}
+
+
+@router.put("/memory/agents/{agent_id}")
+def save_agent_memory(agent_id: str, request: Request, payload: MemorySwitch, principal: Writer):
+    with _db(request).session() as session:
+        lock_sharing(session, principal.tenant_id)
+        row = _record(session, principal, agent_id, lock=True)
+        if row.visibility in TEMPLATE_VISIBILITIES:
+            raise HTTPException(404, "智能体不存在")
+        if row.status == "pending":
+            raise HTTPException(409, "待审核的智能体无法修改")
+        protect_pending_request(session, principal, "agent", row.id)
+        saved = session.execute(update(AgentRecord).where(
+            AgentRecord.id == agent_id, AgentRecord.tenant_id == principal.tenant_id,
+            AgentRecord.version == payload.version,
+        ).values(model={**row.model, "long_term_memory": payload.enabled},
+                 version=payload.version + 1, updated_at=now()))
+        if not saved.rowcount:
+            raise HTTPException(409, "配置已更新，请重新加载后再试")
+        session.refresh(row)
+        result = _memory_agent(row)
+        record(session, request, action="platform.memory.agent", kind="变更", target_type="agent",
+               target_id=row.id, target_name=row.name, changes={"long_term_memory": payload.enabled})
+        session.commit()
+        return result
 
 
 DEFAULT_SOUL = "你是工作台中的智能体。根据当前任务和已获授权的资料给出清晰、准确的回答。"

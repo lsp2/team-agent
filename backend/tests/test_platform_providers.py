@@ -295,3 +295,40 @@ def test_test_model_calls_selected_operation_without_saving_model(tmp_path):
     finally:
         asyncio.run(app.state.platform_http.aclose())
         engine.dispose()
+
+
+def test_platform_memory_switches_are_tenant_scoped_and_versioned(tmp_path):
+    app, _, engine = make_client(tmp_path)
+    path = "/api/v1/platform/memory"
+    outsider = {"x-test-user": "outsider"}
+    try:
+        with app.state.db.session() as db, db.begin():
+            for id_, tenant, owner, visibility in (
+                ("a", "tenant-a", "owner", "private"),
+                ("b", "tenant-b", "outsider", "private"),
+                ("template", "tenant-a", "owner", "private_template"),
+            ):
+                db.add(AgentRecord(id=id_, tenant_id=tenant, owner_id=owner, visibility=visibility,
+                                   name=id_, description="", status="published", runtime="agent", tags=[],
+                                   model={"provider_id": None, "long_term_memory": False}, profiles={}, capabilities={}))
+        with TestClient(app) as api:
+            assert api.get(path).json() == {"enabled": True, "version": 0}
+            disable = {"enabled": False, "version": 0}
+            assert api.put(path, json=disable, headers={"x-test-user": "reader"}).status_code == 403
+            assert api.put(path, json=disable).json() == {"enabled": False, "version": 1}
+            assert api.put(path, json=disable).status_code == 409
+            assert api.get(path, headers=outsider).json() == {"enabled": True, "version": 0}
+            agents = api.get(path + "/agents", params={"q": "a", "limit": 1, "offset": 0}).json()
+            assert agents["total"] == 1 and [item["id"] for item in agents["items"]] == ["a"]
+            enable = {"enabled": True, "version": agents["items"][0]["version"]}
+            assert api.put(path + "/agents/a", json=enable, headers=outsider).status_code == 404
+            assert api.put(path + "/agents/a", json=enable, headers={"x-test-user": "reader"}).status_code == 403
+            assert api.put(path + "/agents/template", json=enable).status_code == 404
+            assert api.put(path + "/agents/a", json=enable).json()["enabled"] is True
+            assert api.put(path + "/agents/a", json=enable).status_code == 409
+            assert api.get("/api/v1/agents/a").json()["model"]["long_term_memory"] is True
+            assert api.get(path).json()["enabled"] is False
+            assert api.get(path + "/agents", params={"enabled": False}).json()["total"] == 0
+            assert api.get(path + "/agents", params={"visibility": "team"}).json()["total"] == 0
+    finally:
+        engine.dispose()

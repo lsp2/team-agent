@@ -25,3 +25,22 @@ export const saveUserContext = (input: UserContextInput) =>
 
 export const saveSoulContext = (input: SoulContextInput) =>
   platformRequest<ContextDefaults>(contextPath + '/soul', 'PUT', input)
+
+export type MemorySetting = { enabled: boolean; version: number }
+export type MemoryAgent = MemorySetting & {
+  id: string
+  name: string
+  description: string
+  visibility: 'private' | 'team'
+  editable: boolean
+}
+
+const memoryPath = '/platform/memory'
+export const memoryApi = {
+  service: () => platformRequest<MemorySetting>(memoryPath),
+  updateService: (input: MemorySetting) => platformRequest<MemorySetting>(memoryPath, 'PUT', input),
+  agents: (params: URLSearchParams) =>
+    platformRequest<{ items: MemoryAgent[]; total: number }>(memoryPath + '/agents?' + params),
+  updateAgent: (id: string, input: MemorySetting) =>
+    platformRequest<MemoryAgent>(memoryPath + '/agents/' + encodeURIComponent(id), 'PUT', input),
+}
