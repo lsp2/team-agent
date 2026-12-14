@@ -16,6 +16,7 @@ import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/comp
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { folderPath } from '@/features/personal-files/api'
 import { Link } from '@/lib/router'
 import { chatApi } from '@/features/chat/api'
@@ -173,7 +174,6 @@ export function AutomationPage({ canWrite }: { canWrite: boolean }) {
     queryFn: ({ signal }) => automationApi.detail(taskId!, signal), refetchInterval: 3000,
   })
   const task = detail.data?.task
-  const creatingAgent = agent?.available ? agent : allAgents.find((item) => item.available)
 
   function refresh() {
     void queryClient.invalidateQueries({ queryKey: ['automation'] })
@@ -206,36 +206,46 @@ export function AutomationPage({ canWrite }: { canWrite: boolean }) {
         <Column title='智能体'>
           {agents.isPending ? <Skeleton className='m-2 h-14' /> : agents.isError ? <NoResults text='智能体加载失败' />
             : !allAgents.length ? <NoResults /> : allAgents.map((item) => (
-              <Item key={item.id} size='sm' variant={item.id === agentId ? 'muted' : 'default'} asChild className='w-full flex-nowrap hover:bg-accent'>
-                <button type='button' aria-pressed={item.id === agentId} onClick={() => setSelection({ agentId: item.id })}>
-                  <ItemMedia variant='icon'><Bot /></ItemMedia>
-                  <ItemContent className='min-w-0 text-left'>
-                    <ItemTitle className='block w-full truncate' title={item.name}>{item.name}</ItemTitle>
-                    <ItemDescription className='text-xs'>
-                      {item.available && item.visibility ? <ScopeBadge scope={item.visibility} /> : '已不可用'}
-                    </ItemDescription>
-                  </ItemContent>
-                </button>
-              </Item>
+              <Tooltip key={item.id}>
+                <TooltipTrigger asChild>
+                  <Item size='sm' variant={item.id === agentId ? 'muted' : 'default'} asChild className='w-full flex-nowrap hover:bg-accent'>
+                    <button type='button' aria-pressed={item.id === agentId} onClick={() => setSelection({ agentId: item.id })}>
+                      <ItemMedia variant='icon'><Bot /></ItemMedia>
+                      <ItemContent className='min-w-0 text-left'>
+                        <ItemTitle className='block w-full truncate'>{item.name}</ItemTitle>
+                        <ItemDescription className='text-xs'>
+                          {item.available && item.visibility ? <ScopeBadge scope={item.visibility} /> : '已不可用'}
+                        </ItemDescription>
+                      </ItemContent>
+                    </button>
+                  </Item>
+                </TooltipTrigger>
+                <TooltipContent>{item.name}</TooltipContent>
+              </Tooltip>
             ))}
         </Column>
         <Column title='定时任务' actions={<div className='flex gap-2'>
           <Button size='icon-sm' variant='outline' aria-label='刷新' title='刷新' onClick={refresh}><RefreshCw /></Button>
-          {canWrite && <Button size='sm' disabled={!creatingAgent} onClick={() => setEditing('new')}><Plus />新建</Button>}
+          {canWrite && <Button size='sm' onClick={() => setEditing('new')}><Plus />新建</Button>}
         </div>}>
           {agent && tasks.isPending ? <Skeleton className='m-2 h-14' />
             : tasks.isError && !allTasks.length ? <NoResults text='任务加载失败' />
               : !allTasks.length ? <NoResults /> : allTasks.map((item) => (
-                <Item key={item.id} size='sm' variant={item.id === taskId ? 'muted' : 'default'} asChild className='w-full flex-nowrap hover:bg-accent'>
-                  <button type='button' aria-pressed={item.id === taskId} onClick={() => setSelection({ agentId, taskId: item.id })}>
-                    <ItemMedia variant='icon'><Clock3 /></ItemMedia>
-                    <ItemContent className='min-w-0 text-left'>
-                      <ItemTitle className='block w-full truncate' title={item.name}>{item.name}</ItemTitle>
-                      <ItemDescription className='line-clamp-1 text-xs'>{scheduleLabel(item.schedule)}</ItemDescription>
-                    </ItemContent>
-                    <TaskState task={item} />
-                  </button>
-                </Item>
+                <Tooltip key={item.id}>
+                  <TooltipTrigger asChild>
+                    <Item size='sm' variant={item.id === taskId ? 'muted' : 'default'} asChild className='w-full flex-nowrap hover:bg-accent'>
+                      <button type='button' aria-pressed={item.id === taskId} onClick={() => setSelection({ agentId, taskId: item.id })}>
+                        <ItemMedia variant='icon'><Clock3 /></ItemMedia>
+                        <ItemContent className='min-w-0 text-left'>
+                          <ItemTitle className='block w-full truncate'>{item.name}</ItemTitle>
+                          <ItemDescription className='line-clamp-1 text-xs'>{scheduleLabel(item.schedule)}</ItemDescription>
+                        </ItemContent>
+                        <TaskState task={item} />
+                      </button>
+                    </Item>
+                  </TooltipTrigger>
+                  <TooltipContent>{item.name}</TooltipContent>
+                </Tooltip>
               ))}
           {tasks.hasNextPage && <Button size='sm' variant='ghost' disabled={tasks.isFetchingNextPage} className='my-2 w-full'
             onClick={() => void tasks.fetchNextPage()}>加载更多</Button>}
@@ -248,8 +258,7 @@ export function AutomationPage({ canWrite }: { canWrite: boolean }) {
             : detail.isError ? <NoResults text='任务详情加载失败' /> : <NoResults text='选择任务查看详情' />}
         </Column>
       </div>
-      {editing && creatingAgent && <TaskEditor task={editing === 'new' ? undefined : editing}
-        agents={allAgents.filter((item) => item.available)} initialAgentId={creatingAgent.id}
+      {editing && <TaskEditor task={editing === 'new' ? undefined : editing} agent={agent}
         timezone={agents.data?.timezone ?? ''} close={() => setEditing(null)}
         onSave={(saved) => {
           setSelection({ agentId: saved.agent_id, taskId: saved.id })

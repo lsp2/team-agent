@@ -122,13 +122,17 @@ def test_automation_api_executes_with_bound_skills_and_revokes_access(tmp_path):
             }).json()
             data = {"agent_id": agent["id"], "name": "汇总", "description": "输出摘要", "skill_ids": [skill_id],
                     "schedule": {"kind": "periodic", "period": "day", "time": "09:00"}}
-            assert api.get(path + "/agents").json()["items"][0]["id"] == agent["id"]
+            assert api.get(path + "/agents").json()["items"] == []
+            candidates = api.get(path + "/agents", params={"candidates": True}).json()["items"]
+            assert [item["id"] for item in candidates] == [agent["id"]]
             assert api.post(path + "/tasks", json=data, headers={"x-test-user": "reader"}).status_code == 403
             assert api.post(path + "/tasks", json={**data, "skill_ids": [unbound_skill_id]}).status_code == 422
             response = api.post(path + "/tasks", json=data)
             assert response.status_code == 201, response.text
             task = response.json()
             resource = path + "/tasks/" + task["id"]
+            assert [item["id"] for item in api.get(path + "/agents").json()["items"]] == [agent["id"]]
+            assert api.get(path + "/agents", headers={"x-test-user": "outsider"}).json()["items"] == []
             assert api.get(resource, headers={"x-test-user": "outsider"}).status_code == 404
             assert api.get(resource, headers={"x-test-user": "reader"}).status_code == 404
             assert api.put(resource, json={"name": "新汇总"}).json()["name"] == "新汇总"
@@ -156,7 +160,9 @@ def test_automation_api_executes_with_bound_skills_and_revokes_access(tmp_path):
             assert detail["runs"][0]["status"] == "failed"
             assert detail["task"]["enabled"] is False
             assert len(calls) == 2
+            assert api.get(path + "/agents").json()["items"][0]["id"] == agent["id"]
             assert api.post(resource + "/operation", json={"action": "delete"}).json()["deleted"]
+            assert api.get(path + "/agents").json()["items"] == []
     finally:
         asyncio.run(app.state.platform_http.aclose())
         engine.dispose()

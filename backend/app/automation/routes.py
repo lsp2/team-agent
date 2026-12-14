@@ -2,7 +2,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 
 from app.agents_domain.models import AgentRecord
 from app.agents_domain.routes import _db
@@ -24,19 +24,26 @@ def require_reader(principal):
 
 
 @router.get("/agents")
-def agents(request: Request, principal: Reader):
+def agents(request: Request, principal: Reader, candidates: bool = False):
     from app.chat import agent_access
 
     with _db(request).session() as db:
-        agents = db.scalars(select(AgentRecord).where(*agent_access(principal)).order_by(AgentRecord.name))
-        items = [{"id": agent.id, "name": agent.name, "description": agent.description,
-                  "visibility": agent.visibility, "available": True} for agent in agents]
-        known = {item["id"] for item in items}
-        historical = owned_tasks(principal).with_only_columns(
-            AutomationTask.agent_id, func.max(AutomationTask.agent_name),
-        ).group_by(AutomationTask.agent_id)
-        items.extend({"id": id_, "name": name, "description": "", "visibility": None, "available": False}
-                     for id_, name in db.execute(historical) if id_ not in known)
+        if candidates:
+            agents = db.scalars(select(AgentRecord).where(*agent_access(principal))
+                                .order_by(AgentRecord.name, AgentRecord.id))
+            items = [{"id": agent.id, "name": agent.name, "description": agent.description,
+                      "visibility": agent.visibility, "available": True} for agent in agents]
+        else:
+            scheduled = owned_tasks(principal).with_only_columns(
+                AutomationTask.agent_id, func.max(AutomationTask.agent_name).label("name"),
+            ).group_by(AutomationTask.agent_id).subquery()
+            rows = db.execute(select(scheduled.c.agent_id, scheduled.c.name, AgentRecord).outerjoin(
+                AgentRecord, and_(AgentRecord.id == scheduled.c.agent_id, *agent_access(principal)),
+            ).order_by(func.coalesce(AgentRecord.name, scheduled.c.name), scheduled.c.agent_id))
+            items = [{"id": id_, "name": agent.name if agent else name,
+                      "description": agent.description if agent else "",
+                      "visibility": agent.visibility if agent else None, "available": agent is not None}
+                     for id_, name, agent in rows]
     return {"items": items, "timezone": request.app.state.config.automation_timezone}
 
 

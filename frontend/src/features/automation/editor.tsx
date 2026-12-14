@@ -119,16 +119,19 @@ function ScheduleFields({ value, onChange }: { value: Schedule; onChange: (sched
   )
 }
 
-export function TaskEditor({ task, agents, initialAgentId, timezone, close, onSave }: {
+export function TaskEditor({ task, agent, timezone, close, onSave }: {
   task?: Task
-  agents: AutomationAgent[]
-  initialAgentId: string
+  agent?: AutomationAgent
   timezone: string
   close: () => void
   onSave: (task: Task) => void
 }) {
   const formId = useId()
-  const [agentId, setAgentId] = useState(task?.agent_id ?? initialAgentId)
+  const candidates = useQuery({ queryKey: ['automation', 'agent-candidates'], enabled: !task,
+    queryFn: ({ signal }) => automationApi.agents(signal, true) })
+  const agents = task ? (agent ? [agent] : []) : candidates.data?.items ?? []
+  const [selectedAgentId, setAgentId] = useState<string>()
+  const agentId = task?.agent_id ?? agents.find((item) => item.id === (selectedAgentId ?? agent?.id))?.id ?? agents[0]?.id ?? ''
   const [name, setName] = useState(task?.name ?? '')
   const [description, setDescription] = useState(task?.description ?? '')
   const [schedule, setSchedule] = useState<Schedule>(task?.schedule ?? periodic)
@@ -161,14 +164,18 @@ export function TaskEditor({ task, agents, initialAgentId, timezone, close, onSa
       <SheetContent className='w-full sm:max-w-lg'>
         <SheetHeader>
           <SheetTitle>{task ? '编辑任务' : '新建任务'}</SheetTitle>
-          <SheetDescription>执行时区 {task?.timezone ?? timezone}</SheetDescription>
+          <SheetDescription>执行时区 {task?.timezone ?? (timezone || candidates.data?.timezone)}</SheetDescription>
         </SheetHeader>
         <ScrollArea className='min-h-0 flex-1' viewportClassName='p-1.5'>
           <form id={formId} className='px-2 pb-2' onSubmit={(event) => void submit(event)}>
             <FieldGroup className='gap-5'>
-              <SelectField id={formId + '-agent'} label='智能体' value={agentId} disabled={Boolean(task)}
+              <SelectField id={formId + '-agent'} label='智能体' value={agentId} disabled={Boolean(task) || !agents.length}
                 options={agents.map((agent) => [agent.id, agent.name] as const)}
                 onChange={(id) => { setAgentId(id); setSkillIds([]) }} />
+              {!task && candidates.isPending && <FieldDescription>正在加载智能体…</FieldDescription>}
+              {!task && candidates.isError && <Button type='button' variant='outline' size='sm'
+                onClick={() => void candidates.refetch()}>重新加载智能体</Button>}
+              {!task && candidates.isSuccess && !agents.length && <FieldDescription>暂无可绑定的智能体。</FieldDescription>}
               <Field className='gap-2'>
                 <FieldLabel htmlFor={formId + '-name'} className='gap-0'>任务名<RequiredMark /></FieldLabel>
                 <Input id={formId + '-name'} required maxLength={128} value={name} onChange={(event) => setName(event.target.value)} />
@@ -181,7 +188,7 @@ export function TaskEditor({ task, agents, initialAgentId, timezone, close, onSa
               <ScheduleFields value={schedule} onChange={setSchedule} />
               <FieldSet className='gap-2'>
                 <FieldLegend variant='label' className='mb-0'>附带技能</FieldLegend>
-                {options.isPending && <FieldDescription>正在加载技能…</FieldDescription>}
+                {agentId && options.isPending && <FieldDescription>正在加载技能…</FieldDescription>}
                 {options.isError && <Button type='button' variant='outline' size='sm' onClick={() => void options.refetch()}>重新加载技能</Button>}
                 {options.isSuccess && !skills.length && <FieldDescription>该智能体暂无已绑定技能。</FieldDescription>}
                 {options.isSuccess && visibleSkills.length !== skillIds.length &&

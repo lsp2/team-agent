@@ -51,7 +51,9 @@ function json(method: 'POST' | 'PUT', body: object): RequestInit {
 }
 
 export const automationApi = {
-  agents: (signal: AbortSignal) => request<{ items: AutomationAgent[]; timezone: string }>('/agents', { signal }),
+  agents: (signal: AbortSignal, candidates = false) => request<{ items: AutomationAgent[]; timezone: string }>(
+    candidates ? '/agents?candidates=true' : '/agents', { signal },
+  ),
   tasks: (agentId: string, offset: number, signal: AbortSignal) =>
     request<{ items: Task[]; next_offset: number | null }>(
       '/tasks?' + new URLSearchParams({ agent_id: agentId, offset: String(offset) }), { signal },
