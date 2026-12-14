@@ -19,7 +19,7 @@ export function TablePagination({ page, pageCount, hasNext, pending = false, onP
 
   const navigation = (target: number, enabled: boolean) => ({
     href: enabled ? window.location.href : undefined,
-    className: enabled ? 'cursor-pointer' : undefined,
+    className: enabled ? 'cursor-pointer' : 'aria-disabled:pointer-events-none aria-disabled:opacity-50',
     'aria-disabled': !enabled || undefined,
     onClick: (event: React.MouseEvent<HTMLAnchorElement>) => {
       event.preventDefault()
@@ -37,7 +37,7 @@ export function TablePagination({ page, pageCount, hasNext, pending = false, onP
         const target = firstVisible + index
         const active = target === page
         return <PaginationItem key={target}>
-          <PaginationLink {...navigation(target, !pending && !active)} isActive={active} aria-label={`第 ${target + 1} 页`}>
+          <PaginationLink {...(!active && navigation(target, !pending))} isActive={active} aria-label={`第 ${target + 1} 页`}>
             {target + 1}
           </PaginationLink>
         </PaginationItem>
