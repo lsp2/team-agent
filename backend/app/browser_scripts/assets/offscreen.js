@@ -22,7 +22,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     } catch { if (!closed) port1.postMessage({ seq: data.seq, reply: { error: '操作中断' } }); }
   };
   frame.src = 'sandbox.html';
-  frame.onload = () => frame.contentWindow.postMessage({ source: message.source, args: message.args }, '*', [port2]);
+  frame.onload = () => frame.contentWindow.postMessage({ source: message.source, args: message.args, runtime: message.runtime }, '*', [port2]);
   document.body.append(frame);
   return true;
 });

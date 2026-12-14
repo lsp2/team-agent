@@ -20,6 +20,16 @@ function runWorker() {
     try {
       const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
       const fn = new AsyncFunction('args', 'api', 'page', '"use strict";\n' + data.source);
+      if (data.runtime === 'sandbox') {
+        const script = new AsyncFunction('args', 'page', '"use strict";\n' + data.source);
+        const text = JSON.stringify(await script(data.args, {
+          snapshot: () => call('snapshot'),
+          table: (number = 1) => call('table', number),
+        }));
+        if (!text || text.length > 7000) throw new Error('请返回 7000 字符以内的 JSON 结果');
+        finish({ text });
+        return;
+      }
       const result = await fn(data.args, { get: (query = {}) => call('get', query), post: (body = {}) => call('post', body) },
         { activate: () => call('activate'), text: () => call('text'), expand: () => call('expand'), scroll: () => call('scroll') });
       const text = JSON.stringify(result);

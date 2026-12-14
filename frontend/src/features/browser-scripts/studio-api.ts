@@ -2,7 +2,7 @@ import { strToU8, zipSync } from 'fflate'
 
 export const scriptLabels = { custom: '自定义脚本', page_headings: '页面标题与章节', table_rows: '读取可见表格' } as const
 export type Script = keyof typeof scriptLabels
-export type Program = { method?: 'GET' | 'POST'; source: string; parameters: Record<string, string>; endpoint: string; selector: string }
+export type Program = { runtime?: 'legacy' | 'sandbox'; method?: 'GET' | 'POST'; source: string; parameters: Record<string, string>; endpoint: string; selector: string }
 export type Tool = { id: string; name: string; description: string; script: Script; page_url: string; program?: Program | null }
 export type Catalog = { tools: Tool[]; revision: number | null; can_publish: boolean; version: string; next_version: string | null; account: [string, string] }
 

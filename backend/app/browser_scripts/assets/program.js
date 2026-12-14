@@ -23,7 +23,7 @@ async function runProgram(action, tabId) {
   const id = crypto.randomUUID();
   executions.set(id, { tabId, url: action.page_url, program, args, remaining: 16, deadline: Date.now() + 10000 });
   try {
-    const result = await chrome.runtime.sendMessage({ type: 'run-isolated', id, source: program.source, args });
+    const result = await chrome.runtime.sendMessage({ type: 'run-isolated', id, source: program.source, args, runtime: program.runtime });
     if (typeof result?.text !== 'string' || result.text.length > 7000) throw new Error(result?.error || '脚本未返回有效结果');
     return { text: result.text };
   } finally {
@@ -35,6 +35,15 @@ async function handleOperation(message, sender) {
   if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('offscreen.html')) throw new Error('无效的脚本调用');
   const run = executions.get(message.id);
   if (!run || run.deadline <= Date.now() || --run.remaining < 0) throw new Error('已达到本次脚本的执行限制');
+  if (run.program.runtime === 'sandbox') {
+    const isTable = message.op === 'table' && Number.isInteger(message.query) && message.query >= 1 && message.query <= 20;
+    if (!isTable && message.op !== 'snapshot') throw new Error('当前脚本只能读取授权页面快照');
+    const [{ result } = {}] = await chrome.scripting.executeScript({
+      target: { tabId: run.tabId }, world: 'ISOLATED', func: isTable ? tableRows : pageHeadings,
+      args: isTable ? [run.url, message.query] : [run.url],
+    });
+    return result ?? { error: '业务页面已关闭' };
+  }
   const [{ result } = {}] = await chrome.scripting.executeScript({
     target: { tabId: run.tabId }, world: 'ISOLATED', func: businessOperation,
     args: [run.url, run.program.endpoint, run.program.selector, message.op, message.query ?? null, Object.values(run.args), run.program.method ?? 'GET'],

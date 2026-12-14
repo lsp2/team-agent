@@ -7,22 +7,21 @@ import { Button } from '@/components/ui/button'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
 import '@/styles/index.css'
 import { generateDraft, ModelSettings } from './script-model'
-import { grantSite, packTools, previewTool, scriptLabels, studioRequest, type Catalog, type Script, type Tool, type Program } from './studio-api'
+import { grantSite, packTools, previewTool, scriptLabels, studioRequest, type Catalog, type Tool, type Program } from './studio-api'
 
-const sample: Program = { source: 'const result = await api.get({ keyword: args.keyword });\nreturn result;', parameters: { keyword: '查询关键词' }, endpoint: '', selector: '' }
+const sample: Program = { runtime: 'sandbox', source: 'const { headings } = await page.snapshot();\nreturn headings.map(({ text }) => text);', parameters: {}, endpoint: '', selector: '' }
 const blank: Tool = { id: '', name: '', description: '', page_url: '', script: 'custom', program: sample }
 const errorText = (error: unknown) => error instanceof Error ? error.message : '操作失败，请重试'
 
 function ToolEditor({ tool, onSave, onClose }: { tool?: Tool; onSave: (tool: Tool) => Promise<void>; onClose: () => void }) {
   const [draft, setDraft] = useState<Tool>(tool ?? blank)
+  const [previous, setPrevious] = useState<Tool>()
   const [task, setTask] = useState('')
-  const [testArgs, setTestArgs] = useState<Record<string, string>>({})
   const [tableNumber, setTableNumber] = useState(1)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -54,17 +53,21 @@ function ToolEditor({ tool, onSave, onClose }: { tool?: Tool; onSave: (tool: Too
   }
 
   async function generate() {
-    const result = await generateDraft(task.trim())
-    change({ ...result, ...(tool ? { id: tool.id } : {}) })
+    const result = await generateDraft(task.trim(), draft.program?.runtime === 'sandbox' ? draft.program.source : '')
+    setPrevious(draft)
+    if (!result.program?.source) throw new Error('模型没有返回脚本源码')
+    change({
+      id: draft.id || result.id,
+      name: draft.name || result.name,
+      description: draft.description || result.description,
+      script: 'custom',
+      program: { ...sample, source: result.program.source },
+    })
   }
 
   const program = draft.program ?? sample
-  const entries = Object.entries(program.parameters)
+  const standalone = program.runtime === 'sandbox'
   function updateProgram(fields: Partial<Program>) { change({ program: { ...program, ...fields } }) }
-  function updateParameter(index: number, name: string, description: string) {
-    if (entries.some(([key], i) => key === name && i !== index)) return
-    updateProgram({ parameters: Object.fromEntries(entries.map((entry, i) => i === index ? [name, description] : entry)) })
-  }
   return <Sheet open onOpenChange={(open) => { if (!open && !busy) onClose() }}>
     <SheetContent className='gap-0 sm:max-w-lg'>
       <SheetHeader className='border-b'>
@@ -75,7 +78,7 @@ function ToolEditor({ tool, onSave, onClose }: { tool?: Tool; onSave: (tool: Too
         <form id='script-editor' className='grid gap-4' onSubmit={save}>
           <Field><FieldLabel htmlFor='script-task'>工具用途</FieldLabel>
             <Textarea id='script-task' value={task} maxLength={1200} onChange={(event) => setTask(event.target.value)} />
-            <div><Button type='button' variant='outline' disabled={!task.trim() || busy} onClick={() => void run(generate)}>根据需求生成脚本</Button></div>
+            <div><Button type='button' variant='outline' disabled={!task.trim() || busy} onClick={() => void run(generate)}>根据需求生成脚本</Button> {previous && <Button type='button' variant='outline' disabled={busy} onClick={() => { change(previous); setPrevious(undefined) }}>撤销生成</Button>}</div>
           </Field>
           <Field><FieldLabel htmlFor='tool-id'>工具标识</FieldLabel>
             <Input id='tool-id' required pattern='[a-z][a-z0-9_]{0,27}' value={draft.id} readOnly={!!tool} onChange={(event) => change({ id: event.target.value })} />
@@ -89,36 +92,14 @@ function ToolEditor({ tool, onSave, onClose }: { tool?: Tool; onSave: (tool: Too
           <Field><FieldLabel htmlFor='tool-url'>目标页面</FieldLabel>
             <Input id='tool-url' required type='url' value={draft.page_url} onChange={(event) => change({ page_url: event.target.value })} />
           </Field>
-          <Field><FieldLabel htmlFor='script-entry'>脚本类型</FieldLabel>
-            <Select value={draft.script} onValueChange={(script) => change({ script: script as Script, program: script === 'custom' ? sample : null })}>
-              <SelectTrigger id='script-entry'><SelectValue /></SelectTrigger>
-              <SelectContent>{Object.entries(scriptLabels).map(([key, label]) => <SelectItem key={key} value={key}>{label}</SelectItem>)}</SelectContent>
-            </Select>
-          </Field>
-          {draft.script === 'custom' && <>
-            <Field><FieldLabel htmlFor='http-method'>请求方式</FieldLabel><Select value={program.method ?? 'GET'} onValueChange={(value) => updateProgram({ method: value as 'GET' | 'POST' })}>
-              <SelectTrigger id='http-method'><SelectValue /></SelectTrigger><SelectContent><SelectItem value='GET'>GET</SelectItem><SelectItem value='POST'>POST</SelectItem></SelectContent></Select></Field>
-            <Field><FieldLabel htmlFor='api-path'>接口路径</FieldLabel><Input id='api-path' placeholder='/api/assets' value={program.endpoint} onChange={(e) => updateProgram({ endpoint: e.target.value })} /></Field>
-            <Field><FieldLabel htmlFor='page-selector'>页面元素选择器</FieldLabel><Input id='page-selector' placeholder='details.report' value={program.selector} onChange={(e) => updateProgram({ selector: e.target.value })} /></Field>
-            <Field><FieldLabel>工具入参</FieldLabel>
-              {entries.map(([name, description], i) => <div key={i} className='flex gap-2'>
-                <Input aria-label='参数名' required pattern='[a-z][a-z0-9_]{0,27}' placeholder='参数名' value={name} onChange={(e) => updateParameter(i, e.target.value, description)} />
-                <Input aria-label='参数说明' required placeholder='给智能体的说明' value={description} onChange={(e) => updateParameter(i, name, e.target.value)} />
-                <Button type='button' size='sm' variant='outline' onClick={() => updateProgram({ parameters: Object.fromEntries(entries.filter((_, j) => j !== i)) })}>移除</Button>
-              </div>)}
-              <div><Button type='button' variant='outline' disabled={entries.length >= 16 || Object.prototype.hasOwnProperty.call(program.parameters, '')} onClick={() => updateProgram({ parameters: { ...program.parameters, '': '' } })}>添加参数</Button></div>
-            </Field>
-            <Field><FieldLabel htmlFor='script-source'>JavaScript</FieldLabel>
-              <Textarea id='script-source' required maxLength={12000} rows={9} className='font-mono' value={program.source} onChange={(e) => updateProgram({ source: e.target.value })} />
-              <p className='text-sm text-muted-foreground'>用 args 读取入参，api.get() 或 api.post() 查询接口。page.text() 读取文字，page.expand() 展开详情，page.scroll() 定位元素，page.activate() 切换页签。用 return 返回结果。</p>
-            </Field>
-            {entries.map(([name]) => <Field key={name}><FieldLabel htmlFor={'arg-' + name}>测试值 · {name}</FieldLabel>
-              <Input id={'arg-' + name} value={testArgs[name] ?? ''} onChange={(e) => setTestArgs({ ...testArgs, [name]: e.target.value })} /></Field>)}
-          </>}
+          {draft.script === 'custom' && <Field><FieldLabel htmlFor='script-source'>JavaScript</FieldLabel>
+            <Textarea id='script-source' required maxLength={12000} rows={12} className='font-mono' spellCheck={false} value={program.source} onChange={(e) => updateProgram({ source: e.target.value })} />
+            {standalone && <p className='text-sm text-muted-foreground'>用 page.snapshot() 读取页面标题与章节，或用 page.table(1) 读取可见表格。用 return 返回 JSON 数据。</p>}
+          </Field>}
           {draft.script === 'table_rows' && <Field><FieldLabel htmlFor='table-number'>测试表格序号</FieldLabel>
             <Input id='table-number' type='number' min={1} max={20} value={tableNumber} onChange={(event) => setTableNumber(Number(event.target.value))} />
           </Field>}
-          <div><Button type='button' variant='outline' disabled={!draft.page_url || busy} onClick={() => void run(async () => setPreview(await previewTool(draft, tableNumber, Object.fromEntries(entries.map(([key]) => [key, testArgs[key] ?? ''])))))}>测试脚本</Button></div>
+          <div><Button type='button' variant='outline' disabled={!draft.page_url || busy || !!Object.keys(draft.program?.parameters ?? {}).length} onClick={() => void run(async () => setPreview(await previewTool(draft, tableNumber, {})))}>测试脚本</Button></div>
           {preview && <pre className='whitespace-pre-wrap break-all text-sm'>{preview}</pre>}
           {error && <Alert variant='destructive'><AlertDescription>{error}</AlertDescription></Alert>}
         </form>

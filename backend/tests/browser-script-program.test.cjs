@@ -23,6 +23,21 @@ test('custom script queries with its argument, transforms results and returns JS
   assert.equal((await finished).text, '["A","B"]');
 });
 
+test('standalone tool reads a page snapshot and returns JSON without input fields', async () => {
+  const context = vm.createContext({ self: {}, addEventListener() {} });
+  const finished = new Promise((resolve) => {
+    context.postMessage = (message) => {
+      if (message.type === 'finish') return resolve(message.result);
+      assert.equal(message.op, 'snapshot');
+      queueMicrotask(() => context.self.onmessage({ data: { seq: message.seq, reply: { data: { title: 'Business' } } } }));
+    };
+  });
+  vm.runInContext(asset('sandbox.js') + '\nrunWorker();', context);
+  await context.self.onmessage({ data: { runtime: 'sandbox', args: {},
+    source: 'return (await page.snapshot()).title;' } });
+  assert.equal((await finished).text, '"Business"');
+});
+
 test('POST uses fixed path and rejects a different origin, method, page or undeclared value', async () => {
   const sent = [];
   const context = vm.createContext({ URL, AbortController, TextDecoder, setTimeout, clearTimeout,

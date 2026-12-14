@@ -40,11 +40,18 @@ class Definition(BaseModel):
 
 
 class Program(Definition):
+    runtime: Literal["legacy", "sandbox"] = "legacy"
     source: str = Field(min_length=1, max_length=12000)
     parameters: dict[Identifier, Label] = Field(default_factory=dict, max_length=16)
     method: Literal["GET", "POST"] = "GET"
     endpoint: str = Field(default="", max_length=1024)
     selector: str = Field(default="", max_length=300)
+
+    @model_validator(mode="after")
+    def sandbox_scope(self):
+        if self.runtime == "sandbox" and (self.endpoint or self.selector or self.parameters or self.method != "GET"):
+            raise ValueError("独立脚本只使用沙箱提供的页面快照")
+        return self
 
     @field_validator("endpoint")
     @classmethod
@@ -260,18 +267,19 @@ async def upload(request: Request, version: str = Query(pattern=VERSION_PATTERN)
 
 
 DRAFT_INSTRUCTIONS = (
-    "仅返回 JSON 工具定义，含 id（小写字母开头，最多28位小写字母数字下划线）、name、description、script（固定 custom）、"
-    "program（含 source, parameters, method, endpoint, selector）。source 是 async 函数体，必须 return 可序列化结果。"
-    "parameters 为必需字符串参数名到中文说明的映射，脚本用 args.参数名读取。"
-    "可 await api.get({字段名: args.参数名}) 查询固定 GET 接口；POST 查询使用 api.post({字段名: args.参数名}) 并设 method 为 POST。"
-    "可 await page.text()、page.expand()、page.scroll() 操作 selector 指定的可见元素，expand 仅展开 details；page.activate() 激活可见的 role=tab 页签。"
-    "可使用 JavaScript 条件、循环、map、filter、排序；无全局 DOM、网络或浏览器 API。"
-    "endpoint 和 selector 仅使用用户提供的值，缺省留空待填写。"
+    "仅返回工具定义 JSON，含 id（小写字母开头，最多28位小写字母数字下划线）、name、description、script（custom）、"
+    "program（含 runtime 固定 sandbox、source）。"
+    "source 是 async 函数体，使用 page，必须 return 可序列化结果。"
+    "await page.snapshot() 读取当前页标题和章节，await page.table(1) 读取第一张可见表格。"
+    "快照字段 title、headings；表格字段 columns、rows、truncated。"
+    "可使用 JavaScript 条件、循环、map、filter、排序。不能访问原始 DOM、网络或浏览器 API。"
+    "如已提供现有代码，按需求修改。"
 )
 
 
 class DraftRequest(Definition):
     task: str = Field(min_length=1, max_length=1200)
+    source: str = Field(default="", max_length=12000)
 
 
 @router.post("/draft", response_model=ToolDraft)
@@ -282,7 +290,7 @@ async def draft(request: Request, payload: DraftRequest, actor: Principal = Depe
     model = ModelProvider(request.app.state.skills_client, config.browser_script_model_url, config.browser_script_model_key)
     result = await model.chat(Chat(model=config.browser_script_model_name, messages=[
         {"role": "system", "content": DRAFT_INSTRUCTIONS},
-        {"role": "user", "content": payload.task},
+        {"role": "user", "content": payload.task + ("\n现有代码：\n" + payload.source if payload.source else "")},
     ]))
     answer = result.choices[0].message.content.strip() if result.choices else ""
     if answer.startswith("```") and answer.endswith("```"):

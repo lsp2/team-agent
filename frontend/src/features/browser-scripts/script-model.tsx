@@ -11,17 +11,17 @@ type Settings = { url: string; model: string }
 type Storage = { get(key: string): Promise<Record<string, unknown>>; set(value: Record<string, unknown>): Promise<void> }
 const storage = (globalThis as unknown as { chrome: { storage: { local: Storage; session: Storage } } }).chrome.storage
 const empty = { url: '', model: '' }
-const prompt = '按需求返回 JSON，字段为 id（小写字母开头，最多28位小写字母数字下划线）、name、description、script（custom）、program。program 含 source、parameters、method、endpoint、selector。source 是 JavaScript async 函数体，应 return JSON。parameters 为必需字符串入参名到中文说明的对象，使用 args.name。await api.get({key: args.name}) 查询 endpoint 固定同源 GET JSON 接口，POST 查询使用 api.post({key: args.name}) 并设置 method 为 POST。请求值只能来自 args。await page.text() 读取 selector 元素可见文字，await page.scroll() 滚动到它，await page.expand() 展开 details，await page.activate() 激活 role=tab 页签。支持条件、循环、数据映射，无其他浏览器 API。只使用需求明确给出的接口路径和选择器，未知时留空。仅输出 JSON。'
+const prompt = '根据需求返回 JSON。字段为 id（小写字母开头，最多28位小写字母数字下划线）、name、description、script（custom）、program（含 runtime: sandbox 和 source）。source 是 JavaScript async 函数体，使用 await page.snapshot() 读取 title 和 headings，或 await page.table(1) 读取 columns、rows、truncated，并 return JSON。没有原始 DOM 或网络能力。根据需求编写或修改现有源码，仅输出 JSON。'
 
-export async function generateDraft(task: string) {
+export async function generateDraft(task: string, source: string) {
   const settings = (await storage.local.get('draftModel')).draftModel as Settings | undefined
-  if (!settings?.url) return studioRequest<Omit<Tool, 'page_url'>>('draft', { task })
+  if (!settings?.url) return studioRequest<Omit<Tool, 'page_url'>>('draft', { task, source })
   const auth = (await storage.session.get('draftAuth')).draftAuth as { url: string; key: string } | undefined
   const url = settings.url.replace(/\/+$/, '') + '/chat/completions'
   const response = await fetch(url, {
     method: 'POST', redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(45000),
     headers: { 'Content-Type': 'application/json', ...(auth?.key && auth.url === settings.url ? { Authorization: 'Bearer ' + auth.key } : {}) },
-    body: JSON.stringify({ model: settings.model, messages: [{ role: 'system', content: prompt }, { role: 'user', content: task }] }),
+    body: JSON.stringify({ model: settings.model, messages: [{ role: 'system', content: prompt }, { role: 'user', content: task + (source ? '\n现有代码：\n' + source : '') }] }),
   })
   if (!response.ok) throw new Error('脚本模型请求失败，HTTP ' + response.status + '。请检查模型设置和 API Key。')
   const body = await response.json()
@@ -29,12 +29,9 @@ export async function generateDraft(task: string) {
   if (typeof raw !== 'string' || raw.length > 20000) throw new Error('模型未返回有效草稿')
   const result = JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*/i, '').replace(/\s*\x60\x60\x60$/, ''))
   if (result.script !== 'custom' || !result.program || typeof result.program.source !== 'string' ||
-      !['id', 'name', 'description'].every((field) => typeof result[field] === 'string') ||
-      !result.program.parameters || Array.isArray(result.program.parameters) || typeof result.program.parameters !== 'object' ||
-      !Object.values(result.program.parameters).every((value) => typeof value === 'string')) throw new Error('模型返回的工具定义不完整')
+      !['id', 'name', 'description'].every((field) => typeof result[field] === 'string')) throw new Error('模型返回的工具定义不完整')
   return { id: result.id, name: result.name, description: result.description, script: 'custom',
-    program: { method: result.program.method === 'POST' ? 'POST' : 'GET', source: result.program.source, parameters: result.program.parameters, endpoint: typeof result.program.endpoint === 'string' ? result.program.endpoint : '',
-      selector: typeof result.program.selector === 'string' ? result.program.selector : '' } } as Omit<Tool, 'page_url'>
+    program: { runtime: 'sandbox', source: result.program.source, parameters: {}, endpoint: '', selector: '' } } as Omit<Tool, 'page_url'>
 }
 
 export function ModelSettings({ close }: { close: () => void }) {

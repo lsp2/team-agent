@@ -57,12 +57,16 @@ def tool_definition(tool):
     }
 
 
+def normalized_program(value):
+    return Program.model_validate(value) if value is not None else None
+
+
 def check_script_job(db, actor, session_id, turn_id, command, client_id):
     turn = usable_turn(db, actor, session_id, turn_id, connector=CONNECTOR)
     if str((turn.run_input or {}).get("script_client_id")) != client_id:
         raise HTTPException(409, "浏览器远程执行连接已变更，请重新发送消息")
     entry = configured_tools(db, actor.tenant_id).get(PREFIX + command["tool_id"])
-    if entry and entry.tool.program and command.get("program") != entry.tool.program.model_dump():
+    if entry and entry.tool.program and normalized_program(command.get("program")) != entry.tool.program:
         raise HTTPException(409, "脚本已更新")
     if (not entry or command["revision"] != entry.revision
             or command["script"] != entry.tool.script or command["page_url"] != str(entry.tool.page_url)):
