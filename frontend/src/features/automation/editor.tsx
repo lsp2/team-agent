@@ -201,9 +201,9 @@ export function TaskEditor({ task, agents, initialAgentId, timezone, close, onSa
                               <ItemTitle className='block w-full break-words'>{skill.name}</ItemTitle>
                               {skill.description && <ItemDescription className='break-words' title={skill.description}>{skill.description}</ItemDescription>}
                               <div className='flex flex-wrap items-center gap-2'>
-                                <Badge variant='outline'>{skill.source === 'builtin' ? '内置' : '租户创建'}</Badge>
-                                <ScopeBadge scope={skill.visibility} />
-                                {skill.source !== 'builtin' && <ResourceCreator username={skill.creator_username} />}
+                                {skill.is_builtin && <Badge variant='outline'>内置</Badge>}
+                                <ScopeBadge scope={skill.source === 'team' ? 'team' : 'private'} />
+                                {!skill.is_builtin && <ResourceCreator username={skill.creator_username} />}
                               </div>
                             </ItemContent>
                             <ItemActions className='w-4 shrink-0' aria-hidden='true'>

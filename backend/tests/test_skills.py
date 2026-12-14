@@ -9,20 +9,20 @@ import httpx
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from app.agents_domain.models import AgentRecord
 from app.agents_domain.routes import router as agents
 from app.identity import Principal, get_principal
-from app.identity.models import Role, Tenant, User
+from app.identity.models import AuditEvent, Role, Tenant, User
 from app.skills_domain import router
 from app.skills_domain.models import SkillBinding, SkillRecord
 
 
 from app.platform_domain import PlatformRecord
-from app.sharing import Approval
-from app.sharing_permissions import TEAM_PERMISSIONS
+from app.sharing import Approval, router as approvals
+from app.sharing_permissions import REVIEW_PERMISSION, TEAM_PERMISSIONS
 
 PREFIX = "/api/v1/skills"
 SKILL = "---\nname: Example Skill\ndescription: retained as text\n---\n# Example\nDo not execute.\n"
@@ -37,6 +37,7 @@ def client(tmp_path):
     User.metadata.create_all(engine, tables=[Tenant.__table__, Role.__table__, User.__table__])
     SkillBinding.__table__.create(engine, checkfirst=True)
     Approval.__table__.create(engine, checkfirst=True)
+    AuditEvent.__table__.create(engine, checkfirst=True)
     session_factory = sessionmaker(engine, expire_on_commit=False)
 
     @contextmanager
@@ -55,15 +56,20 @@ def client(tmp_path):
 
     def principal(request: Request):
         user = request.headers.get("x-test-user", "a")
-        return Principal(
+        actor = Principal(
             role="developer", display_name=user, session_id=user,
             tenant_id=tenants[user], user_id=actors[user],
-            permissions=frozenset({"agents.read", "agents.write"} | TEAM_PERMISSIONS.keys()),
+            permissions=frozenset({"agents.read", "agents.write", REVIEW_PERMISSION} | TEAM_PERMISSIONS.keys() |
+                                  ({"skills.manage"} if request.headers.get("x-skill-manager") else set())),
         )
+
+        request.state.principal = actor
+        return actor
 
     app.dependency_overrides[get_principal] = principal
     app.include_router(router, prefix="/api/v1")
     app.include_router(agents, prefix="/api/v1")
+    app.include_router(approvals, prefix="/api/v1")
     try:
         with TestClient(app) as api:
             yield api, session_factory, actors
@@ -174,7 +180,8 @@ def test_publish_and_agent_binding_are_tenant_scoped_and_update_agent_capabiliti
     imported = api.post(PREFIX + "/import/url", json={"url": "https://skills.example/example/SKILL.md"}).json()
     shared = api.post(PREFIX + f"/{imported['id']}/publish?shared=true")
     assert shared.status_code == 200
-    assert api.get(PREFIX, headers={"x-test-user": "b"}).json()["items"][0]["id"] == imported["id"]
+    assert shared.json()["id"] != imported["id"]
+    assert api.get(PREFIX, headers={"x-test-user": "b"}).json()["items"][0]["id"] == shared.json()["id"]
     agent_id = uuid4().hex
     with session_factory() as db:
         db.add(AgentRecord(id=agent_id, tenant_id="tenant-a", owner_id=actors["a"], name="Agent",
@@ -189,31 +196,33 @@ def test_publish_and_agent_binding_are_tenant_scoped_and_update_agent_capabiliti
         assert imported["id"] in db.get(AgentRecord, agent_id).capabilities["skills"]
     disabled = api.put(PREFIX + f"/agents/{agent_id}/{imported['id']}", json={"enabled": False})
     assert disabled.status_code == 200
-    assert api.get(PREFIX + "?filter=unused").json()["items"] == []
-    assert api.get(PREFIX).json()["items"][0]["used"] is True
+    assert api.get(PREFIX + "?filter=unused&library=personal").json()["items"] == []
+    assert api.get(PREFIX + "?library=personal").json()["items"][0]["used"] is True
     assert api.put(PREFIX + f"/agents/{agent_id}/{imported['id']}", json={"enabled": False},
                    headers={"x-test-user": "b"}).status_code == 404
 
 
-def test_unpublish_revokes_bindings_owned_by_other_members(client):
+def test_delete_shared_skill_revokes_bindings_owned_by_other_members(client):
     api, session_factory, actors = client
     imported = api.post(PREFIX + "/import/url", json={"url": "https://skills.example/example/SKILL.md"}).json()
-    assert api.post(PREFIX + f"/{imported['id']}/publish?shared=true").status_code == 200
+    shared = api.post(PREFIX + f"/{imported['id']}/publish").json()
     agent_id = uuid4().hex
     with session_factory() as db:
         db.add(AgentRecord(id=agent_id, tenant_id="tenant-a", owner_id=actors["b"], name="Member Agent",
             description="", visibility="private", runtime="agent", tags=[], status="draft", version=1,
             model={}, model_secret=None, capabilities={"skills": []}, profiles={}))
         db.commit()
-    bound = api.put(PREFIX + f"/agents/{agent_id}/{imported['id']}", json={"enabled": True},
+    bound = api.put(PREFIX + f"/agents/{agent_id}/{shared['id']}", json={"enabled": True},
                     headers={"x-test-user": "b"})
     assert bound.status_code == 200, bound.text
-    assert api.post(PREFIX + f"/{imported['id']}/publish?shared=false").status_code == 200
+    assert api.delete(PREFIX + f"/{shared['id']}", headers={"x-test-user": "b"}).status_code == 403
+    assert api.delete(PREFIX + f"/{shared['id']}", headers={"x-test-user": "b", "x-skill-manager": "yes"}).status_code == 204
+    assert api.get(PREFIX + f"/{imported['id']}").status_code == 200
     with session_factory() as db:
-        binding = db.get(SkillBinding, ("tenant-a", agent_id, imported["id"]))
+        binding = db.get(SkillBinding, ("tenant-a", agent_id, shared["id"]))
         agent = db.get(AgentRecord, agent_id)
         assert binding is None
-        assert imported["id"] not in agent.capabilities["skills"]
+        assert shared["id"] not in agent.capabilities["skills"]
     assert api.get(PREFIX, headers={"x-test-user": "b"}).json()["items"] == []
 
 
@@ -250,3 +259,54 @@ def test_agent_editor_and_template_copy_update_skill_groups(client):
     assert edited.status_code == 200, edited.text
     assert api.get(group).json()["items"] == []
     assert all(item["id"] != agent["id"] for item in api.get(PREFIX + "/agents?filter=enabled").json()["items"])
+
+
+@pytest.mark.parametrize("direct", [False, True])
+def test_team_publication_copies_personal_skill_when_published(client, direct):
+    api, session_factory, actors = client
+    member = {"x-test-user": "b"}
+    imported = api.post(PREFIX + "/import/zip?filename=custom.md", content=SKILL).json()
+    agents_path = "/api/v1/agents"
+    original = api.post(agents_path, json={"name": "Personal", "status": "published", "capabilities": {"skills": [imported["id"]]}}).json()
+    response = api.post(agents_path + f"/{original['id']}/share",
+                        json={"name": "Team", "version": original["version"], "direct": direct})
+    assert response.status_code == 201, response.text
+    team = response.json()
+    if not direct:
+        assert api.get(PREFIX + "?library=hub", headers=member).json()["items"] == []
+        approval_id = team["withdraw_approval_id"]
+        approval = api.patch(f"/api/v1/approvals/{approval_id}", headers=member,
+                             json={"version": 1, "status": "approved"})
+        assert approval.status_code == 200, approval.text
+    hub_item, = api.get(PREFIX + "?library=hub", headers=member).json()["items"]
+    assert hub_item["source"] == "team" and not hub_item["is_added"]
+    assert hub_item["id"] != imported["id"]
+    published = api.get(agents_path + f"/{team['id']}", headers=member).json()
+    assert published["capabilities"]["skills"] == [hub_item["id"]]
+    assert api.get(agents_path + f"/{original['id']}").json()["capabilities"]["skills"] == [imported["id"]]
+    add_path = PREFIX + f"/{hub_item['id']}/add-to-library"
+    added = api.post(add_path, headers=member).json()
+    assert added["source"] == "personal"
+    assert api.post(add_path, headers=member).json()["id"] == added["id"]
+    assert api.get(PREFIX + "?library=hub", headers=member).json()["items"][0]["is_added"]
+    assert api.delete(PREFIX + f"/{added['id']}", headers=member).status_code == 204
+    assert not api.get(PREFIX + "?library=hub", headers=member).json()["items"][0]["is_added"]
+    with session_factory() as db:
+        event = db.scalar(select(AuditEvent).where(AuditEvent.action == "skill.publish"))
+        assert event.target_id == hub_item["id"]
+        assert event.actor_id == actors["a" if direct else "b"]
+        assert event.changes["copied_from"] == imported["id"]
+
+
+def test_builtin_skill_cannot_be_deleted_or_shared(client):
+    api, session_factory, actors = client
+    with session_factory() as db:
+        row = SkillRecord(id=uuid4().hex, tenant_id="tenant-a", owner_id=actors["a"], name="Builtin",
+                          source="builtin", content=SKILL)
+        db.add(row)
+        db.commit()
+        skill_id = row.id
+    detail = api.get(PREFIX + f"/{skill_id}").json()
+    assert detail["is_builtin"] and not detail["can_delete"]
+    assert api.delete(PREFIX + f"/{skill_id}", headers={"x-skill-manager": "yes"}).status_code == 403
+    assert api.post(PREFIX + f"/{skill_id}/publish").status_code == 422

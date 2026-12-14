@@ -27,8 +27,10 @@ class SkillSummary(Payload):
     id: str
     name: str
     description: str
-    source: Literal["builtin", "tenant"]
-    visibility: Literal["private", "team"]
+    source: Literal["personal", "team"]
+    is_builtin: bool
+    is_added: bool = False
+    can_delete: bool = False
     owner_id: str
     used: bool
     can_edit: bool

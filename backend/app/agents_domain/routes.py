@@ -15,8 +15,7 @@ from app.sharing import (
     DeleteMode, cancel_publication, check_delete_mode, lock_sharing, pending_for, pending_requests, permits,
     protect_pending_request, require_permission, submit, team_delete_mode, withdraw_approval_id,
 )
-from app.skills_domain.models import SkillRecord
-from app.skills_domain.bindings import lock_selectable_skill_ids, sync_agent_skill_bindings
+from app.skills_domain.bindings import lock_selectable_skill_ids, sync_agent_skill_bindings, team_skill_ids
 
 from .models import AgentRecord, TEMPLATE_VISIBILITIES, now
 from .schemas import AgentList, Definition, Detail, EditFields, Instantiate, PublishTemplate, Summary, Version
@@ -203,7 +202,6 @@ def list_agents(request: Request, principal: Reader):
 
 def validate_shared_capabilities(session, tenant_id, capabilities):
     checks = (
-        ("skills", SkillRecord, ("team",), "仅可绑定已共享的技能"),
         ("knowledge_bases", Library, ("shared", "tenant"), "仅可绑定已共享或租户可见的知识库"),
     )
     for key, model, visibilities, message in checks:
@@ -214,6 +212,13 @@ def validate_shared_capabilities(session, tenant_id, capabilities):
             )))
             if found != ids:
                 raise HTTPException(422, message)
+
+
+def bind_team_skills(session, row, owner_id, *, publish, request):
+    ids = team_skill_ids(session, row.tenant_id, owner_id, row.capabilities.get("skills", []), publish=publish, request=request)
+    if ids != row.capabilities.get("skills", []):
+        row.capabilities = {**row.capabilities, "skills": ids}
+    return set(ids)
 
 
 def _insert(session, principal, values, payload, *, request: Request, audit_action: str, direct=False):
@@ -232,6 +237,7 @@ def _insert(session, principal, values, payload, *, request: Request, audit_acti
         require_permission(principal, immediate if direct else reviewed)
         validate_shared_capabilities(session, row.tenant_id, row.capabilities)
         row.status = "published" if direct else "pending"
+        bind_team_skills(session, row, principal.user_id, publish=direct, request=request)
 
     if row.model.get("provider_id"):
         row.model = _bound_model(session, row.tenant_id, row.model)
@@ -247,7 +253,7 @@ def _insert(session, principal, values, payload, *, request: Request, audit_acti
     if row.status == "pending":
         action = submit(session, principal, "agent", row.id, row.name, "publish")
     record(session, request, action=audit_action, kind="新增", target_type="agent", target_id=row.id,
-           target_name=row.name, changes={"visibility": row.visibility})
+           target_name=row.name, changes={"visibility": row.visibility, "skills": row.capabilities.get("skills", [])})
     session.commit()
     return _detail(row, principal, pending_action=action)
 
@@ -320,13 +326,16 @@ def edit_agent(agent_id: str, request: Request, payload: EditFields, principal: 
         values.update(status=status, version=row.version + 1, updated_at=now())
         for key, value in values.items():
             setattr(row, key, value)
-        if payload.capabilities is not None and "skills" in payload.capabilities.model_fields_set:
+        if row.visibility in ("team", "template"):
+            ids = bind_team_skills(session, row, principal.user_id, publish=status == "published", request=request)
+            sync_agent_skill_bindings(session, row, ids)
+        elif payload.capabilities is not None and "skills" in payload.capabilities.model_fields_set:
             ids = lock_selectable_skill_ids(session, principal, payload.capabilities.skills)
             sync_agent_skill_bindings(session, row, ids)
         approval = submit(session, principal, "agent", row.id, row.name, action) if action else None
         creators = usernames_by_id(session, principal.tenant_id, [row.owner_id])
         record(session, request, action="agent.update", kind="变更", target_type="agent", target_id=row.id,
-               target_name=row.name, changes={"visibility": row.visibility})
+               target_name=row.name, changes={"visibility": row.visibility, "skills": row.capabilities.get("skills", [])})
         session.commit()
         return _detail(row, principal, creators.get(row.owner_id), approval)
 
@@ -423,7 +432,7 @@ def share_agent(agent_id: str, request: Request, payload: Instantiate, principal
                            audit_action="agent.share", direct=payload.direct)
 
 
-def apply_agent_decision(session, approval, approved):
+def apply_agent_decision(session, approval, approved, *, request=None):
     from app.expert_teams.references import reject_member_change
 
     row = session.get(AgentRecord, approval.target_id)
@@ -434,6 +443,8 @@ def apply_agent_decision(session, approval, approved):
             raise HTTPException(409, "智能体当前不等待发布")
         if approved and row.visibility in ("team", "template"):
             validate_shared_capabilities(session, row.tenant_id, row.capabilities)
+            ids = bind_team_skills(session, row, approval.applicant_id, publish=True, request=request)
+            sync_agent_skill_bindings(session, row, ids)
         row.status = "published" if approved else "rejected"
     elif approval.action == "delete":
         if approved:

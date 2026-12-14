@@ -271,8 +271,12 @@ def decide(approval_id: str, payload: Decision, request: Request,
             raise HTTPException(404, "审批申请不存在")
         if row.status != "pending" or row.version != payload.version:
             raise HTTPException(409, "申请已更新，请刷新后重新审核")
-        apply = {"agent": apply_agent_decision, "team": apply_team_decision, "knowledge": apply_library_decision}
-        apply[row.kind](db, row, payload.status == "approved")
+        approved = payload.status == "approved"
+        if row.kind == "agent":
+            apply_agent_decision(db, row, approved, request=request)
+        else:
+            apply = {"team": apply_team_decision, "knowledge": apply_library_decision}
+            apply[row.kind](db, row, approved)
         row.status, row.reviewer_id, row.note, row.updated_at = (
             payload.status, actor.user_id, payload.note.strip() or None, now(),
         )

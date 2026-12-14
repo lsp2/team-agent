@@ -251,7 +251,7 @@ def bound_skills(db, agent, principal):
         SkillRecord.tenant_id == agent.tenant_id,
         SkillBinding.agent_id == agent.id,
         SkillBinding.enabled.is_(True),
-        or_(SkillRecord.visibility == "team", SkillRecord.owner_id == principal.user_id),
+        or_(SkillRecord.visibility == "team", SkillRecord.owner_id == principal.user_id, SkillRecord.source == "builtin"),
     )
 
 
@@ -355,7 +355,7 @@ def agent_options(agent_id: str, request: Request, principal: Reader):
             ] if provider else [],
             "skills": [{
                 "id": skill.id, "name": skill.name, "description": skill.description,
-                "source": skill.source, "visibility": skill.visibility,
+                "source": "team" if skill.visibility == "team" else "personal", "is_builtin": skill.source == "builtin",
                 "creator_username": creators.get(skill.owner_id),
             } for skill in skills],
             "libraries": available_chat_libraries(db, principal, agent),

@@ -17,6 +17,7 @@ from app.agents_domain.models import AgentRecord
 from app.identity import Principal, require
 from app.identity.audit import record
 from app.identity.creator_names import usernames_by_id
+from .bindings import copy_skill, team_skill_ids
 from .models import SkillBinding, SkillRecord, now
 from .schemas import AgentList, AgentSkills, BindingUpdate, HubImport, SkillList, SkillSummary, SkillView, UrlImport
 
@@ -66,7 +67,7 @@ def _session(db):
 def _principal_visible(principal: Principal):
     return (
         SkillRecord.tenant_id == principal.tenant_id,
-        (SkillRecord.owner_id == principal.user_id) | (SkillRecord.visibility == "team"),
+        (SkillRecord.owner_id == principal.user_id) | (SkillRecord.visibility == "team") | (SkillRecord.source == "builtin"),
     )
 
 
@@ -174,12 +175,22 @@ def _validate_content(raw: bytes, fallback: str):
     return name, description, content
 
 
-def _skill_summary(row: SkillRecord, principal: Principal, used: bool, creator_username: str | None = None):
+def _can_delete(row: SkillRecord, principal: Principal):
+    return row.source != "builtin" and (
+        (row.owner_id == principal.user_id and principal.allows("agents.write"))
+        or (row.visibility == "team" and principal.allows("skills.manage"))
+    )
+
+
+def _skill_summary(row: SkillRecord, principal: Principal, used: bool, creator_username: str | None = None,
+                   *, added=False):
     if creator_username is None and row.owner_id == principal.user_id:
         creator_username = principal.username or None
-    return SkillSummary(id=row.id, name=row.name, description=row.description, source=row.source,
-                        visibility=row.visibility, owner_id=row.owner_id, used=used, creator_username=creator_username,
-                        can_edit=row.owner_id == principal.user_id)
+    return SkillSummary(id=row.id, name=row.name, description=row.description,
+                        source="team" if row.visibility == "team" else "personal",
+                        is_builtin=row.source == "builtin", is_added=added,
+                        can_delete=_can_delete(row, principal), owner_id=row.owner_id, used=used,
+                        creator_username=creator_username, can_edit=row.owner_id == principal.user_id)
 
 
 def _skill_view(row: SkillRecord, principal: Principal, used: bool, creator_username: str | None = None):
@@ -198,9 +209,19 @@ def _insert_skill(session: Session, principal: Principal, raw: bytes, fallback: 
 
 @router.get("", response_model=SkillList)
 def list_skills(request: Request, principal: Principal = Reader,
-                filter: str = Query(default="all", pattern="^(all|builtin|tenant|unused)$")):
+                filter: str = Query(default="all", pattern="^(all|builtin|tenant|unused)$"),
+                library: str = Query(default="all", pattern="^(all|personal|hub)$"),
+                q: str = Query(default="", max_length=128)):
     with _session(_db(request)) as session:
         query = select(SkillRecord).where(*_principal_visible(principal))
+        if library == "personal":
+            query = query.where((SkillRecord.source == "builtin") |
+                                ((SkillRecord.visibility == "private") & (SkillRecord.owner_id == principal.user_id)))
+        elif library == "hub":
+            query = query.where(SkillRecord.visibility == "team")
+        if term := q.strip():
+            query = query.where(SkillRecord.name.icontains(term, autoescape=True) |
+                                SkillRecord.description.icontains(term, autoescape=True))
         if filter == "builtin":
             query = query.where(SkillRecord.source == "builtin")
         elif filter == "tenant":
@@ -210,12 +231,20 @@ def list_skills(request: Request, principal: Principal = Reader,
             SkillBinding.tenant_id == principal.tenant_id
         )).all())
         creators = usernames_by_id(session, principal.tenant_id, (row.owner_id for row in rows))
+        added_ids = set(session.scalars(select(SkillRecord.copied_from).where(
+            SkillRecord.tenant_id == principal.tenant_id, SkillRecord.owner_id == principal.user_id,
+            SkillRecord.visibility == "private", SkillRecord.copied_from.is_not(None),
+        ))) if library == "hub" else set()
+        personal_ids = set(session.scalars(select(SkillRecord.id).where(
+            SkillRecord.tenant_id == principal.tenant_id, SkillRecord.owner_id == principal.user_id,
+            SkillRecord.visibility == "private",
+        ))) if library == "hub" else set()
         items = []
         for row in rows:
             used = row.id in used_ids
             if filter == "unused" and used:
                 continue
-            items.append(_skill_summary(row, principal, used, creators.get(row.owner_id)))
+            items.append(_skill_summary(row, principal, used, creators.get(row.owner_id), added=library == "hub" and (row.id in added_ids or row.copied_from in personal_ids or row.source == "builtin")))
         return SkillList(items=items)
 
 
@@ -393,7 +422,7 @@ def _zip_skill(raw: bytes, filename: str):
 async def import_zip(request: Request, principal: Principal = Writer,
                      filename: str = Query(default="Imported Skill", max_length=256)):
     raw = await _read_limited(request)
-    content, fallback = _zip_skill(raw, filename)
+    content, fallback = (raw, PurePosixPath(filename).stem) if filename.lower().endswith(".md") else _zip_skill(raw, filename)
     with _session(_db(request)) as session:
         row = _insert_skill(session, principal, content, fallback, None)
         record(session, request, action="skill.import", kind="新增", target_type="skill", target_id=row.id,
@@ -403,48 +432,79 @@ async def import_zip(request: Request, principal: Principal = Writer,
 
 
 @router.post("/{skill_id}/publish", response_model=SkillView)
-def publish_skill(skill_id: str, request: Request, principal: Principal = Writer,
-                  shared: bool = Query(default=True)):
-    from app.sharing import Approval, lock_sharing, require_permission
+def publish_skill(skill_id: str, request: Request, principal: Principal = Writer, shared: bool = True):
+    from app.sharing import lock_sharing, require_permission
 
     require_permission(principal, "skills.share")
+    if not shared:
+        raise HTTPException(422, "请在 SkillHub 中删除共享技能")
     with _session(_db(request)) as session:
         lock_sharing(session, principal.tenant_id)
         row = _visible_skill(session, principal, skill_id, write=True)
-        previous_visibility = row.visibility
-        row.visibility = "team" if shared else "private"
-        row.updated_at = now()
-        if not shared and previous_visibility == "team":
-            agent_ids = select(SkillBinding.agent_id).where(
-                SkillBinding.tenant_id == principal.tenant_id, SkillBinding.skill_id == row.id,
-            )
-            agents = session.scalars(select(AgentRecord).where(
-                AgentRecord.tenant_id == principal.tenant_id, AgentRecord.id.in_(agent_ids),
-            ))
-            changed = []
-            for agent in agents:
-                capabilities = dict(agent.capabilities or {})
-                skill_ids = capabilities.get("skills") or []
-                if row.id in skill_ids:
-                    capabilities["skills"] = [value for value in skill_ids if value != row.id]
-                    agent.capabilities = capabilities
-                    agent.version += 1
-                    agent.updated_at = now()
-                    changed.append(agent.id)
-            if changed:
-                for approval in session.scalars(select(Approval).where(
-                    Approval.tenant_id == principal.tenant_id, Approval.kind == "agent",
-                    Approval.target_id.in_(changed), Approval.status == "pending", Approval.action == "publish",
-                )):
-                    approval.version += 1
-                    approval.updated_at = now()
-            session.execute(delete(SkillBinding).where(
-                SkillBinding.tenant_id == principal.tenant_id, SkillBinding.skill_id == row.id,
-            ))
-        record(session, request, action="skill.publish", kind="变更", target_type="skill", target_id=row.id,
-               target_name=row.name, changes={"visibility": row.visibility})
+        if row.source == "builtin" or row.visibility != "private":
+            raise HTTPException(422, "仅可共享个人库中的非内置技能")
+        shared = copy_skill(session, row, principal.user_id, "team", request=request)
         session.commit()
-        return _skill_view(row, principal, False)
+        return _skill_view(shared, principal, False)
+
+
+@router.post("/{skill_id}/add-to-library", response_model=SkillView, status_code=201)
+def add_to_library(skill_id: str, request: Request, principal: Principal = Writer):
+    from app.sharing import lock_sharing
+
+    with _session(_db(request)) as session:
+        lock_sharing(session, principal.tenant_id)
+        row = _visible_skill(session, principal, skill_id, lock=True)
+        if row.visibility != "team":
+            raise HTTPException(404, "SkillHub 技能不存在")
+        original = session.get(SkillRecord, row.copied_from) if row.copied_from else None
+        if row.source == "builtin":
+            copy = row
+        elif original and original.tenant_id == row.tenant_id and original.owner_id == principal.user_id and original.visibility == "private":
+            copy = original
+        else:
+            copy = copy_skill(session, row, principal.user_id, "private", request=request)
+        session.commit()
+        return _skill_view(copy, principal, False)
+
+
+@router.delete("/{skill_id}", status_code=204)
+def delete_skill(skill_id: str, request: Request, principal: Principal = Reader):
+    from app.sharing import Approval, lock_sharing
+
+    with _session(_db(request)) as session:
+        lock_sharing(session, principal.tenant_id)
+        row = _visible_skill(session, principal, skill_id, lock=True)
+        if not _can_delete(row, principal):
+            raise HTTPException(403, "无权删除此技能")
+        bindings = select(SkillBinding.agent_id).where(
+            SkillBinding.tenant_id == principal.tenant_id, SkillBinding.skill_id == row.id,
+        )
+        changed = []
+        for agent in session.scalars(select(AgentRecord).where(
+            AgentRecord.tenant_id == principal.tenant_id, AgentRecord.id.in_(bindings),
+        )).all():
+            capabilities = dict(agent.capabilities or {})
+            ids = capabilities.get("skills") or []
+            if row.id in ids:
+                agent.capabilities = {**capabilities, "skills": [id_ for id_ in ids if id_ != row.id]}
+                agent.version += 1
+                agent.updated_at = now()
+                changed.append(agent.id)
+        if changed:
+            for approval in session.scalars(select(Approval).where(
+                Approval.tenant_id == principal.tenant_id, Approval.kind == "agent",
+                Approval.target_id.in_(changed), Approval.status == "pending", Approval.action == "publish",
+            )):
+                approval.version += 1
+                approval.updated_at = now()
+        session.execute(delete(SkillBinding).where(
+            SkillBinding.tenant_id == principal.tenant_id, SkillBinding.skill_id == row.id,
+        ))
+        record(session, request, action="skill.delete", kind="删除", target_type="skill", target_id=row.id,
+               target_name=row.name, changes={"visibility": row.visibility, "affected_agents": changed})
+        session.delete(row)
+        session.commit()
 
 
 @router.get("/agents", response_model=AgentList)
@@ -509,10 +569,9 @@ def set_binding(agent_id: str, skill_id: str, payload: BindingUpdate, request: R
         if not _can_edit(agent, principal):
             raise HTTPException(403, "当前角色无权修改此智能体的技能绑定")
         protect_pending_request(session, principal, "agent", agent.id)
-        if payload.enabled and agent.visibility in ("team", "template") and skill.visibility != "team":
-            raise HTTPException(422, "团队智能体或模板只能绑定已共享的技能")
-        if skill.owner_id != principal.user_id and skill.visibility != "team":
-            raise HTTPException(404, "技能不存在")
+        if payload.enabled and agent.visibility in ("team", "template") and agent.status == "published":
+            resolved = team_skill_ids(session, agent.tenant_id, principal.user_id, [skill_id], publish=True, request=request)
+            skill_id = resolved[0]
         binding = session.get(SkillBinding, (principal.tenant_id, agent_id, skill_id))
         if binding is None:
             binding = SkillBinding(tenant_id=principal.tenant_id, agent_id=agent_id,

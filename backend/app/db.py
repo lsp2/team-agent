@@ -64,6 +64,10 @@ class Database:
                 if engine.dialect.name == "postgresql":
                     connection.exec_driver_sql("SELECT pg_advisory_xact_lock(7305173)")
                 Base.metadata.create_all(connection)
+                if inspect(connection).has_table("skills") and not any(
+                    column["name"] == "copied_from" for column in inspect(connection).get_columns("skills")
+                ):
+                    connection.exec_driver_sql("ALTER TABLE skills ADD COLUMN copied_from VARCHAR(32)")
                 if inspect(connection).has_table("modules"):
                     connection.execute(update(Module).where(Module.id.in_(("skills", "evolution"))).values(stage="已接入"))
                 if engine.dialect.name == "postgresql" and inspect(connection).has_table("identity_users"):

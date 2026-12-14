@@ -16,7 +16,8 @@ type Resource = {
   description: string
   creator_username?: string | null
   source?: string
-  visibility: string
+  is_builtin?: boolean
+  visibility?: string
 }
 const visibilityNames: Record<string, string> = { shared: '共享', tenant: '租户' }
 
@@ -27,7 +28,7 @@ export function ResourcePicker({ kind, selected, disabled, onToggle }: {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('all')
   const isSkills = kind === 'skills'
-  const skills = useQuery({ queryKey: ['agent-skill-directory'], queryFn: () => skillsApi.list('all'), enabled: isSkills })
+  const skills = useQuery({ queryKey: ['skills', 'agent-directory'], queryFn: () => skillsApi.list('all'), enabled: isSkills })
   const libraries = useQuery({
     queryKey: ['agent-library-directory'], queryFn: () => getLibraries({ visibility: 'all', q: '' }), enabled: !isSkills,
   })
@@ -38,7 +39,7 @@ export function ResourcePicker({ kind, selected, disabled, onToggle }: {
   const visible = items.filter((item) => {
     const matchesText = !term || [item.name, item.description, item.id, item.creator_username]
       .join(' ').toLocaleLowerCase().includes(term)
-    const matchesFilter = filter === 'all' || filter === item.visibility || filter === 'source:' + item.source
+    const matchesFilter = filter === 'all' || filter === item.visibility || filter === item.source || (filter === 'builtin' && item.is_builtin)
     return matchesText && matchesFilter
   })
 
@@ -54,12 +55,11 @@ export function ResourcePicker({ kind, selected, disabled, onToggle }: {
         <Select value={filter} onValueChange={setFilter}>
           <SelectTrigger aria-label={'筛选' + title}><SelectValue /></SelectTrigger>
           <SelectContent>
-            <SelectItem value='all'>{isSkills ? '全部来源与可见性' : '全部可见性'}</SelectItem>
+            <SelectItem value='all'>{isSkills ? '全部来源' : '全部可见性'}</SelectItem>
             {isSkills && <>
-              <SelectItem value='source:builtin'>内置</SelectItem>
-              <SelectItem value='source:tenant'>租户创建</SelectItem>
+              <SelectItem value='builtin'>内置</SelectItem>
             </>}
-            <SelectItem value='private'>个人</SelectItem>
+            <SelectItem value={isSkills ? 'personal' : 'private'}>个人</SelectItem>
             {isSkills ? <SelectItem value='team'>团队</SelectItem> : <>
               <SelectItem value='tenant'>租户</SelectItem>
               <SelectItem value='shared'>共享</SelectItem>
@@ -78,9 +78,10 @@ export function ResourcePicker({ kind, selected, disabled, onToggle }: {
               creator={item.creator_username ?? null} checked={selected.includes(item.id)}
               disabled={disabled} onCheckedChange={(checked) => onToggle(item.id, checked)}>
               <div className='flex flex-wrap gap-1.5'>
-                {item.source && <Badge variant='outline'>{item.source === 'builtin' ? '内置' : '租户创建'}</Badge>}
-                {item.visibility === 'private' || item.visibility === 'team' ? <ScopeBadge scope={item.visibility} /> :
-                  <Badge variant='outline'>{visibilityNames[item.visibility] ?? item.visibility}</Badge>}
+                {item.source && <ScopeBadge scope={item.source === 'team' ? 'team' : 'private'} />}
+                {item.is_builtin && <Badge variant='outline'>内置</Badge>}
+                {item.visibility && (item.visibility === 'private' || item.visibility === 'team' ? <ScopeBadge scope={item.visibility} /> :
+                  <Badge variant='outline'>{visibilityNames[item.visibility] ?? item.visibility}</Badge>)}
               </div>
               <code className='mt-2 block break-all text-xs text-muted-foreground'>{item.id}</code>
             </CapabilityCard>

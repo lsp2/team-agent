@@ -20,6 +20,7 @@ router = APIRouter(prefix="/governance/roles", tags=["role-directory"])
 PERMISSIONS = {
     **TEAM_PERMISSIONS,
     REVIEW_PERMISSION: ("治理与安全", "审批共享申请"),
+    "skills.manage": ("技能库", "管理 SkillHub 技能"),
     "agents.read": ("智能体", "查看智能体"),
     "agents.write": ("智能体", "创建和修改智能体"),
     "documents.read": ("文档", "查看租户文档"),

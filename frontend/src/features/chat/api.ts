@@ -3,8 +3,8 @@ export type ChatAgent = { id: string; name: string; description: string; visibil
 export type Skill = { id: string; name: string }
 type BoundSkill = Skill & {
   description: string
-  source: 'builtin' | 'tenant'
-  visibility: 'private' | 'team'
+  source: 'personal' | 'team'
+  is_builtin: boolean
   creator_username: string | null
 }
 export type ChatModel = { name: string; display_name: string; context_window?: number | null }

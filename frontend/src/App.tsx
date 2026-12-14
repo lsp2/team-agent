@@ -157,7 +157,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
         : <Alert><AlertDescription>当前角色无法查看智能体</AlertDescription></Alert>
     }
     if (route === 'skills') {
-      return can('agents.read') ? <SkillsPage scope={scope} canWrite={can('agents.write')} canShare={can('skills.share')} />
+      return can('agents.read') ? <SkillsPage scope={scope} canWrite={can('agents.write')} canShare={can('skills.share')} canManage={can('skills.manage')} />
         : <Alert><AlertDescription>当前角色无法查看技能库</AlertDescription></Alert>
     }
     if (route === 'chat') return can('agents.read')

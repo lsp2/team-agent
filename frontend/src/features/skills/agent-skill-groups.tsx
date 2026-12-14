@@ -8,6 +8,7 @@ import { StatusBadge } from '@/components/status-badge'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { ScopeBadge } from '@/components/scope-badge'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -51,7 +52,7 @@ export function AgentSkillGroups({ scope, canWrite }: { scope: string; canWrite:
     {groups.isError && <Alert variant='destructive'><AlertDescription>{groups.error.message}</AlertDescription></Alert>}
     {groups.isSuccess && (rows.length ? <Table aria-label={groupName + '技能分组'}>
       <TableHeader><TableRow>
-        <TableHead>名称</TableHead><TableHead>可见性</TableHead><TableHead>绑定技能</TableHead>
+        <TableHead>名称</TableHead><TableHead>来源</TableHead><TableHead>绑定技能</TableHead>
         <TableHead>已启用</TableHead><TableHead className='text-right'>操作</TableHead>
       </TableRow></TableHeader>
       <TableBody>{rows.map(row => <TableRow key={row.id}>
@@ -88,7 +89,6 @@ function SkillBindingDialog({ target, scope, canWrite, close, restoreFocus }: {
   const [filter, setFilter] = useState('all')
   const [visibility, setVisibility] = useState('all')
   const writable = canWrite && target.can_edit
-  const team = visibilityGroup(target.visibility) === 'team'
   const skills = useQuery({ queryKey: ['skills', scope, 'all'], queryFn: () => skillsApi.list('all') })
   const bindings = useQuery({
     queryKey: ['skill-agent-bindings', scope, target.id],
@@ -106,8 +106,7 @@ function SkillBindingDialog({ target, scope, canWrite, close, restoreFocus }: {
   })
   const bound = new Map((bindings.data?.items ?? []).map(item => [item.id, item.enabled]))
   const rows = (skills.data?.items ?? []).filter(skill =>
-    (!team || skill.visibility === 'team' || bound.has(skill.id)) &&
-    (visibility === 'all' || skill.visibility === visibility) &&
+    (visibility === 'all' || (skill.source === 'personal' ? 'private' : 'team') === visibility) &&
     (filter === 'all' || (filter === 'enabled' && bound.get(skill.id) === true) ||
       (filter === 'disabled' && bound.get(skill.id) === false) || (filter === 'unbound' && !bound.has(skill.id))),
   )
@@ -122,7 +121,7 @@ function SkillBindingDialog({ target, scope, canWrite, close, restoreFocus }: {
         <DialogDescription>{target.name} · {writable ? '切换后立即保存' : '查看技能绑定'}</DialogDescription>
       </DialogHeader>
       <div className='flex shrink-0 flex-wrap items-center gap-2'>
-        <TableFilter label='技能可见性' allLabel='全部可见性' options={visibilityOptions} value={visibility} onChange={setVisibility} />
+        <TableFilter label='技能来源' allLabel='全部来源' options={visibilityOptions} value={visibility} onChange={setVisibility} />
         <TableFilter label='技能绑定状态' allLabel='全部状态' options={{ enabled: '已启用', disabled: '已停用', unbound: '未绑定' }} value={filter} onChange={setFilter} />
         <TableRefresh busy={skills.isFetching || bindings.isFetching} refresh={() => { void skills.refetch(); void bindings.refetch() }} />
       </div>
@@ -136,13 +135,13 @@ function SkillBindingDialog({ target, scope, canWrite, close, restoreFocus }: {
             const status = enabled ? '已启用' : bound.has(skill.id) ? '已停用' : '未绑定'
             return <TableRow key={skill.id}>
               <TableCell className='min-w-32 font-medium'>
-                {skill.name}
+                <div className='flex items-center gap-2'>{skill.name}{skill.is_builtin && <Badge variant='outline'>内置</Badge>}</div>
                 {skill.description && <p className='max-w-xs truncate text-xs text-muted-foreground' title={skill.description}>{skill.description}</p>}
               </TableCell>
-              <TableCell><ScopeBadge scope={skill.visibility} /></TableCell>
+              <TableCell><ScopeBadge scope={skill.source === 'team' ? 'team' : 'private'} /></TableCell>
               <TableCell><StatusBadge tone={enabled ? 'success' : 'neutral'}>{status}</StatusBadge></TableCell>
               <TableCell><Switch checked={enabled}
-                disabled={!writable || mutation.isPending || (!enabled && team && skill.visibility === 'private')}
+                disabled={!writable || mutation.isPending}
                 aria-label={(enabled ? '停用 ' : '启用 ') + skill.name}
                 onCheckedChange={value => mutation.mutate({ id: skill.id, enabled: value })} /></TableCell>
             </TableRow>

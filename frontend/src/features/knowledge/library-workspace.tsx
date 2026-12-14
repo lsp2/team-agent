@@ -42,4 +42,3 @@ export function LibraryWorkspace({ library, scope, canUpload, onBack, onUpdated,
     </Tabs>
   </div>
 }
-

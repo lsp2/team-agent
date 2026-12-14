@@ -140,8 +140,8 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
             db.commit()
         options = api.get(f"/api/v1/conversations/agents/{agent['id']}").json()
         assert options["skills"] == [{
-            "id": "active", "name": "文件分析", "description": "梳理附件", "source": "tenant",
-            "visibility": "private", "creator_username": None,
+            "id": "active", "name": "文件分析", "description": "梳理附件", "source": "personal",
+            "is_builtin": False, "creator_username": None,
         }]
         assert [model["name"] for model in options["models"]] == ["default", "alternate"]
         assert options["models"][1]["context_window"] == 8192

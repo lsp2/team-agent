@@ -228,4 +228,3 @@ export function SettingsPanel({ library, onSaved, onDeleted }: { library: Librar
 function Row({ label, value }: { label: string; value: string }) {
   return <div className='flex justify-between gap-3 py-2 text-sm'><dt>{label}</dt><dd className='text-muted-foreground'>{value}</dd></div>
 }
-

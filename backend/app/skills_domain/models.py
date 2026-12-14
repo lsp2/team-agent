@@ -21,6 +21,7 @@ class SkillRecord(Base):
     description: Mapped[str] = mapped_column(String(512), default="")
     content: Mapped[str] = mapped_column(Text)
     source: Mapped[str] = mapped_column(String(16), default="tenant")
+    copied_from: Mapped[str | None] = mapped_column(String(32))
     source_url: Mapped[str | None] = mapped_column(String(2048))
     visibility: Mapped[str] = mapped_column(String(16), default="private")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

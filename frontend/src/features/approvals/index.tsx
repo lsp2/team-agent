@@ -76,7 +76,7 @@ export function ApprovalsPage({ scope, canReview }: { scope: string; canReview: 
       setSelected(undefined)
       toast.success(status === 'approved' ? '申请已通过' : '申请已驳回')
       for (const name of ['approvals', 'agents', 'expert-teams', 'skill-agents', 'skill-agent-bindings']) {
-        void client.invalidateQueries({ queryKey: [name, scope] })
+        void client.invalidateQueries({ queryKey: name === 'skills' ? ['skills'] : [name, scope] })
       }
     },
     onError: (error) => {

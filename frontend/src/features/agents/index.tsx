@@ -57,7 +57,7 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
     void queryClient.invalidateQueries({ queryKey: listKey, exact: true })
     void queryClient.invalidateQueries({ queryKey: ['skill-agents', scope] })
     void queryClient.invalidateQueries({ queryKey: ['skill-agent-bindings', scope] })
-    void queryClient.invalidateQueries({ queryKey: ['skills', scope] })
+    void queryClient.invalidateQueries({ queryKey: ['skills'] })
     const resource = isTemplate(result?.visibility ?? (templates ? 'private_template' : 'private')) ? '模板' : '智能体'
     const action = mode?.kind === 'view' && result?.id === mode.id ? '保存' : '新建'
     toast.success(result?.status === 'pending' ? '已提交审核申请' : '已' + action + resource)
