@@ -32,7 +32,7 @@ const editorSteps = [
   { id: 'general', title: '基本设置', icon: Settings2 },
   { id: 'model', title: '模型', icon: Server },
   { id: 'capabilities', title: '能力配置', icon: Layers3 },
-  { id: 'profiles', title: '画像文件', icon: FileText },
+  { id: 'profiles', title: '上下文记忆', icon: FileText },
 ] as const
 type EditorStep = (typeof editorSteps)[number]['id']
 
@@ -233,11 +233,6 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
                 {!input.model.provider_id && input.model.provider &&
                   <p className='text-sm text-muted-foreground'>原配置：{input.model.provider}。请选择平台供应商完成绑定。</p>}
               </FieldSet>
-              <Field orientation='horizontal' className='gap-2'>
-                <Switch id={formId + '-memory-enabled'} checked={input.model.long_term_memory} disabled={readOnly || busy}
-                  onCheckedChange={(value) => model('long_term_memory', value)} />
-                <FieldLabel htmlFor={formId + '-memory-enabled'}>长期记忆</FieldLabel>
-              </Field>
             </fieldset>
           </ScrollArea>
         )}
@@ -321,13 +316,20 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
 
         {step === 'profiles' && (
           <ScrollArea className='min-h-0 flex-1 px-4 pb-4 pr-5' viewportClassName='p-1.5'>
-            <Field className='mt-3 min-w-0 gap-1.5'>
-              <FieldLabel htmlFor={formId + '-profile-agent'}>AGENT.md</FieldLabel>
-              <Textarea id={formId + '-profile-agent'} className='font-mono' rows={12} maxLength={100000}
-                placeholder='在此处写下该智能体必须遵守的原则、工作指导'
-                value={input.profiles.agents} disabled={readOnly || busy}
-                onChange={(event) => update('profiles', { agents: event.target.value })} />
-            </Field>
+            <div className='mt-3 grid min-w-0 gap-4'>
+              <Field orientation='horizontal' className='gap-2'>
+                <Switch id={formId + '-memory-enabled'} checked={input.model.long_term_memory} disabled={readOnly || busy}
+                  onCheckedChange={(value) => model('long_term_memory', value)} />
+                <FieldLabel htmlFor={formId + '-memory-enabled'}>长期记忆</FieldLabel>
+              </Field>
+              <Field className='min-w-0 gap-1.5'>
+                <FieldLabel htmlFor={formId + '-profile-agent'}>AGENT.md</FieldLabel>
+                <Textarea id={formId + '-profile-agent'} className='font-mono' rows={12} maxLength={100000}
+                  placeholder='在此处写下该智能体必须遵守的原则、工作指导'
+                  value={input.profiles.agents} disabled={readOnly || busy}
+                  onChange={(event) => update('profiles', { agents: event.target.value })} />
+              </Field>
+            </div>
           </ScrollArea>
         )}
       </section>
