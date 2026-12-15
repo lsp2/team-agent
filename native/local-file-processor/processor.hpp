@@ -32,6 +32,7 @@ struct Root {
     string alias;
     bool write = false;
     bool remove = false;
+    bool skip_write_confirmation = false;
 };
 
 wstring wide(const string& text);

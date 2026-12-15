@@ -80,13 +80,13 @@ FILETIME last_write(const fs::path& path) {
     return time;
 }
 template <typename Writer>
-Json save(const Request& request, const fs::path& path, Writer writer, bool allow_overwrite) {
+Json save(const Request& request, const Root& root, const fs::path& path, Writer writer, bool allow_overwrite) {
     auto was_present = path_exists(path);
     FILETIME stamp{};
     if (was_present) {
         require(allow_overwrite, "目标位置已有文件或目录");
         stamp = last_write(path);
-        request.confirm("替换现有文件", request.text("path"));
+        if (!root.skip_write_confirmation) request.confirm("替换现有文件", request.text("path"));
     }
     auto temp = path.parent_path() / (L".ta-" + wide(identifier().substr(0, 12)) + L".tmp");
     {
@@ -165,7 +165,7 @@ Json transfer(const Request& request, const Root& root, const fs::path& path, bo
     auto source = open_checked(path, false, GENERIC_READ);
     LARGE_INTEGER size{};
     require(GetFileSizeEx(source.value, &size) && size.QuadPart <= copy_limit, "文件超过 512 MiB 复制上限");
-    return save(request, target, [&](const fs::path& temp) {
+    return save(request, target_root, target, [&](const fs::path& temp) {
         std::ofstream output(temp, std::ios::binary | std::ios::trunc);
         output.exceptions(std::ios::badbit | std::ios::failbit);
         char buffer[128 * 1024];
@@ -224,7 +224,7 @@ Json run_file(const Request& request) {
         if (action == "read" || action == "sheets") return office_read(read(path, office_limit), request);
         require(root.write, "目录仅允许读取");
         bool create = action == "create";
-        return save(request, path, [&](const fs::path& temp) {
+        return save(request, root, path, [&](const fs::path& temp) {
             auto archive = create ? resource(template_resource(request)) : read(path, office_limit);
             write_file(temp, office_write(archive, request));
         }, !create);
@@ -235,7 +235,7 @@ Json run_file(const Request& request) {
     }
     if (action == "write") {
         require(root.write && text_type(path) && request.args.contains("text"), "仅可写入已授权的文本文件");
-        return save(request, path, [&](const fs::path& temp) { write_file(temp, request.text("text")); }, true);
+        return save(request, root, path, [&](const fs::path& temp) { write_file(temp, request.text("text")); }, true);
     }
     if (action == "mkdir") {
         require(root.write, "目录仅允许读取");

@@ -28,7 +28,7 @@ def test_local_file_version_downloads_bundle_and_rejects_invalid_signature(tmp_p
         serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo,
     )).decode()
     monkeypatch.setitem(package.MANIFEST, "key", public)
-    version = package.next_release_number(package.BUILTIN_PATCH)
+    version = package.next_release_number(package.version_order(package.builtin_version()))
 
     def actor(request: Request):
         permissions = {"agents.read"}
@@ -76,7 +76,7 @@ def test_local_file_version_downloads_bundle_and_rejects_invalid_signature(tmp_p
     headers = {"x-publisher": "1"}
     monkeypatch.setattr(package, "DIST", tmp_path)
     (tmp_path / "TeamAgent.LocalFiles.exe").write_bytes(client)
-    _, builtin_extension = signed_extension(package.BUILTIN_VERSION)
+    _, builtin_extension = signed_extension(package.builtin_version())
     (tmp_path / "TeamAgent.LocalFiles.crx").write_bytes(builtin_extension)
 
     def check_bundle(response, expected_version):
@@ -101,7 +101,13 @@ def test_local_file_version_downloads_bundle_and_rejects_invalid_signature(tmp_p
     try:
         with TestClient(app) as api:
             assert not api.get(url).json()["can_publish"]
-            check_bundle(api.get(url + "/download"), package.BUILTIN_VERSION)
+            check_bundle(api.get(url + "/download"), package.builtin_version())
+            manifest = tmp_path / "built-in-manifest.json"
+            manifest.write_text(json.dumps({"version": "1.0.0"}))
+            with monkeypatch.context() as update:
+                update.setattr(package, "ASSET_MANIFEST", manifest)
+                assert api.get(url).json()["version"] == "1.0.0"
+
             assert api.post(url + "/releases", data=description, files=form(extension)).status_code == 403
             tampered = extension[:-1] + bytes([extension[-1] ^ 1])
             assert api.post(url + "/releases", data=description, files=form(tampered), headers=headers).status_code == 422

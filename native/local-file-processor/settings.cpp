@@ -1,17 +1,22 @@
 #include "processor.hpp"
 #include <shlobj.h>
+#include <shellapi.h>
 #include <algorithm>
 
 namespace local {
 namespace {
-enum { ROOTS = 10, ADD, REMOVE, ALIAS, WRITE, DELETE_PERMISSION, APPLY, CLOSE_WINDOW, WORKSPACE };
+enum { ROOTS = 10, ADD, REMOVE, ALIAS, WRITE, DELETE_PERMISSION, APPLY, CLOSE_WINDOW, WORKSPACE, SKIP_WRITE_CONFIRMATION, SHOW_WINDOW, EXIT_PROCESS };
 constexpr auto WindowClass = L"TeamAgentLocalFileGrants";
 constexpr UINT WorkspaceChanged = WM_APP + 41;
+constexpr UINT TrayEvent = WM_APP + 42;
+constexpr UINT TrayIcon = 1;
 struct Dialog {
     string scope;
     std::vector<Root> roots;
     std::vector<Json> connections;
-    HWND window{}, list{}, alias{}, writable{}, deletable{}, apply{}, remove{}, add_button{}, workspace{}, status{};
+    HWND window{}, list{}, alias{}, writable{}, deletable{}, apply{}, remove{}, add_button{}, workspace{}, status{}, skip_write_confirmation{};
+    bool tray_available = false;
+    UINT taskbar_created = 0;
     static HWND control(HWND window, const wchar_t* name, const wchar_t* label, DWORD style,
                         int x, int y, int width, int height, int id) {
         HWND control = CreateWindowExW(0, name, label, WS_CHILD | WS_VISIBLE | style, x, y, width, height,
@@ -20,6 +25,11 @@ struct Dialog {
         return control;
     }
     int selection() const { return static_cast<int>(SendMessageW(list, LB_GETCURSEL, 0, 0)); }
+    void sync_write_confirmation() {
+        const bool editable = selection() >= 0 && SendMessageW(writable, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        EnableWindow(skip_write_confirmation, editable);
+        if (!editable) SendMessageW(skip_write_confirmation, BM_SETCHECK, BST_UNCHECKED, 0);
+    }
     void edit() {
         int index = selection();
         bool selected = index >= 0 && index < static_cast<int>(roots.size());
@@ -27,6 +37,9 @@ struct Dialog {
         SetWindowTextW(alias, selected ? wide(roots[index].alias).c_str() : L"");
         SendMessageW(writable, BM_SETCHECK, selected && roots[index].write ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(deletable, BM_SETCHECK, selected && roots[index].remove ? BST_CHECKED : BST_UNCHECKED, 0);
+        SendMessageW(skip_write_confirmation, BM_SETCHECK,
+            selected && roots[index].skip_write_confirmation ? BST_CHECKED : BST_UNCHECKED, 0);
+        sync_write_confirmation();
     }
     void refresh(int index) {
         SendMessageW(list, LB_RESETCONTENT, 0, 0);
@@ -34,6 +47,7 @@ struct Dialog {
             wstring item = wide(root.alias) + L"  [" + root.path.wstring() + L"]  读取";
             if (root.write) item += L"、写入";
             if (root.remove) item += L"、删除";
+            if (root.write && root.skip_write_confirmation) item += L"、覆盖免确认";
             SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(item.c_str()));
         }
         SendMessageW(list, LB_SETCURSEL, index, 0);
@@ -113,6 +127,8 @@ struct Dialog {
         next[index].alias = utf8(text.substr(first, text.find_last_not_of(L" \t\r\n") - first + 1));
         next[index].write = SendMessageW(writable, BM_GETCHECK, 0, 0) == BST_CHECKED;
         next[index].remove = SendMessageW(deletable, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        next[index].skip_write_confirmation = next[index].write &&
+            SendMessageW(skip_write_confirmation, BM_GETCHECK, 0, 0) == BST_CHECKED;
         persist(std::move(next), index);
     }
     void revoke() {
@@ -122,8 +138,45 @@ struct Dialog {
         next.erase(next.begin() + index);
         persist(std::move(next), -1);
     }
+    void add_tray_icon() {
+        NOTIFYICONDATAW icon{};
+        icon.cbSize = sizeof(icon);
+        icon.hWnd = window;
+        icon.uID = TrayIcon;
+        icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        icon.uCallbackMessage = TrayEvent;
+        icon.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
+        lstrcpynW(icon.szTip, L"本地文件处理器", ARRAYSIZE(icon.szTip));
+        tray_available = Shell_NotifyIconW(NIM_ADD, &icon) != FALSE;
+    }
+    void remove_tray_icon() {
+        NOTIFYICONDATAW icon{};
+        icon.cbSize = sizeof(icon);
+        icon.hWnd = window;
+        icon.uID = TrayIcon;
+        Shell_NotifyIconW(NIM_DELETE, &icon);
+    }
+    void show_window() {
+        ShowWindow(window, SW_RESTORE);
+        if (!SetForegroundWindow(window)) FlashWindow(window, TRUE);
+    }
+    void tray_menu() {
+        HMENU menu = CreatePopupMenu();
+        if (!menu) return;
+        AppendMenuW(menu, MF_STRING, SHOW_WINDOW, L"打开");
+        AppendMenuW(menu, MF_STRING, EXIT_PROCESS, L"退出");
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        SetForegroundWindow(window);
+        UINT picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, cursor.x, cursor.y, 0, window, nullptr);
+        DestroyMenu(menu);
+        if (picked) PostMessageW(window, WM_COMMAND, picked, 0);
+        PostMessageW(window, WM_NULL, 0, 0);
+    }
     void setup(HWND hwnd) {
         window = hwnd;
+        taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
+        add_tray_icon();
         control(hwnd, L"STATIC", L"工作台", 0, 14, 16, 62, 22, 0);
         workspace = control(hwnd, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 80, 12, 632, 210, WORKSPACE);
         status = control(hwnd, L"STATIC", L"", 0, 14, 44, 698, 22, 0);
@@ -134,9 +187,11 @@ struct Dialog {
         writable = control(hwnd, L"BUTTON", L"允许写入", BS_AUTOCHECKBOX | WS_TABSTOP, 322, 263, 96, 24, WRITE);
         deletable = control(hwnd, L"BUTTON", L"允许删除及移动", BS_AUTOCHECKBOX | WS_TABSTOP, 425, 263, 138, 24, DELETE_PERMISSION);
         apply = control(hwnd, L"BUTTON", L"保存权限", WS_TABSTOP, 587, 263, 125, 26, APPLY);
-        add_button = control(hwnd, L"BUTTON", L"添加目录", WS_TABSTOP, 14, 304, 100, 29, ADD);
-        remove = control(hwnd, L"BUTTON", L"撤销授权", WS_TABSTOP, 123, 304, 100, 29, REMOVE);
-        control(hwnd, L"BUTTON", L"关闭", WS_TABSTOP, 620, 304, 92, 29, CLOSE_WINDOW);
+        skip_write_confirmation = control(hwnd, L"BUTTON", L"覆盖文件免确认", BS_AUTOCHECKBOX | WS_TABSTOP,
+            82, 295, 175, 24, SKIP_WRITE_CONFIRMATION);
+        add_button = control(hwnd, L"BUTTON", L"添加目录", WS_TABSTOP, 14, 336, 100, 29, ADD);
+        remove = control(hwnd, L"BUTTON", L"撤销授权", WS_TABSTOP, 123, 336, 100, 29, REMOVE);
+        control(hwnd, L"BUTTON", L"关闭", WS_TABSTOP, 620, 336, 92, 29, CLOSE_WINDOW);
         reload_workspaces();
     }
     static LRESULT CALLBACK dispatch(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
@@ -154,6 +209,20 @@ struct Dialog {
             }
             return 0;
         }
+        if (context && message == context->taskbar_created) {
+            context->add_tray_icon();
+            if (!context->tray_available && !IsWindowVisible(hwnd)) context->show_window();
+            return 0;
+        }
+        if (message == TrayEvent && context) {
+            if (lp == WM_LBUTTONDBLCLK) context->show_window();
+            else if (lp == WM_RBUTTONUP || lp == WM_CONTEXTMENU) context->tray_menu();
+            return 0;
+        }
+        if (message == WM_CLOSE && context && context->tray_available) {
+            ShowWindow(hwnd, SW_HIDE);
+            return 0;
+        }
         if (message == WM_COMMAND && context) {
             try {
                 switch (LOWORD(wp)) {
@@ -162,7 +231,10 @@ struct Dialog {
                     case ADD: context->add(); break;
                     case REMOVE: context->revoke(); break;
                     case APPLY: context->apply_changes(); break;
-                    case CLOSE_WINDOW: DestroyWindow(hwnd); break;
+                    case WRITE: if (HIWORD(wp) == BN_CLICKED) context->sync_write_confirmation(); break;
+                    case CLOSE_WINDOW: SendMessageW(hwnd, WM_CLOSE, 0, 0); break;
+                    case SHOW_WINDOW: context->show_window(); break;
+                    case EXIT_PROCESS: DestroyWindow(hwnd); break;
                 }
             } catch (const Failure& error) {
                 MessageBoxW(hwnd, wide(error.what()).c_str(), L"本地文件处理器", MB_OK | MB_ICONWARNING);
@@ -171,7 +243,11 @@ struct Dialog {
             }
             return 0;
         }
-        if (message == WM_DESTROY) { PostQuitMessage(0); return 0; }
+        if (message == WM_DESTROY) {
+            if (context) context->remove_tray_icon();
+            PostQuitMessage(0);
+            return 0;
+        }
         return DefWindowProcW(hwnd, message, wp, lp);
     }
 };
@@ -204,9 +280,9 @@ void settings(const Json& message) {
     klass.lpszClassName = WindowClass;
     RegisterClassW(&klass);
     int x = (GetSystemMetrics(SM_CXSCREEN) - 740) / 2;
-    int y = (GetSystemMetrics(SM_CYSCREEN) - 385) / 2;
+    int y = (GetSystemMetrics(SM_CYSCREEN) - 421) / 2;
     HWND window = CreateWindowExW(WS_EX_CONTROLPARENT, klass.lpszClassName, L"本地文件处理器 · 授权目录",
-        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, x, y, 740, 385, nullptr, nullptr, klass.hInstance, &context);
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, x, y, 740, 421, nullptr, nullptr, klass.hInstance, &context);
     require(window != nullptr, "无法打开目录授权窗口");
     ShowWindow(window, SW_SHOW);
     MSG message_event;

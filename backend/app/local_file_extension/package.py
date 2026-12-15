@@ -3,6 +3,7 @@ from contextlib import suppress
 from datetime import datetime, timezone
 from io import BytesIO
 import json
+import logging
 from pathlib import Path
 import re
 import struct
@@ -29,9 +30,9 @@ router = APIRouter(prefix="/connectors/local-files", tags=["local-file connector
 Reader = Annotated[Principal, Depends(require("agents.read"))]
 Publisher = Annotated[Principal, Depends(require(PUBLISH_PERMISSION))]
 DIST = Path(__file__).with_name("dist")
-MANIFEST = json.loads((Path(__file__).with_name("assets") / "manifest.json").read_text(encoding="utf-8"))
-BUILTIN_VERSION = MANIFEST["version"]
-BUILTIN_PATCH = version_order(BUILTIN_VERSION)
+ASSET_MANIFEST = Path(__file__).with_name("assets") / "manifest.json"
+MANIFEST = json.loads(ASSET_MANIFEST.read_text(encoding="utf-8"))
+logger = logging.getLogger(__name__)
 MAX_PACKAGE = 8 * 1024 * 1024
 ARTIFACTS = {
     "client": ("TeamAgent.LocalFiles.exe", "application/octet-stream"),
@@ -63,16 +64,20 @@ class LocalFileRelease(Base):
     published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
-def latest(session, tenant_id):
+def builtin_version():
+    return json.loads(ASSET_MANIFEST.read_text(encoding="utf-8"))["version"]
+
+
+def latest(session, tenant_id, builtin):
     return session.scalar(select(LocalFileRelease).where(
-        LocalFileRelease.tenant_id == tenant_id, LocalFileRelease.patch >= BUILTIN_PATCH,
+        LocalFileRelease.tenant_id == tenant_id, LocalFileRelease.patch >= version_order(builtin),
     ).order_by(LocalFileRelease.patch.desc()).limit(1))
 
 
-def metadata(row, principal):
+def metadata(row, principal, builtin):
     return {
-        "version": release_number(row.patch) if row else BUILTIN_VERSION,
-        "next_version": next_release_number(row.patch if row else BUILTIN_PATCH),
+        "version": release_number(row.patch) if row else builtin,
+        "next_version": next_release_number(row.patch if row else version_order(builtin)),
         "description": row.description if row else "包含 Windows 客户端 EXE 和独立的 Chrome 扩展 ZIP。",
         "published_at": row.published_at.isoformat() if row else None,
         "can_publish": principal.allows(PUBLISH_PERMISSION) and principal.allows("uploads.write"),
@@ -121,16 +126,18 @@ def inspect_release(payload, version):
 
 @router.get("")
 def local_file_release(request: Request, principal: Reader):
+    builtin = builtin_version()
     with database(request).session() as session:
-        return metadata(latest(session, principal.tenant_id), principal)
+        return metadata(latest(session, principal.tenant_id, builtin), principal, builtin)
 
 
 @router.get("/download")
 def download_release(request: Request, principal: Reader):
+    builtin = builtin_version()
     with database(request).session() as session:
-        row = latest(session, principal.tenant_id)
+        row = latest(session, principal.tenant_id, builtin)
         key = row.object_key if row else None
-        version = release_number(row.patch) if row else BUILTIN_VERSION
+        version = release_number(row.patch) if row else builtin
     client_name = ARTIFACTS["client"][0]
     extension_name = ARTIFACTS["extension"][0]
     if key is None:
@@ -156,6 +163,7 @@ def download_release(request: Request, principal: Reader):
             bundle.writestr(WindowsZipEntry(filename + ".zip"), payload)
         content = output.getvalue()
     except (InvalidSignature, BadZipFile, ValueError, KeyError, TypeError, RuntimeError, NotImplementedError):
+        logger.warning("Failed to assemble local file connector download for release %s", version, exc_info=True)
         raise HTTPException(503, "本地文件连接器发布包无效") from None
     return Response(content, media_type="application/zip", headers={
         "Content-Disposition": f'attachment; filename="local-file-processor-{version}.zip"',
@@ -167,7 +175,7 @@ def download_release(request: Request, principal: Reader):
 def local_file_download(kind: Literal["client", "extension"], request: Request, principal: Reader):
     name, content_type = ARTIFACTS[kind]
     with database(request).session() as session:
-        row = latest(session, principal.tenant_id)
+        row = latest(session, principal.tenant_id, builtin_version())
         key = row.object_key if row else None
     headers = {"Content-Disposition": f'attachment; filename="{name}"', "X-Content-Type-Options": "nosniff"}
     if key is None:
@@ -212,8 +220,9 @@ def publish(request: Request, principal: Publisher, package: UploadFile,
     try:
         with db.session() as session, session.begin():
             session.scalar(select(Tenant.id).where(Tenant.id == principal.tenant_id).with_for_update())
-            current = latest(session, principal.tenant_id)
-            expected = next_release_number(current.patch if current else BUILTIN_PATCH)
+            builtin = builtin_version()
+            current = latest(session, principal.tenant_id, builtin)
+            expected = next_release_number(current.patch if current else version_order(builtin))
             if expected is None or version != expected:
                 raise HTTPException(409, "版本已变更，请刷新后上传相应版本")
             store._client.put_object(store.bucket, key, BytesIO(content), len(content), content_type="application/zip")
@@ -223,7 +232,7 @@ def publish(request: Request, principal: Publisher, package: UploadFile,
             session.add(row)
             record(session, request, action="connector.publish", kind="新增", target_type="connector",
                    target_id=version, target_name="本地文件连接器", changes={"version": version, "size": len(content)})
-            return metadata(row, principal)
+            return metadata(row, principal, builtin)
     except Exception:
         if stored:
             with suppress(Exception):

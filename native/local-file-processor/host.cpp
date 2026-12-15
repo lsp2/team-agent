@@ -93,7 +93,7 @@ std::vector<Root> grants(const string& scope) {
     std::vector<Root> roots;
     for (const auto& item : data)
         roots.push_back({item.at("Id"), fs::path(wide(item.at("Path"))), item.at("Alias"),
-                         item.value("Write", false), item.value("Delete", false)});
+                         item.value("Write", false), item.value("Delete", false), item.value("SkipWriteConfirmation", false)});
     return roots;
 }
 static void save(const fs::path& path, const string& data) {
@@ -117,7 +117,7 @@ void save_grants(const string& scope, const std::vector<Root>& roots) {
     Json data = Json::array();
     for (const auto& root : roots)
         data.push_back({{"Id", root.id}, {"Path", utf8(root.path.wstring())}, {"Alias", root.alias},
-                        {"Write", root.write}, {"Delete", root.remove}});
+                        {"Write", root.write}, {"Delete", root.remove}, {"SkipWriteConfirmation", root.skip_write_confirmation}});
     save(path, data.dump());
 }
 string resource(int id) {
@@ -220,7 +220,8 @@ void Request::check() const {
         auto before = std::find_if(roots.begin(), roots.end(), match);
         auto after = std::find_if(current.begin(), current.end(), match);
         require(before != roots.end() && after != current.end() && before->path == after->path &&
-            before->write == after->write && before->remove == after->remove, "目录授权已变更，请重新发送任务");
+            before->write == after->write && before->remove == after->remove &&
+            before->skip_write_confirmation == after->skip_write_confirmation, "目录授权已变更，请重新发送任务");
     }
 }
 void Request::confirm(const string& action, const string& path) const {
