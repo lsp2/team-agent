@@ -90,7 +90,7 @@ export function ConnectorsPage({ localStatus }: { localStatus: LocalFileStatus |
           }} />
         <BrowserConnectorCard name='本地文件连接器' icon={FolderOpen}
           description='通过 Win7 客户端授权本机目录，供智能体处理文件和 Office 文档。'
-          tip='打开发布包并双击安装客户端。普通 Chrome 在扩展管理页加载安装完成后显示的目录，再回工作台启用。'
+          tip='Win7 SP1 首次使用需安装 .NET Framework 4.8。打开 ZIP 后运行客户端，在 Chrome 扩展管理页加载包内 extension 目录，再回工作台启用。'
           release={localRelease.data} installedVersion={localStatus?.version}
           updateRequired={!!localStatus?.extensionVersion && !!localRelease.data &&
             localStatus.extensionVersion !== localRelease.data.version}
@@ -99,7 +99,7 @@ export function ConnectorsPage({ localStatus }: { localStatus: LocalFileStatus |
           failed={localRelease.isError}
           downloadUrl={localBase + '/download'}
           canDownload={!!localRelease.data?.downloads.client && !!localRelease.data.downloads.extension}
-          updateTip='下载新版发布包，运行其中的客户端安装程序，然后在 Chrome 扩展管理页重新加载扩展。'
+          updateTip='下载新版 ZIP，运行其中的客户端。更新原扩展目录后，在 Chrome 扩展管理页重新加载扩展。'
           uploadPackage={publishLocalRelease} fileLimit={8 * 1024 * 1024}
           packageDescription='上传同时包含客户端 EXE 和同版本签名 CRX 的发布 ZIP。'
           onPublished={() => void client.invalidateQueries({ queryKey: localKey })} />

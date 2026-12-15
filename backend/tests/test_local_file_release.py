@@ -48,11 +48,19 @@ def test_local_file_version_downloads_bundle_and_rejects_invalid_signature(tmp_p
     ))
     with app.state.db.session() as db, db.begin():
         db.add(Tenant(id="tenant-a", name="测试"))
-    manifest_zip = BytesIO()
-    with ZipFile(manifest_zip, "w") as bundle:
-        bundle.writestr("manifest.json", json.dumps({"key": public, "version": version, "manifest_version": 3}))
-    extension = sign_crx(manifest_zip.getvalue(), private, public)
-    client = b"MZ" + bytes(58) + bytes([64, 0, 0, 0]) + b"PE\0\0" + manifest_zip.getvalue()
+    def signed_extension(extension_version, unsafe=False):
+        manifest_zip = BytesIO()
+        with ZipFile(manifest_zip, "w") as bundle:
+            bundle.writestr("manifest.json", json.dumps({
+                "key": public, "version": extension_version, "manifest_version": 3,
+            }))
+            if unsafe:
+                bundle.writestr("../outside.js", "invalid entry")
+        payload = manifest_zip.getvalue()
+        return payload, sign_crx(payload, private, public)
+
+    payload, extension = signed_extension(version)
+    client = b"MZ" + bytes(58) + bytes([64, 0, 0, 0]) + b"PE\0\0" + payload
 
     def form(crx, installer=client):
         payload = BytesIO()
@@ -66,14 +74,16 @@ def test_local_file_version_downloads_bundle_and_rejects_invalid_signature(tmp_p
     headers = {"x-publisher": "1"}
     monkeypatch.setattr(package, "DIST", tmp_path)
     (tmp_path / "TeamAgent.LocalFiles.exe").write_bytes(client)
-    (tmp_path / "TeamAgent.LocalFiles.crx").write_bytes(extension)
+    _, builtin_extension = signed_extension(package.BUILTIN_VERSION)
+    (tmp_path / "TeamAgent.LocalFiles.crx").write_bytes(builtin_extension)
 
     def check_bundle(response, expected_version):
         assert response.status_code == 200
         assert response.headers["content-disposition"] == f'attachment; filename="TeamAgent.LocalFiles-{expected_version}.zip"'
         with ZipFile(BytesIO(response.content)) as bundle:
             assert bundle.read("TeamAgent.LocalFiles.exe") == client
-            assert bundle.read("TeamAgent.LocalFiles.crx") == extension
+            assert set(bundle.namelist()) == {"TeamAgent.LocalFiles.exe", "extension/manifest.json"}
+            assert json.loads(bundle.read("extension/manifest.json"))["version"] == expected_version
 
     try:
         with TestClient(app) as api:
@@ -82,6 +92,9 @@ def test_local_file_version_downloads_bundle_and_rejects_invalid_signature(tmp_p
             assert api.post(url + "/releases", data=description, files=form(extension)).status_code == 403
             tampered = extension[:-1] + bytes([extension[-1] ^ 1])
             assert api.post(url + "/releases", data=description, files=form(tampered), headers=headers).status_code == 422
+            unsafe_payload, unsafe_extension = signed_extension(version, unsafe=True)
+            invalid_paths = form(unsafe_extension, client[:68] + unsafe_payload)
+            assert api.post(url + "/releases", data=description, files=invalid_paths, headers=headers).status_code == 422
             wrong_pair = form(extension, client[:68])
             assert api.post(url + "/releases", data=description, files=wrong_pair, headers=headers).status_code == 422
             valid = api.post(url + "/releases", data=description, files=form(extension), headers=headers)

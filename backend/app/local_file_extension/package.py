@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from io import BytesIO
 import json
 from pathlib import Path
+import re
 from typing import Annotated, Literal
 from uuid import uuid4
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
@@ -56,11 +57,23 @@ def metadata(row, principal):
     return {
         "version": release_number(row.patch) if row else BUILTIN_VERSION,
         "next_version": next_release_number(row.patch if row else BUILTIN_PATCH),
-        "description": row.description if row else "可双击安装的 Windows 客户端及独立签名扩展。",
+        "description": row.description if row else "包含 Windows 客户端和供 Chrome 加载的扩展目录。",
         "published_at": row.published_at.isoformat() if row else None,
         "can_publish": principal.allows(PUBLISH_PERMISSION) and principal.allows("uploads.write"),
         "downloads": {kind: row is not None or (DIST / name).is_file() for kind, (name, _) in ARTIFACTS.items()},
     }
+
+
+def extension_entries(archive):
+    entries = archive.infolist()
+    names = {item.filename.casefold() for item in entries}
+    if (len(entries) > 128 or len(names) != len(entries)
+            or sum(item.file_size for item in entries) > MAX_PACKAGE
+            or any(not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]*[a-zA-Z0-9_-]", item.filename)
+                   or re.match(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:[.]|$)", item.filename, re.IGNORECASE)
+                   or item.flag_bits & 1 for item in entries)):
+        raise ValueError("Invalid unpacked Chrome extension entries")
+    return entries
 
 
 def inspect_release(payload, version):
@@ -82,6 +95,8 @@ def inspect_release(payload, version):
             actual, extension_payload = verify_crx(extension, MANIFEST["key"])
             if extension_payload not in client:
                 raise ValueError("Installer and CRX contain different extensions")
+            with ZipFile(BytesIO(extension_payload)) as unpacked:
+                extension_entries(unpacked)
     except (BadZipFile, KeyError, IndexError, ValueError, TypeError, RuntimeError, InvalidSignature, NotImplementedError):
         raise HTTPException(422, "请上传包含 Windows EXE 和同一连接器签名 CRX 的发布 ZIP") from None
     if actual != version:
@@ -100,17 +115,30 @@ def download_release(request: Request, principal: Reader):
         row = latest(session, principal.tenant_id)
         key = row.object_key if row else None
         version = release_number(row.patch) if row else BUILTIN_VERSION
+    client_name = ARTIFACTS["client"][0]
+    extension_name = ARTIFACTS["extension"][0]
     if key is None:
-        archive = BytesIO()
         try:
-            with ZipFile(archive, "w", ZIP_DEFLATED) as bundle:
-                for name, _ in ARTIFACTS.values():
-                    bundle.write(DIST / name, name)
+            client = (DIST / client_name).read_bytes()
+            extension = (DIST / extension_name).read_bytes()
         except FileNotFoundError:
             raise HTTPException(404, "本地文件连接器安装包尚未构建") from None
-        content = archive.getvalue()
     else:
-        content = read_release_archive(request, key)
+        with ZipFile(BytesIO(read_release_archive(request, key))) as stored:
+            client = stored.read(client_name)
+            extension = stored.read(extension_name)
+    try:
+        extension_version, payload = verify_crx(extension, MANIFEST["key"])
+        if extension_version != version:
+            raise ValueError("Extension and release versions differ")
+        output = BytesIO()
+        with ZipFile(BytesIO(payload)) as unpacked, ZipFile(output, "w", ZIP_DEFLATED) as bundle:
+            bundle.writestr(client_name, client)
+            for entry in extension_entries(unpacked):
+                bundle.writestr("extension/" + entry.filename, unpacked.read(entry))
+        content = output.getvalue()
+    except (InvalidSignature, BadZipFile, ValueError, KeyError, TypeError, RuntimeError, NotImplementedError):
+        raise HTTPException(503, "本地文件连接器发布包无效") from None
     return Response(content, media_type="application/zip", headers={
         "Content-Disposition": f'attachment; filename="TeamAgent.LocalFiles-{version}.zip"',
         "X-Content-Type-Options": "nosniff",
