@@ -1,10 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
-import { TablePagination, tablePageCount, useLocalTablePage, useServerTablePage } from '@/components/table-pagination'
+import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { formatTableDate } from '@/lib/table-date'
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Field, FieldLabel } from '@/components/ui/field'
@@ -15,46 +14,11 @@ import { EmptyView } from '@/components/empty-view'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { libraryPath, libraryPermissionLabels, request, type Grant, type GrantSubject, type GrantSubjectType, type KnowledgeGraph, type Library } from './api'
+import { libraryPath, libraryPermissionLabels, request, type Grant, type GrantSubject, type GrantSubjectType, type Library } from './api'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 const enc = encodeURIComponent
 const report = (title: string, failure: unknown) => toast.error(title, { description: failure instanceof Error ? failure.message : '请重试。' })
-
-export function GraphPanel({ libraryId }: { libraryId: string }) {
-  const [nodeType, setNodeType] = useState('all')
-  const [relation, setRelation] = useState('all')
-  const [graph, setGraph] = useState<KnowledgeGraph>()
-  const [failed, setFailed] = useState(false)
-  const [loading, setLoading] = useState(true)
-  async function load() {
-    setFailed(false); setLoading(true)
-    try { setGraph(await request<KnowledgeGraph>(libraryPath(libraryId) + '/graph')) }
-    catch (failure) { setFailed(true); report('图谱数据加载失败，请重试。', failure) }
-    finally { setLoading(false) }
-  }
-  useEffect(() => { void load() }, [libraryId])
-  const relationOptions = Object.fromEntries([...new Set(graph?.edges.map(edge => edge.relation) ?? [])]
-    .map(value => ['relation:' + value, value === 'contains' ? '包含' : value]))
-  const nodes = (graph?.nodes ?? []).filter(node => nodeType === 'all' || node.type === nodeType)
-  const edges = (graph?.edges ?? []).filter(edge => relation === 'all' || 'relation:' + edge.relation === relation)
-  const nodePage = useLocalTablePage(nodes, libraryId + nodeType)
-  const edgePage = useLocalTablePage(edges, libraryId + relation)
-  return <section className='space-y-3 pt-3'>
-    {graph && <Badge variant='outline'>{graph.configured ? '图谱服务已配置' : '图谱服务未配置'}</Badge>}
-    <p className='text-sm text-muted-foreground'>未配置图谱服务时展示目录与文档的包含关系。</p>
-    <div className='flex flex-wrap items-center gap-2'>
-      <TableFilter label='图谱节点类型' allLabel='全部节点类型' options={{ folder: '目录', document: '文档' }} value={nodeType} onChange={setNodeType} />
-      <TableFilter label='图谱关系类型' allLabel='全部关系类型' options={relationOptions} value={relation} onChange={setRelation} />
-      <TableRefresh busy={loading} refresh={() => void load()} />
-    </div>
-    {failed && <p role='status' className='text-sm text-muted-foreground'>暂无可用的图谱数据。</p>}
-    {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载图谱…</p> : graph?.nodes.length ? <div className='grid gap-3 md:grid-cols-2'>
-      <div><Table><TableHeader><TableRow><TableHead>节点</TableHead><TableHead>类型</TableHead></TableRow></TableHeader><TableBody>{nodePage.rows.map((node) => <TableRow key={node.id}><TableCell>{node.name}</TableCell><TableCell>{node.type === 'folder' ? '目录' : '文档'}</TableCell></TableRow>)}</TableBody></Table><TablePagination {...nodePage.pagination} /></div>
-      <div><Table><TableHeader><TableRow><TableHead>来源</TableHead><TableHead>关系</TableHead><TableHead>目标</TableHead></TableRow></TableHeader><TableBody>{edgePage.rows.map((edge, index) => <TableRow key={edge.from + edge.to + index}><TableCell>{graph.nodes.find((node) => node.id === edge.from)?.name || edge.from}</TableCell><TableCell>{relationOptions['relation:' + edge.relation]}</TableCell><TableCell>{graph.nodes.find((node) => node.id === edge.to)?.name || edge.to}</TableCell></TableRow>)}</TableBody></Table><TablePagination {...edgePage.pagination} /></div>
-    </div> : graph ? <EmptyView text='暂无图谱节点' /> : null}
-  </section>
-}
 
 export function GrantsPanel({ library }: { library: Library }) {
   const [subjectFilter, setSubjectFilter] = useState('all')

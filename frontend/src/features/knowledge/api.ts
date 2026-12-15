@@ -40,12 +40,6 @@ export type Grant = {
 }
 export type SearchHit = { document_id: string; document_name?: string; document_size?: number; library_id?: string; library_name?: string; passage_number?: number; text: string; score: number }
 export type SearchResult = { items: SearchHit[]; partial?: boolean }
-export type KnowledgeGraph = {
-  configured: boolean
-  nodes: { id: string; name: string; type: 'folder' | 'document' }[]
-  edges: { from: string; to: string; relation: string }[]
-}
-
 const root = '/api/v1'
 const enc = encodeURIComponent
 

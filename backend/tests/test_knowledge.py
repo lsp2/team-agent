@@ -159,8 +159,8 @@ def test_library_visibility_acl_directory_preview_and_search(environment):
     download = client.get(f"{document_path}/download")
     assert download.content == data["upload/file"]
     assert "filename*=UTF-8''%E9%A1%B9%E7%9B%AE%E8%AE%A1%E5%88%92.txt" in download.headers["content-disposition"]
-    graph = client.get(f"/libraries/{shared}/graph").json()
-    assert {"from": directory, "to": document, "relation": "contains"} in graph["edges"]
+    assert client.get(f"/libraries/{shared}/graph").status_code == 404
+    assert client.get(f"/libraries/{shared}/service-status").status_code == 404
     assert client.get("/libraries/search", params={"q": "roadmap"}).json()["partial"] is True
     assert asyncio.run(build_next_index(database, client.app.state.store))
     found = client.get("/libraries/search", params={"q": "roadmap"}).json()

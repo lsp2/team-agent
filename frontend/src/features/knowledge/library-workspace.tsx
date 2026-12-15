@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { DocumentPanel } from './documents-panel'
-import { GraphPanel, GrantsPanel, SettingsPanel } from './management-panels'
+import { GrantsPanel, SettingsPanel } from './management-panels'
 import type { Library } from './api'
 
 const labels = { private: '个人', shared: '授权共享', tenant: '租户可见' }
@@ -30,13 +30,11 @@ export function LibraryWorkspace({ library, scope, canUpload, onBack, onUpdated,
       <ScrollArea orientation='horizontal' className='w-full'>
         <TabsList className='w-max'>
           <TabsTrigger value='documents'>文档列表</TabsTrigger>
-          <TabsTrigger value='graph'>知识图谱</TabsTrigger>
           <TabsTrigger value='access'>授权管理</TabsTrigger>
           <TabsTrigger value='settings'>设置</TabsTrigger>
         </TabsList>
       </ScrollArea>
       <TabsContent value='documents'><DocumentPanel library={library} scope={scope} canUpload={canUpload} /></TabsContent>
-      <TabsContent value='graph'><GraphPanel libraryId={library.id} /></TabsContent>
       <TabsContent value='access'><GrantsPanel library={library} /></TabsContent>
       <TabsContent value='settings'><SettingsPanel library={library} onSaved={onUpdated} onDeleted={onDeleted} /></TabsContent>
     </Tabs>

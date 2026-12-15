@@ -650,37 +650,6 @@ def connection_check(request: Request, library_id: str, principal: Principal = D
             "message": f"BM25 检索可用，已索引 {ready} 份，待处理 {pending} 份，无可索引内容 {unavailable} 份"}
 
 
-@router.get("/libraries/{library_id}/service-status")
-def service_status(request: Request, library_id: str, principal: Principal = Depends(require("knowledge.read"))):
-    db = db_for(request)
-    with db.session() as session:
-        get_library(session, library_id, principal)
-        graph = getattr(request.app.state, "knowledge_graph", None)
-        return {"graph_configured": callable(getattr(graph, "get_graph", None))}
-
-
-@router.get("/libraries/{library_id}/graph")
-async def graph(request: Request, library_id: str, principal: Principal = Depends(require("knowledge.read"))):
-    db = db_for(request)
-    with db.session() as session:
-        row, _ = get_library(session, library_id, principal)
-        folders = list(session.scalars(select(LibraryFolder).where(LibraryFolder.library_id == row.id)))
-        docs = list(session.scalars(select(LibraryDocument).where(LibraryDocument.library_id == row.id)))
-        nodes = [{"id": f.id, "type": "folder", "name": f.name} for f in folders]
-        nodes += [{"id": d.id, "type": "document", "name": d.name} for d in docs]
-        edges = [{"from": f.parent_id, "to": f.id, "relation": "contains"} for f in folders if f.parent_id]
-        edges += [{"from": d.folder_id, "to": d.id, "relation": "contains"} for d in docs if d.folder_id]
-        service = getattr(request.app.state, "knowledge_graph", None)
-        get_graph = getattr(service, "get_graph", None)
-        if callable(get_graph):
-            result = get_graph(row.id)
-            import inspect
-            if inspect.isawaitable(result):
-                result = await result
-            return {"configured": True, **result}
-        return {"configured": False, "nodes": nodes, "edges": edges}
-
-
 def agent_grant(session, library_id, agent_id):
     return session.get(LibraryGrant, (library_id, "agent", str(agent_id)))
 
