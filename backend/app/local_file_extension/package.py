@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 from typing import Annotated, Literal
+from urllib.parse import quote
 from uuid import uuid4
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
@@ -57,7 +58,7 @@ def metadata(row, principal):
     return {
         "version": release_number(row.patch) if row else BUILTIN_VERSION,
         "next_version": next_release_number(row.patch if row else BUILTIN_PATCH),
-        "description": row.description if row else "包含 Windows 客户端和供 Chrome 加载的扩展目录。",
+        "description": row.description if row else "包含 Windows 客户端 EXE 和独立的 Chrome 扩展 ZIP。",
         "published_at": row.published_at.isoformat() if row else None,
         "can_publish": principal.allows(PUBLISH_PERMISSION) and principal.allows("uploads.write"),
         "downloads": {kind: row is not None or (DIST / name).is_file() for kind, (name, _) in ARTIFACTS.items()},
@@ -132,15 +133,17 @@ def download_release(request: Request, principal: Reader):
         if extension_version != version:
             raise ValueError("Extension and release versions differ")
         output = BytesIO()
-        with ZipFile(BytesIO(payload)) as unpacked, ZipFile(output, "w", ZIP_DEFLATED) as bundle:
+        with ZipFile(BytesIO(payload)) as unpacked:
+            extension_entries(unpacked)
+        with ZipFile(output, "w", ZIP_DEFLATED) as bundle:
             bundle.writestr(client_name, client)
-            for entry in extension_entries(unpacked):
-                bundle.writestr("extension/" + entry.filename, unpacked.read(entry))
+            bundle.writestr(f"本地文件连接器-{version}.zip", payload)
         content = output.getvalue()
     except (InvalidSignature, BadZipFile, ValueError, KeyError, TypeError, RuntimeError, NotImplementedError):
         raise HTTPException(503, "本地文件连接器发布包无效") from None
     return Response(content, media_type="application/zip", headers={
-        "Content-Disposition": f'attachment; filename="TeamAgent.LocalFiles-{version}.zip"',
+        "Content-Disposition": f'attachment; filename="TeamAgent.LocalFiles-{version}.zip"; '
+        + "filename*=UTF-8''" + quote(f"本地文件连接器安装包-{version}.zip"),
         "X-Content-Type-Options": "nosniff",
     })
 

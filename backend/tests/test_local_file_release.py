@@ -2,6 +2,7 @@ import base64
 import json
 from io import BytesIO
 from types import SimpleNamespace
+from urllib.parse import unquote
 from zipfile import ZipFile
 
 from cryptography.hazmat.primitives import serialization
@@ -79,11 +80,15 @@ def test_local_file_version_downloads_bundle_and_rejects_invalid_signature(tmp_p
 
     def check_bundle(response, expected_version):
         assert response.status_code == 200
-        assert response.headers["content-disposition"] == f'attachment; filename="TeamAgent.LocalFiles-{expected_version}.zip"'
+        name = response.headers["content-disposition"].split("filename*=UTF-8''", 1)[1]
+        assert unquote(name) == f"本地文件连接器安装包-{expected_version}.zip"
+        extension_name = f"本地文件连接器-{expected_version}.zip"
         with ZipFile(BytesIO(response.content)) as bundle:
             assert bundle.read("TeamAgent.LocalFiles.exe") == client
-            assert set(bundle.namelist()) == {"TeamAgent.LocalFiles.exe", "extension/manifest.json"}
-            assert json.loads(bundle.read("extension/manifest.json"))["version"] == expected_version
+            assert set(bundle.namelist()) == {"TeamAgent.LocalFiles.exe", extension_name}
+            with ZipFile(BytesIO(bundle.read(extension_name))) as extension_package:
+                assert json.loads(extension_package.read("manifest.json"))["version"] == expected_version
+
 
     try:
         with TestClient(app) as api:
