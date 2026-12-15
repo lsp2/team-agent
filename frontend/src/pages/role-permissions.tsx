@@ -135,7 +135,7 @@ export function RolePermissionsPage({ session, sessionClient }: {
           <TableBody>{items.map((role) => (
             <TableRow key={role.slug}>
               <TableCell className='min-w-28 break-all font-medium'>{roleLabel(role.slug)}</TableCell>
-              <TableCell className='whitespace-nowrap'><Badge variant='outline'>{role.built_in ? '内置' : '自定义'}</Badge></TableCell>
+              <TableCell className='whitespace-nowrap'>{!role.built_in && <Badge variant='outline'>自定义</Badge>}</TableCell>
               <TableCell className='whitespace-nowrap'>{role.permissions.includes('*') ? '全部权限' : role.permissions.length + ' 项权限'}</TableCell>
               <TableCell>
                 <div className='flex justify-end gap-1'>

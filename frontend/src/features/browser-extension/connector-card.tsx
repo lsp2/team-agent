@@ -44,7 +44,7 @@ export function BrowserConnectorCard({
         <CardTitle className='flex min-w-0 items-center gap-2'>
           <Icon className='size-4 shrink-0' aria-hidden='true' />
           <span className='truncate' title={name}>{name}</span>
-          <Badge variant={source === 'builtin' ? 'default' : 'outline'}>{source === 'builtin' ? '内置' : '自定义'}</Badge>
+          {source === 'custom' && <Badge variant='outline'>自定义</Badge>}
           <Badge variant={status === '已连接' ? 'default' : 'outline'} role='status'>{status}</Badge>
         </CardTitle>
         {(extraActions || release?.can_publish) && (

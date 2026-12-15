@@ -115,7 +115,6 @@ export function SkillsPage({ scope, canWrite, canShare, canManage }: {
                     </Tooltip>
                   )}
                   <SkillDetailLink scope={scope} skill={skill} />
-                  {skill.is_builtin && <Badge variant='outline'>内置</Badge>}
                   {!hub && skill.from_skillhub && <Badge variant='secondary'>来自 SkillHub</Badge>}
                 </div>
                 {skill.description && <p className='max-w-md truncate text-sm text-muted-foreground'>{skill.description}</p>}

@@ -80,7 +80,6 @@ export function ResourcePicker({ kind, visibility, selected, disabled, onToggle 
               disabled={disabled} onCheckedChange={(checked) => onToggle(item.id, checked)}>
               <div className='flex flex-wrap gap-1.5'>
                 {item.source && <ScopeBadge scope={item.source === 'team' ? 'team' : 'private'} />}
-                {item.is_builtin && <Badge variant='outline'>内置</Badge>}
                 {item.visibility && (item.visibility === 'private' || item.visibility === 'team' ? <ScopeBadge scope={item.visibility} /> :
                   <Badge variant='outline'>{visibilityNames[item.visibility] ?? item.visibility}</Badge>)}
               </div>

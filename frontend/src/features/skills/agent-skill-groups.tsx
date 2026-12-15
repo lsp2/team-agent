@@ -9,7 +9,6 @@ import { TablePagination, tablePageCount, useServerTablePage } from '@/component
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { ScopeBadge } from '@/components/scope-badge'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -121,7 +120,6 @@ function AgentSkillsDialog({ target, scope, close, restoreFocus }: {
               <TableCell className='min-w-32 font-medium'>
                 <div className='flex items-center gap-2'>
                   <SkillDetailLink scope={scope} skill={skill} />
-                  {skill.is_builtin && <Badge variant='outline'>内置</Badge>}
                 </div>
                 {skill.description && <p className='max-w-xs truncate text-xs text-muted-foreground' title={skill.description}>{skill.description}</p>}
               </TableCell>

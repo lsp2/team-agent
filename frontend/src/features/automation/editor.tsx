@@ -5,7 +5,6 @@ import { toast } from 'sonner'
 import { RequiredMark } from '@/components/required-mark'
 import { ResourceCreator } from '@/components/username-avatar'
 import { ScopeBadge } from '@/components/scope-badge'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
@@ -209,7 +208,6 @@ export function TaskEditor({ task, agent, timezone, close, onSave }: {
                               <ItemTitle className='block w-full break-words'>{skill.name}</ItemTitle>
                               {skill.description && <ItemDescription className='break-words' title={skill.description}>{skill.description}</ItemDescription>}
                               <div className='flex flex-wrap items-center gap-2'>
-                                {skill.is_builtin && <Badge variant='outline'>内置</Badge>}
                                 <ScopeBadge scope={skill.source === 'team' ? 'team' : 'private'} />
                                 {!skill.is_builtin && <ResourceCreator username={skill.creator_username} />}
                                 <span className='text-xs text-muted-foreground'>创建时间 <time dateTime={skill.created_at}>{formatTableDate(skill.created_at)}</time></span>
