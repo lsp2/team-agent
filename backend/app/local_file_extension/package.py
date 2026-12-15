@@ -5,10 +5,12 @@ from io import BytesIO
 import json
 from pathlib import Path
 import re
+import struct
 from typing import Annotated, Literal
 from urllib.parse import quote
 from uuid import uuid4
-from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
+from zlib import crc32
 
 from cryptography.exceptions import InvalidSignature
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
@@ -36,6 +38,20 @@ ARTIFACTS = {
     "client": ("TeamAgent.LocalFiles.exe", "application/octet-stream"),
     "extension": ("TeamAgent.LocalFiles.crx", "application/x-chrome-extension"),
 }
+
+
+class WindowsZipEntry(ZipInfo):
+    def __init__(self, name):
+        super().__init__(name)
+        self.create_system = 0
+        self.compress_type = ZIP_DEFLATED
+        # Win7 Explorer reads the local ANSI code page. Modern tools can read the Unicode Path field.
+        codepage_name = name.encode("gbk")
+        unicode_path = struct.pack("<BI", 1, crc32(codepage_name)) + name.encode("utf-8")
+        self.extra = struct.pack("<HH", 0x7075, len(unicode_path)) + unicode_path
+
+    def _encodeFilenameFlags(self):
+        return self.filename.encode("gbk"), self.flag_bits
 
 
 class LocalFileRelease(Base):
@@ -137,8 +153,8 @@ def download_release(request: Request, principal: Reader):
             extension_entries(unpacked)
         filename = f"本地文件处理器-{version}"
         with ZipFile(output, "w", ZIP_DEFLATED) as bundle:
-            bundle.writestr(filename + ".exe", client)
-            bundle.writestr(filename + ".zip", payload)
+            bundle.writestr(WindowsZipEntry(filename + ".exe"), client)
+            bundle.writestr(WindowsZipEntry(filename + ".zip"), payload)
         content = output.getvalue()
     except (InvalidSignature, BadZipFile, ValueError, KeyError, TypeError, RuntimeError, NotImplementedError):
         raise HTTPException(503, "本地文件连接器发布包无效") from None

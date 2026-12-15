@@ -1,5 +1,7 @@
 import base64
 import json
+import struct
+from zlib import crc32
 from io import BytesIO
 from types import SimpleNamespace
 from urllib.parse import unquote
@@ -85,9 +87,15 @@ def test_local_file_version_downloads_bundle_and_rejects_invalid_signature(tmp_p
         assert unquote(name) == expected_name + ".zip"
         extension_name = expected_name + ".zip"
         client_name = expected_name + ".exe"
-        with ZipFile(BytesIO(response.content)) as bundle:
+        with ZipFile(BytesIO(response.content), metadata_encoding="gbk") as bundle:
             assert bundle.read(client_name) == client
             assert set(bundle.namelist()) == {client_name, extension_name}
+            for item in bundle.infolist():
+                assert not item.flag_bits & 0x0800
+                field, length, version, checksum = struct.unpack_from("<HHBI", item.extra)
+                assert (field, length, version) == (0x7075, len(item.extra) - 4, 1)
+                assert checksum == crc32(item.filename.encode("gbk"))
+                assert item.extra[9:].decode("utf-8") == item.filename
             with ZipFile(BytesIO(bundle.read(extension_name))) as extension_package:
                 assert json.loads(extension_package.read("manifest.json"))["version"] == expected_version
 
