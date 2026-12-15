@@ -1,8 +1,12 @@
 """HTTP contracts shared by API handlers and future agent runtimes."""
+from typing import Any
+
 import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
+from .agents_domain.models import now
+from .chat_usage import context_text_size, estimated_context_usage, provider_context_usage
 from .schemas import Chat, ChatResult, Created, Embedding, EmbeddingResult, Health, Hits, Items, ModelList
 
 
@@ -24,6 +28,10 @@ def model_status_message(status):
 class ChatProbe(Chat):
     max_tokens: int = 8
     stream: bool = False
+
+
+class MeteredChatResult(ChatResult):
+    usage: Any = None
 
 
 class ChatProbeResult(BaseModel):
@@ -68,8 +76,21 @@ class ModelProvider(HttpService):
     async def list_models(self):
         return await self.call("GET", "/models", ModelList)
 
+    usage_meter = None
+
     async def chat(self, payload):
-        return await self.call("POST", "/chat/completions", ChatResult, payload)
+        if self.usage_meter is None:
+            return await self.call("POST", "/chat/completions", ChatResult, payload)
+        requested_at, usage = now(), None
+        try:
+            result = await self.call("POST", "/chat/completions", MeteredChatResult, payload)
+            usage = provider_context_usage(result.usage) or estimated_context_usage(
+                [message.model_dump() for message in payload.messages], None,
+                sum(context_text_size(choice.message.content) for choice in result.choices),
+            )
+            return ChatResult(choices=result.choices)
+        finally:
+            await self.usage_meter.record(requested_at, usage)
 
     async def embed(self, payload):
         return await self.call("POST", "/embeddings", EmbeddingResult, payload)

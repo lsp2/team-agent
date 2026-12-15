@@ -25,7 +25,6 @@ import { AuditPage } from '@/pages/audit'
 import { ConnectorsPage } from '@/pages/connectors'
 import { KnowledgePage } from '@/pages/knowledge'
 import { OperationsPage } from '@/pages/operations'
-import { OverviewPage } from '@/pages/overview'
 import { PlatformSettingsPage } from '@/pages/platform-settings'
 import { RuntimesPage } from '@/pages/runtimes'
 import { ResourceListPage } from '@/pages/resource-list'
@@ -35,6 +34,7 @@ import { UserDirectoryPage } from '@/pages/user-directory'
 import { WorkflowPage } from '@/pages/workflow'
 import { useModules, useOverview } from '@/state/queries'
 
+const OverviewPage = lazy(() => import('@/pages/overview').then((module) => ({ default: module.OverviewPage })))
 const ChatPage = lazy(() => import('@/pages/chat').then((module) => ({ default: module.ChatPage })))
 
 export function App() {
@@ -80,7 +80,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
   const [route, folderId] = locationRoute.startsWith('personal-files/') ? locationRoute.split('/', 2) : [locationRoute]
   const queryClient = useQueryClient()
   const modules = useModules()
-  const overview = useOverview(scope, route === 'overview')
+  const overview = useOverview(scope, route === 'overview' && hasPermission(session, 'platform.read'))
   const { clientId: browserClientId } = useChatBrowser(scope, hasPermission(session, 'agents.read'))
   const { clientId: localFileClientId, status: localFileStatus } = useChatLocalFiles(scope, hasPermission(session, 'agents.read'))
   const { clientId: dataClientId } = useChatDataConnector(scope, hasPermission(session, 'agents.read'))
@@ -146,12 +146,17 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
       ? <RuntimesPage key={scope} scope={scope} />
       : <Alert><AlertDescription>当前角色无法查看运行时实例</AlertDescription></Alert>
     if (route === 'overview') {
+      if (!can('platform.read')) return <Alert><AlertDescription>当前角色无法查看平台概览</AlertDescription></Alert>
       if (overview.isPending) return <Skeleton className='h-56 w-full' aria-label='正在加载概览' />
       if (overview.isError) return <Alert variant='destructive'>
         <AlertTitle>无法加载概览</AlertTitle>
         <AlertDescription><Button size='sm' variant='outline' onClick={() => void overview.refetch()}>重新加载</Button></AlertDescription>
       </Alert>
-      return <OverviewPage data={overview.data} />
+      return (
+        <Suspense fallback={<Skeleton className='h-56 w-full' aria-label='正在加载概览' />}>
+          <OverviewPage scope={scope} data={overview.data} />
+        </Suspense>
+      )
     }
     if (route === 'approvals') return <ApprovalsPage scope={scope} canReview={can('approvals.review')} />
     if (route === 'teams') {
@@ -234,7 +239,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
                 <SearchDialog modules={list} />
               </div>
             </Header>
-            <Main fluid={route === 'chat' || route === 'automation' || route === 'personal-files' || route === 'collaboration' || route === 'runtimes'}>{content()}</Main>
+            <Main fluid={route === 'overview' || route === 'chat' || route === 'automation' || route === 'personal-files' || route === 'collaboration' || route === 'runtimes'}>{content()}</Main>
           </SidebarInset>
         </SidebarProvider>
       </TooltipProvider>

@@ -17,6 +17,7 @@ from .agents_domain.schemas import Name, Payload
 from .chat_runtime import system_prompt
 from .collaboration import Board, authorize_members, enqueue, now, ready_steps, schedule_ready, step
 from .identity.http import principal_for_account
+from .model_usage import ModelUsageMeter
 from .platform_domain import context_defaults, resolve_agent_model_for_state
 from .schemas import Chat
 
@@ -130,6 +131,7 @@ def prepare(state, board_id, claim_id):
         for index, agent_id, prompt in assignments:
             agent = agents[agent_id]
             service, model = resolve_agent_model_for_state(state, db, agent)
+            service.usage_meter = ModelUsageMeter(state.db, actor.tenant_id, actor.user_id)
             instructions = system_prompt(agent, [], soul=context.soul, user=context.user)
             calls.append((index, service, model, instructions, prompt))
         if assignments and assignments[0][0] >= 0:

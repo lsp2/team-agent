@@ -15,6 +15,7 @@ from app.chat import ChatSession, ChatTurn, complete_turn, router
 from app.evolution.models import Direction, Experience, Revision, Term, Usage
 from app.evolution.service import publish_revision
 from app.identity.http import get_principal
+from app.model_usage import ModelUsageEvent
 from app.uploads.service import Upload, expire_batch, now
 from app.skills_domain.models import SkillBinding, SkillRecord
 from test_platform_providers import make_client
@@ -223,6 +224,10 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
         with app.state.db.session() as db:
             memory_usage = db.query(Usage).filter_by(run_id=turn["id"]).one()
             assert memory_usage.version == 1 and memory_usage.input_summary == body["text"]
+            events = db.query(ModelUsageEvent).filter_by(turn_id=turn["id"]).all()
+            assert len(events) == len(calls)
+            assert any(not event.estimated and event.total_tokens > 0 for event in events)
+
 
         assert api.post(endpoint + "/turns", json=body).status_code == 409
         assert len(calls) == 1

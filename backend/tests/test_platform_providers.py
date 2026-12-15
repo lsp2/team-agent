@@ -15,12 +15,14 @@ from app.sharing import Approval
 from app.identity import Principal, get_principal
 from app.identity.models import Role, Tenant, User
 from app.skills_domain.models import SkillBinding, SkillRecord
+from app.model_usage import ModelUsageEvent
 from app.platform_domain import DEFAULT_SOUL, GLOBAL_SOUL_KEY, PlatformRecord, initialize_shared_soul, resolve_agent_model, router
 
 def make_client(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'platform.db'}")
     Entry.__table__.create(engine)
     PlatformRecord.__table__.create(engine)
+    ModelUsageEvent.__table__.create(engine)
     DataRelease.__table__.create(engine)
     DataCatalogRelease.__table__.create(engine)
     AgentRecord.__table__.create(engine, checkfirst=True)

@@ -20,6 +20,7 @@ from app.identity.http import principal_for_account
 from app.knowledge.bm25 import Passage
 from app.knowledge.ocr import IMAGE_SUFFIXES, MAX_OCR_BYTES, OCRLimitExceeded, extract_ocr_text
 from app.office_tools import execute_office_tool, extract_pdf_index_text
+from app.model_usage import ModelUsageMeter
 from app.platform_domain import PlatformRecord, model_service, resolve_agent_model_for_state
 from app.schemas import Chat
 
@@ -96,7 +97,7 @@ def prepare(state, id_, lease):
         job = db.get(LearningJob, id_)
         if not job or job.lease != lease:
             return None
-        _, agent, direction, file = authorize(db, job, include_feedback=True)
+        actor, agent, direction, file = authorize(db, job, include_feedback=True)
         config = settings(db, job.tenant_id)
         if config["provider_id"]:
             provider = db.get(PlatformRecord, (job.tenant_id, "provider", config["provider_id"]))
@@ -107,6 +108,7 @@ def prepare(state, id_, lease):
             service = model_service(state, provider)
         else:
             service, model = resolve_agent_model_for_state(state, db, agent)
+        service.usage_meter = ModelUsageMeter(state.db, actor.tenant_id, actor.user_id)
         target = {"智能体": agent.name, "方向": direction.name, "说明": direction.description,
                   "改进方式": METHODS[direction.method]} if direction else {"智能体": agent.name}
         indexed = None

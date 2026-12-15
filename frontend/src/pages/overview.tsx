@@ -1,258 +1,201 @@
-import { TablePagination, useLocalTablePage } from '@/components/table-pagination'
-import { ArrowRight, Boxes, ChartColumn, ClipboardCheck, History, MessageSquare } from 'lucide-react'
+import { useState } from 'react'
+import { ArrowRight, Boxes, ChartColumn, ClipboardCheck, MessageSquare } from 'lucide-react'
+import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from 'recharts'
 import { Link } from '@/lib/router'
-import { ModuleIcon } from '@/components/module-icon'
-import { Panel } from '@/components/panel'
-import { StatusBadge, type StatusTone } from '@/components/status-badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader } from '@/components/ui/card'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { useBrowserStatus } from '@/features/browser-extension/use-browser-status'
 import { formatTableDate } from '@/lib/table-date'
-import type { OverviewStatus } from '@/state/queries'
+import { useOverviewUsage, useOverviewUsers, type OverviewStatus, type UsagePoint, type UsageRange } from '@/state/queries'
+import { ResourceCreator } from '@/components/username-avatar'
+import { StatusBadge, type StatusTone } from '@/components/status-badge'
+import { TableEmptyState } from '@/components/table-empty-state'
+import { TablePagination, tablePageCount, useLocalTablePage, useServerTablePage } from '@/components/table-pagination'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 
 const metrics = [
-  { key: 'sessions', name: '会话总数', icon: MessageSquare },
-  { key: 'active_agents', name: '活跃智能体', icon: ChartColumn },
-  { key: 'agents', name: '智能体总数', icon: Boxes },
-  { key: 'pending_approvals', name: '配置待审批', icon: ClipboardCheck },
+  { key: 'sessions', label: '会话总数', icon: MessageSquare },
+  { key: 'active_agents', label: '近 7 日活跃智能体', icon: ChartColumn },
+  { key: 'agents', label: '智能体总数', icon: Boxes },
+  { key: 'pending_approvals', label: '待审批', icon: ClipboardCheck },
 ] as const
 
-const resources = [
-  { key: 'templates', name: '模板', path: 'agents' },
-  { key: 'expert_teams', name: '专家团', path: 'teams' },
-  { key: 'skills', name: '技能', path: 'skills' },
-  { key: 'knowledge_libraries', name: '知识库', path: 'knowledge' },
-  { key: 'automation_tasks', name: '我的自动化任务', path: 'automation' },
-] as const
-
+const periods: Record<UsageRange, string> = {
+  today: '今日', yesterday: '昨日', '7d': '近7天', '30d': '近30天', month: '本月',
+}
 const status: Record<string, { label: string; tone: StatusTone }> = {
   running: { label: '运行中', tone: 'info' },
   completed: { label: '已完成', tone: 'success' },
   failed: { label: '失败', tone: 'danger' },
   interrupted: { label: '已中断', tone: 'neutral' },
 }
+const compact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 })
 const number = new Intl.NumberFormat('zh-CN')
+const chartKeys = [
+  { key: 'requests', title: 'API requests', label: '请求数', light: '#2563eb', dark: '#60a5fa' },
+  { key: 'total_tokens', title: 'Tokens', label: 'Token 用量', light: '#0f766e', dark: '#2dd4bf' },
+] as const
 
-const flow = [
-  { id: 'workflow', title: '工作流', detail: '定义节点与输入参数' },
-  { id: 'business', title: '业务中心', detail: '绑定工作流与交付目标' },
-  { id: 'tasks', title: '任务中心', detail: '查看任务实例与执行结果' },
-]
-
-const shortcuts = [
-  { id: 'agents', title: '智能体' },
-  { id: 'knowledge', title: '知识库' },
-  { id: 'collaboration', title: '任务看板' },
-]
-
-export function OverviewPage({ data }: { data: OverviewStatus }) {
-  const recent = useLocalTablePage(data.recent_runs)
-  const browser = useBrowserStatus()
-  const { services, usage } = data
-  const modelCount = services.model_providers
-  const serviceRows = [
-    {
-      id: 'platform',
-      name: '模型服务',
-      value: modelCount === null ? '—' : modelCount ? number.format(modelCount) + ' 家已配置' : '未配置',
-    },
-    { id: 'knowledge', name: '知识库检索', value: services.knowledge ? 'BM25 可用' : '—' },
-    {
-      id: 'connectors',
-      name: '浏览器扩展',
-      value: browser.isPending ? '正在检查' : browser.data ? (browser.data.taskWindows ? '已连接' : '待更新') : '未连接',
-    },
+function UsageChart({ metric, points, total }: {
+  metric: (typeof chartKeys)[number]
+  points: UsagePoint[]
+  total: number
+}) {
+  const { key, title, label, light, dark } = metric
+  const config = { [key]: { label, theme: { light, dark } } } satisfies ChartConfig
+  const labels = new Map(points.map((point) => [point.at, point.label]))
+  const axes = [
+    <CartesianGrid key='grid' vertical={false} />,
+    <XAxis key='x' dataKey='at' tickLine={false} axisLine={false} tickMargin={8}
+      tickFormatter={(at: string) => labels.get(at) ?? at} />,
+    <YAxis key='y' tickLine={false} axisLine={false} allowDecimals={false} width={52}
+      tickFormatter={(value: number) => compact.format(value)} />,
+    <ChartTooltip key='tooltip' cursor={key === 'total_tokens'}
+      content={<ChartTooltipContent labelFormatter={(at) => labels.get(String(at)) ?? at} />} />,
   ]
-  return (
-    <div className='flex flex-col gap-5'>
-      <div className='grid gap-5 xl:grid-cols-[minmax(0,2.1fr)_minmax(270px,1fr)]'>
-        <Card className='gap-0 overflow-hidden py-0'>
-          <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-3 px-5 pt-5 pb-2'>
-            <h2 className='text-base font-semibold'>运行概况</h2>
-            <span id='metric-state' className='text-xs text-muted-foreground'>
-              按当前账号权限统计，活跃智能体统计近 7 日
-            </span>
-          </CardHeader>
-          <CardContent className='px-2 pb-4 pt-3'>
-            <section
-              aria-label='运行指标'
-              aria-describedby='metric-state'
-              className='grid grid-cols-2 sm:grid-cols-4'
-            >
-              {metrics.map((metric, index) => {
-                const value = data.metrics[metric.key]
-                return (
-                  <div
-                    key={metric.key}
-                    className={`px-3 py-1 sm:px-4 ${index ? 'sm:border-l' : ''}`}
-                  >
-                    <div className='flex items-center gap-2 text-xs text-muted-foreground'>
-                      <metric.icon className='size-4' />
-                      {metric.name}
-                    </div>
-                    <strong className='mt-2 block text-[30px] font-medium leading-9'>
-                      {value === null ? '—' : number.format(value)}
-                    </strong>
-                  </div>
-                )
-              })}
-            </section>
-          </CardContent>
-        </Card>
 
-        <Card className='flex flex-col justify-between gap-0 bg-accent/55 py-0'>
-          <div className='flex items-center gap-3 p-5'>
-            <span className='grid size-10 place-items-center rounded-xl border border-primary/15 bg-card text-primary'>
-              <MessageSquare className='size-5' />
-            </span>
-            <h2 className='text-base font-semibold'>对话工作区</h2>
-          </div>
-          <div className='flex items-center justify-between gap-3 px-5 pb-5'>
-            <p className='text-sm text-muted-foreground'>会话与调用预览</p>
-            <Button asChild size='sm'>
-              <Link to='/chat'>
-                进入对话
-                <ArrowRight />
-              </Link>
-            </Button>
-          </div>
-        </Card>
+  return (
+    <Card className='min-w-0'>
+      <CardHeader>
+        <CardTitle>{title}</CardTitle>
+        <CardDescription className='text-2xl font-semibold tabular-nums text-foreground'>{number.format(total)}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <ChartContainer config={config} className='h-56 w-full'>
+          {key === 'requests' ? (
+            <LineChart accessibilityLayer data={points} margin={{ right: 12 }}>
+              {axes}
+              <Line type='monotone' dataKey={key} stroke='var(--color-requests)' strokeWidth={2}
+                dot={points.length === 1} isAnimationActive={false} />
+            </LineChart>
+          ) : (
+            <BarChart accessibilityLayer data={points} margin={{ right: 12 }}>
+              {axes}
+              <Bar dataKey={key} fill='var(--color-total_tokens)' radius={[4, 4, 0, 0]} isAnimationActive={false} />
+            </BarChart>
+          )}
+        </ChartContainer>
+      </CardContent>
+    </Card>
+  )
+}
+
+export function OverviewPage({ scope, data }: { scope: string; data: OverviewStatus }) {
+  const [range, setRange] = useState<UsageRange>('7d')
+  const usage = useOverviewUsage(scope, range)
+  const paging = useServerTablePage(range)
+  const users = useOverviewUsers(scope, range, paging.offset, paging.pageSize)
+  const recent = useLocalTablePage(data.recent_runs)
+  const report = usage.data
+
+  return (
+    <div className='flex min-w-0 flex-col gap-5'>
+      <div className='grid grid-cols-2 gap-4 xl:grid-cols-4'>
+        {metrics.map(({ key, label, icon: Icon }) => (
+          <Card key={key}>
+            <CardHeader>
+              <CardDescription>{label}</CardDescription>
+              <CardAction><Icon aria-hidden='true' className='size-4 text-muted-foreground' /></CardAction>
+              <CardTitle className='text-2xl tabular-nums'>{number.format(data.metrics[key])}</CardTitle>
+            </CardHeader>
+          </Card>
+        ))}
       </div>
 
-      <div className='grid gap-5 xl:grid-cols-[minmax(0,2.1fr)_minmax(270px,1fr)]'>
-        <div className='flex min-w-0 flex-col gap-5'>
-          <Panel title='业务执行路径'>
-            <div className='grid gap-2 md:grid-cols-3'>
-              {flow.map((step) => (
-                <Link
-                  key={step.id}
-                  to={'/' + step.id}
-                  className='group relative rounded-lg border bg-card p-4 hover:border-primary/40 hover:bg-accent/30'
-                >
-                  <div className='mb-4 flex items-center justify-between'>
-                    <ModuleIcon id={step.id} className='size-5 text-primary' />
-                    <ArrowRight className='size-4 text-muted-foreground group-hover:text-primary' />
-                  </div>
-                  <h3 className='font-semibold'>{step.title}</h3>
-                  <p className='mt-1 text-xs leading-5 text-muted-foreground'>{step.detail}</p>
-                </Link>
-              ))}
-            </div>
-          </Panel>
+      <section className='flex min-w-0 flex-col gap-4' aria-labelledby='overview-usage'>
+        <div className='flex flex-wrap items-center justify-between gap-2'>
+          <h2 id='overview-usage' className='text-base font-semibold'>平台用量</h2>
+          <Select value={range} onValueChange={(value) => setRange(value as UsageRange)}>
+            <SelectTrigger size='sm' aria-label='用量统计时间'><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {Object.entries(periods).map(([key, label]) => <SelectItem key={key} value={key}>{label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        {usage.isError && <Alert variant='destructive'><AlertDescription>无法加载平台用量。</AlertDescription></Alert>}
+        <div className='grid min-w-0 gap-4 lg:grid-cols-2'>
+          {usage.isPending && chartKeys.map(({ key }) => <Skeleton key={key} className='h-80 w-full' />)}
+          {report && chartKeys.map((metric) => (
+            <UsageChart key={metric.key} metric={metric} points={report.series} total={report.totals[metric.key]} />
+          ))}
+        </div>
+        {report && (report.totals.historical_samples > 0 || report.totals.estimated_requests > 0) && (
+          <p className='text-xs text-muted-foreground'>
+            {report.totals.estimated_requests > 0 && number.format(report.totals.estimated_requests) + ' 次请求的 Token 为估算。'}
+            {report.totals.historical_samples > 0 && '历史对话仅保留各轮最后一次 Token 用量，历史请求数未计入。'}
+          </p>
+        )}
 
-          <Panel
-            title='最近运行记录'
-            action={
-              <Button asChild variant='link' size='sm' className='h-auto p-0'>
-                <Link to='/runtimes'>
-                  运行时实例
-                  <ArrowRight />
-                </Link>
-              </Button>
-            }
-          >
-            {data.recent_runs.length ? <Table aria-label='最近运行记录'>
-              <TableHeader><TableRow><TableHead>名称</TableHead><TableHead>类型</TableHead><TableHead>状态</TableHead><TableHead>时间</TableHead></TableRow></TableHeader>
+        <Card className='min-w-0'>
+          <CardHeader>
+            <CardTitle>用户 Token 消耗</CardTitle>
+          </CardHeader>
+          <CardContent className='space-y-4'>
+            {users.isError && <Alert variant='destructive'><AlertDescription>无法加载用户用量。</AlertDescription></Alert>}
+            {users.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载用户用量…</p>}
+            {users.isSuccess && (users.data.items.length ? (
+              <Table aria-label='用户 Token 消耗'>
+                <TableHeader><TableRow>
+                  <TableHead>用户</TableHead>
+                  <TableHead className='text-right'>API requests</TableHead>
+                  <TableHead className='text-right'>输入 Token</TableHead>
+                  <TableHead className='text-right'>输出 Token</TableHead>
+                  <TableHead className='text-right'>总 Token</TableHead>
+                </TableRow></TableHeader>
+                <TableBody>
+                  {users.data.items.map((user) => (
+                    <TableRow key={user.user_id}>
+                      <TableCell>
+                        {user.display_name || user.username
+                          ? <ResourceCreator user={{ username: user.username ?? '', display_name: user.display_name ?? '', role: null }} />
+                          : '已移除的用户'}
+                      </TableCell>
+                      <TableCell className='text-right tabular-nums'>{number.format(user.requests)}</TableCell>
+                      <TableCell className='text-right tabular-nums'>{number.format(user.input_tokens)}</TableCell>
+                      <TableCell className='text-right tabular-nums'>{number.format(user.output_tokens)}</TableCell>
+                      <TableCell className='text-right font-medium tabular-nums'>{number.format(user.total_tokens)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            ) : <TableEmptyState />)}
+            {users.isSuccess && <TablePagination {...paging}
+              pageCount={tablePageCount(users.data.total, paging.pageSize)} pending={users.isFetching} />}
+          </CardContent>
+        </Card>
+      </section>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>最近运行记录</CardTitle>
+          <CardAction>
+            <Button asChild variant='link' size='sm'><Link to='/runtimes'>运行时实例<ArrowRight /></Link></Button>
+          </CardAction>
+        </CardHeader>
+        <CardContent className='space-y-4'>
+          {recent.rows.length ? (
+            <Table aria-label='最近运行记录'>
+              <TableHeader><TableRow>
+                <TableHead>类型</TableHead><TableHead>状态</TableHead><TableHead>开始时间</TableHead>
+              </TableRow></TableHeader>
               <TableBody>
                 {recent.rows.map((run) => {
                   const state = status[run.status]
                   return <TableRow key={run.kind + ':' + run.id}>
-                    <TableCell className='min-w-40 max-w-xs'>
-                      <span className='block truncate font-medium' title={run.title}>{run.title}</span>
-                      <span className='block truncate text-xs text-muted-foreground'>{run.agent_name}</span>
-                    </TableCell>
                     <TableCell>{run.kind === 'chat' ? '对话' : '自动化'}</TableCell>
                     <TableCell><StatusBadge tone={state?.tone ?? 'neutral'}>{state?.label ?? run.status}</StatusBadge></TableCell>
-                    <TableCell className='whitespace-nowrap tabular-nums'><time dateTime={run.at}>{formatTableDate(run.at)}</time></TableCell>
+                    <TableCell className='tabular-nums'><time dateTime={run.at}>{formatTableDate(run.at)}</time></TableCell>
                   </TableRow>
                 })}
               </TableBody>
-            </Table> : (
-              <div className='flex items-center justify-center gap-2 rounded-lg bg-muted py-7 text-muted-foreground'>
-                <History className='size-5' />
-                暂无运行记录
-              </div>
-            )}
-            <TablePagination {...recent.pagination} />
-          </Panel>
-        </div>
-
-        <div className='flex min-w-0 flex-col gap-5'>
-          <Panel title='服务接入'>
-            <dl className='divide-y'>
-              {serviceRows.map((row) => (
-                <div key={row.id} className='flex min-h-11 items-center justify-between gap-3 py-2'>
-                  <dt>{row.name}</dt>
-                  <dd>
-                    <Link
-                      to={'/' + row.id}
-                      aria-label={`${row.name}，${row.value}`}
-                      className='flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary'
-                    >
-                      {row.value}
-                      <ArrowRight className='size-3.5' />
-                    </Link>
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </Panel>
-
-          <Panel title='常用模块'>
-            <div className='flex flex-wrap gap-2'>
-              {shortcuts.map((item) => (
-                <Button key={item.id} asChild variant='outline' size='sm'>
-                  <Link to={'/' + item.id}>
-                    <ModuleIcon id={item.id} className='size-4' />
-                    {item.title}
-                  </Link>
-                </Button>
-              ))}
-            </div>
-          </Panel>
-        </div>
-      </div>
-
-      <div className='grid gap-5 md:grid-cols-2'>
-        <Panel title='资源分布'>
-          {Object.values(data.resources).some((value) => value !== null) ? (
-            <dl className='divide-y text-sm'>
-              {resources.map(({ key, name, path }) => {
-                const value = data.resources[key]
-                if (value === null) return null
-                return (
-                  <div key={key} className='flex items-center justify-between gap-3 py-2'>
-                    <dt><Link to={'/' + path} className='hover:underline'>{name}</Link></dt>
-                    <dd className='font-medium tabular-nums'>{number.format(value)}</dd>
-                  </div>
-                )
-              })}
-            </dl>
-          ) : <p className='text-sm text-muted-foreground'>暂无可查看的资源</p>}
-        </Panel>
-        <Panel title='模型用量'>
-          {usage ? (
-            <>
-              <p className='text-xs text-muted-foreground'>
-                近 7 日对话上下文{usage.estimated_turns ? `，${number.format(usage.estimated_turns)} 轮含估算` : ''}
-              </p>
-              <dl className='grid grid-cols-2 gap-3 pt-3 sm:grid-cols-3'>
-                {([
-                  ['输入 Token', usage.input_tokens],
-                  ['输出 Token', usage.output_tokens],
-                  ['已记录轮次', usage.turns],
-                ] as const).map(([label, value]) => (
-                  <div key={label} className='space-y-1'>
-                    <dt className='text-sm text-muted-foreground'>{label}</dt>
-                    <dd className='font-medium tabular-nums'>{number.format(value)}</dd>
-                  </div>
-                ))}
-              </dl>
-            </>
-          ) : <p className='text-sm text-muted-foreground'>暂无可查看的模型用量</p>}
-        </Panel>
-      </div>
+            </Table>
+          ) : <TableEmptyState />}
+          <TablePagination {...recent.pagination} />
+        </CardContent>
+      </Card>
     </div>
   )
 }

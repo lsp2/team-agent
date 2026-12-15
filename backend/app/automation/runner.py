@@ -16,6 +16,7 @@ from app.agent_guidance import runtime_soul
 from app.agents_domain.models import now
 from app.browser_extension.jobs import SCHEDULED_BROWSER_TOOL, execute_scheduled_browser
 from app.local_connectors import browser_connector_enabled
+from app.model_usage import ModelUsageMeter
 from app.chat_files import CONTENT_TYPES, SAVE_FILE_TOOLSET, file_content, publish_generated_file
 from app.office_writes import OFFICE_WRITE_INPUTS, build_office_file
 from app.office_tools import OFFICE_TOOLSET
@@ -126,6 +127,7 @@ def prepare_run(state, job):
     with state.db.session() as db, db.begin():
         principal, agent, skills = authorize_job(db, job)
         service, model = resolve_agent_model_for_state(state, db, agent)
+        service.usage_meter = ModelUsageMeter(state.db, principal.tenant_id, principal.user_id)
         context = context_defaults(db, principal)
         memory_on = agent_memory_enabled(db, agent)
         memory = recall(db, principal, agent, f"{job.name}\n{job.description}", "automation", job.run_id, job.task_id) if memory_on else ""

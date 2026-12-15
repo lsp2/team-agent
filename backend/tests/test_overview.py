@@ -1,74 +1,77 @@
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+
+from app.agents_domain.models import AgentRecord
+from app.chat import ChatSession, ChatTurn
+from app.identity import Principal, get_principal
+from app.model_usage import ModelUsageEvent
+from app.overview import router, usage_period
+from app.sharing import Approval
 from test_identity import database  # noqa: F401
 
-from app.overview import summarize
 
+def test_overview_uses_platform_scope_and_reconciles_usage_with_user_details(database, monkeypatch):
+    current = datetime(2026, 12, 15, 3, 20, tzinfo=timezone.utc)
+    monkeypatch.setattr("app.overview.now", lambda: current)
+    app = FastAPI()
+    app.include_router(router)
+    app.state.db = database
+    app.state.config = SimpleNamespace(automation_timezone="Asia/Shanghai")
 
-def test_overview_only_counts_current_account_sessions_and_visible_agents(database):
-    from app.agents_domain.models import AgentRecord, now
-    from app.chat import ChatSession, ChatTurn
-    from app.identity import Principal
-    from app.sharing import Approval
+    def principal(request: Request):
+        permissions = frozenset() if request.headers.get("x-test-role") == "viewer" else frozenset({"platform.read"})
+        return Principal("tenant", "me", permissions, "analyst", "Analyst", "test")
 
-    actor = Principal("tenant", "me", frozenset({"agents.read"}), "viewer", "me", "test")
+    app.dependency_overrides[get_principal] = principal
     with database.session() as db, db.begin():
-        for id_, owner, visibility in (("mine", "me", "private"), ("other", "other", "private"), ("team", "other", "team")):
-            db.add(AgentRecord(id=id_, tenant_id="tenant", owner_id=owner, visibility=visibility, status="published",
+        for id_, owner, tenant in (("mine", "me", "tenant"), ("another", "other", "tenant"), ("external", "other", "external")):
+            db.add(AgentRecord(id=id_, tenant_id=tenant, owner_id=owner, visibility="private", status="published",
                                name=id_, description="", model={}, capabilities={}, profiles={}, tags=[], runtime="agent"))
-            db.add(ChatSession(id=id_, tenant_id="tenant", owner_id=owner, agent_id=id_, agent_name=id_, title=id_))
+            db.add(ChatSession(id=id_, tenant_id=tenant, owner_id=owner, agent_id=id_, agent_name=id_, title="private title"))
             db.flush()
             db.add(ChatTurn(id=id_, conversation_id=id_, request_id=id_, text="question", answer="answer", model="test",
-                            status="completed", skills=[], attachments=[], max_steps=10, created_at=now(),
+                            status="completed", skills=[], attachments=[], max_steps=10, created_at=current - timedelta(minutes=30),
                             context_usage={"input_tokens": 10, "output_tokens": 2, "source": "estimated"}))
-            db.add(Approval(id=id_, tenant_id="tenant", kind="agent", target_id=id_, action="delete", name=id_, applicant_id=owner))
-        db.flush()
-        result = summarize(db, actor, object_store=True)
-        assert result["metrics"] == {"sessions": 1, "active_agents": 1, "agents": 2, "pending_approvals": 1}
-        assert result["resources"]["knowledge_libraries"] is None
-        assert [row["title"] for row in result["recent_runs"]] == ["mine"]
-        assert result["usage"] == {"input_tokens": 10, "output_tokens": 2, "turns": 1, "estimated_turns": 1}
+            db.add(Approval(id=id_, tenant_id=tenant, kind="agent", target_id=id_, action="delete", name=id_, applicant_id=owner))
+        for id_, tenant, actor, hour in (("1", "tenant", "me", 1), ("2", "tenant", "me", 2),
+                                         ("3", "external", "me", 2), ("4", "tenant", "other", 24)):
+            db.add(ModelUsageEvent(id=id_, tenant_id=tenant, user_id=actor, turn_id="mine" if id_ in ("1", "2") else None,
+                                   requested_at=current - timedelta(hours=hour), input_tokens=7, output_tokens=3,
+                                   total_tokens=10, estimated=id_ == "2"))
+
+    with TestClient(app) as client:
+        overview = client.get("/overview").json()
+        assert overview["metrics"] == {"sessions": 2, "active_agents": 2, "agents": 2, "pending_approvals": 2}
+        assert len(overview["recent_runs"]) == 2
+        assert all("title" not in run for run in overview["recent_runs"])
+        report = client.get("/overview/usage?range=today").json()
+        assert set(point["label"] for point in report["series"]) == {f"{hour:02}:00" for hour in range(12)}
+        assert report["totals"] == {"requests": 2, "input_tokens": 24, "output_tokens": 8, "total_tokens": 32,
+                                    "estimated_requests": 1, "historical_samples": 1}
+        users = client.get("/overview/usage/users?range=today&limit=1").json()
+        assert users["total"] == 2 and users["items"][0]["user_id"] == "me"
+        assert users["items"][0]["total_tokens"] == 20
+        page_two = client.get("/overview/usage/users?range=today&limit=1&offset=1").json()
+        assert page_two["items"][0]["total_tokens"] == 12
+        assert client.get("/overview/usage?range=yesterday").json()["totals"]["requests"] == 1
+        assert client.get("/overview/usage?range=7d").json()["totals"]["requests"] == 3
+        assert client.get("/overview/usage?range=unknown").status_code == 422
+        assert client.get("/overview/usage/users", headers={"x-test-role": "viewer"}).status_code == 403
 
 
-def test_overview_keeps_library_grants_and_includes_only_personal_automation(database):
-    from datetime import timedelta
-
-    from app.agents_domain.models import AgentRecord, now
-    from app.automation.tasks import AutomationRun, AutomationTask
-    from app.identity import Principal
-    from app.identity.models import Tenant
-    from app.knowledge.models import Library, LibraryGrant
-    from app.platform_domain import PlatformRecord
-    from app.sharing import Approval
-
-    actor = Principal("tenant", "me", frozenset({"agents.read", "knowledge.read", "platform.read", "approvals.review"}),
-                      "reviewer", "me", "test")
-    instant = now()
-    with database.session() as db, db.begin():
-        db.add_all([Tenant(id="tenant", name="Tenant"), Tenant(id="external", name="External")])
-        db.flush()
-        db.add(AgentRecord(id="agent", tenant_id="tenant", owner_id="me", visibility="private", status="published",
-                           name="Automation", description="", model={}, capabilities={}, profiles={}, tags=[], runtime="agent"))
-        for owner in ("me", "other"):
-            db.add(AutomationTask(id=owner, tenant_id="tenant", owner_id=owner, agent_id="agent", agent_name="Automation",
-                                  name=owner, description="", schedule={}, skill_ids=[], timezone="UTC"))
-            db.add(Approval(id=owner, tenant_id="tenant", kind="agent", target_id=owner, action="delete", name=owner,
-                            applicant_id=owner))
-        for id_, visibility, tenant in (
-            ("tenant", "tenant", "tenant"), ("shared", "shared", "tenant"), ("expired", "shared", "tenant"),
-            ("private", "private", "tenant"), ("external", "tenant", "external"),
-        ):
-            db.add(Library(id=id_, tenant_id=tenant, created_by="other", name=id_, description="", visibility=visibility))
-        db.add(PlatformRecord(tenant_id="tenant", kind="provider", id="test", data={"models": [{"kind": "llm"}]}))
-        db.flush()
-        for owner in ("me", "other"):
-            db.add(AutomationRun(id=owner, task_id=owner, trigger="manual", status="completed",
-                                 started_at=instant, scheduled_at=instant))
-        for id_, expiry in (("shared", None), ("expired", instant - timedelta(hours=1)), ("private", None)):
-            db.add(LibraryGrant(library_id=id_, subject_type="user", subject_id="me", permission="read",
-                                expires_at=expiry, created_by="other"))
-        db.flush()
-        result = summarize(db, actor, object_store=False)
-        assert result["metrics"] == {"sessions": 0, "active_agents": 1, "agents": 1, "pending_approvals": 2}
-        assert result["resources"]["knowledge_libraries"] == 2
-        assert result["resources"]["automation_tasks"] == 1
-        assert result["services"] == {"model_providers": 1, "knowledge": True, "object_store": False}
-        assert [(run["kind"], run["title"]) for run in result["recent_runs"]] == [("automation", "me")]
+def test_usage_ranges_align_to_local_calendar_boundaries():
+    zone = ZoneInfo("Asia/Shanghai")
+    current = datetime(2026, 12, 15, 1, 30, tzinfo=timezone.utc)
+    today, _ = usage_period("today", zone, current)
+    yesterday, stop = usage_period("yesterday", zone, current)
+    assert today[0] == stop == datetime(2026, 12, 14, 16, tzinfo=timezone.utc)
+    assert len(yesterday) == 24
+    assert len(usage_period("7d", zone, current)[0]) == 7
+    assert len(usage_period("30d", zone, current)[0]) == 30
+    month, _ = usage_period("month", zone, current)
+    assert month[0].astimezone(zone).day == 1
+    assert len(month) == 15

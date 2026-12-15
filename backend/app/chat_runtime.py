@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 from typing import Annotated, Literal
 
+from .agents_domain.models import now
 from .automation.tools import AUTOMATION_TITLES, AUTOMATION_TOOLS
 from .browser_extension.jobs import BROWSER_TOOL, BROWSER_TOOL_NAME, BrowserAction
 from .chat_files import MAX_SAVE_ARGUMENTS, SAVE_FILE_NAME, SAVE_FILE_TOOL, SaveFileInput
@@ -332,6 +333,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                     mcp_tools=None, invoke_mcp=None, automation=None, personal_files=None, remember_rule=None, browser_tool=BROWSER_TOOL,
                     get_supplements=None):
     tools = []
+    usage_meter = getattr(service, 'usage_meter', None)
     mcp_tools = mcp_tools or {}
     budget, ceiling, increment = RUN_BUDGETS[difficulty]
     if max_steps is not None:
@@ -455,17 +457,19 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
         reasoning_id = f"reasoning-{step}"
 
         timed_out = False
-        reported_usage, output_bytes = None, 0
+        reported_usage, output_bytes, requested_at = None, 0, None
         try:
             timeout = budget_timeout(remaining, FINAL_RESPONSE_RESERVE if can_call else 2) if tools or final_reason else None
             if timeout == 0:
                 raise TimeoutError
             async with asyncio.timeout(timeout):
+                if usage_meter:
+                    requested_at = now()
                 async with aclosing(model_deltas(service, model, request_messages, options)) as deltas:
                     async for delta, _ in deltas:
                         thought = thought_filter.feed(delta.get("reasoning_content") or "")
                         public = summary_filter.feed(delta.get("reasoning_summary") or "")
-                        if track_context:
+                        if track_context or usage_meter:
                             reported_usage = delta.get("context_usage") or reported_usage
                             output_bytes += context_text_size(thought) + context_text_size(delta.get("content") or "")
                             if delta.get("tool_calls"):
@@ -504,6 +508,12 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             if not final_reason and not (can_call and completed_tools and exc.status_code == 504):
                 raise
             timed_out = True
+        finally:
+            if requested_at is not None:
+                usage = reported_usage
+                if usage is None and output_bytes:
+                    usage = estimated_context_usage(request_messages, options.get("tools"), output_bytes)
+                await usage_meter.record(requested_at, usage)
 
         if text := answer_filter.finish():
             answer += text

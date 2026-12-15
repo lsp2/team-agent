@@ -41,6 +41,7 @@ from .identity.models import User
 from .knowledge.bm25 import search_index
 from .knowledge.models import Library
 from .knowledge.routes import active_agent_grant, agent_grant, get_library
+from .model_usage import ModelUsageMeter
 from .local_connectors import browser_connector_enabled, call_mcp_tool, configured_connectors, discover_mcp_tools
 from .office_tools import MAX_OFFICE_TEXT, OFFICE_FORMATS, OFFICE_TOOLSET, execute_office_tool
 from .office_writes import OFFICE_WRITE_INPUTS, build_office_file
@@ -939,6 +940,7 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
         db.flush()
         view = turn_view(turn)
         db.commit()
+        service.usage_meter = ModelUsageMeter(_db(request), principal.tenant_id, principal.user_id, turn_id=turn.id)
         reasoning_display = selected.get("reasoning_display", "auto")
         show_provider_reasoning = reasoning_display == "full" or (
             reasoning_display == "auto" and _provider_origin(provider.data["url"]) == ("https", "api.deepseek.com", 443)
