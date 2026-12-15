@@ -2,21 +2,11 @@
 
 ## 使用
 
-1. Windows 7 SP1 首次使用需安装 [.NET Framework 4.8 官方离线运行库](https://support.microsoft.com/en-gb/servicing/dotnetframework/2019/10/microsoft-net-framework-4-8-offline-installer-for-windows)。安装可能需要管理员权限与重启。
-   在「连接器 → 本地文件连接器」点击最新版本。外层「本地文件处理器-版本号.zip」内含同名的扩展 ZIP 和「本地文件处理器-版本号.exe」。运行 EXE，再将内层 ZIP 拖入已开启开发者模式的 chrome://extensions/。
-   如果先前加载了受限的 CRX，先移除该 CRX，再拖入内层扩展 ZIP。原生客户端按账号保存的目录授权会保留。
+1. 在「连接器 → 本地文件连接器」点击最新版本。外层 local-file-processor-版本号.zip 内含「本地文件处理器-版本号.zip」和「本地文件处理器-版本号.exe」。Win7 SP1 可直接运行原生 EXE，无需安装运行库。将内层扩展 ZIP 拖入已开启开发者模式的 chrome://extensions/。
+   从旧版升级时重新运行新版 EXE，再加载新版扩展。客户端按账号保存的目录授权可继续使用。
 2. 登录工作台，在扩展菜单点「在当前页启用扩展」。本机窗口显示工作台地址和账号，在这里逐个添加目录并设置别名。每个目录默认只读，可单独授权写入和删除。为了让权限可预测，授权目录之间不能互相包含。
 3. 智能体的「能力配置 → 连接器」中启用本地文件连接器。会话期间保持 Chrome 和工作台打开。覆盖和移动、删除需要在本机确认，超时后迟到的确认不会执行。
 4. 删除内容移动到原授权目录的 .team-agent-trash，可从 Windows 文件管理器手动恢复。扩展菜单可重新打开授权窗口或断开连接。
-
-## Win7 提示 .NET Framework 初始化错误
-
-先在出错的 Win7 电脑打开 CMD，检查 .NET Framework 的安装记录。
-
-    reg query "HKLM\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full" /v Release /reg:32
-
-- 找不到 Release，或数值低于 528040（十六进制 0x80ea8），请由本机管理员运行 [.NET Framework 4.8 官方离线安装包](https://support.microsoft.com/en-gb/servicing/dotnetframework/2019/10/microsoft-net-framework-4-8-offline-installer-for-windows)，按安装程序提示重启后重新运行客户端。
-- Release 达到 528040 仍报错，安装记录已存在。请记录错误对话框全文和错误码，并用 [Microsoft .NET Framework Repair Tool](https://learn.microsoft.com/en-us/dotnet/framework/install/repair) 检查运行库。内网机器可将离线安装源带入修复。检查时还可从 Windows 事件查看器的应用程序日志复制报错时刻的 .NET Runtime 或 Application Error 记录。
 
 ## 工具
 
@@ -35,12 +25,15 @@
 
 ## 构建发布
 
-先生成模板和签名扩展，再在 Windows 构建机编译客户端。发布者应始终使用与扩展 manifest 公钥匹配的同一把私钥，单独保管私钥。
+客户端使用 i686 MinGW-w64 交叉编译，目标为 Windows 7 SP1，兼容 32 位和 64 位系统。通过以下命令获取并校验固定版本的依赖源码，生成模板和签名扩展后编译客户端。离线构建机可提前复制依赖源码。发布者应持续使用与扩展 manifest 公钥匹配的私钥，并单独保管。
 
+    bash scripts/fetch-local-file-native-deps.sh /tmp/team-agent-native-deps
     (cd backend && uv run --frozen python ../scripts/build-local-file-templates.py /tmp/team-agent-local-templates)
     (cd backend && uv run --frozen python ../scripts/build-local-file-extension.py --signing-key <签名私钥> --output /tmp/team-agent-local-extension)
 
-    powershell -File scripts/build-local-file-client.ps1 -Templates <模板目录> -ExtensionPackage <扩展打包目录> -OutputDirectory <输出目录>
+    bash scripts/build-local-file-client.sh /tmp/team-agent-local-templates /tmp/team-agent-local-extension /tmp/team-agent-native-deps <输出目录>
+
+构建后检查 EXE 的导入库与 Windows 子系统版本。可在 Windows 验证机执行 python scripts/test-local-file-client.py <客户端 EXE 路径> <版本号>，验证本地扩展通信和工具回归。Python 只用于构建和测试。
 
 将版本号与「上传版本」所要求的版本保持一致。具有「更新连接器工具」权限的账号上传构建生成的版本 ZIP。应用校验签名、扩展 ID 及版本，在同一租户内同时发布 EXE 和 CRX。用户下载时平台将已验证签名的 CRX 中的扩展 ZIP 原样放入外层发布包。更新时重新运行包内 EXE，再将同版本的扩展 ZIP 拖入扩展管理页。客户端授权和扩展工作台绑定继续保留。
 

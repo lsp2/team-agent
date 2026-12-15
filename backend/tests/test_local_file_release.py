@@ -4,7 +4,6 @@ import struct
 from zlib import crc32
 from io import BytesIO
 from types import SimpleNamespace
-from urllib.parse import unquote
 from zipfile import ZipFile
 
 from cryptography.hazmat.primitives import serialization
@@ -82,9 +81,8 @@ def test_local_file_version_downloads_bundle_and_rejects_invalid_signature(tmp_p
 
     def check_bundle(response, expected_version):
         assert response.status_code == 200
-        name = response.headers["content-disposition"].split("filename*=UTF-8''", 1)[1]
+        assert response.headers["content-disposition"] == f'attachment; filename="local-file-processor-{expected_version}.zip"'
         expected_name = f"本地文件处理器-{expected_version}"
-        assert unquote(name) == expected_name + ".zip"
         extension_name = expected_name + ".zip"
         client_name = expected_name + ".exe"
         with ZipFile(BytesIO(response.content), metadata_encoding="gbk") as bundle:

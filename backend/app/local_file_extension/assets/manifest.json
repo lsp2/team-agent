@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "本地文件连接器",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "在授权目录内处理本机文件、Word、Excel 和 PowerPoint。",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsnacgBimlSA0Y8UYUAyWlCih0p1AjXWMBVSAG8JIcxV4THf4ZzpIsJ2Uo++StV6kSly/WioqQ9kdWr1gY0uw0MkBFj0kL+R1jKGjZv9SP+NCKJfxeEDv7wDKNtvcfOpAdeSfhXzg8eixfKSk7lWrdGA95pHxfma7+X4SZlc0o8UGnq896hpJcj/KvylM6I3OMqrX1eeWIDkeL3a3FysdG26KHBILx9KUR63wCo6tEdrMo3RRgv8TdxXaLPFxlYoaoJgumTwo2dpCMqh2aVYWgEfZdJsG06AnPE/MEtwl7FxPci1DWBRFHmzWDJyM+AOj/e1jo/Q1ICQVskWDvKXOowIDAQAB",
   "minimum_chrome_version": "109",

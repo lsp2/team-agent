@@ -7,7 +7,6 @@ from pathlib import Path
 import re
 import struct
 from typing import Annotated, Literal
-from urllib.parse import quote
 from uuid import uuid4
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 from zlib import crc32
@@ -159,8 +158,7 @@ def download_release(request: Request, principal: Reader):
     except (InvalidSignature, BadZipFile, ValueError, KeyError, TypeError, RuntimeError, NotImplementedError):
         raise HTTPException(503, "本地文件连接器发布包无效") from None
     return Response(content, media_type="application/zip", headers={
-        "Content-Disposition": f'attachment; filename="TeamAgent.LocalFiles-{version}.zip"; '
-        + "filename*=UTF-8''" + quote(filename + ".zip"),
+        "Content-Disposition": f'attachment; filename="local-file-processor-{version}.zip"',
         "X-Content-Type-Options": "nosniff",
     })
 
