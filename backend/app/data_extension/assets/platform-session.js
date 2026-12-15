@@ -202,31 +202,40 @@ async function restoreRememberedPlatform(platform, scope, windowId, session) {
 }
 
 async function refreshPlatformVerification(platform, scope, windowId) {
-  const { origin, probe } = connectionRules(platform);
-  if (!probe || activePlatformConnections.has(origin) || !await chrome.permissions.contains(permission(origin))) {
-    return connectionStatus(platform, scope);
+  const rules = connectionRules(platform);
+  const { origin, probe } = rules;
+  if (!await chrome.permissions.contains(permission(origin))) {
+    return { status: 'pending', error: '尚未授权访问此平台' };
   }
+  if (activePlatformConnections.has(origin)) return connectionStatus(platform, scope);
   const session = await connectedSession(platform, scope);
   const { key, saved } = session;
-  if (platform.api_login && !saved?.verified) {
-    const restored = await restoreRememberedPlatform(platform, scope, windowId, session);
-    if (restored?.status === 'connected') return restored;
-    return connectionStatus(platform, scope);
+  const remembered = await hasRememberedLogin(await rememberedLoginKey(platform, scope)).catch(() => false);
+  if (!probe) {
+    const address = httpURL(platform.login_url, true);
+    address.hash = '';
+    const result = await fetchPlatformJSON(undefined, {
+      url: address.href, method: 'GET', body: null, headers: {}, dynamic_headers: [],
+    }, origin);
+    if (result?.unreachable) return { status: 'unreachable', remembered, error: result.error };
+    return { status: 'unconfigured', remembered, error: '请配置登录验证接口' };
   }
+
   const tabId = saved?.bearer ? undefined : await platformRequestTab(platform, windowId);
-  if (!tabId && !saved?.bearer) return { status: 'pending' };
-  const result = await verifyPlatformTab(tabId, connectionRules(platform), saved?.bearer);
+  const canVerifySession = !!scope && (!!saved?.bearer || tabId != null) && (!platform.api_login || !!saved?.verified);
+  const result = await verifyPlatformTab(canVerifySession ? tabId : undefined, rules, canVerifySession ? saved?.bearer : undefined);
   const current = (await chrome.storage.session.get(key))[key];
   if (current?.verified !== saved?.verified || activePlatformConnections.has(origin)) return connectionStatus(platform, scope);
-  if (result.verified) {
+  if (result.unreachable) return { status: 'unreachable', remembered, error: result.error };
+  if (canVerifySession && result.verified) {
     await chrome.storage.session.set({ [key]: { ...saved, verified: result.verified } });
-    return { status: 'connected', verified: result.verified, remembered: await hasRememberedLogin(await rememberedLoginKey(platform, scope)).catch(() => false) };
+    return { status: 'connected', verified: result.verified, remembered };
   }
-  if (result.login || result.forbidden) {
+  if (canVerifySession && (result.login || result.forbidden)) {
     await clearPlatformSession(key, result.forbidden === true);
-    return { status: 'expired' };
+    return { status: 'expired', remembered, error: result.error };
   }
-  return { status: 'pending' };
+  return { status: 'pending', remembered, error: canVerifySession ? result.error : '请先连接此平台' };
 }
 
 async function connectPlatform(platform, scope, windowId, credentials, remember) {

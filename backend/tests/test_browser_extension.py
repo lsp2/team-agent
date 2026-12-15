@@ -6,18 +6,21 @@ from zipfile import ZipFile
 from fastapi import HTTPException
 import pytest
 
-from app.browser_extension.releases import bundled_archive, inspect_archive
+from app.browser_extension.releases import BUILTIN_PATCH, BUILTIN_VERSION, bundled_archive, inspect_archive
+from app.extension_versions import next_release_number
 
 
 def test_builtin_extension_is_a_chrome_109_package():
     with ZipFile(BytesIO(bundled_archive())) as package:
         manifest = json.loads(package.read("manifest.json"))
         assert manifest["manifest_version"] == 3
-        assert manifest["version"] == "1.2.0"
+        assert manifest["version"] == BUILTIN_VERSION
         assert manifest["host_permissions"] == ["http://*/*", "https://*/*"]
         assert "optional_host_permissions" not in manifest
         assert b"permissions.request" not in package.read("popup.js")
         assert manifest["minimum_chrome_version"] == "109"
+        assert manifest["action"]["default_icon"] == manifest["icons"]
+        assert all(package.read(name).startswith(b"\x89PNG") for name in manifest["icons"].values())
         assert "alarms" in manifest["permissions"]
         assert manifest["background"]["service_worker"] in package.namelist()
 
@@ -96,25 +99,27 @@ def test_new_versions_are_assigned_by_tenant_and_require_permission(tmp_path):
                           object_key=key, expires_at=datetime.now(timezone.utc) + timedelta(hours=1)))
         db.commit()
     path = "/api/v1/connectors/browser-extension"
+    first_version = next_release_number(BUILTIN_PATCH)
+    second_version = next_release_number(BUILTIN_PATCH + 1)
     try:
         with TestClient(app) as api:
-            assert api.get(path).json()["version"] == "1.2.0"
-            assert api.get(path).json()["next_version"] == "1.2.1"
+            assert api.get(path).json()["version"] == BUILTIN_VERSION
+            assert api.get(path).json()["next_version"] == first_version
             assert api.get(path, headers={"x-test-user": "reader"}).json()["can_publish"] is False
-            first = {"upload_id": str(upload_ids[0]), "version": "1.2.1", "description": "第一版更新"}
+            first = {"upload_id": str(upload_ids[0]), "version": first_version, "description": "第一版更新"}
             assert api.post(path + "/releases", json=first, headers={"x-test-user": "reader"}).status_code == 403
             response = api.post(path + "/releases", json=first)
             assert response.status_code == 201, response.text
-            assert response.json()["next_version"] == "1.2.2"
-            assert api.post(path + "/releases", json=first).json()["version"] == "1.2.1"
-            second = {"upload_id": str(upload_ids[1]), "version": "1.2.1"}
+            assert response.json()["next_version"] == second_version
+            assert api.post(path + "/releases", json=first).json()["version"] == first_version
+            second = {"upload_id": str(upload_ids[1]), "version": first_version}
             assert api.post(path + "/releases", json=second).status_code == 409
-            assert api.post(path + "/releases", json={**second, "version": "1.2.2"}).json()["version"] == "1.2.2"
+            assert api.post(path + "/releases", json={**second, "version": second_version}).json()["version"] == second_version
             with ZipFile(BytesIO(api.get(path + "/download").content)) as archive:
-                assert json.loads(archive.read("manifest.json"))["version"] == "1.2.2"
+                assert json.loads(archive.read("manifest.json"))["version"] == second_version
             with ZipFile(BytesIO(data["fixture/2"])) as uploaded:
                 assert json.loads(uploaded.read("manifest.json"))["version"] == "1.0.0"
-            assert api.get(path, headers={"x-test-user": "outsider"}).json()["version"] == "1.2.0"
+            assert api.get(path, headers={"x-test-user": "outsider"}).json()["version"] == BUILTIN_VERSION
     finally:
         engine.dispose()
 

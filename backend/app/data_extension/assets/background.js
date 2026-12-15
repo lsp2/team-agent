@@ -349,8 +349,7 @@ async function execute(workbenchOrigin, action, windowId) {
   activeCalls.add(origin);
   try {
     const result = await runRequest(platform, tool, action.arguments, { windowId, scope, catalog: bundle });
-    delete result.login;
-    return result;
+    return result.error ? { error: result.error } : result;
   } finally {
     activeCalls.delete(origin);
   }
@@ -421,15 +420,22 @@ async function dispatch(message, sender) {
       return { cleared: true };
     }
     if (message.type === 'studio-status') {
-      const statuses = await Promise.all(message.platforms.slice(0, 12).map(async (platform) => [
-        platform.id, await (async () => {
-          const result = await (message.verify
-            ? refreshPlatformVerification(platform, scope, sender.tab.windowId)
-            : connectionStatus(platform, scope));
-          return qualifyStudioConnection(scope, result);
-        })().catch(() => ({ status: 'unconfigured' })),
-      ]));
-      return { statuses: Object.fromEntries(statuses) };
+      const rows = [];
+      const platforms = message.platforms.slice(0, 12);
+      for (let start = 0; start < platforms.length; start += 4) {
+        const batch = await Promise.all(platforms.slice(start, start + 4).map(async (platform) => {
+          try {
+            const result = await (message.verify
+              ? refreshPlatformVerification(platform, scope, sender.tab.windowId)
+              : connectionStatus(platform, scope));
+            return [platform.id, qualifyStudioConnection(scope, result)];
+          } catch {
+            return [platform.id, { status: 'unconfigured', error: '连接配置无效或检测未完成' }];
+          }
+        }));
+        rows.push(...batch);
+      }
+      return { statuses: Object.fromEntries(rows) };
     }
     const { platform, tool, transform } = message;
     const login = httpURL(platform.login_url, true);

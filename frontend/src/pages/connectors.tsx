@@ -1,6 +1,5 @@
-import { Blocks, Database, FolderOpen, RefreshCw } from 'lucide-react'
+import { Blocks, Database, FolderOpen } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button } from '@/components/ui/button'
 import { BrowserConnectorCard } from '@/features/browser-extension/connector-card'
 import { browserApi, downloadUrl, releaseKey, type BrowserRelease } from '@/features/browser-extension/api'
 import { useBrowserStatus } from '@/features/browser-extension/use-browser-status'
@@ -9,7 +8,7 @@ import { dataApi, dataDownloadUrl, dataKey, useDataConnection, useDataConnection
 import { DataConfigurationPublish } from '@/features/data-extension/configuration-publish'
 import { formatTableDate } from '@/lib/table-date'
 
-import { localFileExtensionRequest, type LocalFileStatus } from '@/features/local-files/extension'
+import type { LocalFileStatus } from '@/features/local-files/extension'
 
 const localBase = '/api/v1/connectors/local-files'
 const localKey = ['connectors', 'local-files'] as const
@@ -43,19 +42,8 @@ export function ConnectorsPage({ localStatus }: { localStatus: LocalFileStatus |
       return response.json()
     },
   })
-  const refreshing = browser.isFetching || data.isFetching || localRelease.isFetching
-
   return (
     <div className='space-y-3'>
-      <div className='flex justify-end'>
-        <Button size='sm' variant='outline' disabled={refreshing}
-          onClick={() => {
-            void client.invalidateQueries({ queryKey: ['connectors'] })
-            void localFileExtensionRequest('status').catch(() => undefined)
-          }}>
-          <RefreshCw className={refreshing ? 'animate-spin' : undefined} />刷新
-        </Button>
-      </div>
       <div className='grid gap-3'>
         <BrowserConnectorCard name='浏览器操作扩展' icon={Blocks}
           description='在 Chrome 任务窗口中打开网页、读取页面、点击和填写表单。'

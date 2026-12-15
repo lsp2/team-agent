@@ -1,9 +1,10 @@
 import { TablePagination, useLocalTablePage } from '@/components/table-pagination'
 import { endpointPath, platformBase, platformURL } from './platform-urls'
-import { ArrowLeft, Download, Plus, RefreshCw, Trash2 } from 'lucide-react'
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { ArrowLeft, Download, Plus, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -28,7 +29,7 @@ const defaultApi: ApiLogin = { url: '', token_pointer: null, fields: [
 const loginFieldPattern = '[A-Za-z][A-Za-z0-9_.\\-]{0,48}'
 const pointerPattern = /^(?:\/(?:[^/~\x00-\x1f]|~[01])*){1,12}$/
 const statusLabels = {
-  connected: '已连接', pending: '待连接', expired: '会话失效', unconfigured: '待配置验证',
+  connected: '已连接', pending: '未连接', expired: '未连接', unconfigured: '未连接', unreachable: '不可达',
 }
 const defaultProbe: DataRequest = { url: '', method: 'GET', headers: {}, dynamic_headers: [], body: null }
 
@@ -292,23 +293,30 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
     if (editing && editing.route !== route) setEditing(undefined)
   }, [editing, route])
 
+  const statusRequest = useRef(0)
+  const platformsRef = useRef(draft.platforms)
+  const [checking, setChecking] = useState(false)
+  platformsRef.current = draft.platforms
+
   useEffect(() => {
-    let active = true
-    function refresh() {
-      void platformStatuses(draft.platforms).then((result) => { if (active) setStatuses(result) }, () => {})
-    }
-    refresh()
-    window.addEventListener('focus', refresh)
-    return () => { active = false; window.removeEventListener('focus', refresh) }
+    const revision = ++statusRequest.current
+    void platformStatuses(draft.platforms).then((result) => {
+      if (revision === statusRequest.current) setStatuses(result)
+    }, () => undefined)
+    return () => { if (revision === statusRequest.current) statusRequest.current++ }
   }, [draft.platforms])
 
-  const [refreshing, setRefreshing] = useState(false)
-  async function refreshConnections() {
-    if (refreshing) return
-    setRefreshing(true)
-    try { setStatuses(await platformStatuses(draft.platforms, true)) }
-    catch (error) { setFeedback({ error: true, message: errorText(error) }) }
-    finally { setRefreshing(false) }
+  async function checkConnections() {
+    if (checking || !draft.platforms.length) return
+    const platforms = draft.platforms
+    const revision = ++statusRequest.current
+    setChecking(true)
+    setFeedback(undefined)
+    try {
+      const next = await platformStatuses(platforms, true)
+      if (revision === statusRequest.current && platforms === platformsRef.current) setStatuses(next)
+    } catch (error) { setFeedback({ error: true, message: errorText(error) }) }
+    finally { setChecking(false) }
   }
 
   async function startConnection(platform: Platform) {
@@ -421,11 +429,19 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
             setEditing(undefined)
             setFeedback({ message: '已导入远程配置并保存到当前浏览器。' })
           }} />}
-          {!openPlatform && <Button variant='outline' size='icon' disabled={refreshing} onClick={() => void refreshConnections()} aria-label='刷新连接状态' title='刷新连接状态'><RefreshCw /></Button>}
-          <Button variant='outline' disabled={(!nextVersion && !scopeKey) || saving} onClick={() => void pack()}>
-            <Download />{saving ? '正在打包…' : '打包新版本'}
-          </Button>
-          <Button variant='outline' onClick={downloadConfig}><Download />下载配置文件</Button>
+          {!openPlatform && <Button variant='outline' disabled={checking || !!connectingId || !!connecting || !draft.platforms.length}
+            onClick={() => void checkConnections()}>{checking ? '检测中…' : '一键检测'}</Button>}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant='outline' size='icon' aria-label='下载' title='下载'><Download /></Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align='end'>
+              <DropdownMenuItem disabled={(!nextVersion && !scopeKey) || saving} onSelect={() => void pack()}>
+                {saving ? '正在打包…' : '打包新版本'}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={downloadConfig}>下载配置文件</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button onClick={() => setEditing({ route })}><Plus />{openPlatform ? '添加业务工具' : '添加平台'}</Button>
         </div>
       </div>
@@ -457,11 +473,12 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
               return <TableRow key={item.id}>
                 <TableCell>{item.name}</TableCell><TableCell className='max-w-md truncate' title={item.login_url}>{item.login_url}</TableCell>
                 <TableCell>{item.api_login ? (item.api_login.token_pointer ? '接口 · Bearer' : '接口 · Cookie') : '网页登录'}</TableCell>
-                <TableCell><Badge variant={status === 'connected' ? 'default' : 'outline'}>{statusLabels[status]}</Badge></TableCell>
+                <TableCell><Badge variant={status === 'connected' ? 'default' : status === 'unreachable' ? 'destructive' : 'outline'}
+                  title={statuses[item.id]?.error}>{statusLabels[status]}</Badge></TableCell>
                 <TableCell>{count}</TableCell>
                 <TableCell>
                   <div className='flex gap-2'>
-                    <Button size='sm' variant='outline' disabled={!!connectingId} onClick={() => void startConnection(item)}>{connectingId === item.id ? '连接中…' : '连接'}</Button>
+                    <Button size='sm' variant='outline' disabled={checking || !!connectingId} onClick={() => void startConnection(item)}>{connectingId === item.id ? '连接中…' : '连接'}</Button>
                     <Button size='sm' variant='outline' onClick={() => setEditing({ route, id: item.id })}>配置</Button>
                     <Button asChild size='sm' variant='outline'><a href={'#platforms/' + item.id + '/tools'}>业务工具</a></Button>
                     <Button size='icon-sm' variant='destructive' aria-label={'移除 ' + item.name} disabled={count > 0}

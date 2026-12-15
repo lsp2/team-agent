@@ -6,8 +6,8 @@ const { runtime, permissions } = (globalThis as unknown as { chrome: {
   runtime: ExtensionRuntime
   permissions: { request: (details: { origins: string[] }) => Promise<boolean> }
 } }).chrome
-export type PlatformStatus = 'connected' | 'pending' | 'expired' | 'unconfigured'
-export type ConnectionStatus = { status: PlatformStatus; verified?: number; remembered?: boolean }
+export type PlatformStatus = 'connected' | 'pending' | 'expired' | 'unconfigured' | 'unreachable'
+export type ConnectionStatus = { status: PlatformStatus; verified?: number; remembered?: boolean; error?: string }
 export type Credentials = Record<string, string>
 export type StudioReply = Partial<ConnectionStatus> & { error?: string; notice?: string; needsOneTime?: boolean; login?: boolean; opened?: boolean; fields?: string[]; preview?: string }
 
@@ -41,8 +41,12 @@ export async function forgetPlatformLogin(platform: Platform) {
 
 export async function platformStatuses(platforms: Platform[], verify = false) {
   if (!platforms.length) return {}
-  const reply = await runtime.sendMessage({ type: 'studio-status', platforms, verify }) as { statuses?: Record<string, ConnectionStatus> } | undefined
-  return reply?.statuses ?? {}
+  if (verify) await grantPlatformAccess(...platforms).catch(() => undefined)
+  const reply = await runtime.sendMessage({ type: 'studio-status', platforms, verify }) as {
+    statuses?: Record<string, ConnectionStatus>; error?: string
+  } | undefined
+  if (!reply?.statuses || reply.error) throw new Error(reply?.error ?? '扩展未返回平台状态')
+  return reply.statuses
 }
 
 async function load(path: string) {

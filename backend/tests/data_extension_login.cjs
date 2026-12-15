@@ -493,7 +493,7 @@ test('remembered login fields are encrypted and used to obtain a new Bearer afte
   assert.equal((await context.connectionStatus(apiPlatform, [office, ['team', 'someone-else']])).remembered, false);
   own.clear();
   assert.equal((await context.connectionStatus(apiPlatform, scope)).remembered, true);
-  const reused = await context.refreshPlatformVerification(apiPlatform, scope, 7);
+  const reused = await context.restoreRememberedPlatform(apiPlatform, scope, 7, await context.connectedSession(apiPlatform, scope));
   assert.equal(reused.status, 'connected');
   assert.equal(loginBodies.length, 2);
   assert.deepEqual(loginBodies[1], { username: 'alice', password: 'test-password', otp: '' });
@@ -527,4 +527,33 @@ test('remembered login prompts only for the fresh required one-time field', asyn
   assert.equal(loginBodies.length, 1);
   assert.equal((await context.connectPlatform(platform, scope, 7, { challenge: 'two' }, true)).status, 'connected');
   assert.deepEqual(loginBodies[1], { ...initial, challenge: 'two' });
+});
+
+test('status checks distinguish valid sessions, login failures and unreachable platforms without opening tabs', async () => {
+  let response = { data: { signedIn: true } };
+  let requested = [];
+  const { context, opened, pages } = fixture({
+    onRequest: async (args) => {
+      requested.push(args);
+      return response;
+    },
+  });
+  const scope = [office, ['team', 'actor']];
+  assert.equal((await context.refreshPlatformVerification(ready, scope)).status, 'connected');
+
+  response = { error: '接口请求超时', unreachable: true };
+  assert.equal((await context.refreshPlatformVerification(ready, scope)).status, 'unreachable');
+  assert.equal((await context.connectionStatus(ready, scope)).status, 'connected');
+
+  response = { error: '需要登录', login: true };
+  assert.equal((await context.refreshPlatformVerification(ready, scope)).status, 'expired');
+
+  pages.delete(2);
+  response = { data: { signedIn: true } };
+  assert.equal((await context.refreshPlatformVerification(ready, scope)).status, 'pending');
+
+  response = { error: '连接失败', unreachable: true };
+  assert.equal((await context.refreshPlatformVerification(pending, scope)).status, 'unreachable');
+  assert.equal(requested.at(-1)[0].method, 'GET');
+  assert.equal(opened.length, 0);
 });

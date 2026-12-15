@@ -8,6 +8,7 @@ async function requestJSON(plan, expectedOrigin, bearer, extensionFetch = false)
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8500);
+  let receivedResponse = false;
   try {
     const headers = new Headers(plan.headers);
     if (bearer) headers.set('Authorization', 'Bearer ' + bearer);
@@ -24,6 +25,7 @@ async function requestJSON(plan, expectedOrigin, bearer, extensionFetch = false)
       cache: 'no-store', referrerPolicy: 'no-referrer', signal: controller.signal,
       body: plan.body === null ? undefined : JSON.stringify(plan.body),
     });
+    receivedResponse = true;
     if (plan.cookieLogin && response.status === 204) return { data: null };
     if (response.type === 'opaqueredirect') {
       return { login: true, error: '接口返回了重定向，请填写最终接口地址并检查会话是否仍有效' };
@@ -32,7 +34,7 @@ async function requestJSON(plan, expectedOrigin, bearer, extensionFetch = false)
       return { login: true, error: '接口需要登录或当前账号无访问权限' };
     }
     if (response.status === 403) return { forbidden: true, error: '当前登录账号无权访问此接口（HTTP 403）' };
-    if (!response.ok) return { error: '接口请求失败（HTTP ' + response.status + '）' };
+    if (!response.ok) return { unreachable: response.status >= 500, error: '接口请求失败（HTTP ' + response.status + '）' };
     if (!/^application\/(?:json|[\w.+-]+\+json)(?:\s*;|$)/i.test(response.headers.get('content-type') || '')) {
       return { error: '接口未返回 JSON，请确认已登录且地址正确' };
     }
@@ -63,7 +65,7 @@ async function requestJSON(plan, expectedOrigin, bearer, extensionFetch = false)
     }
     return { data };
   } catch {
-    return { error: controller.signal.aborted ? '接口请求超时' : '未能读取接口响应，请检查目标地址、端口和浏览器站点访问权限' };
+    return { unreachable: !receivedResponse, error: controller.signal.aborted ? '接口请求超时' : '未能读取接口响应，请检查目标地址、端口和浏览器站点访问权限' };
   } finally {
     clearTimeout(timer);
   }

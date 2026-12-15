@@ -1,11 +1,36 @@
 {
   "manifest_version": 3,
   "name": "浏览器操作扩展",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "minimum_chrome_version": "109",
   "description": "为智能体打开独立的 Chrome 任务窗口，并在任务结束后自动关闭。",
-  "permissions": ["alarms", "debugger", "scripting", "storage"],
-  "host_permissions": ["http://*/*", "https://*/*"],
-  "background": { "service_worker": "background.js" },
-  "action": { "default_popup": "popup.html", "default_title": "智能体工作台" }
+  "permissions": [
+    "alarms",
+    "debugger",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "智能体工作台",
+    "default_icon": {
+      "16": "icon-16.png",
+      "32": "icon-32.png",
+      "48": "icon-48.png",
+      "128": "icon-128.png"
+    }
+  },
+  "icons": {
+    "16": "icon-16.png",
+    "32": "icon-32.png",
+    "48": "icon-48.png",
+    "128": "icon-128.png"
+  }
 }
