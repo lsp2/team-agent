@@ -10,6 +10,7 @@ dependencies = [
     "sqlalchemy>=2.0,<2.1",
     "psycopg[binary]>=3.2,<3.3",
     "minio>=7.2,<7.3",
+    "cryptography>=45,<52",
     "openpyxl>=3.1,<4",
     "pypdf>=7,<8",
     "pypdfium2>=5,<6",

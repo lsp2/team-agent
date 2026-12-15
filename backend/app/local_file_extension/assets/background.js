@@ -10,8 +10,8 @@ async function handle(message, sender) {
   if (message.type === 'status') {
     try {
       const reply = await chrome.runtime.sendNativeMessage(host, { type: 'status', ...workspace });
-      return { connected: typeof reply?.version === 'string', clientInstalled: true, account: workspace.account,
-        version: reply?.version };
+      return { connected: reply?.connected !== false && typeof reply?.version === 'string', clientInstalled: true, account: workspace.account,
+        version: reply?.version, extensionVersion: chrome.runtime.getManifest().version };
     } catch {
       return { connected: false, clientInstalled: false };
     }

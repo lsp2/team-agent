@@ -9,7 +9,8 @@
 **/node_modules
 **/dist
 !backend/app/local_file_extension/dist/
-!backend/app/local_file_extension/dist/team-agent-local-files.zip
+!backend/app/local_file_extension/dist/TeamAgent.LocalFiles.exe
+!backend/app/local_file_extension/dist/TeamAgent.LocalFiles.crx
 **/__pycache__
 **/.venv
 **/.env*

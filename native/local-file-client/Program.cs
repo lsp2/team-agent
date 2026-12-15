@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
+using System.Reflection;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -34,7 +36,7 @@ namespace TeamAgent.LocalFiles
         [STAThread]
         private static void Main(string[] args)
         {
-            if (args.Length == 1 && args[0] == "--install")
+            if (args.Length == 0 || (args.Length == 1 && args[0] == "--install"))
             {
                 WindowsInstall();
                 return;
@@ -47,7 +49,7 @@ namespace TeamAgent.LocalFiles
                 SettingsWindow.ShowFor(Scope(context), Text(context, "origin"), Account(context));
                 return;
             }
-            if (args.Length == 0 || !String.Equals(args[0].TrimEnd('/') + "/", ExtensionOrigin, StringComparison.Ordinal))
+            if (!String.Equals(args[0].TrimEnd('/') + "/", ExtensionOrigin, StringComparison.Ordinal))
                 return;
 
             using (var input = new BinaryReader(Console.OpenStandardInput()))
@@ -86,7 +88,7 @@ namespace TeamAgent.LocalFiles
                 Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--settings " + payload) { UseShellExecute = false });
                 return new { opened = true };
             }
-            if (type == "status") return Load(scope).Count == 0 ? (object)new { connected = false } : new { version = "1.0.0" };
+            if (type == "status") return new { connected = Load(scope).Count > 0, version = ClientVersion() };
             if (type != "execute" || Text(message, "action") != "local_file")
                 throw new FileRequestException("未知的本地文件操作");
 
@@ -120,15 +122,8 @@ namespace TeamAgent.LocalFiles
                 var source = Application.ExecutablePath;
                 if (!String.Equals(Path.GetFullPath(source), executable, StringComparison.OrdinalIgnoreCase))
                     File.Copy(source, executable, true);
-                var templates = Path.Combine(home, "templates");
-                Directory.CreateDirectory(templates);
-                foreach (var name in new[] { "word.docx", "excel.xlsx", "slides.pptx" })
-                {
-                    var template = Path.Combine(Path.GetDirectoryName(source), "templates", name);
-                    var destination = Path.Combine(templates, name);
-                    if (!String.Equals(template, destination, StringComparison.OrdinalIgnoreCase))
-                        File.Copy(template, destination, true);
-                }
+                var extension = Path.Combine(home, "extension");
+                InstallExtension(extension);
                 var manifest = Path.Combine(home, "host.json");
                 File.WriteAllText(manifest, Json.Serialize(new {
                     name = HostName, description = "Team Agent Local Files", path = executable,
@@ -137,14 +132,52 @@ namespace TeamAgent.LocalFiles
                 using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(
                     @"Software\Google\Chrome\NativeMessagingHosts\" + HostName))
                     key.SetValue(null, manifest);
-                MessageBox.Show("安装成功。请在 Chrome 加载安装包中的 extension 目录，再从工作台打开扩展菜单。",
+                MessageBox.Show("客户端已安装。普通 Chrome 请打开 chrome://extensions/，启用开发者模式，"
+                    + "选择加载已解压的扩展程序并选择以下目录。已加载过该目录时，点击扩展的重新加载。\n\n" + extension,
                     "本地文件连接器", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception)
             {
-                MessageBox.Show("安装失败。请从完整安装包运行安装脚本，并关闭正在调用此客户端的任务。",
+                MessageBox.Show("安装失败。请关闭正在调用本地文件客户端的任务后重试。",
                     "本地文件连接器", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 Environment.ExitCode = 1;
+            }
+        }
+
+        internal static Stream Resource(string name)
+        {
+            var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("TeamAgent." + name);
+            if (resource == null) throw new FileRequestException("客户端安装文件不完整");
+            return resource;
+        }
+
+        private static string ClientVersion()
+        {
+            using (var reader = new StreamReader(Resource("ExtensionManifest"), Encoding.UTF8))
+                return Text((Dictionary<string, object>)Json.DeserializeObject(reader.ReadToEnd()), "version");
+        }
+
+        private static void InstallExtension(string directory)
+        {
+            Directory.CreateDirectory(directory);
+            using (var archive = new ZipArchive(Resource("Extension"), ZipArchiveMode.Read))
+            {
+                foreach (var entry in archive.Entries)
+                {
+                    if (entry.Length == 0 || !Regex.IsMatch(entry.FullName, @"\A[a-zA-Z0-9_.-]+\z") ||
+                        entry.FullName == "." || entry.FullName == "..")
+                        throw new FileRequestException("扩展安装文件无效");
+                    var destination = Path.Combine(directory, entry.FullName);
+                    var temp = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
+                    try
+                    {
+                        using (var source = entry.Open())
+                        using (var target = new FileStream(temp, FileMode.CreateNew)) source.CopyTo(target);
+                        if (File.Exists(destination)) File.Replace(temp, destination, null);
+                        else File.Move(temp, destination);
+                    }
+                    finally { if (File.Exists(temp)) File.Delete(temp); }
+                }
             }
         }
 

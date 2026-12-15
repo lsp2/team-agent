@@ -3,7 +3,7 @@ import { createRequestId } from '@/features/uploads/upload-api'
 
 const source = 'team-agent-local-file-extension'
 const attribute = 'data-agent-local-files'
-export type LocalFileStatus = { connected: boolean; clientInstalled?: boolean; account?: [string, string]; version?: string }
+export type LocalFileStatus = { connected: boolean; clientInstalled?: boolean; account?: [string, string]; version?: string; extensionVersion?: string }
 
 export function localFileExtensionRequest<T>(type: 'status' | 'execute', payload?: object): Promise<T> {
   return new Promise((resolve, reject) => {

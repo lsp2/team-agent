@@ -21,6 +21,7 @@ name = "agent-workspace-api"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "cryptography" },
     { name = "defusedxml" },
     { name = "fastapi" },
     { name = "httpx" },
@@ -44,6 +45,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cryptography", specifier = ">=45,<52" },
     { name = "defusedxml", specifier = ">=0.7,<1" },
     { name = "fastapi", specifier = ">=0.115,<0.117" },
     { name = "httpx", specifier = ">=0.28,<0.29" },

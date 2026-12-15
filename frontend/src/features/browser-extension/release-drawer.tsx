@@ -12,12 +12,13 @@ import { cn } from '@/lib/utils'
 import { createRecord, getUpload, initiateUpload, MAX_UPLOAD_SIZE, uploadFileParts, type ResumeRecord } from '@/features/uploads/upload-api'
 import { browserApi, type BrowserRelease } from './api'
 
-export function BrowserReleaseDrawer({ version, close, onPublished, extensionName = "浏览器操作扩展", uploadPackage, fileLimit = MAX_UPLOAD_SIZE }: {
+export function BrowserReleaseDrawer({ version, close, onPublished, extensionName = "浏览器操作扩展", uploadPackage, packageDescription, fileLimit = MAX_UPLOAD_SIZE }: {
   version: string
   close: () => void
   onPublished: (release: BrowserRelease) => void
   extensionName?: string
   fileLimit?: number
+  packageDescription?: string
   uploadPackage?: (file: File, version: string, description: string, signal: AbortSignal) => Promise<BrowserRelease>
 }) {
   const id = useId()
@@ -81,7 +82,7 @@ export function BrowserReleaseDrawer({ version, close, onPublished, extensionNam
       <SheetContent side='right' showCloseButton={!saving} className='gap-0 overflow-hidden sm:max-w-lg'>
         <SheetHeader className='shrink-0 border-b pe-12'>
           <SheetTitle>上传{extensionName}版本</SheetTitle>
-          <SheetDescription>{uploadPackage ? "上传配置端为当前版本打包的 ZIP 扩展。" : "上传包含 manifest.json 的 ZIP 压缩包。"}</SheetDescription>
+          <SheetDescription>{packageDescription ?? (uploadPackage ? "上传配置端为当前版本打包的 ZIP 扩展。" : "上传包含 manifest.json 的 ZIP 压缩包。")}</SheetDescription>
         </SheetHeader>
         <ScrollArea className='min-h-0 flex-1 p-4' viewportClassName='p-1.5'>
           <form id={id} className='grid gap-5' onSubmit={publish}>
@@ -91,7 +92,7 @@ export function BrowserReleaseDrawer({ version, close, onPublished, extensionNam
               <FieldDescription>{uploadPackage ? "请使用此版本号打包。" : "平台发布时自动分配版本，并同步 ZIP 内的扩展版本。"}</FieldDescription>
             </Field>
             <Field className='gap-2'>
-              <FieldLabel htmlFor={id + '-file'}>扩展压缩包</FieldLabel>
+              <FieldLabel htmlFor={id + '-file'}>{packageDescription ? "发布压缩包" : "扩展压缩包"}</FieldLabel>
               <Input ref={picker} id={id + '-file'} type='file' accept='.zip,application/zip' className='hidden'
                 disabled={saving} onChange={(event) => { select(event.currentTarget.files); event.currentTarget.value = '' }} />
               <Empty className={cn('gap-3 border p-4 md:p-5', dragging && 'border-primary bg-accent')}

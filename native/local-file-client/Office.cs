@@ -34,7 +34,7 @@ namespace TeamAgent.LocalFiles
         internal static Stream Template(string tool)
         {
             string name = tool == "local_word" ? "word" : tool == "local_excel" ? "excel" : "slides";
-            return File.OpenRead(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "templates", name + FileExtension(tool)));
+            return Program.Resource(name + FileExtension(tool));
         }
 
         private static void Validate(ZipArchive archive)

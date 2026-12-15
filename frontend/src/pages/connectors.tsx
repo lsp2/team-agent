@@ -2,16 +2,31 @@ import { Blocks, Database, FolderOpen, RefreshCw } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { BrowserConnectorCard } from '@/features/browser-extension/connector-card'
-import { browserApi, downloadUrl, releaseKey } from '@/features/browser-extension/api'
+import { browserApi, downloadUrl, releaseKey, type BrowserRelease } from '@/features/browser-extension/api'
 import { useBrowserStatus } from '@/features/browser-extension/use-browser-status'
 import { dataApi, dataDownloadUrl, dataKey, useDataConnection, useDataConnectionProgress } from '@/features/data-extension/api'
 
 import { DataConfigurationPublish } from '@/features/data-extension/configuration-publish'
 import { formatTableDate } from '@/lib/table-date'
 
-import { Badge } from '@/components/ui/badge'
-import { Card, CardAction, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { localFileExtensionRequest, type LocalFileStatus } from '@/features/local-files/extension'
+
+const localBase = '/api/v1/connectors/local-files'
+const localKey = ['connectors', 'local-files'] as const
+type LocalRelease = BrowserRelease & { downloads: { client: boolean; extension: boolean } }
+
+async function publishLocalRelease(file: File, version: string, description: string, signal: AbortSignal): Promise<LocalRelease> {
+  const payload = new FormData()
+  payload.set('package', file)
+  payload.set('version', version)
+  payload.set('description', description)
+  const response = await fetch(localBase + '/releases', { method: 'POST', body: payload, signal })
+  if (!response.ok) {
+    const failure = await response.json().catch(() => null)
+    throw new Error(typeof failure?.detail === 'string' ? failure.detail : '本地文件连接器发布失败')
+  }
+  return response.json()
+}
 
 export function ConnectorsPage({ localStatus }: { localStatus: LocalFileStatus | null }) {
   const client = useQueryClient()
@@ -21,9 +36,9 @@ export function ConnectorsPage({ localStatus }: { localStatus: LocalFileStatus |
   const dataStatus = useDataConnection()
   const dataConnecting = useDataConnectionProgress()
   const localRelease = useQuery({
-    queryKey: ['connectors', 'local-files'],
-    queryFn: async ({ signal }): Promise<{ available: boolean; version: string }> => {
-      const response = await fetch('/api/v1/connectors/local-files', { signal })
+    queryKey: localKey,
+    queryFn: async ({ signal }): Promise<LocalRelease> => {
+      const response = await fetch(localBase, { signal })
       if (!response.ok) throw new Error('无法获取安装包')
       return response.json()
     },
@@ -75,25 +90,24 @@ export function ConnectorsPage({ localStatus }: { localStatus: LocalFileStatus |
             void client.invalidateQueries({ queryKey: dataKey })
             void client.invalidateQueries({ queryKey: ['agent-local-connectors'] })
           }} />
-        <Card>
-          <CardHeader>
-            <CardTitle className='flex items-center gap-2'>
-              <FolderOpen className='size-4' />本地文件连接器
-              <Badge variant={localStatus?.connected ? 'default' : 'outline'}>
-                {localStatus?.connected ? '已连接' : localStatus?.clientInstalled ? '待授权目录' : '未连接'}
-              </Badge>
-            </CardTitle>
-            <CardDescription>
-              在 Win7 上授权多个目录，供智能体处理本机文件和 Office 文档。安装客户端并加载扩展后，在工作台页启用扩展。
-              {localRelease.data && <span className='block'>版本 {localRelease.data.version}</span>}
-            </CardDescription>
-            <CardAction>
-              {localRelease.data?.available
-                ? <Button asChild size='sm' variant='outline'><a href='/api/v1/connectors/local-files/download'>下载安装包</a></Button>
-                : <Button size='sm' variant='outline' disabled>安装包暂不可用</Button>}
-            </CardAction>
-          </CardHeader>
-        </Card>
+        <BrowserConnectorCard name='本地文件连接器' icon={FolderOpen}
+          description='通过 Win7 客户端授权本机目录，供智能体处理文件和 Office 文档。'
+          tip='双击安装客户端。普通 Chrome 在扩展管理页加载安装完成后显示的目录，再回工作台启用。'
+          release={localRelease.data} installedVersion={localStatus?.version}
+          updateRequired={!!localStatus?.extensionVersion && !!localRelease.data &&
+            localStatus.extensionVersion !== localRelease.data.version}
+          statusText={localStatus?.connected ? '已连接' : localStatus?.clientInstalled ? '待授权目录' : '未连接'}
+          extraDetails={localStatus?.extensionVersion && <p className='text-xs text-muted-foreground'>
+            已加载扩展 {localStatus.extensionVersion}
+          </p>}
+          failed={localRelease.isError}
+          downloads={[
+            { href: localBase + '/download/client', label: '下载客户端', available: !!localRelease.data?.downloads.client },
+            { href: localBase + '/download/extension', label: '下载扩展', available: !!localRelease.data?.downloads.extension },
+          ]}
+          uploadPackage={publishLocalRelease} fileLimit={8 * 1024 * 1024}
+          packageDescription='上传同时包含客户端 EXE 和同版本签名 CRX 的发布 ZIP。'
+          onPublished={() => void client.invalidateQueries({ queryKey: localKey })} />
       </div>
     </div>
   )

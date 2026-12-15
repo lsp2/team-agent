@@ -1,23 +1,163 @@
-"""Download the Win7 Native Messaging client and its companion extension."""
+"""Tenant releases for the native installer and its signed Chrome extension."""
+from contextlib import suppress
+from datetime import datetime, timezone
+from io import BytesIO
+import json
 from pathlib import Path
+from typing import Annotated, Literal
+from uuid import uuid4
+from zipfile import BadZipFile, ZipFile
 
-from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse
+from cryptography.exceptions import InvalidSignature
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, Response
+from sqlalchemy import DateTime, ForeignKey, Integer, String, select
+from sqlalchemy.orm import Mapped, mapped_column
 
-from app.identity import require
+from app.browser_extension.releases import PUBLISH_PERMISSION, database, object_store
+from app.db import Base
+from app.extension_versions import VERSION_PATTERN, next_release_number, release_number, version_order
+from app.identity import Principal, require
+from app.identity.audit import record
+from app.identity.models import Tenant
+from .crx import verify_crx
 
-router = APIRouter(prefix="/connectors/local-files", tags=["local-file connector"],
-                   dependencies=[Depends(require("agents.read"))])
-PACKAGE = Path(__file__).with_name("dist") / "team-agent-local-files.zip"
+router = APIRouter(prefix="/connectors/local-files", tags=["local-file connector"])
+Reader = Annotated[Principal, Depends(require("agents.read"))]
+Publisher = Annotated[Principal, Depends(require(PUBLISH_PERMISSION))]
+DIST = Path(__file__).with_name("dist")
+MANIFEST = json.loads((Path(__file__).with_name("assets") / "manifest.json").read_text(encoding="utf-8"))
+BUILTIN_VERSION = MANIFEST["version"]
+BUILTIN_PATCH = version_order(BUILTIN_VERSION)
+MAX_PACKAGE = 8 * 1024 * 1024
+ARTIFACTS = {
+    "client": ("TeamAgent.LocalFiles.exe", "application/octet-stream"),
+    "extension": ("TeamAgent.LocalFiles.crx", "application/x-chrome-extension"),
+}
+
+
+class LocalFileRelease(Base):
+    __tablename__ = "local_file_connector_releases"
+
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("identity_tenants.id"), primary_key=True)
+    patch: Mapped[int] = mapped_column(Integer, primary_key=True)
+    object_key: Mapped[str] = mapped_column(String(256))
+    description: Mapped[str] = mapped_column(String(2000))
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+def latest(session, tenant_id):
+    return session.scalar(select(LocalFileRelease).where(
+        LocalFileRelease.tenant_id == tenant_id, LocalFileRelease.patch >= BUILTIN_PATCH,
+    ).order_by(LocalFileRelease.patch.desc()).limit(1))
+
+
+def metadata(row, principal):
+    return {
+        "version": release_number(row.patch) if row else BUILTIN_VERSION,
+        "next_version": next_release_number(row.patch if row else BUILTIN_PATCH),
+        "description": row.description if row else "可双击安装的 Windows 客户端及独立签名扩展。",
+        "published_at": row.published_at.isoformat() if row else None,
+        "can_publish": principal.allows(PUBLISH_PERMISSION) and principal.allows("uploads.write"),
+        "downloads": {kind: row is not None or (DIST / name).is_file() for kind, (name, _) in ARTIFACTS.items()},
+    }
+
+
+def inspect_release(payload, version):
+    try:
+        with ZipFile(BytesIO(payload)) as archive:
+            entries = archive.infolist()
+            expected = {name for name, _ in ARTIFACTS.values()}
+            if len(entries) != len(expected) or {item.filename for item in entries} != expected:
+                raise ValueError("Unexpected release members")
+            if sum(item.file_size for item in entries) > MAX_PACKAGE:
+                raise ValueError("Uncompressed release is too large")
+            client = archive.read(ARTIFACTS["client"][0])
+            extension = archive.read(ARTIFACTS["extension"][0])
+            if len(client) < 64 or client[:2] != b"MZ":
+                raise ValueError("Invalid Windows installer")
+            pe = int.from_bytes(client[60:64], "little")
+            if not 64 <= pe <= len(client) - 4 or client[pe:pe+4] != b"PE\0\0":
+                raise ValueError("Invalid Windows executable header")
+            actual, extension_payload = verify_crx(extension, MANIFEST["key"])
+            if extension_payload not in client:
+                raise ValueError("Installer and CRX contain different extensions")
+    except (BadZipFile, KeyError, IndexError, ValueError, TypeError, RuntimeError, InvalidSignature, NotImplementedError):
+        raise HTTPException(422, "请上传包含 Windows EXE 和同一连接器签名 CRX 的发布 ZIP") from None
+    if actual != version:
+        raise HTTPException(422, f"扩展版本为 {actual}，请使用 {version} 打包")
 
 
 @router.get("")
-def local_file_release():
-    return {"version": "1.0.0", "available": PACKAGE.is_file()}
+def local_file_release(request: Request, principal: Reader):
+    with database(request).session() as session:
+        return metadata(latest(session, principal.tenant_id), principal)
 
 
 @router.get("/download")
-def local_file_download():
-    if not PACKAGE.is_file():
-        raise HTTPException(404, "本地文件连接器安装包尚未构建")
-    return FileResponse(PACKAGE, filename="team-agent-local-files.zip", media_type="application/zip")
+def download_client(request: Request, principal: Reader):
+    return local_file_download("client", request, principal)
+
+
+@router.get("/download/{kind}")
+def local_file_download(kind: Literal["client", "extension"], request: Request, principal: Reader):
+    name, content_type = ARTIFACTS[kind]
+    with database(request).session() as session:
+        row = latest(session, principal.tenant_id)
+        key = row.object_key if row else None
+    headers = {"Content-Disposition": f'attachment; filename="{name}"', "X-Content-Type-Options": "nosniff"}
+    if key is None:
+        path = DIST / name
+        if not path.is_file():
+            raise HTTPException(404, "本地文件连接器安装包尚未构建")
+        return FileResponse(path, headers=headers, media_type=content_type)
+    store = object_store(request)
+    remote = store._client.get_object(store.bucket, key)
+    try:
+        archive_data = remote.read(MAX_PACKAGE + 1)
+        if len(archive_data) > MAX_PACKAGE:
+            raise HTTPException(503, "发布包超出大小限制")
+    finally:
+        remote.close()
+        remote.release_conn()
+    with ZipFile(BytesIO(archive_data)) as archive:
+        return Response(archive.read(name), media_type=content_type, headers=headers)
+
+
+@router.post("/releases", status_code=201)
+def publish(request: Request, principal: Publisher, package: UploadFile,
+            version: Annotated[str, Form(pattern=VERSION_PATTERN)],
+            description: Annotated[str, Form(max_length=2000)] = ""):
+    if not principal.allows("uploads.write"):
+        raise HTTPException(403, "当前账号无上传文件权限")
+    if not (package.filename or "").lower().endswith(".zip") or (package.size or 0) > MAX_PACKAGE:
+        raise HTTPException(422, "请选择不超过 8 MiB 的 ZIP 发布包")
+    content = package.file.read(MAX_PACKAGE + 1)
+    if len(content) > MAX_PACKAGE:
+        raise HTTPException(422, "发布包超过 8 MiB 限制")
+    inspect_release(content, version)
+
+    store = object_store(request)
+    db = database(request)
+    key = f"local-file-releases/{uuid4().hex}.zip"
+    stored = False
+    try:
+        with db.session() as session, session.begin():
+            session.scalar(select(Tenant.id).where(Tenant.id == principal.tenant_id).with_for_update())
+            current = latest(session, principal.tenant_id)
+            expected = next_release_number(current.patch if current else BUILTIN_PATCH)
+            if expected is None or version != expected:
+                raise HTTPException(409, "版本已变更，请刷新后上传相应版本")
+            store._client.put_object(store.bucket, key, BytesIO(content), len(content), content_type="application/zip")
+            stored = True
+            row = LocalFileRelease(tenant_id=principal.tenant_id, patch=version_order(version), object_key=key,
+                                   description=description.strip(), published_at=datetime.now(timezone.utc))
+            session.add(row)
+            record(session, request, action="connector.publish", kind="新增", target_type="connector",
+                   target_id=version, target_name="本地文件连接器", changes={"version": version, "size": len(content)})
+            return metadata(row, principal)
+    except Exception:
+        if stored:
+            with suppress(Exception):
+                store._client.remove_object(store.bucket, key)
+        raise
