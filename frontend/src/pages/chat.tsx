@@ -48,6 +48,7 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
   const [search, setSearch] = useState('')
   const [term, setTerm] = useState('')
   const storageKey = 'chat:last-session:' + scope
+  const agentStorageKey = 'chat:last-new-agent:' + scope
   const [selected, setSelected] = useState<ChatSession | null>(null)
   const [sessionId, setSessionId] = useState<string | undefined>(() => {
     try {
@@ -58,7 +59,10 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
     }
     return undefined
   })
-  const [newAgentId, setNewAgentId] = useState('')
+  const [newAgentId, setNewAgentId] = useState(() => {
+    try { return localStorage.getItem(agentStorageKey) ?? '' }
+    catch { return '' }
+  })
   const [liveTurns, setLiveTurns] = useState(() => new Map<string, Turn>())
   const [runningIds, setRunningIds] = useState<ReadonlySet<string>>(() => new Set())
   const [creating, setCreating] = useState(false)
@@ -259,6 +263,12 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
     }
   }
 
+  function rememberNewAgent(id: string) {
+    setNewAgentId(id)
+    try { localStorage.setItem(agentStorageKey, id) }
+    catch { /* The selection still works for the current workspace. */ }
+  }
+
   function changeSession(next: ChatSession | null, nextAgent?: string) {
     if (newSessionRequest.current || (next && next.id === sessionId)) return
     olderRequest.current?.abort()
@@ -266,7 +276,7 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
     setOlder([])
     setCursor(undefined)
     selectSession(next)
-    if (nextAgent !== undefined) setNewAgentId(nextAgent)
+    if (nextAgent) rememberNewAgent(nextAgent)
   }
 
   async function updateConversation(row: ChatSession, changes: SessionChanges) {
@@ -283,7 +293,7 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
     autoOpenedFiles.current.delete(row.id)
     drafts.clear(row.id)
     attachments.discard(scope + ':' + row.id)
-    if (sessionId === row.id) changeSession(null, row.agent_id)
+    if (sessionId === row.id) changeSession(null)
     client.removeQueries({ queryKey: ['chat', scope, 'history', row.id] })
     client.removeQueries({ queryKey: ['chat', scope, 'turn', row.id] })
     setPreviewDocks((current) => {
@@ -344,6 +354,7 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
           releaseNewSession()
           return
         }
+        rememberNewAgent(agentId)
       } catch (error) {
         releaseNewSession()
         if (!abort.signal.aborted) toast.error(error instanceof Error ? error.message : '无法创建会话')
@@ -526,7 +537,7 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
         <section aria-label='会话列表' className='flex h-full min-h-0 min-w-0 flex-col'>
           <div className='space-y-3 p-3'>
             <Button className='w-full justify-start' size='sm' variant='outline' disabled={creating}
-              onClick={() => changeSession(null, agentId)}><Plus />新会话</Button>
+              onClick={() => changeSession(null)}><Plus />新会话</Button>
             <div className='relative'>
               <Search aria-hidden='true' className='pointer-events-none absolute start-2.5 top-2.5 size-4 text-muted-foreground' />
               <Input ref={conversationSearch} className='h-9 ps-8' type='search' value={search} maxLength={128}
