@@ -39,6 +39,7 @@ services:
       retries: 3
       start_period: 5s
   chat-worker:
+    scale: ${CHAT_WORKER_REPLICAS:-1}
     image: agent-dev-api:0.1.0
     restart: unless-stopped
     init: true

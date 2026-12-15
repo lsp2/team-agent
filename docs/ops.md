@@ -61,9 +61,13 @@ docker compose -p team-agent-test down
 
 ## 对话队列与排查
 
+在对应环境的 `.env` 中设置 `CHAT_WORKER_REPLICAS`（默认 1）和 `CHAT_WORKER_SLOTS`（默认 4）。总执行槽位等于两项相乘，例如 4 × 8 = 32。Compose 按实例数启动容器。PM2 保持一个管理入口，由 Uvicorn 在开发机上启动对应数量的进程，运行时实例页按进程显示。多进程开发模式关闭 Worker 的热重载，API 和前端照常热重载。
+
+开发环境修改这两项后运行 `./start-dev.sh`，脚本会识别配置变化并只重建 Worker。Compose 环境修改对应的 `.env` 后运行 `docker compose up -d --wait --wait-timeout 180`。
+
 每个对话 Worker 的并发轮数由 `CHAT_WORKER_SLOTS` 控制，默认 4，可配置 1–32。等待用户回答问卷的轮次也占一个名额。每个用户最多等待 8 轮，达到上限后新提交返回 HTTP 429。等待超过 5 分钟的轮次显示中断。此并发配置的单位是执行轮次，实际容量还取决于模型供应商和共享存储。
 
-开发态升级时先运行 `./start-dev.sh`，补启动新增加的 Worker，再执行 `pnpm run restart`，让原来正在运行的 API 与 Worker 都读取当前进程配置。重启前可等待正在执行的轮次结束。待执行的轮次可保留在 PostgreSQL，已经开始的轮次在进程中断后需要用户决定是否重跑。
+开发态修改其他后端环境变量时，可执行 `pnpm run restart` 让 API 与 Worker 重新读取环境。重启前可等待正在执行的轮次结束。待执行的轮次可保留在 PostgreSQL，已经开始的轮次在进程中断后需要用户决定是否重跑。
 
 ```sh
 sh scripts/pm2.sh status

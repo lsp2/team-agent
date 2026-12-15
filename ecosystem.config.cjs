@@ -41,6 +41,14 @@ function loadEnv() {
   return values
 }
 
+const env = loadEnv()
+const workerEnv = {
+  ...env,
+  CHAT_PROCESS_ROLE: 'worker',
+  CHAT_WORKER_REPLICAS: env.CHAT_WORKER_REPLICAS || '1',
+  CHAT_WORKER_SLOTS: env.CHAT_WORKER_SLOTS || '4',
+}
+
 const node = firstExisting([...nvmNodes(), process.execPath], ' Node.js 18 或更高版本') || process.execPath
 const uv = firstExisting([
   path.join(toolRoot, 'bin', 'uv'),
@@ -57,16 +65,16 @@ module.exports = {
       script: uv || 'uv',
       args: 'run --frozen --offline uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload',
       interpreter: 'none',
-      env: { UV_PYTHON_INSTALL_DIR: path.join(toolRoot, 'python'), ...loadEnv(), CHAT_PROCESS_ROLE: 'api' },
+      env: { UV_PYTHON_INSTALL_DIR: path.join(toolRoot, 'python'), ...env, CHAT_PROCESS_ROLE: 'api' },
     },
     {
       name: 'agent-dev-chat-worker',
       cwd: path.join(__dirname, 'backend'),
       script: uv || 'uv',
-      args: 'run --frozen --offline uvicorn app.main:app --host 127.0.0.1 --port 8001 --reload',
+      args: 'run --frozen --offline python -m app.dev_worker',
       interpreter: 'none',
       kill_timeout: 5000,
-      env: { UV_PYTHON_INSTALL_DIR: path.join(toolRoot, 'python'), ...loadEnv(), CHAT_PROCESS_ROLE: 'worker' },
+      env: { UV_PYTHON_INSTALL_DIR: path.join(toolRoot, 'python'), ...workerEnv },
     },
     {
       name: 'agent-dev-web',

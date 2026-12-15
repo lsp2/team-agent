@@ -19,6 +19,7 @@
 | DEFAULT_USER_PASSWORD | 用户管理中新建用户的初始密码，至少 8 个字符 |
 | POSTGRES_DB、POSTGRES_USER、POSTGRES_PASSWORD | PostgreSQL 库名、用户名和密码 |
 | S3_ACCESS_KEY、S3_SECRET_KEY、S3_BUCKET | MinIO 账号、密钥和存储桶，密钥至少 8 个字符 |
+| CHAT_WORKER_REPLICAS、CHAT_WORKER_SLOTS | Worker 容器数和每个容器的对话执行槽位，默认 1 × 4。调整后重新执行 Compose 启动命令 |
 | AGENT_SECRET_KEY | 平台密钥，可用 openssl rand -hex 32 生成，升级时保留原值 |
 
 有美元符号、井号或空格的 .env 值请用单引号包裹。数据库、MinIO、API、Worker 均仅通过 Compose 网络访问。Nginx 配置位于 nginx.conf，可按内网入口需求调整，修改后执行 docker compose restart web。

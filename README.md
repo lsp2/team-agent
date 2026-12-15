@@ -13,7 +13,7 @@ pnpm --dir frontend install --frozen-lockfile
 ./start-dev.sh
 ```
 
-根目录的依赖用于 PM2，前端使用自己的 pnpm 锁文件。首次启动前按 [运维与部署](docs/ops.md) 准备 `.env`。安装依赖后，日常开发直接运行 `./start-dev.sh`。脚本会等待 PostgreSQL 和 MinIO 就绪，再通过 PM2 启动 Vite、API 和对话 Worker，并检查数据库和对象存储。Vite 监听 5173，将 `/api` 转发到本机 8000。对话 Worker 的健康检查监听本机 8001。通过 `pnpm run logs` 查看日志，通过 `pnpm run restart` 重新读取环境配置。
+根目录的依赖用于 PM2，前端使用自己的 pnpm 锁文件。首次启动前按 [运维与部署](docs/ops.md) 准备 `.env`。安装依赖后，日常开发直接运行 `./start-dev.sh`。脚本会等待 PostgreSQL 和 MinIO 就绪，再通过 PM2 启动 Vite、API 和对话 Worker，并检查数据库和对象存储。Vite 监听 5173，将 `/api` 转发到本机 8000。对话 Worker 的健康检查监听本机 8001。开发环境也可以通过 .env 配置 `CHAT_WORKER_REPLICAS` 和 `CHAT_WORKER_SLOTS`，详见[对话队列与排查](docs/ops.md#对话队列与排查)。通过 `pnpm run logs` 查看日志，通过 `pnpm run restart` 重新读取环境配置。
 
 ## Compose 部署
 

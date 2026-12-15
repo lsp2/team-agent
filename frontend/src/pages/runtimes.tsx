@@ -10,7 +10,6 @@ import { formatTableDate } from '@/lib/table-date'
 
 type RuntimeInstance = {
   id: string
-  role: 'worker' | 'combined'
   online: boolean
   started_at: string
   sampled_at: string
@@ -69,10 +68,7 @@ export function RuntimesPage({ scope }: { scope: string }) {
           <TableBody>
             {rows.map((item) => (
               <TableRow key={item.id}>
-                <TableCell>
-                  <div>{item.role === 'combined' ? 'API / 对话 Worker' : '对话 Worker'}</div>
-                  <div className='font-mono text-xs text-muted-foreground' title={item.id}>{item.id.slice(0, 8)}</div>
-                </TableCell>
+                <TableCell className='font-mono text-xs' title={item.id}>{item.id}</TableCell>
                 <TableCell><Badge variant={item.online ? 'default' : 'secondary'}>{item.online ? '在线' : '离线'}</Badge></TableCell>
                 <TableCell>{item.online ? `${item.active} / ${item.slots}` : '—'}</TableCell>
                 <TableCell>{item.cpu_percent === null ? '—' : `${number.format(item.cpu_percent)}%`}</TableCell>

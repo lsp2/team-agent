@@ -24,6 +24,21 @@ done
 (cd frontend && node node_modules/vite/bin/vite.js build --config extension.vite.config.ts)
 
 docker compose up -d --wait --wait-timeout 90 postgres minio
+# Recreate only the Worker when its launch command or concurrency changes.
+sh scripts/pm2.sh jlist | node -e '
+const fs = require("node:fs")
+const name = "agent-dev-chat-worker"
+const desired = require("./ecosystem.config.cjs").apps.find(app => app.name === name)
+const existing = JSON.parse(fs.readFileSync(0, "utf8")).find(app => app.name === name)?.pm2_env
+if (!existing) process.exit(0)
+const currentArgs = [].concat(existing.args || []).join(" ")
+const currentEnv = existing.env || {}
+if (currentArgs !== desired.args ||
+    ["CHAT_WORKER_REPLICAS", "CHAT_WORKER_SLOTS"].some(key => currentEnv[key] !== desired.env[key])) {
+  require("node:child_process").execFileSync("sh", ["scripts/pm2.sh", "delete", name], { stdio: ["ignore", "inherit", "inherit"] })
+}
+'
+
 for app in agent-dev-api agent-dev-chat-worker agent-dev-web; do
   pid=$(sh scripts/pm2.sh pid "$app")
   if [ "$pid" = 0 ] || ! kill -0 "$pid" 2>/dev/null; then
