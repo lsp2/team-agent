@@ -112,6 +112,11 @@ def test_learning_review_team_release_and_rollback(tmp_path, monkeypatch):
                                                  "source_note": "公开月报规范"}).json()["id"]
         assert api.post("/evolution/experiences/" + team_path + "/review",
                         json={"action": "approve"}).status_code == 200
+        first = api.get("/evolution/experiences", params={"limit": 1}).json()
+        assert len(first["items"]) == 1 and first["next_offset"] == 1
+        remaining = api.get("/evolution/experiences", params={"limit": 60, "offset": first["next_offset"]}).json()
+        assert len(remaining["items"]) == 1 and remaining["next_offset"] is None
+        assert first["items"][0]["id"] != remaining["items"][0]["id"]
         request_actor.principal = Principal("tenant-a", "member", frozenset({"agents.read", "agents.write"}),
                                             "member", "member", "session")
         assert api.get(path + "/versions").status_code == 404

@@ -75,7 +75,8 @@ def list_experiences(request: Request, principal: Reader,
                      view: Literal["review", "library"] = "library",
                      scope: Literal["all", "private", "team"] = "all",
                      status: Literal["all", "enabled", "disabled", "pending", "rejected", "returned"] = "all",
-                     q: str = Query(default="", max_length=128), offset: int = Query(default=0, ge=0)):
+                     q: str = Query(default="", max_length=128), offset: int = Query(default=0, ge=0),
+                     limit: int = Query(default=PAGE_SIZE, ge=1, le=100)):
     with _db(request).session() as db:
         rule = allowed_experiences(principal)
         query = select(Experience, Revision, AgentRecord.name).outerjoin(Revision, and_(
@@ -102,10 +103,10 @@ def list_experiences(request: Request, principal: Reader,
             query = query.where(Experience.scope == scope)
         if q.strip():
             query = query.where(title.icontains(q.strip(), autoescape=True))
-        rows = db.execute(query.order_by(Experience.updated_at.desc(), Experience.id).offset(offset).limit(PAGE_SIZE + 1)).all()
+        rows = db.execute(query.order_by(Experience.updated_at.desc(), Experience.id).offset(offset).limit(limit + 1)).all()
         return {"items": [experience_view(item, revision, principal, review=view == "review", agent_name=name)
-                          for item, revision, name in rows[:PAGE_SIZE]],
-                "next_offset": offset + PAGE_SIZE if len(rows) > PAGE_SIZE else None}
+                          for item, revision, name in rows[:limit]],
+                "next_offset": offset + limit if len(rows) > limit else None}
 
 
 @router.post("/corrections", status_code=201)
@@ -223,6 +224,7 @@ def restore(id_: str, version: int, request: Request, principal: Writer):
 
 @router.get("/usage")
 def usage(request: Request, principal: Reader, offset: int = Query(default=0, ge=0),
+          limit: int = Query(default=PAGE_SIZE, ge=1, le=100),
           experience_id: str | None = Query(default=None, max_length=32)):
     with _db(request).session() as db:
         chat = aliased(ChatSession)
@@ -237,14 +239,14 @@ def usage(request: Request, principal: Reader, offset: int = Query(default=0, ge
                 or_(chat.id.is_not(None), automation.id.is_not(None)))
         if experience_id:
             query = query.where(Usage.experience_id == experience_id)
-        rows = db.execute(query.order_by(Usage.created_at.desc(), Usage.id).offset(offset).limit(PAGE_SIZE + 1)).all()
+        rows = db.execute(query.order_by(Usage.created_at.desc(), Usage.id).offset(offset).limit(limit + 1)).all()
         return {"items": [{"id": row.id, "experience_id": row.experience_id, "title": content["title"],
                            "scope": scope, "agent_name": name, "version": row.version,
                            "kind": row.kind, "context_id": row.context_id, "run_id": row.run_id,
                            "input_summary": row.input_summary, "injected": row.injected,
                            "budget_units": row.budget_units, "created_at": row.created_at}
-                          for row, scope, content, name in rows[:PAGE_SIZE]],
-                "next_offset": offset + PAGE_SIZE if len(rows) > PAGE_SIZE else None}
+                          for row, scope, content, name in rows[:limit]],
+                "next_offset": offset + limit if len(rows) > limit else None}
 
 
 def job_view(row):
@@ -253,13 +255,14 @@ def job_view(row):
 
 
 @router.get("/learning")
-def list_learning(request: Request, principal: Reader, offset: int = Query(default=0, ge=0)):
+def list_learning(request: Request, principal: Reader, offset: int = Query(default=0, ge=0),
+                  limit: int = Query(default=PAGE_SIZE, ge=1, le=100)):
     with _db(request).session() as db:
         rows = db.scalars(select(LearningJob).where(LearningJob.tenant_id == principal.tenant_id,
                           LearningJob.owner_id == principal.user_id).order_by(LearningJob.created_at.desc(),
-                          LearningJob.id).offset(offset).limit(PAGE_SIZE + 1)).all()
-        return {"items": [job_view(row) for row in rows[:PAGE_SIZE]],
-                "next_offset": offset + PAGE_SIZE if len(rows) > PAGE_SIZE else None}
+                          LearningJob.id).offset(offset).limit(limit + 1)).all()
+        return {"items": [job_view(row) for row in rows[:limit]],
+                "next_offset": offset + limit if len(rows) > limit else None}
 
 
 @router.post("/learning", status_code=202)

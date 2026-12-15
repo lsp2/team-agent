@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { EmptyView } from '@/components/empty-view'
 import { ScopeBadge } from '@/components/scope-badge'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
-import { TablePagination, TABLE_PAGE_SIZE, tablePageCount, useServerTablePage } from '@/components/table-pagination'
+import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Input } from '@/components/ui/input'
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from '@/components/ui/item'
@@ -20,7 +20,7 @@ export function PlatformMemory({ scope, canWrite }: { scope: string; canWrite: b
   const paging = useServerTablePage(JSON.stringify([search, visibility, status]))
   const serviceKey = ['platform', scope, 'memory'] as const
   const listKey = ['platform', scope, 'memory-agents'] as const
-  const params = new URLSearchParams({ q: search, offset: String(paging.offset), limit: String(TABLE_PAGE_SIZE) })
+  const params = new URLSearchParams({ q: search, offset: String(paging.offset), limit: String(paging.pageSize) })
   if (visibility !== 'all') params.set('visibility', visibility)
   if (status !== 'all') params.set('enabled', status)
   const service = useQuery({ queryKey: serviceKey, queryFn: memoryApi.service })
@@ -78,10 +78,10 @@ export function PlatformMemory({ scope, canWrite }: { scope: string; canWrite: b
               {agent.description && <p className='line-clamp-1 text-xs text-muted-foreground'>{agent.description}</p>}</TableCell>
             <TableCell><ScopeBadge scope={agent.visibility} /></TableCell>
             <TableCell className='text-right'><Switch aria-label={agent.name + '的长期记忆'} checked={agent.enabled}
-              disabled={!canWrite || !agent.editable || updateAgent.isPending}
+              disabled={!canWrite || !current?.enabled || !agent.editable || updateService.isPending || updateAgent.isPending}
               onCheckedChange={(enabled) => updateAgent.mutate({ agent, enabled })} /></TableCell>
           </TableRow>)}</TableBody>
         </Table>}
-    <TablePagination {...paging} pageCount={tablePageCount(agents.data?.total)} pending={agents.isFetching} />
+    <TablePagination {...paging} pageCount={tablePageCount(agents.data?.total, paging.pageSize)} pending={agents.isFetching} />
   </div>
 }

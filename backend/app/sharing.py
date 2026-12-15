@@ -141,6 +141,7 @@ def list_approvals(
     kind: Literal["agent", "team", "knowledge"] | None = None,
     action: Literal["publish", "delete", "unshare"] | None = None,
     offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=100),
 ):
     from app.agents_domain.routes import _db
 
@@ -154,9 +155,9 @@ def list_approvals(
             query = query.where(Approval.kind == kind)
         if action:
             query = query.where(Approval.action == action)
-        rows = db.scalars(query.order_by(Approval.updated_at.desc(), Approval.id).offset(offset).limit(51)).all()
+        rows = db.scalars(query.order_by(Approval.updated_at.desc(), Approval.id).offset(offset).limit(limit + 1)).all()
         users = identities_by_id(db, actor.tenant_id, {u for row in rows for u in (row.applicant_id, row.reviewer_id) if u})
-        return {"items": [view(db, row, users) for row in rows[:50]], "has_more": len(rows) > 50}
+        return {"items": [view(db, row, users) for row in rows[:limit]], "has_more": len(rows) > limit}
 
 
 @router.get("/{approval_id}")

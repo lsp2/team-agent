@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { TablePagination, TABLE_PAGE_SIZE, tablePageCount, useServerTablePage } from '@/components/table-pagination'
+import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { formatTableDate } from '@/lib/table-date'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
@@ -51,7 +51,7 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
 
   const paging = useServerTablePage(JSON.stringify([library.id, query, folderId, selectedDoc?.id, type, indexStatus]))
   const path = libraryPath(library.id)
-  const params = new URLSearchParams({ offset: String(paging.offset), limit: String(TABLE_PAGE_SIZE) })
+  const params = new URLSearchParams({ offset: String(paging.offset), limit: String(paging.pageSize) })
   if (query) params.set('q', query)
   if (folderId) { params.set('folder_id', folderId); params.set('recursive', 'true') }
   if (selectedDoc) params.set('document_id', selectedDoc.id)
@@ -186,7 +186,7 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
         <TableHeader><TableRow><TableHead>文件名</TableHead><TableHead>类型</TableHead><TableHead>检索索引</TableHead><TableHead>大小</TableHead><TableHead>上传时间</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
         <TableBody>{filteredDocs.map((doc) => <TableRow key={doc.id}><TableCell className='max-w-[20rem] truncate font-medium'>{doc.name}</TableCell><TableCell>{doc.content_type}</TableCell><TableCell><StatusBadge tone={indexTones[doc.index_status ?? 'pending'] ?? 'neutral'}>{indexLabels[doc.index_status ?? 'pending'] ?? '未知状态'}</StatusBadge></TableCell><TableCell>{formatSize(doc.size)}</TableCell><TableCell><time dateTime={doc.created_at}>{formatTableDate(doc.created_at)}</time></TableCell><TableCell className='text-right'><div className='flex justify-end gap-1'><DocumentActions name={doc.name} url={documentUrl(library.id, doc.id)} onPreview={() => preview(doc)} />{library.access !== 'read' && <Button size='icon-sm' variant='destructive' aria-label={'删除 ' + doc.name} onClick={() => setDeleteDoc(doc)}><Trash2 className='size-4' /></Button>}</div></TableCell></TableRow>)}</TableBody>
       </Table> : !loadFailed ? <p className='rounded-md border p-4 text-sm text-muted-foreground'>当前条件下没有文档</p> : null}
-      <TablePagination {...paging} pageCount={tablePageCount(listing.data?.total)} pending={listing.isFetching} />
+      <TablePagination {...paging} pageCount={tablePageCount(listing.data?.total, paging.pageSize)} pending={listing.isFetching} />
 
     </section>
 

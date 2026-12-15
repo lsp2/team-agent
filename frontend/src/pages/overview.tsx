@@ -47,7 +47,7 @@ const shortcuts = [
 ]
 
 export function OverviewPage({ data }: { data: OverviewStatus }) {
-  const recent = useLocalTablePage(data.recent_runs, '', 5)
+  const recent = useLocalTablePage(data.recent_runs)
   const browser = useBrowserStatus()
   const { services, usage } = data
   const modelCount = services.model_providers

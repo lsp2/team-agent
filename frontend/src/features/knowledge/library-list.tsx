@@ -1,4 +1,4 @@
-import { TablePagination, TABLE_PAGE_SIZE, tablePageCount, useServerTablePage } from '@/components/table-pagination'
+import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { WithdrawApprovalConfirmation } from '@/features/approvals/withdraw-confirmation'
 import { StatusBadge } from '@/components/status-badge'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
@@ -44,8 +44,8 @@ export function LibraryList({ scope, onOpen, canWrite, canShare }: { scope: stri
   const paging = useServerTablePage([filter, query, permission].join(':'))
   const { offset } = paging
   const libraries = useQuery({
-    queryKey: ['knowledge-library-list', scope, filter, query, permission, offset],
-    queryFn: ({ signal }) => getLibraries({ visibility: filter, q: query, permission, offset, limit: TABLE_PAGE_SIZE }, signal),
+    queryKey: ['knowledge-library-list', scope, filter, query, permission, offset, paging.pageSize],
+    queryFn: ({ signal }) => getLibraries({ visibility: filter, q: query, permission, offset, limit: paging.pageSize }, signal),
   })
   const { items = [], total = 0 } = libraries.data ?? {}
   const { refetch: refresh, isFetching: loading, isError: loadFailed } = libraries
@@ -115,7 +115,7 @@ export function LibraryList({ scope, onOpen, canWrite, canShare }: { scope: stri
           </TableRow>)}</TableBody>
         </Table>
       ) : <EmptyView text='没有符合条件的知识库' />}
-      <TablePagination {...paging} pageCount={tablePageCount(total)} pending={loading} />
+      <TablePagination {...paging} pageCount={tablePageCount(total, paging.pageSize)} pending={loading} />
     </section>
 
     {withdrawing?.withdraw_approval_id && <WithdrawApprovalConfirmation id={withdrawing.withdraw_approval_id}

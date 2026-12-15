@@ -5,7 +5,7 @@ import { useRef, useState } from 'react'
 import { EmptyView } from '@/components/empty-view'
 import { StatusBadge } from '@/components/status-badge'
 import { formatTableDate } from '@/lib/table-date'
-import { TablePagination, TABLE_PAGE_SIZE, useServerTablePage } from '@/components/table-pagination'
+import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { ScopeBadge } from '@/components/scope-badge'
@@ -30,10 +30,10 @@ export function AgentSkillGroups({ scope }: { scope: string }) {
   const trigger = useRef<HTMLButtonElement>(null)
   const paging = useServerTablePage([group, visibility, bindingFilter].join(':'))
   const groups = useQuery({
-    queryKey: ['skill-agents', scope, group, visibility, bindingFilter, paging.offset],
+    queryKey: ['skill-agents', scope, group, visibility, bindingFilter, paging.offset, paging.pageSize],
     queryFn: () => skillsApi.agents(bindingFilter, {
       kind: group, ...(visibility !== 'all' ? { source: visibility } : {}),
-      offset: String(paging.offset), limit: String(TABLE_PAGE_SIZE),
+      offset: String(paging.offset), limit: String(paging.pageSize),
     }),
   })
   const templates = group === 'templates'
@@ -75,7 +75,7 @@ export function AgentSkillGroups({ scope }: { scope: string }) {
         </div></TableCell>
       </TableRow>)}</TableBody>
     </Table> : <EmptyView text={'当前筛选下暂无' + groupName} />)}
-    <TablePagination {...paging} pageCount={Math.max(1, Math.ceil((groups.data?.total ?? 0) / TABLE_PAGE_SIZE))} pending={groups.isFetching} />
+    <TablePagination {...paging} pageCount={tablePageCount(groups.data?.total, paging.pageSize)} pending={groups.isFetching} />
     {withdrawing?.withdraw_approval_id && <WithdrawApprovalConfirmation id={withdrawing.withdraw_approval_id}
       name={withdrawing.name} scope={scope} publication={withdrawing.pending_action === 'publish'}
       close={() => setWithdrawing(undefined)} />}
@@ -93,9 +93,9 @@ function AgentSkillsDialog({ target, scope, close, restoreFocus }: {
   const [source, setSource] = useState('all')
   const paging = useServerTablePage(source)
   const bindings = useQuery({
-    queryKey: ['skill-agent-bindings', scope, target.id, source, paging.offset],
+    queryKey: ['skill-agent-bindings', scope, target.id, source, paging.offset, paging.pageSize],
     queryFn: () => skillsApi.agentSkills(target.id, {
-      ...(source !== 'all' ? { source } : {}), offset: String(paging.offset), limit: String(TABLE_PAGE_SIZE),
+      ...(source !== 'all' ? { source } : {}), offset: String(paging.offset), limit: String(paging.pageSize),
     }),
   })
   const rows = bindings.data?.items ?? []
@@ -131,7 +131,7 @@ function AgentSkillsDialog({ target, scope, close, restoreFocus }: {
           ))}</TableBody>
         </Table>
       </ScrollArea> : <EmptyView text='暂无结果' />)}
-      <TablePagination {...paging} pageCount={Math.max(1, Math.ceil((bindings.data?.total ?? 0) / TABLE_PAGE_SIZE))} pending={bindings.isFetching} />
+      <TablePagination {...paging} pageCount={tablePageCount(bindings.data?.total, paging.pageSize)} pending={bindings.isFetching} />
     </DialogContent>
   </Dialog>
 }

@@ -1,4 +1,4 @@
-import { TablePagination, TABLE_PAGE_SIZE, useServerTablePage } from '@/components/table-pagination'
+import { TablePagination, useServerTablePage } from '@/components/table-pagination'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, ChevronRight, Download, Ellipsis, Folder, FolderInput, FolderPlus, Home, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react'
 import { Fragment, lazy, Suspense, useEffect, useRef, useState, type DragEvent, type HTMLAttributes } from 'react'
@@ -117,8 +117,8 @@ export function PersonalFilesPage({ selectedFolder, writable, canAddToKnowledge 
 
   const paging = useServerTablePage(JSON.stringify([parent, query, sort, reverse]))
   const listing = useQuery({
-    queryKey: ['personal-files', 'entries', parent, query, sort, reverse, paging.offset],
-    queryFn: ({ signal }) => personalFiles.list(parent, query, sort, reverse, paging.offset, signal, TABLE_PAGE_SIZE),
+    queryKey: ['personal-files', 'entries', parent, query, sort, reverse, paging.offset, paging.pageSize],
+    queryFn: ({ signal }) => personalFiles.list(parent, query, sort, reverse, paging.offset, signal, paging.pageSize),
   })
   const items = listing.data?.items ?? []
   const itemIds = new Set(items.map((item) => item.id))

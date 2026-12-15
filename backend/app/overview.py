@@ -21,6 +21,7 @@ from .skills_domain.models import SkillRecord
 from .skills_domain.routes import _principal_visible
 
 router = APIRouter(prefix="/overview", tags=["overview"])
+RECENT_RUNS_LIMIT = 60
 
 
 def count(db, model, *filters):
@@ -66,13 +67,13 @@ def summarize(db, principal, *, object_store):
         chat_status = case((~active_lease(cutoff) & (ChatTurn.status == "running"), "interrupted"), else_=ChatTurn.status)
         chat_rows = db.execute(chats.with_only_columns(
             ChatTurn.id, ChatSession.title, ChatSession.agent_name, chat_status, ChatTurn.created_at,
-        ).order_by(ChatTurn.created_at.desc(), ChatTurn.id).limit(8))
+        ).order_by(ChatTurn.created_at.desc(), ChatTurn.id).limit(RECENT_RUNS_LIMIT))
         runs = [_run_view(row, "chat") for row in chat_rows]
         task_rows = db.execute(jobs.with_only_columns(
             AutomationRun.id, AutomationTask.name, AutomationTask.agent_name, AutomationRun.status, AutomationRun.started_at,
-        ).order_by(AutomationRun.started_at.desc(), AutomationRun.id).limit(8))
+        ).order_by(AutomationRun.started_at.desc(), AutomationRun.id).limit(RECENT_RUNS_LIMIT))
         runs.extend(_run_view(row, "automation") for row in task_rows)
-        runs = sorted(runs, key=lambda row: (row["at"], row["id"]), reverse=True)[:8]
+        runs = sorted(runs, key=lambda row: (row["at"], row["id"]), reverse=True)[:RECENT_RUNS_LIMIT]
 
         context = ChatTurn.context_usage
         values = db.execute(chats.with_only_columns(

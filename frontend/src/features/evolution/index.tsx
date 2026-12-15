@@ -1,4 +1,4 @@
-import { TablePagination } from '@/components/table-pagination'
+import { TablePagination, TABLE_PAGE_SIZE } from '@/components/table-pagination'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { useDeferredValue, useState, type ReactNode } from 'react'
@@ -47,6 +47,7 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
   const [filter, setFilter] = useState('all')
   const [status, setStatus] = useState('all')
   const [search, setSearch] = useState('')
+  const [pageSize, setPageSize] = useState<number>(TABLE_PAGE_SIZE)
   const [offset, setOffset] = useState(0)
   const [experienceFilter, setExperienceFilter] = useState('')
   const [operation, setOperation] = useState<Operation>()
@@ -60,21 +61,21 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
     queryKey: [...root, 'directions'], queryFn: ({ signal }) => get<{ items: Direction[] }>('/directions', signal),
   })
   const experience = useQuery({
-    queryKey: [...root, 'experiences', tab, q, filter, status, offset],
+    queryKey: [...root, 'experiences', tab, q, filter, status, offset, pageSize],
     queryFn: ({ signal }) => get<Page<Experience>>('/experiences?' + new URLSearchParams({
-      view: tab, q, scope: filter, status, offset: String(offset),
+      view: tab, q, scope: filter, status, offset: String(offset), limit: String(pageSize),
     }), signal),
     enabled: expTab,
     refetchInterval: tab === 'review' ? 6000 : false,
   })
   const jobs = useQuery({
-    queryKey: [...root, 'learning', offset], queryFn: ({ signal }) => get<Page<Job>>('/learning?offset=' + offset, signal),
+    queryKey: [...root, 'learning', offset, pageSize], queryFn: ({ signal }) => get<Page<Job>>('/learning?' + new URLSearchParams({ offset: String(offset), limit: String(pageSize) }), signal),
     enabled: tab === 'learning' || (tab === 'records' && records === 'jobs'),
     refetchInterval: (query) => query.state.data?.items.some((job) => job.status === 'queued' || job.status === 'running') ? 2500 : false,
   })
   const history = useQuery({
-    queryKey: [...root, 'usage', offset, experienceFilter], queryFn: ({ signal }) => get<Page<Usage>>('/usage?' + new URLSearchParams({
-      offset: String(offset), ...(experienceFilter ? { experience_id: experienceFilter } : {}),
+    queryKey: [...root, 'usage', offset, experienceFilter, pageSize], queryFn: ({ signal }) => get<Page<Usage>>('/usage?' + new URLSearchParams({
+      offset: String(offset), limit: String(pageSize), ...(experienceFilter ? { experience_id: experienceFilter } : {}),
     }), signal),
     enabled: tab === 'records' && records === 'usage',
   })
@@ -162,8 +163,9 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
         canEdit={canConfigure && canWrite} busy={mutation.isPending} mutate={mutate} />
       : tab === 'records' && records === 'usage' ? <UsageTable rows={history.data?.items ?? []} open={setUsed} />
       : <JobsTable rows={jobs.data?.items ?? []} agentNames={agentNames} canWrite={canWrite} busy={mutation.isPending} mutate={mutate} />}
-    {tab !== 'settings' && <TablePagination page={offset / 30} hasNext={next != null} pending={active.isFetching}
-      onPageChange={page => setOffset(page * 30)} />}
+    {tab !== 'settings' && <TablePagination page={offset / pageSize} pageSize={pageSize}
+      onPageSizeChange={(size) => { setPageSize(size); setOffset(0) }} hasNext={next != null} pending={active.isFetching}
+      onPageChange={page => setOffset(page * pageSize)} />}
     {operation && <ExperienceDialog operation={operation} agents={agentList}
       teamAgents={agentList.filter((agent) => agent.visibility === 'team')} directions={directions.data?.items ?? []}
       mutate={mutate} busy={mutation.isPending} close={() => setOperation(undefined)} />}

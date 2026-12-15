@@ -1,4 +1,4 @@
-import { TablePagination, TABLE_PAGE_SIZE, tablePageCount, useServerTablePage } from '@/components/table-pagination'
+import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { WithdrawApprovalConfirmation } from '@/features/approvals/withdraw-confirmation'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { TableRowActions } from '@/components/table-row-actions'
@@ -44,7 +44,7 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
   const templates = group === 'templates'
   const groupName = templates ? '模板' : '智能体'
   const paging = useServerTablePage([group, visibility, status, search].join(':'))
-  const params = new URLSearchParams({ kind: group, q: search, offset: String(paging.offset), limit: String(TABLE_PAGE_SIZE) })
+  const params = new URLSearchParams({ kind: group, q: search, offset: String(paging.offset), limit: String(paging.pageSize) })
   if (visibility !== 'all') params.set('source', visibility)
   if (status !== 'all') params.set('status', status)
   const list = useQuery({ queryKey: [...listKey, 'page', params.toString()], queryFn: () => agentApi.page(params) })
@@ -127,7 +127,7 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
       )}
       {confirming?.withdraw_approval_id && <WithdrawApprovalConfirmation id={confirming.withdraw_approval_id}
         name={confirming.name} scope={scope} publication={confirming.pending_action === 'publish'} close={() => setConfirming(undefined)} />}
-      <TablePagination {...paging} pageCount={tablePageCount(list.data?.total)} pending={list.isFetching} />
+      <TablePagination {...paging} pageCount={tablePageCount(list.data?.total, paging.pageSize)} pending={list.isFetching} />
       {confirming && !confirming.withdraw_approval_id && <DeleteConfirmation
         title={isTemplate(confirming.visibility) ? '删除模板' : '删除智能体'}
         name={confirming.name}

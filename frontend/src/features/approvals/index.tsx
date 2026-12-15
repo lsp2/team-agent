@@ -1,4 +1,4 @@
-import { TablePagination } from '@/components/table-pagination'
+import { TablePagination, useServerTablePage } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
@@ -52,13 +52,14 @@ export function ApprovalsPage({ scope, canReview }: { scope: string; canReview: 
   const [kind, setKind] = useState('all')
   const [action, setAction] = useState('all')
   const effectiveStatus = group === 'pending' ? 'pending' : status
-  const [page, setPage] = useState(0)
+  const paging = useServerTablePage()
+  const { page, pageSize, offset, onPageChange: setPage } = paging
   const [selected, setSelected] = useState<string>()
   const [note, setNote] = useState('')
   const list = useQuery({
-    queryKey: ['approvals', scope, effectiveStatus, kind, action, page],
+    queryKey: ['approvals', scope, effectiveStatus, kind, action, page, pageSize],
     queryFn: () => {
-      const params = new URLSearchParams({ offset: String(page * 50) })
+      const params = new URLSearchParams({ offset: String(offset), limit: String(pageSize) })
       if (effectiveStatus !== 'all') params.set('status', effectiveStatus)
       if (kind !== 'all') params.set('kind', kind)
       if (action !== 'all') params.set('action', action)
@@ -130,7 +131,7 @@ export function ApprovalsPage({ scope, canReview }: { scope: string; canReview: 
         </TableRow>)}</TableBody>
       </Table>
     </> : <EmptyView text='当前没有审批记录' />)}
-    <TablePagination page={page} hasNext={!!list.data?.has_more} pending={list.isFetching} onPageChange={setPage} />
+    <TablePagination {...paging} hasNext={!!list.data?.has_more} pending={list.isFetching} />
     {selected && <Sheet open onOpenChange={(open) => { if (!open && !decision.isPending) setSelected(undefined) }}>
       <SheetContent side='right' className='gap-0 sm:max-w-lg' showCloseButton={!decision.isPending}>
         <SheetHeader className='shrink-0 border-b'>

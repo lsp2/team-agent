@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { TablePagination, TABLE_PAGE_SIZE, tablePageCount, useServerTablePage } from '@/components/table-pagination'
+import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { useId, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { Panel } from '@/components/panel'
@@ -22,8 +22,8 @@ export function SettingsPanel({ scope, config, providers, canEdit, busy, mutate 
   const [addingDirection, setAddingDirection] = useState(false)
   const paging = useServerTablePage()
   const listing = useQuery({
-    queryKey: ['evolution', scope, 'directions-page', paging.offset],
-    queryFn: ({ signal }) => get<{ items: Direction[]; total: number }>('/directions?limit=' + TABLE_PAGE_SIZE + '&offset=' + paging.offset, signal),
+    queryKey: ['evolution', scope, 'directions-page', paging.offset, paging.pageSize],
+    queryFn: ({ signal }) => get<{ items: Direction[]; total: number }>('/directions?limit=' + paging.pageSize + '&offset=' + paging.offset, signal),
   })
   const directions = listing.data?.items ?? []
   const models = providers.find((item) => item.id === vendor)?.models ?? []
@@ -56,7 +56,7 @@ export function SettingsPanel({ scope, config, providers, canEdit, busy, mutate 
           <TableCell>{methods[row.method]}</TableCell><TableCell className='whitespace-normal'>{row.description}</TableCell>
         </TableRow>)}</TableBody>
       </Table> : listing.isFetching ? <p role='status' className='text-sm text-muted-foreground'>正在加载学习方向…</p> : <TableEmptyState />}
-      <TablePagination {...paging} pageCount={tablePageCount(listing.data?.total)} pending={listing.isFetching} />
+      <TablePagination {...paging} pageCount={tablePageCount(listing.data?.total, paging.pageSize)} pending={listing.isFetching} />
     </Panel>
     {addingDirection && <DirectionDialog busy={busy} mutate={mutate} close={() => setAddingDirection(false)} />}
   </div>

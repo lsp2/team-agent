@@ -1,4 +1,4 @@
-import { TablePagination, TABLE_PAGE_SIZE, tablePageCount, useServerTablePage } from '@/components/table-pagination'
+import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { WithdrawApprovalConfirmation } from '@/features/approvals/withdraw-confirmation'
 import { UserDisplay, type UserIdentity } from '@/components/user-display'
 import { publicationFilterOptions } from '@/features/agents/list-filters'
@@ -63,7 +63,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
   const [category, setCategory] = useState('all')
   const [dispatch, setDispatch] = useState('all')
   const paging = useServerTablePage([visibility, status, category, dispatch].join(':'))
-  const params = new URLSearchParams({ offset: String(paging.offset), limit: String(TABLE_PAGE_SIZE) })
+  const params = new URLSearchParams({ offset: String(paging.offset), limit: String(paging.pageSize) })
   if (visibility !== 'all') params.set('source', visibility)
   if (status !== 'all') params.set('status', status)
   if (category !== 'all') params.set('category', category.slice('category:'.length))
@@ -185,7 +185,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
       )}
       {confirming?.withdraw_approval_id && <WithdrawApprovalConfirmation id={confirming.withdraw_approval_id}
         name={confirming.name} scope={scope} publication={confirming.pending_action === 'publish'} close={() => setConfirming(undefined)} />}
-      <TablePagination {...paging} pageCount={tablePageCount(teams.data?.total)} pending={teams.isFetching} />
+      <TablePagination {...paging} pageCount={tablePageCount(teams.data?.total, paging.pageSize)} pending={teams.isFetching} />
       {confirming && !confirming.withdraw_approval_id && <DeleteConfirmation title='删除专家团' name={confirming.name}
         consequence={confirming.delete_mode === 'approval'
           ? '管理员通过审核后删除此团队版。' : '成员智能体将保留。'}

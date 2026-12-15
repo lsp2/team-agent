@@ -83,9 +83,9 @@ export function PlatformAuditPolicy({ scope, canWrite }: { scope: string; canWri
         onCheckedChange={(enabled) => setDraft({ ...current, enabled })} /></ItemActions>
     </Item>
     <div className='grid gap-4 md:grid-cols-2'>
-      <AuditOptions label='类型' options={kinds} selected={current.kinds} disabled={disabled}
+      <AuditOptions label='类型' options={kinds} selected={current.kinds} disabled={disabled || !current.enabled}
         onChange={(value) => setDraft({ ...current, kinds: value })} />
-      <AuditOptions label='操作域' options={domains} selected={current.domains} disabled={disabled}
+      <AuditOptions label='操作域' options={domains} selected={current.domains} disabled={disabled || !current.enabled}
         onChange={(value) => setDraft({ ...current, domains: value })} />
     </div>
     {canWrite && <div className='flex justify-end gap-2'>

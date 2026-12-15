@@ -1,4 +1,4 @@
-import { TablePagination } from '@/components/table-pagination'
+import { TablePagination, TABLE_PAGE_SIZE } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { UsernameAvatar } from '@/components/username-avatar'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
@@ -46,6 +46,7 @@ export function UserDirectoryPage({ session, sessionClient }: {
   const queryClient = useQueryClient()
   const [role, setRole] = useState('all')
   const [enabled, setEnabled] = useState('all')
+  const [pageSize, setPageSize] = useState<number>(TABLE_PAGE_SIZE)
   const [cursors, setCursors] = useState([''])
   const cursor = cursors[cursors.length - 1]
   const [removing, setRemoving] = useState<DirectoryUser>()
@@ -55,9 +56,9 @@ export function UserDirectoryPage({ session, sessionClient }: {
   const mayUpdate = hasPermission(session, 'identity.update_user_status')
   const [editor, setEditor] = useState<Editor>()
   const directory = useQuery({
-    queryKey: [...usersKey, cursor, role, enabled],
+    queryKey: [...usersKey, cursor, role, enabled, pageSize],
     queryFn: ({ signal }) => {
-      const params = new URLSearchParams()
+      const params = new URLSearchParams({ limit: String(pageSize) })
       if (cursor) params.set('after', cursor)
       if (role !== 'all') params.set('role', role.slice('role:'.length))
       if (enabled !== 'all') params.set('enabled', String(enabled === 'enabled'))
@@ -202,7 +203,8 @@ export function UserDirectoryPage({ session, sessionClient }: {
       {ready && users.length === 0 && (
         <p className='text-sm text-muted-foreground'>暂无结果</p>
       )}
-      <TablePagination page={cursors.length - 1} hasNext={!!directory.data?.next_cursor} pending={directory.isFetching}
+      <TablePagination page={cursors.length - 1} pageSize={pageSize}
+        onPageSizeChange={(size) => { setPageSize(size); setCursors(['']) }} hasNext={!!directory.data?.next_cursor} pending={directory.isFetching}
         onPageChange={page => page < cursors.length - 1 ? changePage() : changePage(directory.data?.next_cursor ?? undefined)} />
       {removing && <DeleteConfirmation title='删除用户' name={removing.display_name + '（' + removing.username + '）'}
         consequence='此账号的会话将立即失效，已有业务资料会保留。'

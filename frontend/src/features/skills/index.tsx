@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { formatTableDate } from '@/lib/table-date'
 import { UserDisplay } from '@/components/user-display'
-import { TablePagination, TABLE_PAGE_SIZE, useServerTablePage } from '@/components/table-pagination'
+import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
@@ -139,7 +139,7 @@ export function SkillsPage({ scope, canWrite, canShare, canManage }: {
             {!section.query.data.items.length && <TableRow><TableCell colSpan={5} className='h-24 text-center text-muted-foreground'>暂无结果</TableCell></TableRow>}
           </TableBody>
         </Table>}
-        <TablePagination {...section.paging} pageCount={Math.max(1, Math.ceil((section.query.data?.total ?? 0) / TABLE_PAGE_SIZE))}
+        <TablePagination {...section.paging} pageCount={tablePageCount(section.query.data?.total, section.paging.pageSize)}
           pending={section.query.isFetching} />
       </section>)}
     </TabsContent>
@@ -184,9 +184,9 @@ export function SkillsPage({ scope, canWrite, canShare, canManage }: {
 function useSkillSection(scope: string, title: string, enabled: boolean, filter: string, publisher?: string, q = '') {
   const paging = useServerTablePage(filter + ':' + q)
   const query = useQuery({
-    queryKey: ['skills', scope, publisher ?? 'personal', filter, q, paging.offset],
+    queryKey: ['skills', scope, publisher ?? 'personal', filter, q, paging.offset, paging.pageSize],
     queryFn: () => skillsApi.list(filter, publisher ? 'hub' : 'personal', {
-      q, offset: String(paging.offset), limit: String(TABLE_PAGE_SIZE), ...(publisher ? { publisher } : {}),
+      q, offset: String(paging.offset), limit: String(paging.pageSize), ...(publisher ? { publisher } : {}),
     }),
     enabled,
   })

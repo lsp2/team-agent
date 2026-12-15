@@ -1,4 +1,4 @@
-import { TablePagination, TABLE_PAGE_SIZE, tablePageCount, useServerTablePage } from '@/components/table-pagination'
+import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { Eye, Pencil, Plus, Trash2 } from 'lucide-react'
@@ -47,7 +47,7 @@ export function RolePermissionsPage({ session, sessionClient }: {
   const trigger = useRef<HTMLButtonElement>(null)
   const createButton = useRef<HTMLButtonElement>(null)
   const paging = useServerTablePage(kind)
-  const params = new URLSearchParams({ offset: String(paging.offset), limit: String(TABLE_PAGE_SIZE) })
+  const params = new URLSearchParams({ offset: String(paging.offset), limit: String(paging.pageSize) })
   if (kind !== 'all') params.set('kind', kind)
   const roles = useQuery({
     queryKey: [...rolesKey, params.toString()],
@@ -164,7 +164,7 @@ export function RolePermissionsPage({ session, sessionClient }: {
           </DialogContent>
         </Dialog>
       )}
-      <TablePagination {...paging} pageCount={tablePageCount(roles.data?.total)} pending={roles.isFetching} />
+      <TablePagination {...paging} pageCount={tablePageCount(roles.data?.total, paging.pageSize)} pending={roles.isFetching} />
       {removing && <DeleteConfirmation title='删除角色' name={roleLabel(removing.slug)}
         consequence='删除后，用户管理将不再提供此角色。'
         close={() => setRemoving(undefined)} remove={() => remove(removing)} restoreFocus={restoreFocus} />}

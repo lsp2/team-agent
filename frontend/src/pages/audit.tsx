@@ -1,4 +1,4 @@
-import { TablePagination } from '@/components/table-pagination'
+import { TablePagination, TABLE_PAGE_SIZE } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { UserDisplay, type UserIdentity } from '@/components/user-display'
 import { useQuery, type QueryClient } from '@tanstack/react-query'
@@ -76,14 +76,15 @@ export function AuditPage({ sessionClient }: { sessionClient: QueryClient }) {
   const [kind, setKind] = useState('all')
   const [domain, setDomain] = useState('all')
   const [range, setRange] = useState<DateRange>()
+  const [pageSize, setPageSize] = useState<number>(TABLE_PAGE_SIZE)
   const [cursors, setCursors] = useState([''])
   const cursor = cursors[cursors.length - 1]
   const start = range?.from ? startOfDay(range.from).toISOString() : ''
   const end = range?.from ? endOfDay(range.to ?? range.from).toISOString() : ''
   const audit = useQuery({
-    queryKey: [...auditKey, cursor, kind, domain, start, end],
+    queryKey: [...auditKey, cursor, kind, domain, start, end, pageSize],
     queryFn: ({ signal }) => {
-      const params = new URLSearchParams({ limit: '25' })
+      const params = new URLSearchParams({ limit: String(pageSize) })
       if (cursor) params.set('before', cursor)
       if (kind !== 'all') params.set('kind', kind)
       if (domain !== 'all') params.set('domain', domain)
@@ -166,7 +167,8 @@ export function AuditPage({ sessionClient }: { sessionClient: QueryClient }) {
           ))}</TableBody>
         </Table>
       )}
-      <TablePagination page={cursors.length - 1} hasNext={!!audit.data?.next_cursor} pending={audit.isFetching}
+      <TablePagination page={cursors.length - 1} pageSize={pageSize}
+        onPageSizeChange={(size) => { setPageSize(size); setCursors(['']) }} hasNext={!!audit.data?.next_cursor} pending={audit.isFetching}
         onPageChange={page => page < cursors.length - 1 ? changePage() : changePage(audit.data?.next_cursor ?? undefined)} />
     </section>
   )

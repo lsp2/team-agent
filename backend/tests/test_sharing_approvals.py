@@ -87,6 +87,12 @@ def test_pending_submission_is_locked_and_only_reviewer_can_publish(client):
     assert api.put(path, json={"version": failed["version"], "name": "Revised"}).json()["status"] == "pending"
     assert decide(api, latest(api, row["id"])).status_code == 200
     assert api.get(path, headers=headers("viewer")).json()["status"] == "published"
+    first = api.get("/approvals", params={"limit": 1}, headers=headers("admin")).json()
+    assert len(first["items"]) == 1 and first["has_more"]
+    second = api.get("/approvals", params={"limit": 1, "offset": 1}, headers=headers("admin")).json()
+    assert second["items"][0]["id"] == original["id"] and not second["has_more"]
+    all_rows = api.get("/approvals", params={"limit": 60}, headers=headers("admin")).json()
+    assert len(all_rows["items"]) == 2 and not all_rows["has_more"]
     result = api.get(path, headers=headers("peer")).json()
     assert result["can_edit"] and result["can_delete"]
     assert not api.get(path, headers=headers("owner")).json()["can_edit"]

@@ -1,4 +1,4 @@
-import { TablePagination } from '@/components/table-pagination'
+import { TablePagination, useLocalTablePage } from '@/components/table-pagination'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronDown, FileText, Search } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
@@ -13,7 +13,6 @@ import { EmptyView } from '@/components/empty-view'
 import { searchLibraries, type SearchHit } from './api'
 import { DocumentActions, previewSearchHit } from './document-actions'
 
-const pageSize = 4
 
 export function DocumentSearch({ scope, libraryId, folderId, documentId, selection, onPreview }: {
   scope: string
@@ -78,10 +77,9 @@ export function DocumentSearch({ scope, libraryId, folderId, documentId, selecti
 export function SearchResults({ hits, partial, global, keyword, onPreview }: {
   hits: SearchHit[]; partial: boolean; global?: boolean; keyword: string; onPreview: (hit: SearchHit) => void
 }) {
-  const [page, setPage] = useState(0)
   const [expanded, setExpanded] = useState<string>()
-  const pages = Math.ceil(hits.length / pageSize)
-  const activePage = Math.max(0, Math.min(page, pages - 1))
+  const page = useLocalTablePage(hits, keyword)
+  const { page: activePage, pageSize, onPageChange, onPageSizeChange } = page.pagination
   if (!hits.length) return <EmptyView text={partial ? '部分文档正在建立索引，请稍后再查。' : '没有匹配的片段，可尝试更换关键词。'} />
 
   return (
@@ -90,7 +88,7 @@ export function SearchResults({ hits, partial, global, keyword, onPreview }: {
         <span role='status'>显示 {activePage * pageSize + 1}–{Math.min((activePage + 1) * pageSize, hits.length)} / {hits.length} 条片段</span>
         {partial && <Badge variant='outline'>部分文档仍在索引</Badge>}
       </div>
-      {hits.slice(activePage * pageSize, (activePage + 1) * pageSize).map((hit, index) => {
+      {page.rows.map((hit, index) => {
         const key = hit.document_id + '-' + (hit.passage_number ?? index)
         const open = expanded === key
         const source = previewSearchHit(hit)
@@ -127,7 +125,9 @@ export function SearchResults({ hits, partial, global, keyword, onPreview }: {
           </Collapsible>
         )
       })}
-      <TablePagination page={activePage} pageCount={pages} onPageChange={(next) => { setPage(next); setExpanded(undefined) }} />
+      <TablePagination {...page.pagination}
+        onPageChange={(next) => { onPageChange(next); setExpanded(undefined) }}
+        onPageSizeChange={(size) => { onPageSizeChange(size); setExpanded(undefined) }} />
     </div>
   )
 }

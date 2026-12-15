@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { TablePagination, TABLE_PAGE_SIZE, tablePageCount, useLocalTablePage, useServerTablePage } from '@/components/table-pagination'
+import { TablePagination, tablePageCount, useLocalTablePage, useServerTablePage } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { formatTableDate } from '@/lib/table-date'
 import { useEffect, useId, useState, type FormEvent } from 'react'
@@ -61,7 +61,7 @@ export function GrantsPanel({ library }: { library: Library }) {
   const [permissionFilter, setPermissionFilter] = useState('all')
   const [expiryFilter, setExpiryFilter] = useState('all')
   const paging = useServerTablePage(JSON.stringify([library.id, subjectFilter, permissionFilter, expiryFilter]))
-  const params = new URLSearchParams({ offset: String(paging.offset), limit: String(TABLE_PAGE_SIZE) })
+  const params = new URLSearchParams({ offset: String(paging.offset), limit: String(paging.pageSize) })
   if (subjectFilter !== 'all') params.set('subject', subjectFilter)
   if (permissionFilter !== 'all') params.set('permission', permissionFilter)
   if (expiryFilter !== 'all') params.set('expiry', expiryFilter)
@@ -118,7 +118,7 @@ export function GrantsPanel({ library }: { library: Library }) {
       <TableRefresh busy={loading} refresh={() => void refresh()} />
     </div>
     {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载授权…</p> : items.length ? <Table><TableHeader><TableRow><TableHead>主体</TableHead><TableHead>权限</TableHead><TableHead>到期时间</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader><TableBody>{items.map((grant) => <TableRow key={grant.subject_type + ':' + grant.subject_id}><TableCell>{grant.subject_type === 'user' ? '用户' : '智能体'} · <span title={grant.subject_id}>{grant.subject_name ?? grant.subject_id}</span></TableCell><TableCell>{libraryPermissionLabels[grant.permission]}</TableCell><TableCell>{grant.expires_at ? formatTableDate(grant.expires_at) : '永久'}</TableCell><TableCell className='text-right'><Button variant='outline' size='sm' onClick={() => void revoke(grant)}>撤销授权</Button></TableCell></TableRow>)}</TableBody></Table> : failed ? <Button variant='outline' onClick={() => void refresh()}>重新加载授权列表</Button> : <EmptyView text='当前筛选下暂无授权记录' />}
-    <TablePagination {...paging} pageCount={tablePageCount(total)} pending={loading} />
+    <TablePagination {...paging} pageCount={tablePageCount(total, paging.pageSize)} pending={loading} />
     <Dialog open={dialogOpen} onOpenChange={(open) => { if (!adding) setDialogOpen(open) }}>
       <DialogContent showCloseButton={!adding} className='flex max-h-[calc(100dvh-2rem)] min-w-0 flex-col sm:max-w-lg'>
         <DialogHeader>
