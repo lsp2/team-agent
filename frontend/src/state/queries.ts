@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import type { UserIdentity } from '@/components/user-display'
 
 export interface WorkspaceModule {
@@ -52,6 +52,7 @@ export function useOverview(scope: string, enabled: boolean) {
 export function useOverviewUsage(scope: string, range: UsageRange) {
   return useQuery({
     queryKey: ['overview', scope, 'usage', range],
+    placeholderData: keepPreviousData,
     queryFn: ({ signal }) => getJson<OverviewUsage>('/overview/usage?range=' + range, signal),
   })
 }

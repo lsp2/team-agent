@@ -148,7 +148,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     if (route === 'overview') {
       if (!can('platform.read')) return <Alert><AlertDescription>当前角色无法查看平台概览</AlertDescription></Alert>
       if (overview.isPending) return <Skeleton className='h-56 w-full' aria-label='正在加载概览' />
-      if (overview.isError) return <Alert variant='destructive'>
+      if (overview.isError && !overview.data) return <Alert variant='destructive'>
         <AlertTitle>无法加载概览</AlertTitle>
         <AlertDescription><Button size='sm' variant='outline' onClick={() => void overview.refetch()}>重新加载</Button></AlertDescription>
       </Alert>

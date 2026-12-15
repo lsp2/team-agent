@@ -12,7 +12,6 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 
 const metrics = [
@@ -41,7 +40,7 @@ const chartKeys = [
 function UsageChart({ metric, points, total }: {
   metric: (typeof chartKeys)[number]
   points: UsagePoint[]
-  total: number
+  total?: number
 }) {
   const { key, title, label, light, dark } = metric
   const config = { [key]: { label, theme: { light, dark } } } satisfies ChartConfig
@@ -60,7 +59,7 @@ function UsageChart({ metric, points, total }: {
     <Card className='min-w-0 shadow'>
       <CardHeader>
         <CardTitle>{title}</CardTitle>
-        <CardDescription className='text-2xl font-semibold tabular-nums text-foreground'>{number.format(total)}</CardDescription>
+        <CardDescription className='text-2xl font-semibold tabular-nums text-foreground'>{total == null ? '—' : number.format(total)}</CardDescription>
       </CardHeader>
       <CardContent>
         <ChartContainer config={config} className='h-56 w-full'>
@@ -115,17 +114,13 @@ export function OverviewPage({ scope, data }: { scope: string; data: OverviewSta
           </Select>
         </div>
         {usage.isError && <Alert variant='destructive'><AlertDescription>无法加载平台用量。</AlertDescription></Alert>}
-        <div className='grid min-w-0 gap-4 lg:grid-cols-2'>
-          {usage.isPending && chartKeys.map(({ key }) => <Skeleton key={key} className='h-80 w-full' />)}
-          {report && chartKeys.map((metric) => (
-            <UsageChart key={metric.key} metric={metric} points={report.series} total={report.totals[metric.key]} />
+        <div className='grid min-w-0 gap-4 lg:grid-cols-2' aria-busy={usage.isFetching}>
+          {chartKeys.map((metric) => (
+            <UsageChart key={metric.key} metric={metric} points={report?.series ?? []} total={report?.totals[metric.key]} />
           ))}
         </div>
-        {report && (report.totals.historical_samples > 0 || report.totals.estimated_requests > 0) && (
-          <p className='text-xs text-muted-foreground'>
-            {report.totals.estimated_requests > 0 && number.format(report.totals.estimated_requests) + ' 次请求的 Token 为估算。'}
-            {report.totals.historical_samples > 0 && '历史对话仅保留各轮最后一次 Token 用量，历史请求数未计入。'}
-          </p>
+        {report && report.totals.estimated_requests > 0 && (
+          <p className='text-xs text-muted-foreground'>{number.format(report.totals.estimated_requests)} 次请求的 Token 为估算。</p>
         )}
 
         <section className='min-w-0 space-y-4' aria-labelledby='overview-user-usage'>
