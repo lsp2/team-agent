@@ -19,6 +19,19 @@ export type DataConfiguration = {
 }
 export type DataRelease = BrowserRelease & { tool_count: number; fingerprint: string; package_revision?: string; configuration: DataConfiguration }
 export type DataConnection = { version: string; fingerprint: string | null; packageRevision?: string; privateCatalog?: boolean }
+const releaseVersionPattern = /^\d+\.\d+\.\d+$/
+
+export function dataExtensionNeedsUpdate(connection?: DataConnection | null, release?: DataRelease) {
+  const installed = connection?.version
+  const latest = release?.version
+  if (!installed || !latest || !releaseVersionPattern.test(installed) || !releaseVersionPattern.test(latest)) return false
+
+  const installedParts = installed.split('.').map(Number)
+  const latestParts = latest.split('.').map(Number)
+  const firstDifference = installedParts.findIndex((part, index) => part !== latestParts[index])
+  return firstDifference >= 0 && installedParts[firstDifference] < latestParts[firstDifference]
+}
+
 export type PrivateDataCatalog = {
   revision: string
   tools: { id: string; name: string; description: string; parameters: QueryParameter[] }[]

@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { BrowserConnectorCard } from '@/features/browser-extension/connector-card'
 import { browserApi, downloadUrl, releaseKey, type BrowserRelease } from '@/features/browser-extension/api'
 import { useBrowserStatus } from '@/features/browser-extension/use-browser-status'
-import { dataApi, dataDownloadUrl, dataKey, useDataConnection, useDataConnectionProgress } from '@/features/data-extension/api'
+import { dataApi, dataDownloadUrl, dataExtensionNeedsUpdate, dataKey, useDataConnection, useDataConnectionProgress } from '@/features/data-extension/api'
 
 import { DataConfigurationPublish } from '@/features/data-extension/configuration-publish'
 import { formatTableDate } from '@/lib/table-date'
@@ -58,12 +58,8 @@ export function ConnectorsPage({ localStatus }: { localStatus: LocalFileStatus |
           tip='加载后在工作台页启用扩展，在工具配置中接入业务平台，再到智能体能力配置中勾选。'
           release={data.data} installedVersion={dataStatus.data?.version}
           showPublishedDate={false} connecting={dataConnecting}
-          compareVersion={!dataStatus.data?.packageRevision}
-          updateRequired={!!dataStatus.data && (!dataStatus.data.fingerprint || !!data.data && (
-            dataStatus.data.packageRevision && data.data.package_revision
-              ? dataStatus.data.packageRevision !== data.data.package_revision
-              : dataStatus.data.fingerprint !== data.data.fingerprint
-          ))}
+          compareVersion={false}
+          updateRequired={dataExtensionNeedsUpdate(dataStatus.data, data.data)}
           failed={data.isError}
           extraDetails={data.data?.configuration?.updated_at && <span>配置更新于 {formatTableDate(data.data.configuration.updated_at)}</span>}
           extraActions={data.data?.configuration?.can_publish && <DataConfigurationPublish configuration={data.data.configuration}
