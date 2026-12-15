@@ -86,6 +86,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "platform.memory.agent": ("调整智能体长期记忆", "平台"),
     POLICY_ACTION: ("调整审计记录策略", "平台"),
     "platform.credential": ("调整密钥凭证", "平台"),
+    "connector.delete": ("删除自定义连接器", "连接器"),
     "connector.publish": ("发布连接器工具", "连接器"),
 }
 

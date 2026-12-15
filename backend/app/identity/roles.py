@@ -33,6 +33,7 @@ PERMISSIONS = {
     "uploads.write": ("文件", "上传文件"),
     "platform.read": ("平台", "查看平台设置"),
     "platform.write": ("平台", "修改平台设置"),
+    "connectors.custom.manage": ("连接器", "管理自定义连接器"),
     "connectors.browser.publish": ("连接器", "更新连接器工具"),
     "identity.manage": ("治理与安全", "管理用户和角色"),
     "identity.audit": ("治理与安全", "查看安全审计"),

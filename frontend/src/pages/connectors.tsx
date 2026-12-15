@@ -8,6 +8,8 @@ import { dataApi, dataDownloadUrl, dataExtensionNeedsUpdate, dataKey, useDataCon
 import { DataConfigurationPublish } from '@/features/data-extension/configuration-publish'
 import { formatTableDate } from '@/lib/table-date'
 
+import type { InstalledConnector } from '@/features/custom-connectors/use-bridge'
+import { CustomConnectorCatalog } from '@/features/custom-connectors/catalog'
 import type { LocalFileStatus } from '@/features/local-files/extension'
 
 const localBase = '/api/v1/connectors/local-files'
@@ -27,7 +29,7 @@ async function publishLocalRelease(file: File, version: string, description: str
   return response.json()
 }
 
-export function ConnectorsPage({ localStatus }: { localStatus: LocalFileStatus | null }) {
+export function ConnectorsPage({ localStatus, customVersions }: { localStatus: LocalFileStatus | null; customVersions: Record<string, InstalledConnector> }) {
   const client = useQueryClient()
   const browser = useQuery({ queryKey: releaseKey, queryFn: ({ signal }) => browserApi.release(signal) })
   const browserStatus = useBrowserStatus()
@@ -43,7 +45,8 @@ export function ConnectorsPage({ localStatus }: { localStatus: LocalFileStatus |
     },
   })
   return (
-    <div className='space-y-3'>
+    <div className='space-y-4'>
+      <h2 className='text-sm font-medium'>内置连接器</h2>
       <div className='grid gap-3'>
         <BrowserConnectorCard name='浏览器操作扩展' icon={Blocks}
           description='在 Chrome 任务窗口中打开网页、读取页面、点击和填写表单。'
@@ -88,6 +91,7 @@ export function ConnectorsPage({ localStatus }: { localStatus: LocalFileStatus |
           packageDescription='上传同时包含客户端 EXE 和同版本签名 CRX 的发布 ZIP。'
           onPublished={() => void client.invalidateQueries({ queryKey: localKey })} />
       </div>
+      <CustomConnectorCatalog versions={customVersions} />
     </div>
   )
 }

@@ -143,12 +143,39 @@ class Database:
 
                     with Session(bind=connection) as session:
                         seed_initial_admin(session, initial_admin_tenant, initial_admin_password, initial_admin_username)
+                self._seed_connector_skill(connection)
             self._factory = sessionmaker(engine, expire_on_commit=False)
             self.available = True
         except Exception as error:  # 网络、认证或权限问题都退化为不可用
             print(f"[db] 初始化失败，模块目录回退到 catalog.json：{error}", flush=True)
             self.available = False
         return self.available
+
+    @staticmethod
+    def _seed_connector_skill(connection: Connection) -> None:
+        from hashlib import sha256
+        from pathlib import Path
+
+        from app.identity.models import Tenant
+        from app.skills_domain.models import SkillRecord
+
+        table = SkillRecord.__table__
+        if not inspect(connection).has_table(Tenant.__tablename__) or not inspect(connection).has_table(table.name):
+            return
+        path = Path(__file__).parent / "skills_domain" / "builtins" / "connector-development.md"
+        content = path.read_text(encoding="utf-8")
+        for tenant_id in connection.scalars(select(Tenant.id)):
+            skill_id = sha256(f"builtin:connector-development:{tenant_id}".encode()).hexdigest()[:32]
+            exists = connection.scalar(select(table.c.id).where(table.c.id == skill_id))
+            if not exists:
+                connection.execute(table.insert().values(
+                    id=skill_id, tenant_id=tenant_id, owner_id="system",
+                    name="连接器插件开发", description="为 Team Agent 开发和发布兼容 Win7 Chrome 109 的自定义连接器。",
+                    content=content, source="builtin", visibility="private",
+                ))
+            else:
+                connection.execute(table.update().where(table.c.id == skill_id, table.c.content != content)
+                                   .values(content=content))
 
     @staticmethod
     def _migrate_sharing_roles(connection: Connection) -> None:

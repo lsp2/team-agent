@@ -19,7 +19,7 @@ import { ChatTranscript } from '@/features/chat/transcript'
 import { emptyDock, fileTab, guideTab, openTab, PreviewDock, type DockState } from '@/features/chat/preview-dock'
 import { ChatWorkspace } from '@/features/chat/workspace'
 
-type Props = { scope: string; browserClientId?: string; dataClientId?: string; localFileClientId?: string; canUpload: boolean; canReadFiles: boolean; canFeedback: boolean }
+type Props = { scope: string; browserClientId?: string; customClientId?: string; dataClientId?: string; localFileClientId?: string; canUpload: boolean; canReadFiles: boolean; canFeedback: boolean }
 
 const agentListQuery = (scope: string) => queryOptions({
   queryKey: ['chat', scope, 'agents'],
@@ -43,7 +43,7 @@ function unavailableTurn(error: unknown) {
   return error instanceof ChatRequestError && [401, 403, 404].includes(error.status)
 }
 
-export function ChatPage({ scope, browserClientId, dataClientId, localFileClientId, canUpload, canReadFiles, canFeedback }: Props) {
+export function ChatPage({ scope, browserClientId, customClientId, dataClientId, localFileClientId, canUpload, canReadFiles, canFeedback }: Props) {
   const client = useQueryClient()
   const [search, setSearch] = useState('')
   const [term, setTerm] = useState('')
@@ -360,7 +360,7 @@ export function ChatPage({ scope, browserClientId, dataClientId, localFileClient
     try {
       const privateCatalog = dataClientId && agentOptions.data?.data_connector_enabled !== false ? await readPrivateDataCatalog(client) : undefined
       if (abort.signal.aborted) return
-      await chatApi.stream(id, { ...input, browser_client_id: browserClientId, data_client_id: dataClientId, local_file_client_id: localFileClientId,
+      await chatApi.stream(id, { ...input, browser_client_id: browserClientId, custom_client_id: customClientId, data_client_id: dataClientId, local_file_client_id: localFileClientId,
         private_data_catalog: privateCatalog }, abort.signal, (event) => {
         if (event.type === 'start') {
           subscribed = true

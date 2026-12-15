@@ -160,9 +160,12 @@ def _bound_model(session, tenant_id, model):
 
 @router.get("/local-connectors")
 def agent_local_connectors(request: Request, principal: Reader):
+    from app.custom_connectors import custom_catalog
+
     items = connector_catalog(configured_connectors(request, principal.tenant_id))
     with _db(request).session() as db:
         tools = catalog_from(latest(db, principal.tenant_id)).tools
+        custom = custom_catalog(db, principal.tenant_id)
     description = ("通过当前浏览器已登录的平台查询业务数据。"
                    if tools else "发布包含业务工具的数据接口扩展版本后，智能体即可查询已连接的平台。")
     items.append({
@@ -174,7 +177,7 @@ def agent_local_connectors(request: Request, principal: Reader):
         "description": "读取和编辑用户在 Win7 客户端授权的本机文件与 Office 文档。",
         "tools": list(LOCAL_FILE_TOOLS),
     })
-    return {"items": items}
+    return {"items": [*items, *custom]}
 
 
 @router.get("/model-providers")
@@ -192,7 +195,7 @@ def agent_model_providers(request: Request, principal: Reader):
                 "id": row.id, "display_name": row.data["display_name"],
                 "default_model": model["display_name"] if model else None,
             })
-        return {"items": items}
+        return {"items": [*items, *custom]}
 
 
 @router.get("", response_model=AgentList, response_model_exclude_unset=True)
@@ -257,6 +260,9 @@ def _insert(session, principal, values, payload, *, request: Request, audit_acti
         "template": ("agents.request_team_template", "agents.create_team_template"),
         "team": ("agents.share", "agents.create_team"),
     }
+    from app.custom_connectors import validate_bindings
+
+    validate_bindings(session, row.tenant_id, row.capabilities)
     if direct and row.visibility not in sharing_permissions:
         raise HTTPException(422, "直接创建权限只用于团队版")
     if row.visibility == "private_template":
@@ -312,6 +318,7 @@ def read_agent(agent_id: str, request: Request, principal: Reader):
 
 @router.put("/{agent_id}", response_model=Detail)
 def edit_agent(agent_id: str, request: Request, payload: EditFields, principal: Writer):
+    from app.custom_connectors import validate_bindings
     from app.expert_teams.references import reject_member_change
 
     with _db(request).session() as session:
@@ -323,6 +330,7 @@ def edit_agent(agent_id: str, request: Request, payload: EditFields, principal: 
             raise _conflict()
         protect_pending_request(session, principal, "agent", row.id)
         values = _patch(row, _dump(payload, partial=True))
+        validate_bindings(session, row.tenant_id, values.get("capabilities", row.capabilities))
         visibility = values.get("visibility", row.visibility)
         publishing_draft = row.visibility == "private" and row.status == "draft" and visibility == "team"
         if visibility != row.visibility and not publishing_draft:

@@ -26,6 +26,7 @@ from .automation.tools import AUTOMATION_TOOLSET, execute_automation_tool
 from .browser_extension.jobs import execute_browser
 from .agent_guidance import runtime_soul
 from .data_extension.config import CONNECTOR as DATA_CONNECTOR
+from .custom_connectors import CustomTool, call_tool as call_custom_tool, configured_tools as custom_tools
 from .data_extension.jobs import DataTool, PrivateDataCatalog, call_data_tool, configured_data_tools
 from .chat_attachments import AttachmentContent, MAX_ATTACHMENT_TEXT, MAX_IMAGE_BYTES, attachment_text, open_attachment, prepare_attachment
 from .chat_files import SAVE_FILE_TOOLSET, publish_session_file, save_session_file, saved_file_view
@@ -193,6 +194,7 @@ class RetryTurn(BaseModel):
     continue_reply: bool = False
     browser_client_id: UUID | None = None
     data_client_id: UUID | None = None
+    custom_client_id: UUID | None = None
     local_file_client_id: UUID | None = None
     private_data_catalog: PrivateDataCatalog | None = None
 
@@ -205,6 +207,7 @@ class NewTurn(BaseModel):
     max_steps: int | None = Field(default=None, ge=1, le=32)
     browser_client_id: UUID | None = None
     data_client_id: UUID | None = None
+    custom_client_id: UUID | None = None
     local_file_client_id: UUID | None = None
     private_data_catalog: PrivateDataCatalog | None = None
     continuation_of: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None = None
@@ -757,7 +760,7 @@ def retry_input(db, session_id, turn_id, request):
         }
     return root, NewTurn(
         **{**inputs, "continuation_of": source.id if request.continue_reply else None, "data_client_id": request.data_client_id,
-           "private_data_catalog": request.private_data_catalog, "local_file_client_id": request.local_file_client_id},
+           "custom_client_id": request.custom_client_id, "private_data_catalog": request.private_data_catalog, "local_file_client_id": request.local_file_client_id},
         request_id=request.request_id, browser_client_id=request.browser_client_id,
         text=root.text, model=root.model, skill_ids=[item["id"] for item in root.skills],
         library_ids=[item["id"] for item in root.libraries],
@@ -840,7 +843,7 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
         turn = claimed_turn or ChatTurn(id=uuid4().hex, conversation_id=session_id, request_id=str(payload.request_id),
                         text=payload.text, model=model, max_steps=payload.initial_steps,
                         retry_of=root.id if root else None,
-                        run_input=payload.model_dump(mode="json", include={"difficulty", "max_steps", "upload_ids", "file_references", "personal_file_ids", "continuation_of", "data_client_id", "private_data_catalog", "local_file_client_id"}),
+                        run_input=payload.model_dump(mode="json", include={"difficulty", "max_steps", "upload_ids", "file_references", "personal_file_ids", "continuation_of", "data_client_id", "custom_client_id", "private_data_catalog", "local_file_client_id"}),
                         skills=[{"id": skill.id, "name": skill.name} for skill in skill_rows], attachments=files, libraries=libraries)
         if claimed_turn is None:
             if continuation is not None:
@@ -895,6 +898,7 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
             db, principal.tenant_id, payload.private_data_catalog if payload.data_client_id else None,
         ) if DATA_CONNECTOR in connector_ids else {}
         data_connector_enabled = bool(data_tools)
+        data_tools.update(custom_tools(db, principal.tenant_id, connector_ids))
         local_file_connector_enabled = LOCAL_FILE_CONNECTOR in connector_ids
         if local_file_connector_enabled:
             data_tools.update(LOCAL_FILE_TOOLS)
@@ -1228,6 +1232,8 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
                 )
 
             async def invoke_mcp(tool, arguments):
+                if isinstance(tool, CustomTool):
+                    return await call_custom_tool(database, reference_digest, payload.custom_client_id, session_id, turn_id, tool, arguments)
                 if isinstance(tool, LocalFileTool):
                     return await call_local_file_tool(database, reference_digest, payload.local_file_client_id,
                                                       session_id, turn_id, tool, arguments)

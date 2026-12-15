@@ -21,6 +21,7 @@ from .chat_queue import maintain_chat_queue
 from .collaboration import router as collaboration
 from .collaboration_worker import maintain_collaboration
 from .data_extension.releases import router as data_releases
+from .custom_connectors import router as custom_connectors
 from .db import Database
 from .documents import router as document_routes
 from .expert_teams import Team as _ExpertTeam, router as expert_teams  # Register its table before create_all.
@@ -145,7 +146,7 @@ def create_app(config=None, transport=None):
     async def invalid(request, exc):
         return JSONResponse({"detail": "请求参数无效", "request_id": request.state.request_id}, status_code=422)
 
-    for router in (core, integrations, identity, tenant_directory, user_directory, role_directory, audit_events, document_routes, uploads, agents, expert_teams, skills, knowledge, platform, chat, approvals, browser_releases, browser_jobs, data_releases, automation, collaboration, personal_files, evolution, overview, runtimes, local_file_package):
+    for router in (core, integrations, identity, tenant_directory, user_directory, role_directory, audit_events, document_routes, uploads, agents, expert_teams, skills, knowledge, platform, chat, approvals, browser_releases, browser_jobs, data_releases, automation, collaboration, personal_files, evolution, overview, runtimes, local_file_package, custom_connectors):
         app.include_router(router, prefix="/api/v1")
     app.include_router(agent_knowledge, prefix="/api/v1")
     return app

@@ -1,0 +1,18 @@
+{
+  "protocol": 1,
+  "id": "example_echo",
+  "version": "1.0.0",
+  "tools": [
+    {
+      "name": "echo",
+      "description": "验证示例连接器是否可调用，返回传入的文本。",
+      "parameters": {
+        "text": {
+          "description": "要原样返回的文本",
+          "type": "string",
+          "required": true
+        }
+      }
+    }
+  ]
+}

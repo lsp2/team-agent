@@ -22,6 +22,7 @@ import { ExpertTeamsPage } from '@/features/expert-teams'
 import { hasPermission, type IdentitySession, SessionGate } from '@/features/identity'
 import { Link, useRoute } from '@/lib/router'
 import { AuditPage } from '@/pages/audit'
+import { useCustomConnectorBridge } from '@/features/custom-connectors/use-bridge'
 import { ConnectorsPage } from '@/pages/connectors'
 import { KnowledgePage } from '@/pages/knowledge'
 import { OperationsPage } from '@/pages/operations'
@@ -83,6 +84,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
   const overview = useOverview(scope, route === 'overview' && hasPermission(session, 'platform.read'))
   const { clientId: browserClientId } = useChatBrowser(scope, hasPermission(session, 'agents.read'))
   const { clientId: localFileClientId, status: localFileStatus } = useChatLocalFiles(scope, hasPermission(session, 'agents.read'))
+  const { clientId: customClientId, versions: customVersions } = useCustomConnectorBridge(scope, hasPermission(session, 'agents.read'))
   const { clientId: dataClientId } = useChatDataConnector(scope, hasPermission(session, 'agents.read'))
 
   useEffect(() => {
@@ -173,7 +175,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     }
     if (route === 'chat') return can('agents.read')
       ? <Suspense fallback={<Skeleton className='h-40 w-full' />}>
-        <ChatPage key={scope} scope={scope} browserClientId={browserClientId} dataClientId={dataClientId} localFileClientId={localFileClientId} canUpload={can('uploads.write')} canReadFiles={can('uploads.read')}
+        <ChatPage key={scope} scope={scope} browserClientId={browserClientId} customClientId={customClientId} dataClientId={dataClientId} localFileClientId={localFileClientId} canUpload={can('uploads.write')} canReadFiles={can('uploads.read')}
           canFeedback={can('agents.write')} />
       </Suspense>
       : <Alert><AlertDescription>当前角色无法使用智能体对话</AlertDescription></Alert>
@@ -193,7 +195,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
       return <KnowledgePage scope={scope} canWrite={can('knowledge.write')} canShare={can('knowledge.share')}
         canUpload={can('uploads.write') && can('uploads.read')} />
     }
-    if (route === 'connectors') return <ConnectorsPage localStatus={localFileStatus} />
+    if (route === 'connectors') return <ConnectorsPage localStatus={localFileStatus} customVersions={customVersions} />
     if (route === 'tenants') return can('identity.manage')
       ? <TenantDirectoryPage sessionClient={sessionClient} />
       : <Alert><AlertDescription>当前角色无法查看租户</AlertDescription></Alert>
