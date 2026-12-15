@@ -54,6 +54,18 @@ def patch(http, role, permissions):
                       json={"permissions": permissions})
 
 
+def test_tenant_directory_returns_only_the_authenticated_tenant(workspace):
+    endpoint = "/api/v1/governance/tenants"
+    admin = workspace("admin")
+    response = admin.get(endpoint, params={"limit": 12, "offset": 0})
+    assert response.status_code == 200
+    assert response.json() == {"items": [{"id": "workspace", "name": "Workspace", "enabled": True}], "total": 1}
+    assert admin.get(endpoint, params={"limit": 12, "offset": 12}).json() == {"items": [], "total": 1}
+    external = workspace("admin", "other")
+    assert external.get(endpoint).json()["items"] == [{"id": "other", "name": "Other", "enabled": True}]
+    assert workspace("viewer").get(endpoint).status_code == 403
+
+
 def test_roles_are_tenant_scoped_and_active_sessions_use_persisted_permissions(workspace):
     owner, member, external = workspace("admin"), workspace("viewer"), workspace("admin", "other")
     catalog = owner.get(ROLES + "/permissions").json()["items"]

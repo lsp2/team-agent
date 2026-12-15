@@ -28,6 +28,7 @@ from .identity import router as identity
 from .identity.audit import router as audit_events
 from .identity.directory import router as user_directory
 from .identity.roles import router as role_directory
+from .identity.tenants import router as tenant_directory
 from .evolution.routes import router as evolution
 from .evolution.worker import maintain_learning
 from .integrations import router as integrations
@@ -144,7 +145,7 @@ def create_app(config=None, transport=None):
     async def invalid(request, exc):
         return JSONResponse({"detail": "请求参数无效", "request_id": request.state.request_id}, status_code=422)
 
-    for router in (core, integrations, identity, user_directory, role_directory, audit_events, document_routes, uploads, agents, expert_teams, skills, knowledge, platform, chat, approvals, browser_releases, browser_jobs, data_releases, automation, collaboration, personal_files, evolution, overview, runtimes, local_file_package):
+    for router in (core, integrations, identity, tenant_directory, user_directory, role_directory, audit_events, document_routes, uploads, agents, expert_teams, skills, knowledge, platform, chat, approvals, browser_releases, browser_jobs, data_releases, automation, collaboration, personal_files, evolution, overview, runtimes, local_file_package):
         app.include_router(router, prefix="/api/v1")
     app.include_router(agent_knowledge, prefix="/api/v1")
     return app
