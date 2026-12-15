@@ -964,7 +964,8 @@ def event(type_, **data):
 class TurnFeed:
     """A single live listener to a job that can finish with no listener."""
 
-    def __init__(self):
+    def __init__(self, on_context=None):
+        self.on_context = on_context
         self.pieces = []
         self.trace = {}
         self.context_usage = None
@@ -987,6 +988,8 @@ class TurnFeed:
             self.revision += 1
         elif kind == "context":
             self.context_usage = data["context"]
+            if self.on_context is not None:
+                self.on_context(self.context_usage)
             self.revision += 1
         if kind in ("error", "done", "stopped"):
             self.finished = True

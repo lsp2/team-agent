@@ -27,6 +27,7 @@ import { KnowledgePage } from '@/pages/knowledge'
 import { OperationsPage } from '@/pages/operations'
 import { OverviewPage } from '@/pages/overview'
 import { PlatformSettingsPage } from '@/pages/platform-settings'
+import { RuntimesPage } from '@/pages/runtimes'
 import { ResourceListPage } from '@/pages/resource-list'
 import { RolePermissionsPage } from '@/pages/role-permissions'
 import { UserDirectoryPage } from '@/pages/user-directory'
@@ -139,6 +140,9 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
       ? <PersonalFilesPage selectedFolder={folderId ?? null} writable={can('uploads.write')}
         canAddToKnowledge={can('knowledge.read') && can('knowledge.write')} />
       : <Alert><AlertDescription>当前角色无法读取个人文件</AlertDescription></Alert>
+    if (route === 'runtimes') return can('platform.read')
+      ? <RuntimesPage key={scope} scope={scope} />
+      : <Alert><AlertDescription>当前角色无法查看运行时实例</AlertDescription></Alert>
     if (route === 'overview') {
       if (overview.isPending) return <Skeleton className='h-56 w-full' aria-label='正在加载概览' />
       if (overview.isError) return <Alert variant='destructive'>
@@ -225,7 +229,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
                 <SearchDialog modules={list} />
               </div>
             </Header>
-            <Main fluid={route === 'chat' || route === 'automation' || route === 'personal-files' || route === 'collaboration'}>{content()}</Main>
+            <Main fluid={route === 'chat' || route === 'automation' || route === 'personal-files' || route === 'collaboration' || route === 'runtimes'}>{content()}</Main>
           </SidebarInset>
         </SidebarProvider>
       </TooltipProvider>

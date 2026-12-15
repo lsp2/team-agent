@@ -39,7 +39,7 @@ def test_waiting_turn_is_claimed_once_and_permission_is_rechecked(tmp_path):
                                   text='data: {"choices":[{"delta":{"content":"排队后完成"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as model_client:
             app.state.platform_http = model_client
-            payload, reservation = prepare_job(app, *job)
+            payload, reservation, _ = prepare_job(app, *job)
             await generate_turn(app.state.db, app.state.store, payload, reservation, TurnFeed(), managed_lease=True)
 
     try:
@@ -103,7 +103,7 @@ def test_waiting_turn_is_claimed_once_and_permission_is_rechecked(tmp_path):
 
                 async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as model_client:
                     app.state.platform_http = model_client
-                    payload, reservation = prepare_job(app, *job)
+                    payload, reservation, _ = prepare_job(app, *job)
                     await generate_turn(app.state.db, app.state.store, payload, reservation, TurnFeed(), managed_lease=True)
 
             asyncio.run(with_supplement())
@@ -140,7 +140,7 @@ def test_waiting_turn_is_claimed_once_and_permission_is_rechecked(tmp_path):
                                           text='data: {"choices":[{"delta":{"content":"继续完成"}}]}\n\ndata: [DONE]\n\n')
                 async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as model_client:
                     app.state.platform_http = model_client
-                    payload, reservation = prepare_job(app, *job)
+                    payload, reservation, _ = prepare_job(app, *job)
                     await generate_turn(app.state.db, app.state.store, payload, reservation, TurnFeed(), managed_lease=True)
 
             asyncio.run(resume())

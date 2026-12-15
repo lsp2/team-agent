@@ -13,6 +13,7 @@ from sqlalchemy import delete, select, update
 from .chat import (QUEUE_TIMEOUT, WORKER_LEASE_SECONDS, ChatJob, ChatSession, ChatTurn, NewTurn,
                    TurnFeed, complete_turn, event, generate_turn, now, reserve_turn, turn_view)
 from .identity.http import principal_for_digest
+from .runtime_monitor import RuntimeMonitor
 
 logger = logging.getLogger(__name__)
 
@@ -45,8 +46,9 @@ def prepare_job(app, turn_id, digest, browser_client_id):
         payload = NewTurn(**turn.run_input, request_id=turn.request_id, text=turn.text, model=turn.model,
                           skill_ids=[item["id"] for item in turn.skills], library_ids=[item["id"] for item in turn.libraries],
                           browser_client_id=browser_client_id)
-    return reserve_turn(SimpleNamespace(app=app), principal, session_id, payload, claimed_turn_id=turn_id,
-                        authorization_digest=digest)
+    payload, reservation = reserve_turn(SimpleNamespace(app=app), principal, session_id, payload,
+                                        claimed_turn_id=turn_id, authorization_digest=digest)
+    return payload, reservation, principal.tenant_id
 
 
 def snapshot(database, turn_id, digest=None):
@@ -110,7 +112,7 @@ def discard_expired(database):
         db.execute(delete(ChatJob).where(ChatJob.enqueued_at < now() - timedelta(seconds=QUEUE_TIMEOUT)))
 
 
-async def worker(app):
+async def worker(app, monitor):
     database = app.state.db
     while True:
         try:
@@ -126,10 +128,16 @@ async def worker(app):
             continue
         turn_id = job[0]
         try:
-            payload, reservation = await anyio.to_thread.run_sync(prepare_job, app, *job)
-            feed = TurnFeed()
+            payload, reservation, tenant_id = await anyio.to_thread.run_sync(prepare_job, app, *job)
+            feed = TurnFeed(on_context=lambda sample: monitor.record_usage(tenant_id, sample))
             feed.listening = False
-            await generate_turn(database, app.state.store, payload, reservation, feed, managed_lease=True)
+            monitor.active[tenant_id] += 1
+            try:
+                await generate_turn(database, app.state.store, payload, reservation, feed, managed_lease=True)
+            finally:
+                monitor.active[tenant_id] -= 1
+                if not monitor.active[tenant_id]:
+                    del monitor.active[tenant_id]
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -156,10 +164,13 @@ async def maintain_chat_queue(app):
         yield
         return
     await anyio.to_thread.run_sync(discard_expired, app.state.db)
-    tasks = [asyncio.create_task(worker(app)) for _ in range(slots)]
+    monitor = RuntimeMonitor(role, slots)
+    tasks = [asyncio.create_task(worker(app, monitor)) for _ in range(slots)]
+    tasks.append(asyncio.create_task(monitor.heartbeat(app.state.db)))
     try:
         yield
     finally:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        await monitor.publish(app.state.db, stopped=True)
