@@ -9,6 +9,15 @@
 3. 智能体的「能力配置 → 连接器」中启用本地文件连接器。会话期间保持 Chrome 和工作台打开。覆盖和移动、删除需要在本机确认，超时后迟到的确认不会执行。
 4. 删除内容移动到原授权目录的 .team-agent-trash，可从 Windows 文件管理器手动恢复。扩展菜单可重新打开授权窗口或断开连接。
 
+## Win7 提示 .NET Framework 初始化错误
+
+先在出错的 Win7 电脑打开 CMD，检查 .NET Framework 的安装记录。
+
+    reg query "HKLM\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full" /v Release /reg:32
+
+- 找不到 Release，或数值低于 528040（十六进制 0x80ea8），请由本机管理员运行 [.NET Framework 4.8 官方离线安装包](https://support.microsoft.com/en-gb/servicing/dotnetframework/2019/10/microsoft-net-framework-4-8-offline-installer-for-windows)，按安装程序提示重启后重新运行客户端。
+- Release 达到 528040 仍报错，安装记录已存在。请记录错误对话框全文和错误码，并用 [Microsoft .NET Framework Repair Tool](https://learn.microsoft.com/en-us/dotnet/framework/install/repair) 检查运行库。内网机器可将离线安装源带入修复。检查时还可从 Windows 事件查看器的应用程序日志复制报错时刻的 .NET Runtime 或 Application Error 记录。
+
 ## 工具
 
 | 工具 | 支持 |
