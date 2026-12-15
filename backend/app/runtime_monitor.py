@@ -1,7 +1,7 @@
 """Heartbeat snapshots for processes that execute queued chat turns."""
 import asyncio
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 import logging
 from pathlib import Path
 import time
@@ -110,18 +110,17 @@ Reader = Annotated[Principal, Depends(require("platform.read"))]
 def runtimes(actor: Reader, db: DatabaseSession, page: Annotated[Page, Depends()]):
     instant = now()
     query, total = page.apply(db, select(RuntimeSample).where(
-        RuntimeSample.sampled_at >= instant - RETENTION,
-    ).order_by(RuntimeSample.stopped, RuntimeSample.sampled_at.desc(), RuntimeSample.id))
+        RuntimeSample.stopped.is_(False),
+        RuntimeSample.sampled_at >= instant - timedelta(seconds=OFFLINE_AFTER_SECONDS),
+    ).order_by(RuntimeSample.started_at.desc(), RuntimeSample.id))
     items = []
     for row in db.scalars(query):
-        sampled_at = row.sampled_at.astimezone(timezone.utc) if row.sampled_at.tzinfo else row.sampled_at.replace(tzinfo=timezone.utc)
-        online = not row.stopped and sampled_at >= instant - timedelta(seconds=OFFLINE_AFTER_SECONDS)
         usage = row.tenants.get(actor.tenant_id, {})
         items.append({
-            "id": row.id, "role": row.role, "online": online, "started_at": row.started_at,
+            "id": row.id, "role": row.role, "online": True, "started_at": row.started_at,
             "sampled_at": row.sampled_at, "slots": row.slots,
-            "cpu_percent": row.cpu_percent if online else None, "rss_bytes": row.rss_bytes if online else None,
-            "active": usage.get("active", 0) if online else 0,
+            "cpu_percent": row.cpu_percent, "rss_bytes": row.rss_bytes,
+            "active": usage.get("active", 0),
             **{key: usage.get(key, 0) for key in
                ("input_tokens", "output_tokens", "total_tokens", "requests", "estimated_requests")},
         })

@@ -7,7 +7,7 @@ from app.runtime_monitor import RuntimeMonitor, RuntimeSample, router
 from test_platform_providers import make_client
 
 
-def test_runtime_snapshot_accumulates_usage_by_tenant_and_reports_stale_worker(tmp_path):
+def test_runtime_snapshot_accumulates_usage_by_tenant_and_hides_offline_worker(tmp_path):
     app, _, engine = make_client(tmp_path)
     RuntimeSample.__table__.create(engine)
     app.include_router(router, prefix="/api/v1")
@@ -39,9 +39,14 @@ def test_runtime_snapshot_accumulates_usage_by_tenant_and_reports_stale_worker(t
             stale = monitor.sample()
             stale.sampled_at -= timedelta(minutes=1)
             monitor.save(app.state.db, stale, prune=False)
+            assert client.get("/api/v1/runtimes?limit=12").json() == {"items": [], "total": 0}
+
+            monitor.save(app.state.db, monitor.sample(), prune=False)
             instance = client.get("/api/v1/runtimes").json()["items"][0]
-            assert not instance["online"]
+            assert instance["id"] == monitor.id
             assert instance["total_tokens"] == 40
-            assert instance["cpu_percent"] is None
+
+            monitor.save(app.state.db, monitor.sample(stopped=True), prune=False)
+            assert client.get("/api/v1/runtimes?limit=12").json() == {"items": [], "total": 0}
     finally:
         engine.dispose()
