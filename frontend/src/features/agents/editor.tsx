@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
-import { Check, Server, X } from 'lucide-react'
+import { Check, FileText, Layers3, Server, Settings2, X } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -29,10 +29,10 @@ const browserConnectorId = 'local.browser'
 const knownToolsetIds = new Set([...TOOLSETS.map((toolset) => toolset.id), LEGACY_DELIVERY_ID, legacyBrowserToolset, legacyDocumentToolset])
 const emptyProfiles = { agents: '' }
 const editorSteps = [
-  { id: 'general', title: '基本设置' },
-  { id: 'model', title: '模型' },
-  { id: 'capabilities', title: '能力配置' },
-  { id: 'profiles', title: '画像文件' },
+  { id: 'general', title: '基本设置', icon: Settings2 },
+  { id: 'model', title: '模型', icon: Server },
+  { id: 'capabilities', title: '能力配置', icon: Layers3 },
+  { id: 'profiles', title: '画像文件', icon: FileText },
 ] as const
 type EditorStep = (typeof editorSteps)[number]['id']
 
@@ -152,7 +152,7 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
                 <Button type='button' variant={index <= stepIndex ? 'default' : 'outline'} size='icon'
                   className={cn('relative z-10 rounded-full', active && 'ring-2 ring-ring ring-offset-2 ring-offset-background')}
                   aria-current={active ? 'step' : undefined} aria-labelledby={labelId} onClick={() => setStep(item.id)}>
-                  {index + 1}
+                  <item.icon aria-hidden='true' />
                 </Button>
                 {index < editorSteps.length - 1 && (
                   <Separator className={cn('absolute left-[calc(50%+1.25rem)] right-[calc(-50%+0.75rem)] top-[1.0625rem] rounded-full data-[orientation=horizontal]:h-0.5 data-[orientation=horizontal]:w-auto',
