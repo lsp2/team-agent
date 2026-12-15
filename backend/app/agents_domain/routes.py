@@ -195,7 +195,7 @@ def agent_model_providers(request: Request, principal: Reader):
                 "id": row.id, "display_name": row.data["display_name"],
                 "default_model": model["display_name"] if model else None,
             })
-        return {"items": [*items, *custom]}
+        return {"items": items}
 
 
 @router.get("", response_model=AgentList, response_model_exclude_unset=True)

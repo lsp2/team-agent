@@ -58,6 +58,36 @@ def client(tmp_path, monkeypatch):
         engine.dispose()
 
 
+def test_model_providers_returns_current_tenant_defaults(client):
+    api, session = client
+    path = PREFIX + "/model-providers"
+    assert api.get(path).json() == {"items": []}
+
+    agent = api.post(PREFIX, json={"name": "provider probe"}).json()
+    other_agent = api.post(PREFIX, headers={"x-test-user": "c"}, json={"name": "other tenant probe"}).json()
+    with session.begin() as db:
+        tenant = db.get(AgentRecord, agent["id"]).tenant_id
+        other_tenant = db.get(AgentRecord, other_agent["id"]).tenant_id
+        db.add_all([
+            PlatformRecord(tenant_id=tenant, kind="provider", id="configured", data={
+                "display_name": "Configured",
+                "models": [{"display_name": "Default LLM", "kind": "llm", "enabled_by_default": True}],
+            }),
+            PlatformRecord(tenant_id=tenant, kind="provider", id="undeclared", data={
+                "display_name": "No default",
+                "models": [{"display_name": "Embedding model", "kind": "embedding", "enabled_by_default": True}],
+            }),
+            PlatformRecord(tenant_id=other_tenant, kind="provider", id="outside", data={"display_name": "Outside"}),
+        ])
+
+    response = api.get(path)
+    assert response.status_code == 200
+    assert response.json() == {"items": [
+        {"id": "configured", "display_name": "Configured", "default_model": "Default LLM"},
+        {"id": "undeclared", "display_name": "No default", "default_model": None},
+    ]}
+
+
 def test_visibility_template_copy_and_secret(client):
     api, session = client
     private = api.post(PREFIX, json={"name": "private"}).json()
