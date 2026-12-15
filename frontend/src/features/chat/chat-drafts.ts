@@ -2,7 +2,8 @@ import { useRef, useState } from 'react'
 import type { RunDifficulty } from './api'
 
 export type ChatDraftChoice =
-  | { kind: 'skill' | 'library'; id: string; name: string }
+  | { kind: 'skill'; id: string; name: string; is_builtin?: boolean }
+  | { kind: 'library'; id: string; name: string }
   | { kind: 'file'; id: string; name: string; turn_id?: string; location?: string; content_type?: string | null }
 
 export type ChatDraft = {

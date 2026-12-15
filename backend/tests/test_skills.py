@@ -17,6 +17,7 @@ from app.agents_domain.routes import router as agents
 from app.identity import Principal, get_principal
 from app.identity.models import AuditEvent, Role, Tenant, User
 from app.skills_domain import router
+from app.skills_domain.builtins import connector_skill_id
 from app.skills_domain.models import SkillBinding, SkillRecord
 
 
@@ -306,11 +307,21 @@ def test_builtin_skill_cannot_be_deleted_or_shared(client):
     with session_factory() as db:
         row = SkillRecord(id=uuid4().hex, tenant_id="tenant-a", owner_id=actors["a"], name="Builtin",
                           source="builtin", content=SKILL)
-        db.add(row)
+        legacy = SkillRecord(id=connector_skill_id("tenant-a"), tenant_id="tenant-a", owner_id="system",
+                             name="连接器插件开发", source="builtin", content=SKILL)
+        db.add_all([row, legacy])
         db.commit()
         skill_id = row.id
+    assert api.get(PREFIX + "/" + connector_skill_id("tenant-a")).status_code == 404
     detail = api.get(PREFIX + f"/{skill_id}").json()
     assert detail["is_builtin"] and not detail["can_delete"]
+    assert detail["creator"] == {"display_name": "系统内置", "username": "", "role": None}
+    personal = api.get(PREFIX, params={"library": "personal"}, headers={"x-test-user": "b"}).json()
+    assert any(item["id"] == skill_id and item["creator"]["display_name"] == "系统内置" for item in personal["items"])
+    assert all(item["id"] != connector_skill_id("tenant-a") for item in personal["items"])
+    hub = api.get(PREFIX, params={"library": "hub"}, headers={"x-test-user": "b"}).json()
+    assert all(item["id"] != skill_id for item in hub["items"])
+    assert api.get(PREFIX + f"/{skill_id}", headers={"x-test-user": "outsider"}).status_code == 404
     assert api.delete(PREFIX + f"/{skill_id}", headers={"x-skill-manager": "yes"}).status_code == 403
     assert api.post(PREFIX + f"/{skill_id}/publish").status_code == 422
 

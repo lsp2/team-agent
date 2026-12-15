@@ -50,6 +50,7 @@ from .personal_files.entries import origin_entry, lock_tree, read_file_reference
 from .personal_files.sources import chat_origin, conversation_folder
 from .personal_files.tools import FILE_TOOLSETS, execute_personal_tool
 from .platform_domain import PlatformRecord, _model_service, agent_memory_enabled, context_defaults, default_agent_model
+from .skills_domain.builtins import CONNECTOR_SKILL_DESCRIPTION, CONNECTOR_SKILL_NAME, connector_skill, connector_skill_id
 from .skills_domain.models import SkillBinding, SkillRecord
 from .uploads.service import AUTOMATION_FILE_PREFIX, CHAT_FILE_PREFIX, Upload
 
@@ -259,6 +260,7 @@ def bound_skills(db, agent, principal):
         SkillBinding.skill_id == SkillRecord.id, SkillBinding.tenant_id == SkillRecord.tenant_id,
     )).where(
         SkillRecord.tenant_id == agent.tenant_id,
+        SkillRecord.id != connector_skill_id(agent.tenant_id),
         SkillBinding.agent_id == agent.id,
         SkillBinding.enabled.is_(True),
         or_(SkillRecord.visibility == "team", SkillRecord.owner_id == principal.user_id, SkillRecord.source == "builtin"),
@@ -345,13 +347,24 @@ def agents(request: Request, principal: Reader):
 
 
 @router.get("/agents/{agent_id}")
-def agent_options(agent_id: str, request: Request, principal: Reader):
+def agent_options(agent_id: str, request: Request, principal: Reader, include_system_skills: bool = True):
     with _db(request).session() as db:
         agent = get_agent(db, principal, agent_id)
         provider = configured_provider(db, agent)
         default = default_agent_model(provider) if provider else None
         skills = db.scalars(bound_skills(db, agent, principal).order_by(SkillRecord.name, SkillRecord.id)).all()
         creators = usernames_by_id(db, agent.tenant_id, (skill.owner_id for skill in skills))
+        items = [{
+            "id": skill.id, "name": skill.name, "description": skill.description,
+            "source": "team" if skill.visibility == "team" else "personal", "is_builtin": skill.source == "builtin",
+            "creator_username": creators.get(skill.owner_id), "created_at": skill.created_at,
+        } for skill in skills]
+        if include_system_skills:
+            items.append({
+                "id": connector_skill_id(agent.tenant_id), "name": CONNECTOR_SKILL_NAME,
+                "description": CONNECTOR_SKILL_DESCRIPTION, "source": None, "is_builtin": True,
+                "creator_username": "系统内置", "created_at": None,
+            })
         return {
             "default_model": default["name"] if default else None,
             "data_connector_enabled": DATA_CONNECTOR in agent.capabilities.get("mcp", ()),
@@ -363,11 +376,7 @@ def agent_options(agent_id: str, request: Request, principal: Reader):
                 {"name": item["name"], "display_name": item["display_name"], "context_window": item.get("context_window")}
                 for item in provider.data.get("models", []) if item["kind"] == "llm"
             ] if provider else [],
-            "skills": [{
-                "id": skill.id, "name": skill.name, "description": skill.description,
-                "source": "team" if skill.visibility == "team" else "personal", "is_builtin": skill.source == "builtin",
-                "creator_username": creators.get(skill.owner_id), "created_at": skill.created_at,
-            } for skill in skills],
+            "skills": items,
             "libraries": available_chat_libraries(db, principal, agent),
         }
 
@@ -826,6 +835,9 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
 
         ids = list(dict.fromkeys(payload.skill_ids))
         skills = {skill.id: skill for skill in db.scalars(bound_skills(db, agent, principal).where(SkillRecord.id.in_(ids)))} if ids else {}
+        system_skill_id = connector_skill_id(agent.tenant_id)
+        if system_skill_id in ids:
+            skills[system_skill_id] = connector_skill(agent.tenant_id)
         if len(skills) != len(ids):
             raise HTTPException(422, "有技能已停用或解绑，请更新技能选择")
         skill_rows = [skills[id_] for id_ in ids]

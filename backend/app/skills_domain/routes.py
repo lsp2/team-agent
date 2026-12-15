@@ -20,6 +20,7 @@ from app.pagination import Page
 from app.identity.audit import record
 from app.identity.creator_names import UserIdentity, identities_by_id, identity_from_principal
 from .bindings import check_hub_publish, copy_skill, hub_conflict, team_skill_ids
+from .builtins import connector_skill_id
 from .models import SkillBinding, SkillRecord, now
 from .schemas import (AgentList, AgentSkills, BindingUpdate, HubConflict, HubConflictList, HubConflictQuery,
                       HubImport, PublishCheck, SkillList, SkillSummary, SkillView, UrlImport)
@@ -70,6 +71,7 @@ def _session(db):
 def _principal_visible(principal: Principal):
     return (
         SkillRecord.tenant_id == principal.tenant_id,
+        SkillRecord.id != connector_skill_id(principal.tenant_id),
         (SkillRecord.owner_id == principal.user_id) | (SkillRecord.visibility == "team") | (SkillRecord.source == "builtin"),
     )
 
@@ -187,7 +189,9 @@ def _can_delete(row: SkillRecord, principal: Principal):
 
 def _skill_summary(row: SkillRecord, principal: Principal, bound_agents: int, creator: UserIdentity | None = None,
                    *, added=False):
-    if creator is None and row.owner_id == principal.user_id:
+    if row.source == 'builtin':
+        creator = UserIdentity(username='', display_name='系统内置', role=None)
+    elif creator is None and row.owner_id == principal.user_id:
         creator = identity_from_principal(principal)
     return SkillSummary(id=row.id, name=row.name, description=row.description,
                         source="team" if row.visibility == "team" else "personal",
@@ -612,7 +616,8 @@ def agent_skills(agent_id: str, request: Request, principal: Principal = Reader,
         ).where(SkillBinding.tenant_id == principal.tenant_id, SkillBinding.agent_id == agent_id,
                 SkillBinding.enabled.is_(True), *_principal_visible(principal))
         if source:
-            query = query.where(SkillRecord.visibility == ("private" if source == "personal" else "team"))
+            query = query.where(SkillRecord.source != "builtin",
+                                SkillRecord.visibility == ("private" if source == "personal" else "team"))
         query, total = page.apply(session, query.order_by(SkillRecord.name, SkillRecord.id))
         rows = session.scalars(query).all()
         return AgentSkills(agent_id=agent_id, total=total if total is not None else len(rows), items=[

@@ -12,7 +12,6 @@ from fastapi.testclient import TestClient
 
 from app.chat import ChatSession, ChatTurn
 from app.custom_connectors import configured_tools, call_tool
-from app.db import Database
 from app.identity import create_tenant, create_user
 from app.identity.http import COOKIE, token_digest
 from app.main import create_app
@@ -39,9 +38,6 @@ def accounts(database, tmp_path):
             create_user(db, tenant, "admin", "测试管理员", PASSWORD, "admin")
         create_user(db, "first", "reader", "观察者", PASSWORD, "viewer")
         db.commit()
-    with database.engine.begin() as connection:
-        Database._seed_connector_skill(connection)
-        Database._seed_connector_skill(connection)
 
     def login(tenant, username):
         client = TestClient(app)
@@ -82,7 +78,7 @@ def test_release_bindings_removal_is_tenant_scoped(accounts):
     assert reader.delete(BASE + "/example_echo", params={"version": "1.0.0"}).status_code == 403
     connector = "custom.example_echo"
     assert connector in {item["id"] for item in reader.get(AGENTS + "/local-connectors").json()["items"]}
-    assert admin.get("/api/v1/skills", params={"filter": "builtin"}).json()["items"][0]["name"] == "连接器插件开发"
+    assert not any(item["name"] == "连接器插件开发" for item in admin.get("/api/v1/skills", params={"library": "personal"}).json()["items"])
 
     def create(client, visibility):
         response = client.post(AGENTS, json={"name": "绑定测试", "visibility": visibility,

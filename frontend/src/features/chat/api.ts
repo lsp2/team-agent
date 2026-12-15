@@ -3,10 +3,10 @@ export type ChatAgent = { id: string; name: string; description: string; visibil
 export type Skill = { id: string; name: string }
 type BoundSkill = Skill & {
   description: string
-  source: 'personal' | 'team'
+  source: 'personal' | 'team' | null
   is_builtin: boolean
   creator_username: string | null
-  created_at: string
+  created_at: string | null
 }
 export type ChatModel = { name: string; display_name: string; context_window?: number | null }
 export type ChatLibrary = { id: string; name: string }
@@ -144,7 +144,9 @@ async function json<T>(path: string, options?: RequestInit) {
 
 export const chatApi = {
   agents: (signal: AbortSignal) => json<{ items: ChatAgent[] }>('/agents', { signal }),
-  options: (agent: string, signal: AbortSignal) => json<Options>('/agents/' + encodeURIComponent(agent), { signal }),
+  options: (agent: string, signal: AbortSignal, includeSystemSkills = true) => json<Options>(
+    '/agents/' + encodeURIComponent(agent) + (includeSystemSkills ? '' : '?include_system_skills=false'), { signal },
+  ),
   sessions: (search: string, offset: number, signal: AbortSignal) =>
     json<{ items: ChatSession[]; next_offset: number | null }>('?' + new URLSearchParams({ search, offset: String(offset) }), { signal }),
   create: (agent_id: string, signal: AbortSignal) => json<ChatSession>('', {

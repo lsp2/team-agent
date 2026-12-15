@@ -7,7 +7,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { getLibraries } from '@/features/knowledge/api'
-import { skillsApi } from '@/features/skills/api'
+import { skillsApi, type SkillSummary } from '@/features/skills/api'
+import { SkillSourceBadge, systemSkillCreator } from '@/features/skills/skill-source-badge'
 import { CapabilityCard } from './capability-card'
 
 type Resource = {
@@ -17,7 +18,7 @@ type Resource = {
   creator?: { display_name?: string } | null
   creator_username?: string | null
   created_at?: string
-  source?: string
+  source?: SkillSummary['source']
   is_builtin?: boolean
   visibility?: string
 }
@@ -42,7 +43,7 @@ export function ResourcePicker({ kind, visibility, selected, disabled, onToggle 
   const visible = items.filter((item) => {
     const matchesText = !term || [item.name, item.description, item.id, item.creator?.display_name, item.creator_username]
       .join(' ').toLocaleLowerCase().includes(term)
-    const matchesScope = !scopeSource || item.source === scopeSource
+    const matchesScope = !scopeSource || item.is_builtin || item.source === scopeSource
     const matchesFilter = filter === 'all' || filter === item.visibility || filter === item.source
     return matchesText && matchesScope && matchesFilter
   })
@@ -74,12 +75,12 @@ export function ResourcePicker({ kind, visibility, selected, disabled, onToggle 
         <div className='grid min-w-0 gap-3 sm:grid-cols-2'>
           {visible.map((item) => (
             <CapabilityCard key={item.id} title={item.name} description={item.description}
-              creator={isSkills ? item.creator?.display_name ?? item.creator_username ?? null : item.creator_username ?? null}
+              creator={isSkills ? item.is_builtin ? systemSkillCreator : item.creator?.display_name ?? item.creator_username ?? null : item.creator_username ?? null}
               createdAt={isSkills ? item.created_at : undefined}
               checked={selected.includes(item.id)}
               disabled={disabled} onCheckedChange={(checked) => onToggle(item.id, checked)}>
               <div className='flex flex-wrap gap-1.5'>
-                {item.source && <ScopeBadge scope={item.source === 'team' ? 'team' : 'private'} />}
+                {isSkills && <SkillSourceBadge isBuiltin={item.is_builtin} source={item.source} />}
                 {item.visibility && (item.visibility === 'private' || item.visibility === 'team' ? <ScopeBadge scope={item.visibility} /> :
                   <Badge variant='outline'>{visibilityNames[item.visibility] ?? item.visibility}</Badge>)}
               </div>

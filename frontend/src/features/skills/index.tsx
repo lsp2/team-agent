@@ -18,6 +18,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { AgentSkillGroups } from './agent-skill-groups'
 import { SkillDetailLink } from './skill-detail-link'
+import { SkillSourceBadge } from './skill-source-badge'
 import { skillsApi, type PublishCheck, type SkillSummary } from './api'
 
 export function SkillsPage({ scope, canWrite, canShare, canManage }: {
@@ -115,6 +116,7 @@ export function SkillsPage({ scope, canWrite, canShare, canManage }: {
                     </Tooltip>
                   )}
                   <SkillDetailLink scope={scope} skill={skill} />
+                  {skill.is_builtin && <SkillSourceBadge isBuiltin />}
                   {!hub && skill.from_skillhub && <Badge variant='secondary'>来自 SkillHub</Badge>}
                 </div>
                 {skill.description && <p className='max-w-md truncate text-sm text-muted-foreground'>{skill.description}</p>}

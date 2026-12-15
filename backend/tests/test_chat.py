@@ -17,6 +17,7 @@ from app.evolution.service import publish_revision
 from app.identity.http import get_principal
 from app.model_usage import ModelUsageEvent
 from app.uploads.service import Upload, expire_batch, now
+from app.skills_domain.builtins import connector_skill_id
 from app.skills_domain.models import SkillBinding, SkillRecord
 from test_platform_providers import make_client
 
@@ -139,7 +140,14 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
                 SkillBinding(tenant_id="tenant-a", agent_id=agent["id"], skill_id="disabled", enabled=False),
             ])
             db.commit()
-        options = api.get(f"/api/v1/conversations/agents/{agent['id']}").json()
+        options_path = f"/api/v1/conversations/agents/{agent['id']}"
+        options = api.get(options_path).json()
+        system_skill = options["skills"].pop()
+        system_id = connector_skill_id("tenant-a")
+        assert system_skill["id"] == system_id and system_skill["is_builtin"]
+        assert system_skill["source"] is None and system_skill["creator_username"] == "系统内置"
+        assert system_skill["name"] == "连接器插件开发"
+        assert [item["id"] for item in api.get(options_path, params={"include_system_skills": "false"}).json()["skills"]] == ["active"]
         assert options["skills"][0].pop("created_at")
         assert options["skills"] == [{
             "id": "active", "name": "文件分析", "description": "梳理附件", "source": "personal",
@@ -164,8 +172,9 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
         assert api.put(context, json={"version": 0, "user": "other user"},
                        headers={"x-test-user": "reader"}).status_code == 200
         body = {"request_id": "fa30a283-d21b-49e4-a99a-866ab93bf350", "text": "第一条消息",
-                "model": "alternate", "skill_ids": ["active"], "upload_ids": [str(upload_id)]}
+                "model": "alternate", "skill_ids": ["active", system_id], "upload_ids": [str(upload_id)]}
         assert api.post(endpoint + "/turns", json={**body, "upload_ids": [str(other_upload_id)]}).status_code == 422
+        assert api.post(endpoint + "/turns", json={**body, "skill_ids": [connector_skill_id("tenant-b")]}).status_code == 422
         response = api.post(endpoint + "/turns", json=body)
         assert response.status_code == 200, response.text
         events = list(map(json.loads, response.iter_lines()))
@@ -219,6 +228,7 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
         assert "other user" not in instructions
         assert instructions.count("agent profile") == 1
         assert instructions.index("agent profile") < instructions.index("Analyze files")
+        assert '<skill name="连接器插件开发">' in instructions
         assert instructions.index("agent profile") < instructions.index('<agent_context type="MEMORY">')
         assert "核对 &lt;报告&gt; 版本。" in instructions
         with app.state.db.session() as db:

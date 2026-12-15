@@ -5,8 +5,9 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { formatTableDate } from '@/lib/table-date'
 import { skillsApi, type SkillSummary } from './api'
+import { SkillSourceBadge, systemSkillCreator } from './skill-source-badge'
 
-export function SkillDetailLink({ scope, skill }: { scope: string; skill: Pick<SkillSummary, 'id' | 'name' | 'description' | 'created_at'> }) {
+export function SkillDetailLink({ scope, skill }: { scope: string; skill: Pick<SkillSummary, 'id' | 'name' | 'description' | 'created_at' | 'is_builtin'> }) {
   return <Dialog>
     <DialogTrigger asChild>
       <Button variant='link' size='sm' className='h-auto max-w-full whitespace-normal p-0 text-start text-foreground'>
@@ -15,7 +16,11 @@ export function SkillDetailLink({ scope, skill }: { scope: string; skill: Pick<S
     </DialogTrigger>
     <DialogContent className='max-h-[85dvh] grid-rows-[auto_minmax(0,1fr)] overflow-hidden sm:max-w-3xl'>
       <DialogHeader className='pe-6'>
-        <DialogTitle className='break-words'>{skill.name}</DialogTitle>
+        <div className='flex items-center gap-2'>
+          <DialogTitle className='break-words'>{skill.name}</DialogTitle>
+          {skill.is_builtin && <SkillSourceBadge isBuiltin />}
+        </div>
+        {skill.is_builtin && <p className='text-xs text-muted-foreground'>创建者 {systemSkillCreator}</p>}
         <p className='text-xs text-muted-foreground'>创建时间 <time dateTime={skill.created_at}>{formatTableDate(skill.created_at)}</time></p>
       </DialogHeader>
       <ScrollArea type='auto' className='min-h-0 min-w-0' viewportClassName='p-1.5 [&>div]:!block'>

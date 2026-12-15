@@ -17,6 +17,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { visibilityGroup, visibilityOptions } from '@/features/agents/list-filters'
 import { skillsApi, type SkillAgent } from './api'
 import { SkillDetailLink } from './skill-detail-link'
+import { SkillSourceBadge } from './skill-source-badge'
 
 const sourceOptions = { personal: '个人', team: '团队' }
 
@@ -123,7 +124,7 @@ function AgentSkillsDialog({ target, scope, close, restoreFocus }: {
                 </div>
                 {skill.description && <p className='max-w-xs truncate text-xs text-muted-foreground' title={skill.description}>{skill.description}</p>}
               </TableCell>
-              <TableCell><ScopeBadge scope={skill.source === 'team' ? 'team' : 'private'} /></TableCell>
+              <TableCell><SkillSourceBadge isBuiltin={skill.is_builtin} source={skill.source} /></TableCell>
               <TableCell className='whitespace-nowrap'><time dateTime={skill.created_at}>{formatTableDate(skill.created_at)}</time></TableCell>
             </TableRow>
           ))}</TableBody>

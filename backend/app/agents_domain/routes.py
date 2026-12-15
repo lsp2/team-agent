@@ -17,6 +17,7 @@ from app.sharing import (
     DeleteMode, cancel_publication, check_delete_mode, lock_sharing, pending_for, pending_requests, permits,
     protect_pending_request, require_permission, submit, team_delete_mode, withdraw_approval_id,
 )
+from app.skills_domain.builtins import connector_skill_id
 from app.skills_domain.bindings import lock_selectable_skill_ids, sync_agent_skill_bindings, team_skill_ids
 
 from .models import AgentRecord, TEMPLATE_VISIBILITIES, now
@@ -121,7 +122,9 @@ def _detail(row: AgentRecord, principal: Principal, creator: UserIdentity | None
     return Detail(
         **_summary(row, principal, creator, pending_action),
         model={**row.model, "api_key_configured": bool(row.model_secret)},
-        capabilities=row.capabilities,
+        capabilities={**row.capabilities, "skills": [
+            skill_id for skill_id in row.capabilities.get("skills", ()) if skill_id != connector_skill_id(row.tenant_id)
+        ]},
         profiles={"agents": row.profiles.get("agents", "")},
     )
 

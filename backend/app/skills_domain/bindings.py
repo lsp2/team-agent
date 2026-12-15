@@ -3,6 +3,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy import and_, func, or_, select
 
+from .builtins import connector_skill_id
 from .models import SkillBinding, SkillRecord, now
 
 
@@ -11,6 +12,7 @@ def lock_selectable_skill_ids(session, principal, references):
         return set()
     return set(session.scalars(select(SkillRecord.id).where(
         SkillRecord.id.in_(references),
+        SkillRecord.id != connector_skill_id(principal.tenant_id),
         SkillRecord.tenant_id == principal.tenant_id,
         or_(SkillRecord.owner_id == principal.user_id, SkillRecord.visibility == "team", SkillRecord.source == "builtin"),
     ).order_by(SkillRecord.id).with_for_update()))
@@ -74,6 +76,8 @@ def copy_skill(session, skill, owner_id, visibility, *, request=None, overwrite=
 
 
 def team_skill_ids(session, tenant_id, owner_id, references, *, publish, request=None):
+    reserved_id = connector_skill_id(tenant_id)
+    references = [ref for ref in references if ref != reserved_id]
     if not references:
         return []
     rows = {row.id: row for row in session.scalars(select(SkillRecord).where(

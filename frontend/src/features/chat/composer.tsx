@@ -52,7 +52,7 @@ const executionLevels = {
   unlimited: { label: '不限', description: '由模型决定步数' },
 } as const
 
-const choicesLabel = { skill: '已绑定技能', library: '知识库', file: '个人文件' }
+const choicesLabel = { skill: '可用技能', library: '知识库', file: '个人文件' }
 const choiceKey = (item: Choice) => item.kind + ':' + item.id
 
 export function ChatComposer({ options, activeModel, draft, onDraftChange, attachments, canReadFiles, disabled, busy, waiting, canUpload, canStop, onOpenOptions, onStop, onSupplement, onSend }: Props) {
@@ -386,6 +386,7 @@ export function ChatComposer({ options, activeModel, draft, onDraftChange, attac
                             <span className='truncate text-xs text-muted-foreground' title={item.location}>{item.location}</span>
                           )}
                         </span>
+                        {item.kind === 'skill' && item.is_builtin && <Badge variant='outline'>内置</Badge>}
                       </CommandItem>
                     ))}
                   </CommandGroup>
