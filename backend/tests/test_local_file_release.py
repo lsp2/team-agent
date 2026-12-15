@@ -16,7 +16,7 @@ from app.local_file_extension.crx import sign_crx
 from test_platform_providers import make_client
 
 
-def test_local_file_version_publishes_two_downloads_and_rejects_invalid_signature(tmp_path, monkeypatch):
+def test_local_file_version_downloads_bundle_and_rejects_invalid_signature(tmp_path, monkeypatch):
     app, _, engine = make_client(tmp_path)
     package.LocalFileRelease.__table__.create(engine)
     app.include_router(package.router, prefix="/api/v1")
@@ -64,9 +64,21 @@ def test_local_file_version_publishes_two_downloads_and_rejects_invalid_signatur
     url = "/api/v1/connectors/local-files"
     description = {"version": version, "description": "测试发布"}
     headers = {"x-publisher": "1"}
+    monkeypatch.setattr(package, "DIST", tmp_path)
+    (tmp_path / "TeamAgent.LocalFiles.exe").write_bytes(client)
+    (tmp_path / "TeamAgent.LocalFiles.crx").write_bytes(extension)
+
+    def check_bundle(response, expected_version):
+        assert response.status_code == 200
+        assert response.headers["content-disposition"] == f'attachment; filename="TeamAgent.LocalFiles-{expected_version}.zip"'
+        with ZipFile(BytesIO(response.content)) as bundle:
+            assert bundle.read("TeamAgent.LocalFiles.exe") == client
+            assert bundle.read("TeamAgent.LocalFiles.crx") == extension
+
     try:
         with TestClient(app) as api:
             assert not api.get(url).json()["can_publish"]
+            check_bundle(api.get(url + "/download"), package.BUILTIN_VERSION)
             assert api.post(url + "/releases", data=description, files=form(extension)).status_code == 403
             tampered = extension[:-1] + bytes([extension[-1] ^ 1])
             assert api.post(url + "/releases", data=description, files=form(tampered), headers=headers).status_code == 422
@@ -75,6 +87,7 @@ def test_local_file_version_publishes_two_downloads_and_rejects_invalid_signatur
             valid = api.post(url + "/releases", data=description, files=form(extension), headers=headers)
             assert valid.status_code == 201, valid.text
             assert valid.json()["version"] == version and valid.json()["description"] == "测试发布"
+            check_bundle(api.get(url + "/download"), version)
             assert api.get(url + "/download/client").content == client
             assert api.get(url + "/download/extension").content == extension
     finally:

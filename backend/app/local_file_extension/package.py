@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
 from cryptography.exceptions import InvalidSignature
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
@@ -95,8 +95,26 @@ def local_file_release(request: Request, principal: Reader):
 
 
 @router.get("/download")
-def download_client(request: Request, principal: Reader):
-    return local_file_download("client", request, principal)
+def download_release(request: Request, principal: Reader):
+    with database(request).session() as session:
+        row = latest(session, principal.tenant_id)
+        key = row.object_key if row else None
+        version = release_number(row.patch) if row else BUILTIN_VERSION
+    if key is None:
+        archive = BytesIO()
+        try:
+            with ZipFile(archive, "w", ZIP_DEFLATED) as bundle:
+                for name, _ in ARTIFACTS.values():
+                    bundle.write(DIST / name, name)
+        except FileNotFoundError:
+            raise HTTPException(404, "本地文件连接器安装包尚未构建") from None
+        content = archive.getvalue()
+    else:
+        content = read_release_archive(request, key)
+    return Response(content, media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="TeamAgent.LocalFiles-{version}.zip"',
+        "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.get("/download/{kind}")
@@ -111,17 +129,21 @@ def local_file_download(kind: Literal["client", "extension"], request: Request, 
         if not path.is_file():
             raise HTTPException(404, "本地文件连接器安装包尚未构建")
         return FileResponse(path, headers=headers, media_type=content_type)
+    with ZipFile(BytesIO(read_release_archive(request, key))) as archive:
+        return Response(archive.read(name), media_type=content_type, headers=headers)
+
+
+def read_release_archive(request, key):
     store = object_store(request)
     remote = store._client.get_object(store.bucket, key)
     try:
-        archive_data = remote.read(MAX_PACKAGE + 1)
-        if len(archive_data) > MAX_PACKAGE:
+        content = remote.read(MAX_PACKAGE + 1)
+        if len(content) > MAX_PACKAGE:
             raise HTTPException(503, "发布包超出大小限制")
+        return content
     finally:
         remote.close()
         remote.release_conn()
-    with ZipFile(BytesIO(archive_data)) as archive:
-        return Response(archive.read(name), media_type=content_type, headers=headers)
 
 
 @router.post("/releases", status_code=201)
