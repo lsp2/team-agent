@@ -16,6 +16,7 @@ import { Input } from '@/components/ui/input'
 import { Item, ItemContent, ItemDescription, ItemFooter, ItemGroup, ItemHeader, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { isTemplate, publicationLabels, publicationTones, type AgentSummary } from '@/features/agents/api'
@@ -29,6 +30,7 @@ type Model = {
   context_window: number | null
   multimodal: boolean
   enabled_by_default: boolean
+  reasoning_display: 'auto' | 'full' | 'summary'
 }
 type ProviderInput = { provider: string; display_name: string; url: string; models: Model[]; api_key?: string | null }
 type Provider = Omit<ProviderInput, 'api_key'> & {
@@ -419,6 +421,7 @@ function ModelEditor({ editor, close, save }: {
   const kind = 'llm' as const
   const [multimodal, setMultimodal] = useState(existing?.multimodal ?? false)
   const [enabled, setEnabled] = useState(existing?.enabled_by_default ?? false)
+  const [reasoningDisplay, setReasoningDisplay] = useState<Model['reasoning_display']>(existing?.reasoning_display ?? 'auto')
   return (
     <EditorDialog title={existing ? '编辑模型' : '新增模型'} description={'供应商：' + editor.provider.display_name} close={close}
       test={async (data) => {
@@ -431,6 +434,7 @@ function ModelEditor({ editor, close, save }: {
         return save({
           name: String(data.get('name') ?? '').trim(), display_name: String(data.get('display_name') ?? '').trim(),
           kind, context_window: context ? Number(context) : null, multimodal, enabled_by_default: enabled,
+          reasoning_display: reasoningDisplay,
         }, editor.provider, editor.index)
       }}>
       <div className='grid gap-1.5'><Label htmlFor={id + '-name'}>模型标识</Label>
@@ -439,6 +443,20 @@ function ModelEditor({ editor, close, save }: {
         <Input id={id + '-display'} name='display_name' defaultValue={existing?.display_name} maxLength={128} required /></div>
       <div className='grid gap-1.5'><Label htmlFor={id + '-context'}>上下文窗口</Label>
         <Input id={id + '-context'} name='context' type='number' min={1} max={100000000} defaultValue={existing?.context_window ?? undefined} /></div>
+      <div className='grid gap-1.5'>
+        <Label htmlFor={id + '-reasoning'}>思考过程展示</Label>
+        <Select value={reasoningDisplay} onValueChange={(value: Model['reasoning_display']) => setReasoningDisplay(value)}>
+          <SelectTrigger id={id + '-reasoning'} aria-describedby={id + '-reasoning-help'}><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value='auto'>自动</SelectItem>
+            <SelectItem value='full'>摘要或推理正文</SelectItem>
+            <SelectItem value='summary'>仅摘要</SelectItem>
+          </SelectContent>
+        </Select>
+        <p id={id + '-reasoning-help'} className='text-xs text-muted-foreground'>
+          自动模式仅对 DeepSeek 官方接口展示推理正文。选择「摘要或推理正文」后，供应商未返回摘要时会在会话中保存并展示其返回的推理正文。
+        </p>
+      </div>
       <div className='flex flex-wrap gap-4'>
         <Label className='flex items-center gap-2'><Switch checked={multimodal} onCheckedChange={setMultimodal} />多模态</Label>
         <Label className='flex items-center gap-2'><Switch checked={enabled} onCheckedChange={setEnabled} />默认启用</Label>

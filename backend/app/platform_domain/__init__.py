@@ -48,6 +48,7 @@ class ModelEntry(Payload):
     context_window: int | None = Field(default=None, ge=1, le=100_000_000)
     multimodal: bool = False
     enabled_by_default: bool = False
+    reasoning_display: Literal["auto", "full", "summary"] = "auto"
 
 
 class ProviderFields(Payload):

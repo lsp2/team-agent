@@ -931,7 +931,10 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
         db.flush()
         view = turn_view(turn)
         db.commit()
-        show_provider_reasoning = _provider_origin(provider.data["url"]) == ("https", "api.deepseek.com", 443)
+        reasoning_display = selected.get("reasoning_display", "auto")
+        show_provider_reasoning = reasoning_display == "full" or (
+            reasoning_display == "auto" and _provider_origin(provider.data["url"]) == ("https", "api.deepseek.com", 443)
+        )
         supplement_base = len((continuation.supplements or {}).get("messages", [])) if continuation else 0
         return payload, (service, model, files, [{"role": "system", "content": instructions}, *history], view,
                 selected.get("context_window"), bool(selected.get("multimodal")), tools_enabled, session_files, skill_names, show_provider_reasoning,

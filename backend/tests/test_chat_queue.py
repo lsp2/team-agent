@@ -35,8 +35,11 @@ def test_waiting_turn_is_claimed_once_and_permission_is_rechecked(tmp_path):
 
     async def generate(job):
         def respond(request):
-            return httpx.Response(200, headers={"Content-Type": "text/event-stream"},
-                                  text='data: {"choices":[{"delta":{"content":"排队后完成"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+            return httpx.Response(
+                200, headers={"Content-Type": "text/event-stream"},
+                text='data: {"choices":[{"delta":{"reasoning_content":"模型返回的推理正文"}}]}\n\n'
+                     'data: {"choices":[{"delta":{"content":"排队后完成"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+            )
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as model_client:
             app.state.platform_http = model_client
             payload, reservation, _ = prepare_job(app, *job)
@@ -46,7 +49,8 @@ def test_waiting_turn_is_claimed_once_and_permission_is_rechecked(tmp_path):
         with TestClient(app) as api:
             provider = api.post("/api/v1/platform/providers", json={
                 "provider": "compatible", "display_name": "测试模型", "url": "https://models.example/v1",
-                "models": [{"name": "default", "display_name": "默认", "kind": "llm", "enabled_by_default": True}],
+                "models": [{"name": "default", "display_name": "默认", "kind": "llm",
+                            "enabled_by_default": True, "reasoning_display": "full"}],
             }).json()
             agent = api.post("/api/v1/agents", json={"name": "助手", "status": "published",
                                  "model": {"provider_id": provider["id"]}}).json()
@@ -68,6 +72,13 @@ def test_waiting_turn_is_claimed_once_and_permission_is_rechecked(tmp_path):
             completed = snapshot(app.state.db, turn["id"])
             assert completed["status"] == "completed"
             assert "排队后完成" in completed["answer"]
+            reasoning = next(step for step in completed["trace"] if step["kind"] == "reasoning")
+            assert reasoning["detail"] == "模型返回的推理正文"
+            assert reasoning["detail_kind"] == "reasoning"
+            with app.state.db.session() as db:
+                context = conversation_context(db, session["id"])
+                assert any(message["content"] == "排队后完成" for message in context)
+                assert all("模型返回的推理正文" not in message["content"] for message in context)
 
             async def replay():
                 return [json.loads(chunk) async for chunk in stream_job(app.state.db, turn, digest) if chunk.strip()]
