@@ -39,13 +39,12 @@ export function BrowserConnectorCard({
   return (
     <Card>
       <CardHeader>
-        <CardTitle className='flex flex-wrap items-center gap-2'>
+        <CardTitle className='flex min-w-0 items-center gap-2'>
           <Icon className='size-4 shrink-0' aria-hidden='true' />
-          {name}
+          <span className='truncate' title={name}>{name}</span>
           <Badge variant={status === '已连接' ? 'default' : 'outline'} role='status'>{status}</Badge>
         </CardTitle>
-        <CardDescription>{description}</CardDescription>
-        <CardAction className='flex max-w-xs flex-wrap justify-end gap-2'>
+        <CardAction className='row-span-1 flex max-w-[55vw] flex-nowrap items-center gap-2 overflow-x-auto whitespace-nowrap md:max-w-none md:overflow-visible'>
           {actions.map(({ href, label, available }) => available
             ? <Button key={href} asChild size='sm' variant='outline'><a href={href}><Download />{label}</a></Button>
             : <Button key={href} disabled size='sm' variant='outline'><Download />{label}</Button>)}
@@ -54,18 +53,19 @@ export function BrowserConnectorCard({
             <Upload />上传版本
           </Button>}
         </CardAction>
-        <div className='col-span-full space-y-1 text-sm'>
-          <div className='flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground'>
-            <span>最新版本 {release?.version ?? '—'}</span>
-            <span>当前版本 {installedVersion ?? '—'}</span>
-            {showPublishedDate && release?.published_at && <span>{formatTableDate(release.published_at)}</span>}
-          </div>
+        <CardDescription className='col-span-full'>
+          {description}
+          {release?.description && <span className='whitespace-pre-wrap break-words'> {release.description}</span>}
+        </CardDescription>
+        <div className='col-span-full flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm text-muted-foreground'>
+          <span>最新版本 {release?.version ?? '—'}</span>
+          <span>当前版本 {installedVersion ?? '—'}</span>
+          {showPublishedDate && release?.published_at && <span>更新时间 {formatTableDate(release.published_at)}</span>}
           {extraDetails}
-          {release?.description && <p className='whitespace-pre-wrap break-words'>{release.description}</p>}
-          <p className='text-xs text-muted-foreground'>
-            {failed ? '版本信息加载失败，请刷新。' : update && !downloads ? '请下载最新版并在 Chrome 扩展管理中重新加载。' : tip}
-          </p>
         </div>
+        <p className='col-span-full text-xs text-muted-foreground'>
+          {failed ? '版本信息加载失败，请刷新。' : update && !downloads ? '请下载最新版并在 Chrome 扩展管理中重新加载。' : tip}
+        </p>
       </CardHeader>
       {uploading && release?.next_version && (
         <BrowserReleaseDrawer version={release.next_version} close={() => setUploading(false)} extensionName={name}

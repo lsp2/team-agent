@@ -77,9 +77,7 @@ export function ConnectorsPage({ localStatus }: { localStatus: LocalFileStatus |
               : dataStatus.data.fingerprint !== data.data.fingerprint
           ))}
           failed={data.isError}
-          extraDetails={data.data?.configuration?.updated_at && <p className='text-xs text-muted-foreground'>
-            配置更新于 {formatTableDate(data.data.configuration.updated_at)}
-          </p>}
+          extraDetails={data.data?.configuration?.updated_at && <span>配置更新于 {formatTableDate(data.data.configuration.updated_at)}</span>}
           extraActions={data.data?.configuration?.can_publish && <DataConfigurationPublish configuration={data.data.configuration}
             onPublished={(configuration) => {
               client.setQueryData(dataKey, { ...data.data, configuration })
@@ -97,9 +95,7 @@ export function ConnectorsPage({ localStatus }: { localStatus: LocalFileStatus |
           updateRequired={!!localStatus?.extensionVersion && !!localRelease.data &&
             localStatus.extensionVersion !== localRelease.data.version}
           statusText={localStatus?.connected ? '已连接' : localStatus?.clientInstalled ? '待授权目录' : '未连接'}
-          extraDetails={localStatus?.extensionVersion && <p className='text-xs text-muted-foreground'>
-            已加载扩展 {localStatus.extensionVersion}
-          </p>}
+          extraDetails={localStatus?.extensionVersion && <span>已加载扩展 {localStatus.extensionVersion}</span>}
           failed={localRelease.isError}
           downloads={[
             { href: localBase + '/download/client', label: '下载客户端', available: !!localRelease.data?.downloads.client },
