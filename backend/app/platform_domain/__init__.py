@@ -18,7 +18,7 @@ from app.identity import Principal, require
 from app.identity.audit import (
     KINDS, POLICY_ACTION, POLICY_KEY, AuditPolicyInput, AuditPolicyView, audit_policy_view, boards, record,
 )
-from app.identity.creator_names import usernames_by_id
+from app.identity.creator_names import UserIdentity, identities_by_id, identity_from_principal
 from app.identity.models import Tenant
 from app.pagination import Page
 from app.providers import ModelProvider
@@ -109,6 +109,7 @@ class ProviderAgentReference(Payload):
     status: Literal["draft", "published", "pending", "rejected"] | None
     runtime: Runtime
     tags: list[str]
+    creator: UserIdentity | None = None
     creator_username: str | None
 
 
@@ -206,16 +207,19 @@ def _provider_view(row, principal, session):
             ),
         ),
     ).order_by(AgentRecord.name, AgentRecord.id)).all()
-    creators = usernames_by_id(session, principal.tenant_id, (agent.owner_id for agent in agents))
-    return ProviderView(**row.data, id=row.id, version=row.version, api_key_configured=bool(row.secret),
-                        agents=[ProviderAgentReference(
-                            id=item.id, name=item.name, description=item.description, visibility=item.visibility,
-                            status=None if item.visibility == "private_template" or _published_template(item) else item.status,
-                            runtime=item.runtime, tags=item.tags,
-                            creator_username=creators.get(item.owner_id) or (
-                                principal.username or None if item.owner_id == principal.user_id else None
-                            ),
-                        ) for item in agents])
+    creators = identities_by_id(session, principal.tenant_id, (agent.owner_id for agent in agents))
+    references = []
+    for item in agents:
+        creator = creators.get(item.owner_id)
+        if creator is None and item.owner_id == principal.user_id:
+            creator = identity_from_principal(principal)
+        references.append(ProviderAgentReference(
+            id=item.id, name=item.name, description=item.description, visibility=item.visibility,
+            status=None if item.visibility == "private_template" or _published_template(item) else item.status,
+            runtime=item.runtime, tags=item.tags, creator=creator,
+            creator_username=(creator.username or None) if creator else None,
+        ))
+    return ProviderView(**row.data, id=row.id, version=row.version, api_key_configured=bool(row.secret), agents=references)
 
 
 def _save(session, row, principal, version, data, secret):

@@ -38,7 +38,7 @@ type Provider = Omit<ProviderInput, 'api_key'> & {
   version: number
   api_key_configured: boolean
   changes: { action: 'created' | 'edited' | 'synced'; actor: string; at: string }[]
-  agents: Pick<AgentSummary, 'id' | 'name' | 'description' | 'visibility' | 'status' | 'runtime' | 'tags' | 'creator_username'>[]
+  agents: Pick<AgentSummary, 'id' | 'name' | 'description' | 'visibility' | 'status' | 'runtime' | 'tags' | 'creator' | 'creator_username'>[]
 }
 type Editor = { kind: 'provider'; provider?: Provider } |
   { kind: 'model'; provider: Provider; index?: number }
@@ -230,7 +230,7 @@ export function ModelProviders({ scope, canWrite }: { scope: string; canWrite: b
                               <ScopeBadge scope={visibilityGroup(agent.visibility)} />
                               {template && <Badge variant='outline'>模板</Badge>}
                               {agent.status && <StatusBadge tone={publicationTones[agent.status]}>{publicationLabels[agent.status]}</StatusBadge>}
-                              <ResourceCreator username={agent.creator_username} />
+                              <ResourceCreator user={agent.creator} username={agent.creator_username} />
                             </div>
                             {agent.tags.length > 0 && <div className='flex flex-wrap items-center gap-1'>
                               {agent.tags.slice(0, 3).map((tag) => <Badge key={tag} variant='outline' className='max-w-full truncate'>{tag}</Badge>)}

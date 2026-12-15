@@ -1,8 +1,9 @@
 import asyncio
 import json
+from dataclasses import replace
 from datetime import timedelta
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
 import httpx
 import pytest
@@ -11,6 +12,7 @@ from app.agents_domain.models import now
 from app.collaboration import Board, router, step
 from app.collaboration_worker import claim, execute, parse_plan, save_step_result
 from app.expert_teams import Team, router as teams
+from app.identity import get_principal
 from app.identity.models import Role, Tenant, User
 from test_platform_providers import make_client
 
@@ -23,6 +25,15 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
     Team.__table__.create(engine)
     app.include_router(router, prefix="/api/v1")
     app.include_router(teams, prefix="/api/v1")
+    test_principal = app.dependency_overrides[get_principal]
+
+    def principal(request: Request):
+        actor = test_principal(request)
+        if actor.user_id == "owner":
+            return replace(actor, username="owner", display_name="任务创建者")
+        return actor
+
+    app.dependency_overrides[get_principal] = principal
     with app.state.db.session() as db:
         db.add(Tenant(id="tenant-a", name="测试"))
         db.add(Role(tenant_id="tenant-a", slug="owner", permissions=["agents.read", "agents.write"]))
@@ -101,6 +112,7 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
             matching = api.get(PATH, params={"q": " 作任 ", "lanes": "triage"}).json()
             assert matching["has_active"] and matching["items"][0]["lane"] == "triage"
             assert matching["items"][0]["id"] == board_id
+            assert matching["items"][0]["creator"]["display_name"] == "任务创建者"
             hidden = api.get(PATH, params={"q": "作任", "lanes": "completed"}).json()
             assert hidden["items"] == [] and hidden["has_active"]
             assert api.get(PATH, params={"q": "%"}).json()["items"] == []
@@ -111,6 +123,8 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
             asyncio.run(process(board_id))
             planned = api.get(path).json()
             assert [item["agent_id"] for item in planned["steps"]] == [agents["specialist"], agents["executor"]]
+            assert planned["creator"]["display_name"] == "任务创建者"
+            assert planned["creator"]["username"] == "owner"
             assert planned["started_at"] is not None
             assert api.get(PATH).json()["items"][0]["started_at"] == planned["started_at"]
 

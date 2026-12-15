@@ -1,3 +1,4 @@
+import type { UserIdentity } from '@/components/user-display'
 import { platformRequest } from '@/features/platform/api'
 
 export type Definition = {
@@ -37,6 +38,7 @@ export type Board = {
   steps: BoardStep[]
   error: string | null
   created_at: string
+  creator: UserIdentity
   creator_username: string
   started_at: string | null
 }

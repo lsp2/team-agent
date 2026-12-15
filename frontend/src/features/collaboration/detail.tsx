@@ -62,7 +62,7 @@ export function BoardDetail({ scope, board: summary, canWrite, onChanged, onConf
         <dl className='flex flex-wrap items-center gap-x-6 gap-y-2 text-sm'>
           <div className='flex min-w-0 items-center gap-2'>
             <dt className='shrink-0 text-muted-foreground'>创建者</dt>
-            <dd className='min-w-0'><ResourceCreator username={board.creator_username} /></dd>
+            <dd className='min-w-0'><ResourceCreator user={board.creator} username={board.creator_username} /></dd>
           </div>
           <div className='flex items-center gap-2'>
             <dt className='text-muted-foreground'>开始时间</dt>

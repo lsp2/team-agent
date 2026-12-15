@@ -17,6 +17,7 @@ from app.identity.models import Role, Tenant, User
 from app.platform_domain import PlatformRecord
 from app.sharing import Approval, router as approvals
 from app.sharing_permissions import REVIEW_PERMISSION, TEAM_PERMISSIONS
+from app.skills_domain.models import SkillBinding, SkillRecord
 
 AGENTS = "/api/v1/agents"
 TEAMS = "/api/v1/expert-teams"
@@ -30,6 +31,8 @@ def client(tmp_path, monkeypatch):
     PlatformRecord.__table__.create(engine, checkfirst=True)
     Team.__table__.create(engine, checkfirst=True)
     Approval.__table__.create(engine, checkfirst=True)
+    SkillRecord.__table__.create(engine, checkfirst=True)
+    SkillBinding.__table__.create(engine, checkfirst=True)
     User.metadata.create_all(engine, tables=[Tenant.__table__, Role.__table__, User.__table__])
     session = sessionmaker(engine, expire_on_commit=False)
     tenant = uuid4().hex

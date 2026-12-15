@@ -15,6 +15,7 @@ from .chat import agent_access
 from .db import Base
 from .expert_teams import Team, _accessible, _status
 from .identity.audit import record
+from .identity.creator_names import identity_from_principal
 from .sharing import pending_requests
 
 router = APIRouter(prefix="/collaboration", tags=["collaboration"])
@@ -176,7 +177,8 @@ def view(row, actor, *, detail=True):
     ]
     return {"id": row.id, "definition": row.definition, "state": row.state, "version": row.version,
             "steps": steps, "phase": row.phase, "error": row.error, "created_at": row.created_at,
-            "started_at": row.started_at, "creator_username": actor.username or actor.display_name,
+            "started_at": row.started_at, "creator": identity_from_principal(actor).model_dump(),
+            "creator_username": actor.username or actor.display_name,
             "busy": row.claim_id is not None}
 
 

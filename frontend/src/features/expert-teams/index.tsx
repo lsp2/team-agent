@@ -1,6 +1,7 @@
 import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { WithdrawApprovalConfirmation } from '@/features/approvals/withdraw-confirmation'
 import { UserDisplay, type UserIdentity } from '@/components/user-display'
+import { ResourceCreator } from '@/components/username-avatar'
 import { publicationFilterOptions } from '@/features/agents/list-filters'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { TableRowActions } from '@/components/table-row-actions'
@@ -269,6 +270,10 @@ function TeamForm({ team, experts, loadingExperts, expertsError, retryExperts, r
                           {expert.tags.slice(0, 3).map((tag) => <Badge key={tag} variant='outline' className='max-w-full truncate'>{tag}</Badge>)}
                           {expert.tags.length > 3 && <span title={expert.tags.slice(3).join('、')}>+{expert.tags.length - 3}</span>}
                         </div>}
+                        {expert && <>
+                          <span className='sr-only'>创建者</span>
+                          <ResourceCreator user={expert.creator} username={expert.creator_username} />
+                        </>}
                       </ItemContent>
                       <ItemActions className='w-4 shrink-0'>
                         {checked && <Check className='size-4 text-primary' aria-hidden='true' />}

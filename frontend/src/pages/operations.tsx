@@ -154,7 +154,7 @@ export function OperationsPage({ scope, canWrite }: Props) {
                         <dd className='tabular-nums'>{board.steps.length ? completed + '/' + board.steps.length + ' 已完成' : '尚无步骤'}
                           {running > 0 && ' · ' + running + ' 执行中'}</dd>
                         <dt className='self-center text-muted-foreground'>创建者</dt>
-                        <dd className='min-w-0'><ResourceCreator username={board.creator_username} /></dd>
+                        <dd className='min-w-0'><ResourceCreator user={board.creator} username={board.creator_username} /></dd>
                         <dt className='text-muted-foreground'>开始时间</dt>
                         <dd className='tabular-nums'>{board.started_at ? <time dateTime={board.started_at}>
                           {formatTableDate(board.started_at)}

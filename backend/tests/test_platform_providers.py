@@ -99,6 +99,12 @@ def test_provider_discovery_never_follows_redirect(tmp_path):
 
 def test_agent_binding_resolves_the_current_platform_default(tmp_path):
     app, requests, engine = make_client(tmp_path)
+    with app.state.db.session() as db:
+        db.add(Tenant(id="tenant-a", name="测试"))
+        db.add(Role(tenant_id="tenant-a", slug="owner", permissions=[]))
+        db.add(User(id="owner", tenant_id="tenant-a", username="owner@example.com", display_name="智能体创建者",
+                    password_hash="fixture", role="owner"))
+        db.commit()
     try:
         with TestClient(app) as api:
             provider_payload = {
@@ -134,8 +140,11 @@ def test_agent_binding_resolves_the_current_platform_default(tmp_path):
             assert updated.status_code == 200, updated.text
             assert updated.json()["agents"] == [{
                 "id": agent_id, "name": "Assigned", "description": "Referenced agent", "visibility": "private",
-                "status": "draft", "runtime": "agent", "tags": ["Reports"], "creator_username": None,
+                "status": "draft", "runtime": "agent", "tags": ["Reports"], "creator_username": "owner@example.com",
+                "creator": {"username": "owner@example.com", "display_name": "智能体创建者", "role": "owner"},
             }]
+            candidates = api.get("/api/v1/agents").json()["items"]
+            assert candidates[0]["creator"] == updated.json()["agents"][0]["creator"]
             with app.state.db.session() as session:
                 assert resolve_agent_model(request, session, session.get(AgentRecord, agent_id))[1] == "model-b"
             assert api.get("/api/v1/agents/" + agent_id).json()["version"] == created.json()["version"]
