@@ -10,12 +10,14 @@ import { Input } from '@/components/ui/input'
 import { Field, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { Separator } from '@/components/ui/separator'
 import { SheetFooter } from '@/components/ui/sheet'
 import { ResourcePicker } from './resource-picker'
 import { AgentTagPicker } from './tag-picker'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { cn } from '@/lib/utils'
 import { LEGACY_DELIVERY_ID, TOOLSETS } from './toolsets'
 import { agentApi, AgentRequestError, isTemplate, type AgentDetail, type AgentInput, type Visibility } from './api'
 
@@ -26,6 +28,13 @@ const legacyDocumentToolset = 'documents.process'
 const browserConnectorId = 'local.browser'
 const knownToolsetIds = new Set([...TOOLSETS.map((toolset) => toolset.id), LEGACY_DELIVERY_ID, legacyBrowserToolset, legacyDocumentToolset])
 const emptyProfiles = { agents: '' }
+const editorSteps = [
+  { id: 'general', title: '基本设置' },
+  { id: 'model', title: '模型' },
+  { id: 'capabilities', title: '能力配置' },
+  { id: 'profiles', title: '画像文件' },
+] as const
+type EditorStep = (typeof editorSteps)[number]['id']
 
 function initialInput(detail?: AgentDetail, visibility?: Visibility, copying?: boolean): AgentInput {
   return {
@@ -65,9 +74,10 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
   formId: string
 }) {
   const [input, setInput] = useState(() => initialInput(detail, newVisibility, copying))
-  const [tab, setTab] = useState('general')
+  const [step, setStep] = useState<EditorStep>('general')
+  const stepIndex = editorSteps.findIndex((item) => item.id === step)
   const providers = useQuery({
-    queryKey: ['agent-model-providers'], queryFn: agentApi.modelProviders, enabled: tab === 'model', staleTime: 0,
+    queryKey: ['agent-model-providers'], queryFn: agentApi.modelProviders, enabled: step === 'model', staleTime: 0,
   })
   const providerOptions = providers.data?.items ?? []
   const provider = providerOptions.find((item) => item.id === input.model.provider_id)
@@ -83,7 +93,7 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
   const localConnectors = useQuery({
     queryKey: ['agent-local-connectors', scope],
     queryFn: agentApi.localConnectors,
-    enabled: tab === 'capabilities' && toolsTab === 'mcp',
+    enabled: step === 'capabilities' && toolsTab === 'mcp',
   })
   const [references, setReferences] = useState(() => ({
     skills: input.capabilities.skills.join('\n'),
@@ -104,12 +114,12 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
   function save() {
     setInvalid('')
     if (!input.name.trim()) {
-      setTab('general')
+      setStep('general')
       setInvalid('请输入名称')
       return
     }
     if (requireProvider && !input.model.provider_id) {
-      setTab('model')
+      setStep('model')
       setInvalid('请选择模型供应商')
       return
     }
@@ -132,15 +142,33 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
   return (
     <>
     <form id={formId} noValidate className='flex min-h-0 flex-1 flex-col' onSubmit={(event: FormEvent) => { event.preventDefault(); save() }}>
-      <Tabs value={tab} onValueChange={setTab} className='flex min-h-0 flex-1 flex-col'>
-        <TabsList className='mx-4 mt-4 flex h-auto shrink-0 flex-wrap justify-start self-start'>
-          <TabsTrigger value='general'>基本设置</TabsTrigger>
-          <TabsTrigger value='model'>模型</TabsTrigger>
-          <TabsTrigger value='capabilities'>能力配置</TabsTrigger>
-          <TabsTrigger value='profiles'>画像文件</TabsTrigger>
-        </TabsList>
+      <nav aria-label='智能体配置步骤' className='shrink-0 px-4 pt-4 pb-2'>
+        <ol className='grid grid-cols-4 gap-2'>
+          {editorSteps.map((item, index) => {
+            const active = step === item.id
+            const labelId = formId + '-step-' + item.id
+            return (
+              <li key={item.id} className='relative flex min-w-0 flex-col items-center gap-2 text-center'>
+                <Button type='button' variant={index <= stepIndex ? 'default' : 'outline'} size='icon'
+                  className={cn('relative z-10 rounded-full', active && 'ring-2 ring-ring ring-offset-2 ring-offset-background')}
+                  aria-current={active ? 'step' : undefined} aria-labelledby={labelId} onClick={() => setStep(item.id)}>
+                  {index + 1}
+                </Button>
+                {index < editorSteps.length - 1 && (
+                  <Separator className={cn('absolute left-[calc(50%+1.25rem)] right-[calc(-50%+0.75rem)] top-[1.0625rem] rounded-full data-[orientation=horizontal]:h-0.5 data-[orientation=horizontal]:w-auto',
+                    index < stepIndex ? 'bg-primary' : 'bg-muted')} />
+                )}
+                <span id={labelId} className={cn('text-sm font-semibold', !active && 'text-muted-foreground')}>
+                  {item.title}
+                </span>
+              </li>
+            )
+          })}
+        </ol>
+      </nav>
 
-        <TabsContent value='general' className='min-h-0 data-[state=active]:flex'>
+      <section className='flex min-h-0 flex-1' aria-labelledby={formId + '-step-' + step}>
+        {step === 'general' && (
           <ScrollArea className='min-h-0 flex-1 px-4 pb-4 pr-5' viewportClassName='p-1.5'>
             <fieldset disabled={readOnly || busy} className='mt-3 grid min-w-0 gap-4 sm:grid-cols-2'>
               <Field className='min-w-0 gap-1.5'>
@@ -157,9 +185,9 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
               </Field>
             </fieldset>
           </ScrollArea>
-        </TabsContent>
+        )}
 
-        <TabsContent value='model' className='min-h-0 data-[state=active]:flex'>
+        {step === 'model' && (
           <ScrollArea className='min-h-0 flex-1 px-4 pb-4 pr-5' viewportClassName='p-1.5'>
             <fieldset disabled={readOnly || busy} className='mt-3 grid min-w-0 gap-4'>
               <FieldSet className='min-w-0 gap-2'>
@@ -212,9 +240,9 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
               </Field>
             </fieldset>
           </ScrollArea>
-        </TabsContent>
+        )}
 
-        <TabsContent value='capabilities' className='min-h-0 data-[state=active]:flex'>
+        {step === 'capabilities' && (
           <Tabs orientation='vertical' value={toolsTab} onValueChange={setToolsTab}
             className='mt-3 grid min-h-0 min-w-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-3 px-4 sm:grid-cols-[7rem_minmax(0,1fr)] sm:grid-rows-[minmax(0,1fr)] sm:gap-4'>
             <TabsList aria-label='能力类别' onKeyDown={(event) => event.stopPropagation()}
@@ -274,13 +302,7 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
                         checked={selectedConnectors.includes(connector.id)} disabled={readOnly || busy}
                         onCheckedChange={(checked) => setSelectedConnectors((current) => checked
                           ? [...new Set([...current, connector.id])]
-                          : current.filter((id) => id !== connector.id))}>
-                        {connector.protocol !== 'browser' && connector.tools.length > 0 && (
-                          <ul className='mt-2 space-y-0.5 break-all font-mono text-xs text-muted-foreground'>
-                            {connector.tools.map((tool) => <li key={tool}>{tool}</li>)}
-                          </ul>
-                        )}
-                      </CapabilityCard>
+                          : current.filter((id) => id !== connector.id))} />
                     ))}
                   </div>
                   {selectedConnectors.filter((id) => !localConnectors.data.items.some((item) => item.id === id)).map((id) => (
@@ -295,9 +317,9 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
             </TabsContent>
             </ScrollArea>
           </Tabs>
-        </TabsContent>
+        )}
 
-        <TabsContent value='profiles' className='min-h-0 data-[state=active]:flex'>
+        {step === 'profiles' && (
           <ScrollArea className='min-h-0 flex-1 px-4 pb-4 pr-5' viewportClassName='p-1.5'>
             <Field className='mt-3 min-w-0 gap-1.5'>
               <FieldLabel htmlFor={formId + '-profile-agent'}>AGENT.md</FieldLabel>
@@ -307,8 +329,8 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
                 onChange={(event) => update('profiles', { agents: event.target.value })} />
             </Field>
           </ScrollArea>
-        </TabsContent>
-      </Tabs>
+        )}
+      </section>
 
       {(error || invalid) && (
         <Alert variant='destructive' className='mx-4 mb-3 w-auto shrink-0'><AlertDescription>{invalid || error?.message}</AlertDescription></Alert>
