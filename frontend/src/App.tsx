@@ -1,5 +1,5 @@
 import { PersonalFilesPage } from '@/features/personal-files'
-import { useChatBrowser, useChatDataConnector } from '@/features/browser-extension/use-chat-browser'
+import { useChatBrowser, useChatDataConnector, useChatLocalFiles } from '@/features/browser-extension/use-chat-browser'
 import { AutomationPage } from '@/features/automation'
 import { EvolutionPage } from '@/features/evolution'
 import { ApprovalsPage } from '@/features/approvals'
@@ -81,6 +81,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
   const modules = useModules()
   const overview = useOverview(scope, route === 'overview')
   const { clientId: browserClientId } = useChatBrowser(scope, hasPermission(session, 'agents.read'))
+  const { clientId: localFileClientId, status: localFileStatus } = useChatLocalFiles(scope, hasPermission(session, 'agents.read'))
   const { clientId: dataClientId } = useChatDataConnector(scope, hasPermission(session, 'agents.read'))
 
   useEffect(() => {
@@ -166,7 +167,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     }
     if (route === 'chat') return can('agents.read')
       ? <Suspense fallback={<Skeleton className='h-40 w-full' />}>
-        <ChatPage key={scope} scope={scope} browserClientId={browserClientId} dataClientId={dataClientId} canUpload={can('uploads.write')} canReadFiles={can('uploads.read')}
+        <ChatPage key={scope} scope={scope} browserClientId={browserClientId} dataClientId={dataClientId} localFileClientId={localFileClientId} canUpload={can('uploads.write')} canReadFiles={can('uploads.read')}
           canFeedback={can('agents.write')} />
       </Suspense>
       : <Alert><AlertDescription>当前角色无法使用智能体对话</AlertDescription></Alert>
@@ -186,7 +187,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
       return <KnowledgePage scope={scope} canWrite={can('knowledge.write')} canShare={can('knowledge.share')}
         canUpload={can('uploads.write') && can('uploads.read')} />
     }
-    if (route === 'connectors') return <ConnectorsPage />
+    if (route === 'connectors') return <ConnectorsPage localStatus={localFileStatus} />
     if (route === 'users') {
       return can('identity.manage') ? <UserDirectoryPage session={session} sessionClient={sessionClient} />
         : <Alert><AlertDescription>当前角色无法访问用户管理</AlertDescription></Alert>

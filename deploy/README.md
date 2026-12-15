@@ -24,6 +24,8 @@
 
 有美元符号、井号或空格的 .env 值请用单引号包裹。数据库、MinIO、API、Worker 均仅通过 Compose 网络访问。Nginx 配置位于 nginx.conf，可按内网入口需求调整，修改后执行 docker compose restart web。
 
+如需分发 Windows 本地文件连接器，构建 API 镜像前先准备客户端安装包。参见[本地文件连接器](../docs/local-file-connector.md)。
+
 ## 2. 导入并启动
 
     (cd images && sha256sum -c SHA256SUMS)

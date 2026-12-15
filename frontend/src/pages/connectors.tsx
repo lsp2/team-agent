@@ -1,4 +1,4 @@
-import { Blocks, Database, RefreshCw } from 'lucide-react'
+import { Blocks, Database, FolderOpen, RefreshCw } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { BrowserConnectorCard } from '@/features/browser-extension/connector-card'
@@ -9,20 +9,35 @@ import { dataApi, dataDownloadUrl, dataKey, useDataConnection, useDataConnection
 import { DataConfigurationPublish } from '@/features/data-extension/configuration-publish'
 import { formatTableDate } from '@/lib/table-date'
 
-export function ConnectorsPage() {
+import { Badge } from '@/components/ui/badge'
+import { Card, CardAction, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { localFileExtensionRequest, type LocalFileStatus } from '@/features/local-files/extension'
+
+export function ConnectorsPage({ localStatus }: { localStatus: LocalFileStatus | null }) {
   const client = useQueryClient()
   const browser = useQuery({ queryKey: releaseKey, queryFn: ({ signal }) => browserApi.release(signal) })
   const browserStatus = useBrowserStatus()
   const data = useQuery({ queryKey: dataKey, queryFn: ({ signal }) => dataApi.release(signal) })
   const dataStatus = useDataConnection()
   const dataConnecting = useDataConnectionProgress()
-  const refreshing = browser.isFetching || data.isFetching
+  const localRelease = useQuery({
+    queryKey: ['connectors', 'local-files'],
+    queryFn: async ({ signal }): Promise<{ available: boolean; version: string }> => {
+      const response = await fetch('/api/v1/connectors/local-files', { signal })
+      if (!response.ok) throw new Error('无法获取安装包')
+      return response.json()
+    },
+  })
+  const refreshing = browser.isFetching || data.isFetching || localRelease.isFetching
 
   return (
     <div className='space-y-3'>
       <div className='flex justify-end'>
         <Button size='sm' variant='outline' disabled={refreshing}
-          onClick={() => void client.invalidateQueries({ queryKey: ['connectors'] })}>
+          onClick={() => {
+            void client.invalidateQueries({ queryKey: ['connectors'] })
+            void localFileExtensionRequest('status').catch(() => undefined)
+          }}>
           <RefreshCw className={refreshing ? 'animate-spin' : undefined} />刷新
         </Button>
       </div>
@@ -60,6 +75,25 @@ export function ConnectorsPage() {
             void client.invalidateQueries({ queryKey: dataKey })
             void client.invalidateQueries({ queryKey: ['agent-local-connectors'] })
           }} />
+        <Card>
+          <CardHeader>
+            <CardTitle className='flex items-center gap-2'>
+              <FolderOpen className='size-4' />本地文件连接器
+              <Badge variant={localStatus?.connected ? 'default' : 'outline'}>
+                {localStatus?.connected ? '已连接' : localStatus?.clientInstalled ? '待授权目录' : '未连接'}
+              </Badge>
+            </CardTitle>
+            <CardDescription>
+              在 Win7 上授权多个目录，供智能体处理本机文件和 Office 文档。安装客户端并加载扩展后，在工作台页启用扩展。
+              {localRelease.data && <span className='block'>版本 {localRelease.data.version}</span>}
+            </CardDescription>
+            <CardAction>
+              {localRelease.data?.available
+                ? <Button asChild size='sm' variant='outline'><a href='/api/v1/connectors/local-files/download'>下载安装包</a></Button>
+                : <Button size='sm' variant='outline' disabled>安装包暂不可用</Button>}
+            </CardAction>
+          </CardHeader>
+        </Card>
       </div>
     </div>
   )

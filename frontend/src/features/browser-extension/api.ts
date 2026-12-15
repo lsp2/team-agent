@@ -39,7 +39,7 @@ async function request(path: string, signal?: AbortSignal, payload?: object) {
   return response.status === 204 ? null : response.json()
 }
 
-export type BrowserConnectorKind = 'browser' | 'data'
+export type BrowserConnectorKind = 'browser' | 'data' | 'local-file'
 
 export const browserApi = {
   release: (signal?: AbortSignal) => request('', signal) as Promise<BrowserRelease>,
@@ -47,7 +47,7 @@ export const browserApi = {
     request('/releases', undefined, { upload_id, version, description }) as Promise<BrowserRelease>,
   claim: (client_id: string, signal?: AbortSignal, other_client_ids?: string[], scope?: string, kind: BrowserConnectorKind = 'browser') =>
     request('/jobs/claim?wait_seconds=' + (other_client_ids ? 12 : 18), signal, {
-      client_id, other_client_ids, data_connector: kind === 'data', scope: scope ? JSON.parse(scope) : undefined,
+      client_id, other_client_ids, data_connector: kind === 'data', local_file_connector: kind === 'local-file', scope: scope ? JSON.parse(scope) : undefined,
     }) as Promise<BrowserJob | null>,
   finish: (job: string, client_id: string, result: BrowserResult, signal?: AbortSignal) =>
     request('/jobs/' + encodeURIComponent(job) + '/finish', signal, { client_id, result }),

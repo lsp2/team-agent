@@ -8,6 +8,8 @@
 !frontend/**
 **/node_modules
 **/dist
+!backend/app/local_file_extension/dist/
+!backend/app/local_file_extension/dist/team-agent-local-files.zip
 **/__pycache__
 **/.venv
 **/.env*

@@ -12,6 +12,7 @@ from app.knowledge.models import Library
 from app.data_extension.config import CONNECTOR, CONNECTOR_NAME
 from app.data_extension.releases import catalog_from, latest
 from app.local_connectors import configured_connectors, connector_catalog
+from app.local_file_extension.jobs import CONNECTOR as LOCAL_FILE_CONNECTOR, CONNECTOR_NAME as LOCAL_FILE_NAME, TOOLS as LOCAL_FILE_TOOLS
 from app.sharing import (
     DeleteMode, cancel_publication, check_delete_mode, lock_sharing, pending_for, pending_requests, permits,
     protect_pending_request, require_permission, submit, team_delete_mode, withdraw_approval_id,
@@ -167,6 +168,11 @@ def agent_local_connectors(request: Request, principal: Reader):
     items.append({
         "id": CONNECTOR, "name": CONNECTOR_NAME, "protocol": "mcp",
         "description": description, "tools": [tool.name for tool in tools],
+    })
+    items.append({
+        "id": LOCAL_FILE_CONNECTOR, "name": LOCAL_FILE_NAME, "protocol": "mcp",
+        "description": "读取和编辑用户在 Win7 客户端授权的本机文件与 Office 文档。",
+        "tools": list(LOCAL_FILE_TOOLS),
     })
     return {"items": items}
 

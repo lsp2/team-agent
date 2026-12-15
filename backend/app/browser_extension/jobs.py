@@ -201,6 +201,7 @@ class BrowserClaim(BrowserClient):
     other_client_ids: list[UUID] = Field(default_factory=list, max_length=49)
     scope: tuple[str, str] | None = None
     data_connector: bool = False
+    local_file_connector: bool = False
     # Older workbench tabs may still send false for the retired connector.
     script_connector: Literal[False] = False
 
@@ -255,7 +256,7 @@ def usable_scheduled_run(db, principal, task_id, run_id, *, lock=False):
 def owned_jobs(principal, client_id):
     return (BrowserJob.tenant_id == principal.tenant_id, BrowserJob.user_id == principal.user_id,
             BrowserJob.client_id == str(client_id), BrowserJob.expires_at > now(),
-            BrowserJob.kind.in_(("chat", "automation", "data")))
+            BrowserJob.kind.in_(("chat", "automation", "data", "local_file")))
 
 
 @router.post("/jobs/active-turns", response_model=list[str])
@@ -294,7 +295,7 @@ async def claim(request: Request, payload: BrowserClaim,
     clients = tuple(dict.fromkeys(map(str, (payload.client_id, *payload.other_client_ids))))
     interval = 1.5
     while True:
-        job = await anyio.to_thread.run_sync(claim_job, workspaces, principal, clients, digest, payload.data_connector)
+        job = await anyio.to_thread.run_sync(claim_job, workspaces, principal, clients, digest, payload.data_connector, payload.local_file_connector)
         if job is not None:
             return job
         remaining = deadline - time.monotonic()
@@ -304,8 +305,8 @@ async def claim(request: Request, payload: BrowserClaim,
         interval = min(interval + 0.5, 3.0)
 
 
-def claim_job(workspaces, principal, clients, digest, data_connector=False):
-    kinds = ("data",) if data_connector else ("chat", "automation")
+def claim_job(workspaces, principal, clients, digest, data_connector=False, local_file_connector=False):
+    kinds = ("local_file",) if local_file_connector else ("data",) if data_connector else ("chat", "automation")
     with workspaces.session() as db, db.begin():
         job = db.scalar(select(BrowserJob).where(
             BrowserJob.tenant_id == principal.tenant_id, BrowserJob.user_id == principal.user_id,
@@ -352,8 +353,11 @@ def authorize_execution(request: Request, job_id: str, payload: BrowserClient, p
             validate_chat_job(db, principal, job)
         job.status = "executing"
         command = {**job.command, "turn_id": job.turn_id}
-        if job.kind == "data":
+        if job.kind in ("data", "local_file"):
             command["account"] = [principal.tenant_id, principal.user_id]
+        if job.kind == "local_file":
+            command["job_id"] = job.id
+            command["expires_at"] = (job.expires_at if job.expires_at.tzinfo else job.expires_at.replace(tzinfo=timezone.utc)).isoformat()
         return command
 
 
@@ -376,14 +380,23 @@ def finish(request: Request, job_id: str, payload: BrowserCompletion, principal:
                 job.status, job.result = "done", {"error": error.detail}
                 return Response(status_code=204)
             result_model = DataResult
+        elif job.kind == "local_file":
+            from app.local_file_extension.jobs import LocalFileResult
+
+            try:
+                validate_chat_job(db, principal, job)
+            except HTTPException as error:
+                job.status, job.result = "done", {"error": error.detail}
+                return Response(status_code=204)
+            result_model = LocalFileResult
         else:
             result_model = BrowserResult
         try:
             result = result_model.model_validate(payload.result)
         except ValidationError:
             raise HTTPException(422, "扩展返回结果格式不正确") from None
-        if job.kind == "data" and job.status != "executing" and not result.error:
-            raise HTTPException(409, "数据接口调用尚未授权执行")
+        if job.kind in ("data", "local_file") and job.status != "executing" and not result.error:
+            raise HTTPException(409, "工具调用尚未授权执行")
         job.status, job.result = "done", result.model_dump(exclude_none=True)
     return Response(status_code=204)
 
@@ -393,6 +406,10 @@ def validate_chat_job(db, actor, job):
         from app.data_extension.jobs import check_data_job
 
         check_data_job(db, actor, job.session_id, job.turn_id, job.command, job.client_id)
+    elif job.kind == "local_file":
+        from app.local_file_extension.jobs import check_local_job
+
+        check_local_job(db, actor, job)
     else:
         usable_turn(db, actor, job.session_id, job.turn_id)
 

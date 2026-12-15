@@ -5,6 +5,8 @@ import type { ClaimWorkerMessage } from './claim-worker'
 import { useBrowserStatus } from './use-browser-status'
 import { dataExtensionRequest, useDataConnection } from '@/features/data-extension/api'
 
+import { localFileExtensionRequest, useLocalFileStatus } from '@/features/local-files/extension'
+
 function workspaceClient(scope: string, kind: BrowserConnectorKind, replace = false) {
   const key = kind + '-workspace:' + scope
   try {
@@ -20,7 +22,8 @@ function workspaceClient(scope: string, kind: BrowserConnectorKind, replace = fa
 
 async function executeJob(job: BrowserJob, clientId: string, signal: AbortSignal, verified: boolean, kind: BrowserConnectorKind) {
   if (signal.aborted) return
-  const request = kind === 'data' ? dataExtensionRequest<BrowserResult> : extensionRequest<BrowserResult>
+  const request = kind === 'local-file' ? localFileExtensionRequest<BrowserResult>
+    : kind === 'data' ? dataExtensionRequest<BrowserResult> : extensionRequest<BrowserResult>
   const result = verified
     ? await request('execute', { job_id: job.id, client_id: clientId })
       .catch((error: Error): BrowserResult => ({ error: error.message }))
@@ -37,6 +40,13 @@ export function useChatBrowser(scope: string, active: boolean) {
 export function useChatDataConnector(scope: string, active: boolean) {
   const status = useDataConnection(active)
   return useBrowserBridge(scope, active && !!status.data, !!(status.data?.fingerprint || status.data?.privateCatalog), 'data')
+}
+
+export function useChatLocalFiles(scope: string, active: boolean) {
+  const status = useLocalFileStatus()
+  const ready = active && status?.connected === true && JSON.stringify(status.account) === scope
+  const connection = useBrowserBridge(scope, ready, ready, 'local-file')
+  return { ...connection, status: JSON.stringify(status?.account) === scope ? status : null }
 }
 
 function useBrowserBridge(scope: string, active: boolean, verified: boolean, kind: BrowserConnectorKind) {
