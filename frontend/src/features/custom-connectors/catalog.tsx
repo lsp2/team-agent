@@ -11,6 +11,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
 import { BrowserConnectorCard } from '@/features/browser-extension/connector-card'
+import { ZipPackageField } from '@/features/browser-extension/zip-package-field'
 import type { InstalledConnector } from './use-bridge'
 import { customConnectorApi, customConnectorsKey, type CustomConnector } from './api'
 
@@ -88,10 +89,12 @@ export function ConnectorCatalog({ versions, children }: { versions: Record<stri
 
 function ReleaseForm({ current, close, saved }: { current: CustomConnector | null; close: () => void; saved: () => void }) {
   const [busy, setBusy] = useState(false)
+  const [file, setFile] = useState<File | null>(null)
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (busy) return
+    if (!file || busy) return
     const form = new FormData(event.currentTarget)
+    form.set('package', file)
     if (current) form.set('target', current.slug)
     setBusy(true)
     try {
@@ -107,25 +110,25 @@ function ReleaseForm({ current, close, saved }: { current: CustomConnector | nul
 
   return (
     <Sheet open onOpenChange={(open) => { if (!open && !busy) close() }}>
-      <SheetContent>
-        <SheetHeader>
+      <SheetContent side='right' showCloseButton={!busy} className='gap-0 overflow-hidden sm:max-w-lg'>
+        <SheetHeader className='shrink-0 border-b pe-12'>
           <SheetTitle>{current ? '上传连接器版本' : '上传自定义扩展'}</SheetTitle>
           <SheetDescription>上传符合连接器协议的 ZIP，最大 4 MB。版本号须与安装包一致。</SheetDescription>
         </SheetHeader>
-        <ScrollArea className='min-h-0 flex-1 px-4' viewportClassName='p-1.5'>
-          <form id='custom-connector-form' onSubmit={submit} className='space-y-4'>
+        <ScrollArea className='min-h-0 flex-1 p-4' viewportClassName='p-1.5'>
+          <form id='custom-connector-form' onSubmit={submit} className='grid gap-5'>
             <Field><FieldLabel htmlFor='connector-name'>名称 <span className='text-destructive'>*</span></FieldLabel>
               <Input id='connector-name' name='name' defaultValue={current?.name} maxLength={128} required /></Field>
             <Field><FieldLabel htmlFor='connector-version'>版本号 <span className='text-destructive'>*</span></FieldLabel>
               <Input id='connector-version' name='version' placeholder='1.0.0' maxLength={14} required /></Field>
+            <ZipPackageField file={file} fileLimit={4 * 1024 ** 2} onFileChange={setFile}
+              status={busy ? '正在上传并发布…' : undefined} />
             <Field><FieldLabel htmlFor='connector-description'>描述</FieldLabel>
               <Textarea id='connector-description' name='description' defaultValue={current?.description} maxLength={600} /></Field>
-            <Field><FieldLabel htmlFor='connector-package'>安装包 <span className='text-destructive'>*</span></FieldLabel>
-              <Input id='connector-package' name='package' type='file' accept='.zip,application/zip' required /></Field>
           </form>
         </ScrollArea>
-        <SheetFooter>
-          <Button type='submit' form='custom-connector-form' disabled={busy}>{busy ? '发布中…' : '发布'}</Button>
+        <SheetFooter className='shrink-0 flex-row justify-end border-t'>
+          <Button type='submit' form='custom-connector-form' disabled={busy || !file}>{busy ? '发布中…' : '发布'}</Button>
         </SheetFooter>
       </SheetContent>
     </Sheet>
