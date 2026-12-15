@@ -9,7 +9,7 @@ import { DataConfigurationPublish } from '@/features/data-extension/configuratio
 import { formatTableDate } from '@/lib/table-date'
 
 import type { InstalledConnector } from '@/features/custom-connectors/use-bridge'
-import { CustomConnectorCatalog } from '@/features/custom-connectors/catalog'
+import { ConnectorCatalog } from '@/features/custom-connectors/catalog'
 import type { LocalFileStatus } from '@/features/local-files/extension'
 
 const localBase = '/api/v1/connectors/local-files'
@@ -45,53 +45,49 @@ export function ConnectorsPage({ localStatus, customVersions }: { localStatus: L
     },
   })
   return (
-    <div className='space-y-4'>
-      <h2 className='text-sm font-medium'>内置连接器</h2>
-      <div className='grid gap-3'>
-        <BrowserConnectorCard name='浏览器操作扩展' icon={Blocks}
-          description='在 Chrome 任务窗口中打开网页、读取页面、点击和填写表单。'
-          tip='加载后在工作台页启用扩展，再到智能体能力配置中勾选。登录或验证码可在 Chrome 中处理。'
-          release={browser.data} installedVersion={browserStatus.data?.version}
-          updateRequired={!!browserStatus.data && (!browserStatus.data.taskWindows || !browserStatus.data.verifiedJobs)}
-          failed={browser.isError}
-          downloadUrl={downloadUrl}
-          onPublished={(next) => client.setQueryData(releaseKey, next)} />
-        <BrowserConnectorCard name='数据接口扩展' icon={Database}
-          description='通过已配置的业务接口查询资产、订单或库存等结构化数据。'
-          tip='加载后在工作台页启用扩展，在工具配置中接入业务平台，再到智能体能力配置中勾选。'
-          release={data.data} installedVersion={dataStatus.data?.version}
-          showPublishedDate={false} connecting={dataConnecting}
-          compareVersion={false}
-          updateRequired={dataExtensionNeedsUpdate(dataStatus.data, data.data)}
-          failed={data.isError}
-          extraDetails={data.data?.configuration?.updated_at && <span>配置更新于 {formatTableDate(data.data.configuration.updated_at)}</span>}
-          extraActions={data.data?.configuration?.can_publish && <DataConfigurationPublish configuration={data.data.configuration}
-            onPublished={(configuration) => {
-              client.setQueryData(dataKey, { ...data.data, configuration })
-              void client.invalidateQueries({ queryKey: dataKey })
-            }} />}
-          downloadUrl={dataDownloadUrl} uploadPackage={dataApi.publish} fileLimit={768 * 1024}
-          onPublished={() => {
+    <ConnectorCatalog versions={customVersions}>
+      <BrowserConnectorCard source='builtin' name='浏览器操作扩展' icon={Blocks}
+        description='在 Chrome 任务窗口中打开网页、读取页面、点击和填写表单。'
+        tip='加载后在工作台页启用扩展，再到智能体能力配置中勾选。登录或验证码可在 Chrome 中处理。'
+        release={browser.data} installedVersion={browserStatus.data?.version}
+        updateRequired={!!browserStatus.data && (!browserStatus.data.taskWindows || !browserStatus.data.verifiedJobs)}
+        failed={browser.isError}
+        downloadUrl={downloadUrl}
+        onPublished={(next) => client.setQueryData(releaseKey, next)} />
+      <BrowserConnectorCard source='builtin' name='数据接口扩展' icon={Database}
+        description='通过已配置的业务接口查询资产、订单或库存等结构化数据。'
+        tip='加载后在工作台页启用扩展，在工具配置中接入业务平台，再到智能体能力配置中勾选。'
+        release={data.data} installedVersion={dataStatus.data?.version}
+        showPublishedDate={false} connecting={dataConnecting}
+        compareVersion={false}
+        updateRequired={dataExtensionNeedsUpdate(dataStatus.data, data.data)}
+        failed={data.isError}
+        extraDetails={data.data?.configuration?.updated_at && <span>配置更新于 {formatTableDate(data.data.configuration.updated_at)}</span>}
+        extraActions={data.data?.configuration?.can_publish && <DataConfigurationPublish configuration={data.data.configuration}
+          onPublished={(configuration) => {
+            client.setQueryData(dataKey, { ...data.data, configuration })
             void client.invalidateQueries({ queryKey: dataKey })
-            void client.invalidateQueries({ queryKey: ['agent-local-connectors'] })
-          }} />
-        <BrowserConnectorCard name='本地文件连接器' icon={FolderOpen}
-          description='通过 Win7 客户端授权本机目录，供智能体处理文件和 Office 文档。'
-          tip='安装后在工作台启用扩展，再到智能体能力配置中勾选本地文件连接器。'
-          release={localRelease.data} installedVersion={localStatus?.version}
-          updateRequired={!!localStatus?.extensionVersion && !!localRelease.data &&
-            localStatus.extensionVersion !== localRelease.data.version}
-          statusText={localStatus?.connected ? '已连接' : localStatus?.clientInstalled ? '待授权目录' : '未连接'}
-          extraDetails={localStatus?.extensionVersion && <span>已加载扩展 {localStatus.extensionVersion}</span>}
-          failed={localRelease.isError}
-          downloadUrl={localBase + '/download'}
-          canDownload={!!localRelease.data?.downloads.client && !!localRelease.data.downloads.extension}
-          updateTip='请同时更新本机客户端和 Chrome 扩展。'
-          uploadPackage={publishLocalRelease} fileLimit={8 * 1024 * 1024}
-          packageDescription='上传同时包含客户端 EXE 和同版本签名 CRX 的发布 ZIP。'
-          onPublished={() => void client.invalidateQueries({ queryKey: localKey })} />
-      </div>
-      <CustomConnectorCatalog versions={customVersions} />
-    </div>
+          }} />}
+        downloadUrl={dataDownloadUrl} uploadPackage={dataApi.publish} fileLimit={768 * 1024}
+        onPublished={() => {
+          void client.invalidateQueries({ queryKey: dataKey })
+          void client.invalidateQueries({ queryKey: ['agent-local-connectors'] })
+        }} />
+      <BrowserConnectorCard source='builtin' name='本地文件连接器' icon={FolderOpen}
+        description='通过 Win7 客户端授权本机目录，供智能体处理文件和 Office 文档。'
+        tip='安装后在工作台启用扩展，再到智能体能力配置中勾选本地文件连接器。'
+        release={localRelease.data} installedVersion={localStatus?.version}
+        updateRequired={!!localStatus?.extensionVersion && !!localRelease.data &&
+          localStatus.extensionVersion !== localRelease.data.version}
+        statusText={localStatus?.connected ? '已连接' : localStatus?.clientInstalled ? '待授权目录' : '未连接'}
+        extraDetails={localStatus?.extensionVersion && <span>已加载扩展 {localStatus.extensionVersion}</span>}
+        failed={localRelease.isError}
+        downloadUrl={localBase + '/download'}
+        canDownload={!!localRelease.data?.downloads.client && !!localRelease.data.downloads.extension}
+        updateTip='请同时更新本机客户端和 Chrome 扩展。'
+        uploadPackage={publishLocalRelease} fileLimit={8 * 1024 * 1024}
+        packageDescription='上传同时包含客户端 EXE 和同版本签名 CRX 的发布 ZIP。'
+        onPublished={() => void client.invalidateQueries({ queryKey: localKey })} />
+    </ConnectorCatalog>
   )
 }

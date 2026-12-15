@@ -8,10 +8,11 @@ import type { BrowserRelease } from './api'
 import { BrowserReleaseDrawer } from './release-drawer'
 
 export function BrowserConnectorCard({
-  name, icon: Icon, description, tip, release, installedVersion, updateRequired,
+  name, source, icon: Icon, description, tip, release, installedVersion, updateRequired,
   failed, downloadUrl, canDownload = true, updateTip, onPublished, uploadPackage, fileLimit, extraActions, extraDetails, packageDescription, statusText, showPublishedDate = true, connecting = false, compareVersion = true,
 }: {
   name: string
+  source: 'builtin' | 'custom'
   icon: LucideIcon
   description: string
   tip: string
@@ -43,6 +44,7 @@ export function BrowserConnectorCard({
         <CardTitle className='flex min-w-0 items-center gap-2'>
           <Icon className='size-4 shrink-0' aria-hidden='true' />
           <span className='truncate' title={name}>{name}</span>
+          <Badge variant={source === 'builtin' ? 'default' : 'outline'}>{source === 'builtin' ? '内置' : '自定义'}</Badge>
           <Badge variant={status === '已连接' ? 'default' : 'outline'} role='status'>{status}</Badge>
         </CardTitle>
         {(extraActions || release?.can_publish) && (

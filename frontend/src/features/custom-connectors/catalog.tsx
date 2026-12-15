@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Package, Plus, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
@@ -14,7 +14,7 @@ import { BrowserConnectorCard } from '@/features/browser-extension/connector-car
 import type { InstalledConnector } from './use-bridge'
 import { customConnectorApi, customConnectorsKey, type CustomConnector } from './api'
 
-export function CustomConnectorCatalog({ versions }: { versions: Record<string, InstalledConnector> }) {
+export function ConnectorCatalog({ versions, children }: { versions: Record<string, InstalledConnector>; children: ReactNode }) {
   const catalog = useQuery({ queryKey: customConnectorsKey, queryFn: ({ signal }) => customConnectorApi.list(signal) })
   const client = useQueryClient()
   const [release, setRelease] = useState<CustomConnector | 'new' | null>(null)
@@ -44,27 +44,30 @@ export function CustomConnectorCatalog({ versions }: { versions: Record<string, 
   }
 
   return (
-    <section className='space-y-3' aria-label='自定义连接器'>
-      <div className='flex items-center justify-between gap-3'>
-        <h2 className='text-sm font-medium'>自定义连接器</h2>
-        {canManage && <Button size='sm' onClick={() => setRelease('new')}><Plus />上传自定义扩展</Button>}
+    <section className='space-y-4' aria-label='连接器'>
+      {(canManage || catalog.isError) && (
+        <div className='flex flex-wrap items-center justify-end gap-2'>
+          {catalog.isError && <Button variant='outline' size='sm' onClick={() => void catalog.refetch()}>重新加载连接器</Button>}
+          {canManage && <Button size='sm' onClick={() => setRelease('new')}><Plus aria-hidden='true' />上传自定义扩展</Button>}
+        </div>
+      )}
+      <div className='grid gap-3'>
+        {children}
+        {catalog.data?.items.map((item) => {
+          const installed = versions[item.slug + ':' + item.build_id] ??
+            Object.values(versions).find((version) => version.slug === item.slug)
+          return <BrowserConnectorCard key={item.id} name={item.name} source='custom' icon={Package} description={item.description}
+            release={{ version: item.version, can_publish: false, next_version: null, published_at: item.updated_at, description: '' }}
+            installedVersion={installed?.version} failed={false}
+            updateRequired={!!installed && installed.build_id !== item.build_id}
+            tip='安装后在当前工作台启用扩展，再到智能体能力配置中勾选。'
+            downloadUrl={customConnectorApi.download(item.slug)} onPublished={refresh}
+            extraActions={canManage && <>
+              <Button size='sm' variant='outline' onClick={() => setRelease(item)}><Upload />上传版本</Button>
+              <Button size='icon-sm' variant='destructive' aria-label={'删除' + item.name} onClick={() => setDeleting(item)}><Trash2 /></Button>
+            </>} />
+        })}
       </div>
-      {catalog.isError && <Button variant='outline' size='sm' onClick={() => void catalog.refetch()}>重新加载连接器</Button>}
-      {catalog.data?.items.length === 0 && <p className='text-sm text-muted-foreground'>暂无自定义连接器</p>}
-      {catalog.data?.items.map((item) => {
-        const installed = versions[item.slug + ':' + item.build_id] ??
-          Object.values(versions).find((version) => version.slug === item.slug)
-        return <BrowserConnectorCard key={item.id} name={item.name} icon={Package} description={item.description}
-          release={{ version: item.version, can_publish: false, next_version: null, published_at: item.updated_at, description: '' }}
-          installedVersion={installed?.version} failed={false}
-          updateRequired={!!installed && installed.build_id !== item.build_id}
-          tip='安装后在当前工作台启用扩展，再到智能体能力配置中勾选。'
-          downloadUrl={customConnectorApi.download(item.slug)} onPublished={refresh}
-          extraActions={canManage && <>
-            <Button size='sm' variant='outline' onClick={() => setRelease(item)}><Upload />上传版本</Button>
-            <Button size='icon-sm' variant='destructive' aria-label={'删除' + item.name} onClick={() => setDeleting(item)}><Trash2 /></Button>
-          </>} />
-      })}
       {release && <ReleaseForm current={release === 'new' ? null : release}
         close={() => setRelease(null)} saved={() => { setRelease(null); refresh() }} />}
       <AlertDialog open={deleting !== null} onOpenChange={(open) => { if (!open && !busy) setDeleting(null) }}>
