@@ -39,8 +39,8 @@ def test_only_supported_vision_models_receive_recognized_image():
     assert not prepare("截图.png", "image/png", b"unrecognized", vision=True).image
 
 
-@pytest.mark.parametrize("show_provider_reasoning", [False, True])
-def test_agent_streams_tool_events_and_controls_reasoning_display(show_provider_reasoning):
+@pytest.mark.parametrize("summary", [None, "供应商摘要"])
+def test_agent_streams_tool_events_and_displays_returned_reasoning(summary):
     import asyncio
     import json
 
@@ -54,8 +54,11 @@ def test_agent_streams_tool_events_and_controls_reasoning_display(show_provider_
     def upstream(request):
         requests.append(json.loads(request.content))
         if len(requests) == 1:
+            reasoning = {"reasoning_content": "vendor reasoning"}
+            if summary is not None:
+                reasoning["reasoning_summary"] = summary
             chunks = [
-                {"delta": {"reasoning_content": "internal vendor reasoning"}},
+                {"delta": reasoning},
                 {"delta": {"tool_calls": [{"index": 0, "id": "read-1", "type": "function",
                                           "function": {"name": "read_attachment", "arguments": '{"num'}}]}},
                 {"delta": {"tool_calls": [{"index": 0, "function": {"arguments": 'ber":1}'}}]},
@@ -71,8 +74,7 @@ def test_agent_streams_tool_events_and_controls_reasoning_display(show_provider_
             service = ModelProvider(client, "https://models.example", "")
             attachments = [AttachmentContent("a", "预算.xlsx", "已读取", text="金额 42")]
             return [event async for event in run_agent(service, "tool-model",
-                    [{"role": "user", "content": "请查附件"}], attachments, True, 2,
-                    show_provider_reasoning=show_provider_reasoning)]
+                    [{"role": "user", "content": "请查附件"}], attachments, True, 2)]
 
     result = asyncio.run(collect())
     assert ("delta", "结果 42") in result
@@ -80,14 +82,12 @@ def test_agent_streams_tool_events_and_controls_reasoning_display(show_provider_
     assert [(step["kind"], step["status"]) for step in steps] == [
         ("reasoning", "running"), ("reasoning", "completed"), ("tool", "running"), ("tool", "completed"),
     ]
-    if show_provider_reasoning:
-        assert steps[0]["detail"] == "internal vendor reasoning"
-        assert steps[1]["detail"] == "internal vendor reasoning"
-        assert steps[1]["duration_ms"] >= 0
-    else:
-        assert "internal vendor reasoning" not in json.dumps(result)
+    for step in steps[:2]:
+        assert step["detail"] == (summary or "vendor reasoning")
+        assert step["detail_kind"] == ("summary" if summary else "reasoning")
+    assert steps[1]["duration_ms"] >= 0
     assert requests[1]["tool_choice"] == "none"
-    assert requests[1]["messages"][-2]["reasoning_content"] == "internal vendor reasoning"
+    assert requests[1]["messages"][-2]["reasoning_content"] == "vendor reasoning"
     answer = requests[1]["messages"][-1]
     assert answer["tool_call_id"] == "read-1"
     assert json.loads(answer["content"])["text"] == "金额 42"

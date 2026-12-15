@@ -48,7 +48,14 @@ class ModelEntry(Payload):
     context_window: int | None = Field(default=None, ge=1, le=100_000_000)
     multimodal: bool = False
     enabled_by_default: bool = False
-    reasoning_display: Literal["auto", "full", "summary"] = "auto"
+
+    @model_validator(mode="before")
+    @classmethod
+    def discard_legacy_reasoning_display(cls, data):
+        # Older provider records and cached clients may still include this field.
+        if isinstance(data, dict) and "reasoning_display" in data:
+            return {key: value for key, value in data.items() if key != "reasoning_display"}
+        return data
 
 
 class ProviderFields(Payload):

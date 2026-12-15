@@ -48,7 +48,7 @@ from .office_writes import OFFICE_WRITE_INPUTS, build_office_file
 from .personal_files.entries import origin_entry, lock_tree, read_file_references
 from .personal_files.sources import chat_origin, conversation_folder
 from .personal_files.tools import FILE_TOOLSETS, execute_personal_tool
-from .platform_domain import PlatformRecord, _model_service, _provider_origin, agent_memory_enabled, context_defaults, default_agent_model
+from .platform_domain import PlatformRecord, _model_service, agent_memory_enabled, context_defaults, default_agent_model
 from .skills_domain.models import SkillBinding, SkillRecord
 from .uploads.service import AUTOMATION_FILE_PREFIX, CHAT_FILE_PREFIX, Upload
 
@@ -945,13 +945,9 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
         view = turn_view(turn)
         db.commit()
         service.usage_meter = ModelUsageMeter(_db(request), principal.tenant_id, principal.user_id, turn_id=turn.id)
-        reasoning_display = selected.get("reasoning_display", "auto")
-        show_provider_reasoning = reasoning_display == "full" or (
-            reasoning_display == "auto" and _provider_origin(provider.data["url"]) == ("https", "api.deepseek.com", 443)
-        )
         supplement_base = len((continuation.supplements or {}).get("messages", [])) if continuation else 0
         return payload, (service, model, files, [{"role": "system", "content": instructions}, *history], view,
-                selected.get("context_window"), bool(selected.get("multimodal")), tools_enabled, session_files, skill_names, show_provider_reasoning,
+                selected.get("context_window"), bool(selected.get("multimodal")), tools_enabled, session_files, skill_names,
                 office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone, can_personal_file, memory_denial, supplement_base, data_tools)
 
 
@@ -1169,7 +1165,7 @@ _file_write_slots = anyio.CapacityLimiter(8)
 
 async def generate_turn(database, store, payload, reservation, feed, *, managed_lease=False):
     (service, model, files, messages, view, model_window, vision, tools_enabled, session_files, skill_names,
-     show_provider_reasoning, office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone, can_personal_file, memory_denial, supplement_base, data_tools) = reservation
+     office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone, can_personal_file, memory_denial, supplement_base, data_tools) = reservation
     turn_id = view["id"]
     previous_answer = view["answer"] if payload.continuation_of else ""
     if previous_answer:
@@ -1426,7 +1422,6 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
                 difficulty=payload.difficulty, remaining=lambda: deadline.when() - asyncio.get_running_loop().time(),
                 track_context=True, get_supplements=supplements,
                 session_files=session_files, skill_names=skill_names, ask_user=ask_user,
-                show_provider_reasoning=show_provider_reasoning,
                 office_tools=office_tools, read_office=model_read_office,
                 write_office=model_write_office if can_write_office else None,
                 save_file=save_file if can_save_file else None, knowledge=knowledge if knowledge_enabled else None,

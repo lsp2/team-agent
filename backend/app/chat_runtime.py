@@ -328,7 +328,7 @@ def budget_timeout(remaining, reserve):
 
 async def run_agent(service, model, messages, attachments, tools_enabled, max_steps=None, *,
                     difficulty: RunDifficulty = "medium", remaining=None, track_context=False,
-                    session_files=None, skill_names=None, ask_user=None, show_provider_reasoning=False,
+                    session_files=None, skill_names=None, ask_user=None,
                     office_tools=(), read_office=None, write_office=None, save_file=None, knowledge=None, browser=None,
                     mcp_tools=None, invoke_mcp=None, automation=None, personal_files=None, remember_rule=None, browser_tool=BROWSER_TOOL,
                     get_supplements=None):
@@ -484,7 +484,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                                 reasoning_started = timestamp
                             if public:
                                 summary = (summary + public[:MAX_REASONING_SUMMARY])[:min(display_limit, MAX_REASONING_SUMMARY)]
-                            if thought and show_provider_reasoning:
+                            if thought:
                                 capacity = display_limit - len(shown_thought)
                                 shown_thought += thought[:capacity]
                                 truncated = truncated or len(thought) > capacity

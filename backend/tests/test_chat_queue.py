@@ -50,7 +50,7 @@ def test_waiting_turn_is_claimed_once_and_permission_is_rechecked(tmp_path):
             provider = api.post("/api/v1/platform/providers", json={
                 "provider": "compatible", "display_name": "测试模型", "url": "https://models.example/v1",
                 "models": [{"name": "default", "display_name": "默认", "kind": "llm",
-                            "enabled_by_default": True, "reasoning_display": "full"}],
+                            "enabled_by_default": True}],
             }).json()
             agent = api.post("/api/v1/agents", json={"name": "助手", "status": "published",
                                  "model": {"provider_id": provider["id"]}}).json()

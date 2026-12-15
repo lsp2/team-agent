@@ -119,6 +119,12 @@ def test_agent_binding_resolves_the_current_platform_default(tmp_path):
             provider_response = api.post("/api/v1/platform/providers", json=provider_payload)
             assert provider_response.status_code == 201, provider_response.text
             provider = provider_response.json()
+            with app.state.db.session() as db, db.begin():
+                row = db.get(PlatformRecord, ("tenant-a", "provider", provider["id"]))
+                row.data = {**row.data, "models": [{**model, "reasoning_display": "summary"} for model in row.data["models"]]}
+            saved_provider = api.get("/api/v1/platform/providers/" + provider["id"])
+            assert saved_provider.status_code == 200
+            assert all("reasoning_display" not in model for model in saved_provider.json()["models"])
             assert api.get("/api/v1/agents/model-providers", headers={"x-test-user": "outsider"}).json() == {"items": []}
             assert api.get("/api/v1/agents/model-providers").json()["items"][0]["default_model"] == "Model A"
 
