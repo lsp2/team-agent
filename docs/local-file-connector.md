@@ -3,8 +3,8 @@
 ## 使用
 
 1. Windows 7 SP1 首次使用需安装 [.NET Framework 4.8 官方离线运行库](https://support.microsoft.com/en-gb/servicing/dotnetframework/2019/10/microsoft-net-framework-4-8-offline-installer-for-windows)。安装可能需要管理员权限与重启。
-   在「连接器 → 本地文件连接器」点击最新版本。外层 ZIP 名为「本地文件连接器安装包-版本号.zip」，内含 TeamAgent.LocalFiles.exe 和「本地文件连接器-版本号.zip」。双击 EXE 后，在 Chrome 扩展管理页开启开发者模式，加载安装器提示的目录。也可以单独解压扩展 ZIP 后加载该目录。
-   如果先前加载了受限的 CRX，先移除该 CRX，再加载目录。原生客户端按账号保存的目录授权会保留。
+   在「连接器 → 本地文件连接器」点击最新版本。外层「本地文件处理器-版本号.zip」内含同名的扩展 ZIP 和「本地文件处理器-版本号.exe」。运行 EXE，再将内层 ZIP 拖入已开启开发者模式的 chrome://extensions/。
+   如果先前加载了受限的 CRX，先移除该 CRX，再拖入内层扩展 ZIP。原生客户端按账号保存的目录授权会保留。
 2. 登录工作台，在扩展菜单点「在当前页启用扩展」。本机窗口显示工作台地址和账号，在这里逐个添加目录并设置别名。每个目录默认只读，可单独授权写入和删除。为了让权限可预测，授权目录之间不能互相包含。
 3. 智能体的「能力配置 → 连接器」中启用本地文件连接器。会话期间保持 Chrome 和工作台打开。覆盖和移动、删除需要在本机确认，超时后迟到的确认不会执行。
 4. 删除内容移动到原授权目录的 .team-agent-trash，可从 Windows 文件管理器手动恢复。扩展菜单可重新打开授权窗口或断开连接。
@@ -33,6 +33,6 @@
 
     powershell -File scripts/build-local-file-client.ps1 -Templates <模板目录> -ExtensionPackage <扩展打包目录> -OutputDirectory <输出目录>
 
-将版本号与「上传版本」所要求的版本保持一致。具有「更新连接器工具」权限的账号上传构建生成的版本 ZIP。应用校验签名、扩展 ID 及版本，在同一租户内同时发布 EXE 和 CRX。用户下载时平台将已验证签名的 CRX 中的扩展 ZIP 原样放入外层发布包。更新时重新运行包内 EXE，再在扩展管理页重新加载原扩展目录。客户端授权和扩展工作台绑定继续保留。
+将版本号与「上传版本」所要求的版本保持一致。具有「更新连接器工具」权限的账号上传构建生成的版本 ZIP。应用校验签名、扩展 ID 及版本，在同一租户内同时发布 EXE 和 CRX。用户下载时平台将已验证签名的 CRX 中的扩展 ZIP 原样放入外层发布包。更新时重新运行包内 EXE，再将同版本的扩展 ZIP 拖入扩展管理页。客户端授权和扩展工作台绑定继续保留。
 
 部署首次内置版本时，把 TeamAgent.LocalFiles.exe 和 TeamAgent.LocalFiles.crx 放到 backend/app/local_file_extension/dist，离线 API 镜像将包含这两个文件。后续通过平台发布的版本保存在对象存储和数据库中。

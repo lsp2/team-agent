@@ -135,15 +135,16 @@ def download_release(request: Request, principal: Reader):
         output = BytesIO()
         with ZipFile(BytesIO(payload)) as unpacked:
             extension_entries(unpacked)
+        filename = f"本地文件处理器-{version}"
         with ZipFile(output, "w", ZIP_DEFLATED) as bundle:
-            bundle.writestr(client_name, client)
-            bundle.writestr(f"本地文件连接器-{version}.zip", payload)
+            bundle.writestr(filename + ".exe", client)
+            bundle.writestr(filename + ".zip", payload)
         content = output.getvalue()
     except (InvalidSignature, BadZipFile, ValueError, KeyError, TypeError, RuntimeError, NotImplementedError):
         raise HTTPException(503, "本地文件连接器发布包无效") from None
     return Response(content, media_type="application/zip", headers={
         "Content-Disposition": f'attachment; filename="TeamAgent.LocalFiles-{version}.zip"; '
-        + "filename*=UTF-8''" + quote(f"本地文件连接器安装包-{version}.zip"),
+        + "filename*=UTF-8''" + quote(filename + ".zip"),
         "X-Content-Type-Options": "nosniff",
     })
 

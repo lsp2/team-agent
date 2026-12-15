@@ -81,11 +81,13 @@ def test_local_file_version_downloads_bundle_and_rejects_invalid_signature(tmp_p
     def check_bundle(response, expected_version):
         assert response.status_code == 200
         name = response.headers["content-disposition"].split("filename*=UTF-8''", 1)[1]
-        assert unquote(name) == f"本地文件连接器安装包-{expected_version}.zip"
-        extension_name = f"本地文件连接器-{expected_version}.zip"
+        expected_name = f"本地文件处理器-{expected_version}"
+        assert unquote(name) == expected_name + ".zip"
+        extension_name = expected_name + ".zip"
+        client_name = expected_name + ".exe"
         with ZipFile(BytesIO(response.content)) as bundle:
-            assert bundle.read("TeamAgent.LocalFiles.exe") == client
-            assert set(bundle.namelist()) == {"TeamAgent.LocalFiles.exe", extension_name}
+            assert bundle.read(client_name) == client
+            assert set(bundle.namelist()) == {client_name, extension_name}
             with ZipFile(BytesIO(bundle.read(extension_name))) as extension_package:
                 assert json.loads(extension_package.read("manifest.json"))["version"] == expected_version
 

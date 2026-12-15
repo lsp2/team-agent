@@ -132,8 +132,8 @@ namespace TeamAgent.LocalFiles
                 using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(
                     @"Software\Google\Chrome\NativeMessagingHosts\" + HostName))
                     key.SetValue(null, manifest);
-                MessageBox.Show("客户端已安装。普通 Chrome 请打开 chrome://extensions/，启用开发者模式，"
-                    + "选择加载已解压的扩展程序并选择以下目录。已加载过该目录时，点击扩展的重新加载。\n\n" + extension,
+                MessageBox.Show("客户端已安装。请在 chrome://extensions/ 启用开发者模式，"
+                    + "将下载包内的扩展 ZIP 拖入页面。也可以加载下面的目录。\n\n" + extension,
                     "本地文件连接器", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception)
