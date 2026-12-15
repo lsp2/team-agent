@@ -11,6 +11,7 @@ from .agents_domain.models import AgentRecord, now
 from .automation.tasks import AutomationRun, AutomationTask
 from .chat import LEASE_SECONDS, ChatSession, ChatTurn, active_lease
 from .identity import Principal, require
+from .identity.creator_names import identities_by_id
 from .identity.http import DatabaseSession
 from .identity.models import User
 from .model_usage import ModelUsageEvent
@@ -48,19 +49,30 @@ def overview(actor: Reader, db: DatabaseSession):
     }
     cutoff = instant - timedelta(seconds=LEASE_SECONDS)
     status = case((~active_lease(cutoff) & (ChatTurn.status == "running"), "interrupted"), else_=ChatTurn.status)
-    rows = db.execute(chats.with_only_columns(ChatTurn.id, status, ChatTurn.created_at)
-                      .order_by(ChatTurn.created_at.desc(), ChatTurn.id).limit(RECENT_RUNS_LIMIT))
-    runs = [_run_view(row, "chat") for row in rows]
-    rows = db.execute(jobs.with_only_columns(AutomationRun.id, AutomationRun.status, AutomationRun.started_at)
-                      .order_by(AutomationRun.started_at.desc(), AutomationRun.id).limit(RECENT_RUNS_LIMIT))
-    runs.extend(_run_view(row, "automation") for row in rows)
-    return {"metrics": metrics, "recent_runs": sorted(runs, key=lambda row: (row["at"], row["id"]), reverse=True)[:RECENT_RUNS_LIMIT]}
+    chat_at = func.coalesce(ChatTurn.started_at, ChatTurn.created_at)
+    rows = db.execute(chats.with_only_columns(
+        ChatTurn.id, status, chat_at, ChatTurn.started_at, ChatTurn.finished_at, ChatSession.owner_id, ChatSession.agent_name,
+    ).order_by(chat_at.desc(), ChatTurn.id).limit(RECENT_RUNS_LIMIT))
+    entries = [_run_view(row, "chat") for row in rows]
+    rows = db.execute(jobs.with_only_columns(
+        AutomationRun.id, AutomationRun.status, AutomationRun.started_at, AutomationRun.started_at,
+        AutomationRun.finished_at, AutomationTask.owner_id, AutomationTask.agent_name,
+    ).order_by(AutomationRun.started_at.desc(), AutomationRun.id).limit(RECENT_RUNS_LIMIT))
+    entries.extend(_run_view(row, "automation") for row in rows)
+    recent = sorted(entries, key=lambda entry: (entry[0]["at"], entry[0]["id"]), reverse=True)[:RECENT_RUNS_LIMIT]
+    users = identities_by_id(db, tenant_id, (owner for _, owner in recent))
+    return {"metrics": metrics, "recent_runs": [{**run, "user": users.get(owner)} for run, owner in recent]}
+
+
+def _utc(at):
+    return at.astimezone(timezone.utc) if at.tzinfo else at.replace(tzinfo=timezone.utc)
 
 
 def _run_view(row, kind):
-    id_, status, at = row
-    at = at.astimezone(timezone.utc) if at.tzinfo else at.replace(tzinfo=timezone.utc)
-    return {"id": id_, "status": status, "kind": kind, "at": at.isoformat()}
+    id_, status, at, started, finished, owner_id, agent_name = row
+    duration = max(0.0, (_utc(finished) - _utc(started)).total_seconds()) if started and finished else None
+    return {"id": id_, "status": status, "kind": kind, "at": _utc(at).isoformat(),
+            "agent_name": agent_name, "duration_seconds": duration}, owner_id
 
 
 def usage_period(period: UsageRange, zone: ZoneInfo, instant: datetime):

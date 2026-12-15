@@ -132,6 +132,9 @@ class Database:
                             connection.exec_driver_sql("ALTER TABLE chat_turns ADD COLUMN questions JSON NOT NULL DEFAULT '[]'")
                         if "supplements" not in turn_columns:
                             connection.exec_driver_sql("ALTER TABLE chat_turns ADD COLUMN supplements JSON NOT NULL DEFAULT '{}'")
+                        for column in ("started_at", "finished_at"):
+                            if column not in turn_columns:
+                                connection.exec_driver_sql(f"ALTER TABLE chat_turns ADD COLUMN {column} TIMESTAMPTZ")
                         if "lease_until" not in turn_columns:
                             connection.exec_driver_sql("ALTER TABLE chat_turns ADD COLUMN lease_until TIMESTAMPTZ")
                     self._backfill_skill_bindings(connection)

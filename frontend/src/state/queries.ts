@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import type { UserIdentity } from '@/components/user-display'
 
 export interface WorkspaceModule {
   id: string
@@ -10,7 +11,10 @@ export interface WorkspaceModule {
 
 export interface OverviewStatus {
   metrics: Record<'sessions' | 'active_agents' | 'agents' | 'pending_approvals', number>
-  recent_runs: { id: string; status: string; kind: 'chat' | 'automation'; at: string }[]
+  recent_runs: {
+    id: string; status: string; kind: 'chat' | 'automation'; at: string
+    user: UserIdentity | null; agent_name: string; duration_seconds: number | null
+  }[]
 }
 
 export type UsageRange = 'today' | 'yesterday' | '7d' | '30d' | 'month'

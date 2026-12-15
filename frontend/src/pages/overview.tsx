@@ -1,15 +1,14 @@
 import { useState } from 'react'
-import { ArrowRight, Boxes, ChartColumn, ClipboardCheck, MessageSquare } from 'lucide-react'
+import { Boxes, ChartColumn, ClipboardCheck, MessageSquare } from 'lucide-react'
 import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from 'recharts'
-import { Link } from '@/lib/router'
 import { formatTableDate } from '@/lib/table-date'
 import { useOverviewUsage, useOverviewUsers, type OverviewStatus, type UsagePoint, type UsageRange } from '@/state/queries'
+import { UserDisplay } from '@/components/user-display'
 import { ResourceCreator } from '@/components/username-avatar'
 import { StatusBadge, type StatusTone } from '@/components/status-badge'
 import { TableEmptyState } from '@/components/table-empty-state'
 import { TablePagination, tablePageCount, useLocalTablePage, useServerTablePage } from '@/components/table-pagination'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -58,7 +57,7 @@ function UsageChart({ metric, points, total }: {
   ]
 
   return (
-    <Card className='min-w-0'>
+    <Card className='min-w-0 shadow'>
       <CardHeader>
         <CardTitle>{title}</CardTitle>
         <CardDescription className='text-2xl font-semibold tabular-nums text-foreground'>{number.format(total)}</CardDescription>
@@ -95,7 +94,7 @@ export function OverviewPage({ scope, data }: { scope: string; data: OverviewSta
     <div className='flex min-w-0 flex-col gap-5'>
       <div className='grid grid-cols-2 gap-4 xl:grid-cols-4'>
         {metrics.map(({ key, label, icon: Icon }) => (
-          <Card key={key}>
+          <Card key={key} className='shadow'>
             <CardHeader>
               <CardDescription>{label}</CardDescription>
               <CardAction><Icon aria-hidden='true' className='size-4 text-muted-foreground' /></CardAction>
@@ -129,73 +128,72 @@ export function OverviewPage({ scope, data }: { scope: string; data: OverviewSta
           </p>
         )}
 
-        <Card className='min-w-0'>
-          <CardHeader>
-            <CardTitle>用户 Token 消耗</CardTitle>
-          </CardHeader>
-          <CardContent className='space-y-4'>
-            {users.isError && <Alert variant='destructive'><AlertDescription>无法加载用户用量。</AlertDescription></Alert>}
-            {users.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载用户用量…</p>}
-            {users.isSuccess && (users.data.items.length ? (
-              <Table aria-label='用户 Token 消耗'>
-                <TableHeader><TableRow>
-                  <TableHead>用户</TableHead>
-                  <TableHead className='text-right'>API requests</TableHead>
-                  <TableHead className='text-right'>输入 Token</TableHead>
-                  <TableHead className='text-right'>输出 Token</TableHead>
-                  <TableHead className='text-right'>总 Token</TableHead>
-                </TableRow></TableHeader>
-                <TableBody>
-                  {users.data.items.map((user) => (
-                    <TableRow key={user.user_id}>
-                      <TableCell>
-                        {user.display_name || user.username
-                          ? <ResourceCreator user={{ username: user.username ?? '', display_name: user.display_name ?? '', role: null }} />
-                          : '已移除的用户'}
-                      </TableCell>
-                      <TableCell className='text-right tabular-nums'>{number.format(user.requests)}</TableCell>
-                      <TableCell className='text-right tabular-nums'>{number.format(user.input_tokens)}</TableCell>
-                      <TableCell className='text-right tabular-nums'>{number.format(user.output_tokens)}</TableCell>
-                      <TableCell className='text-right font-medium tabular-nums'>{number.format(user.total_tokens)}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            ) : <TableEmptyState />)}
-            {users.isSuccess && <TablePagination {...paging}
-              pageCount={tablePageCount(users.data.total, paging.pageSize)} pending={users.isFetching} />}
-          </CardContent>
-        </Card>
-      </section>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>最近运行记录</CardTitle>
-          <CardAction>
-            <Button asChild variant='link' size='sm'><Link to='/runtimes'>运行时实例<ArrowRight /></Link></Button>
-          </CardAction>
-        </CardHeader>
-        <CardContent className='space-y-4'>
-          {recent.rows.length ? (
-            <Table aria-label='最近运行记录'>
+        <section className='min-w-0 space-y-4' aria-labelledby='overview-user-usage'>
+          <h2 id='overview-user-usage' className='text-base font-semibold'>用户 Token 消耗</h2>
+          {users.isError && <Alert variant='destructive'><AlertDescription>无法加载用户用量。</AlertDescription></Alert>}
+          {users.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载用户用量…</p>}
+          {users.isSuccess && (users.data.items.length ? (
+            <Table aria-label='用户 Token 消耗'>
               <TableHeader><TableRow>
-                <TableHead>类型</TableHead><TableHead>状态</TableHead><TableHead>开始时间</TableHead>
+                <TableHead>用户</TableHead>
+                <TableHead className='text-right'>API requests</TableHead>
+                <TableHead className='text-right'>输入 Token</TableHead>
+                <TableHead className='text-right'>输出 Token</TableHead>
+                <TableHead className='text-right'>总 Token</TableHead>
               </TableRow></TableHeader>
               <TableBody>
-                {recent.rows.map((run) => {
-                  const state = status[run.status]
-                  return <TableRow key={run.kind + ':' + run.id}>
-                    <TableCell>{run.kind === 'chat' ? '对话' : '自动化'}</TableCell>
-                    <TableCell><StatusBadge tone={state?.tone ?? 'neutral'}>{state?.label ?? run.status}</StatusBadge></TableCell>
-                    <TableCell className='tabular-nums'><time dateTime={run.at}>{formatTableDate(run.at)}</time></TableCell>
+                {users.data.items.map((user) => (
+                  <TableRow key={user.user_id}>
+                    <TableCell>
+                      {user.display_name || user.username
+                        ? <ResourceCreator user={{ username: user.username ?? '', display_name: user.display_name ?? '', role: null }} />
+                        : '已移除的用户'}
+                    </TableCell>
+                    <TableCell className='text-right tabular-nums'>{number.format(user.requests)}</TableCell>
+                    <TableCell className='text-right tabular-nums'>{number.format(user.input_tokens)}</TableCell>
+                    <TableCell className='text-right tabular-nums'>{number.format(user.output_tokens)}</TableCell>
+                    <TableCell className='text-right font-medium tabular-nums'>{number.format(user.total_tokens)}</TableCell>
                   </TableRow>
-                })}
+                ))}
               </TableBody>
             </Table>
-          ) : <TableEmptyState />}
-          <TablePagination {...recent.pagination} />
-        </CardContent>
-      </Card>
+          ) : <TableEmptyState />)}
+          {users.isSuccess && <TablePagination {...paging}
+            pageCount={tablePageCount(users.data.total, paging.pageSize)} pending={users.isFetching} />}
+        </section>
+      </section>
+
+      <section className='min-w-0 space-y-4' aria-labelledby='overview-recent-runs'>
+        <h2 id='overview-recent-runs' className='text-base font-semibold'>最近运行记录</h2>
+        {recent.rows.length ? (
+          <Table aria-label='最近运行记录'>
+            <TableHeader><TableRow>
+              <TableHead>用户</TableHead>
+              <TableHead>智能体</TableHead>
+              <TableHead>类型</TableHead>
+              <TableHead>状态</TableHead>
+              <TableHead>开始时间</TableHead>
+              <TableHead className='text-right'>结束耗时</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>
+              {recent.rows.map((run) => {
+                const state = status[run.status]
+                return <TableRow key={run.kind + ':' + run.id}>
+                  <TableCell><UserDisplay user={run.user} /></TableCell>
+                  <TableCell>{run.agent_name}</TableCell>
+                  <TableCell>{run.kind === 'chat' ? '对话' : '自动化'}</TableCell>
+                  <TableCell><StatusBadge tone={state?.tone ?? 'neutral'}>{state?.label ?? run.status}</StatusBadge></TableCell>
+                  <TableCell className='tabular-nums'><time dateTime={run.at}>{formatTableDate(run.at)}</time></TableCell>
+                  <TableCell className='text-right tabular-nums'>
+                    {run.duration_seconds == null ? '—' : run.duration_seconds.toFixed(2) + ' s'}
+                  </TableCell>
+                </TableRow>
+              })}
+            </TableBody>
+          </Table>
+        ) : <TableEmptyState />}
+        <TablePagination {...recent.pagination} />
+      </section>
     </div>
   )
 }

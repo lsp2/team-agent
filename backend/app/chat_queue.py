@@ -24,10 +24,12 @@ def claim_job(database):
                         .limit(1).with_for_update(of=ChatTurn, skip_locked=True))
         if job is None:
             return None
+        started_at = now()
         claimed = db.execute(update(ChatTurn).where(
             ChatTurn.id == job.turn_id, ChatTurn.status == "running", ChatTurn.stop_requested.is_(False),
-            ChatTurn.lease_until >= now(),
-        ).values(lease_until=now() + timedelta(seconds=WORKER_LEASE_SECONDS)).returning(ChatTurn.id)).scalar_one_or_none()
+            ChatTurn.lease_until >= started_at,
+        ).values(started_at=started_at, lease_until=started_at + timedelta(seconds=WORKER_LEASE_SECONDS))
+          .returning(ChatTurn.id)).scalar_one_or_none()
         claim = (claimed, job.authorization_digest, job.browser_client_id) if claimed else ()
         db.delete(job)
         return claim

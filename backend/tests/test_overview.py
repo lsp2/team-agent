@@ -6,8 +6,10 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from app.agents_domain.models import AgentRecord
+from app.automation.tasks import AutomationRun, AutomationTask
 from app.chat import ChatSession, ChatTurn
-from app.identity import Principal, get_principal
+from app.identity import Principal, create_tenant, get_principal
+from app.identity.models import User
 from app.model_usage import ModelUsageEvent
 from app.overview import router, usage_period
 from app.sharing import Approval
@@ -28,6 +30,9 @@ def test_overview_uses_platform_scope_and_reconciles_usage_with_user_details(dat
 
     app.dependency_overrides[get_principal] = principal
     with database.session() as db, db.begin():
+        create_tenant(db, "tenant", "Tenant")
+        db.add(User(id="me", tenant_id="tenant", username="account", display_name="操作者",
+                    role="admin", password_hash="test"))
         for id_, owner, tenant in (("mine", "me", "tenant"), ("another", "other", "tenant"), ("external", "other", "external")):
             db.add(AgentRecord(id=id_, tenant_id=tenant, owner_id=owner, visibility="private", status="published",
                                name=id_, description="", model={}, capabilities={}, profiles={}, tags=[], runtime="agent"))
@@ -35,6 +40,8 @@ def test_overview_uses_platform_scope_and_reconciles_usage_with_user_details(dat
             db.flush()
             db.add(ChatTurn(id=id_, conversation_id=id_, request_id=id_, text="question", answer="answer", model="test",
                             status="completed", skills=[], attachments=[], max_steps=10, created_at=current - timedelta(minutes=30),
+                            started_at=current - timedelta(minutes=5) if id_ == "mine" else None,
+                            finished_at=current - timedelta(minutes=5) + timedelta(seconds=4.25) if id_ == "mine" else None,
                             context_usage={"input_tokens": 10, "output_tokens": 2, "source": "estimated"}))
             db.add(Approval(id=id_, tenant_id=tenant, kind="agent", target_id=id_, action="delete", name=id_, applicant_id=owner))
         for id_, tenant, actor, hour in (("1", "tenant", "me", 1), ("2", "tenant", "me", 2),
@@ -43,10 +50,24 @@ def test_overview_uses_platform_scope_and_reconciles_usage_with_user_details(dat
                                    requested_at=current - timedelta(hours=hour), input_tokens=7, output_tokens=3,
                                    total_tokens=10, estimated=id_ == "2"))
 
+        db.add(AutomationTask(id="task", tenant_id="tenant", owner_id="me", agent_id="mine", agent_name="自动化助手",
+                              name="Task", description="", schedule={}, skill_ids=[], timezone="UTC"))
+        db.flush()
+        db.add(AutomationRun(id="run", task_id="task", trigger="manual", status="completed",
+                             scheduled_at=current, started_at=current, finished_at=current + timedelta(seconds=0.5)))
+
     with TestClient(app) as client:
         overview = client.get("/overview").json()
         assert overview["metrics"] == {"sessions": 2, "active_agents": 2, "agents": 2, "pending_approvals": 2}
-        assert len(overview["recent_runs"]) == 2
+        recent = {run["id"]: run for run in overview["recent_runs"]}
+        assert set(recent) == {"mine", "another", "run"}
+        assert recent["mine"]["user"]["display_name"] == "操作者"
+        assert recent["mine"]["agent_name"] == "mine"
+        assert recent["mine"]["duration_seconds"] == 4.25
+        assert recent["mine"]["at"] == (current - timedelta(minutes=5)).isoformat()
+        assert recent["another"]["duration_seconds"] is None
+        assert recent["run"]["agent_name"] == "自动化助手"
+        assert recent["run"]["duration_seconds"] == 0.5
         assert all("title" not in run for run in overview["recent_runs"])
         report = client.get("/overview/usage?range=today").json()
         assert set(point["label"] for point in report["series"]) == {f"{hour:02}:00" for hour in range(12)}

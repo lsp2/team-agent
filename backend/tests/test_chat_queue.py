@@ -62,6 +62,8 @@ def test_waiting_turn_is_claimed_once_and_permission_is_rechecked(tmp_path):
 
             turn = enqueue()
             assert snapshot(app.state.db, turn["id"], digest)["queued"]
+            with app.state.db.session() as db:
+                assert db.get(ChatTurn, turn["id"]).started_at is None
             with pytest.raises(HTTPException, match="正在生成"):
                 enqueue()
             job = claim_job(app.state.db)
@@ -76,6 +78,8 @@ def test_waiting_turn_is_claimed_once_and_permission_is_rechecked(tmp_path):
             assert reasoning["detail"] == "模型返回的推理正文"
             assert reasoning["detail_kind"] == "reasoning"
             with app.state.db.session() as db:
+                saved = db.get(ChatTurn, turn["id"])
+                assert saved.created_at <= saved.started_at <= saved.finished_at
                 context = conversation_context(db, session["id"])
                 assert any(message["content"] == "排队后完成" for message in context)
                 assert all("模型返回的推理正文" not in message["content"] for message in context)

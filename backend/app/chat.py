@@ -91,6 +91,8 @@ class ChatTurn(Base):
     conversation_id: Mapped[str] = mapped_column(ForeignKey("chat_sessions.id", ondelete="CASCADE"))
     request_id: Mapped[str] = mapped_column(String(36))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String(16), default="running")
     failure_message: Mapped[str | None] = mapped_column(Text)
     feedback: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
@@ -874,6 +876,8 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
             view = {**turn_view(turn), "queued": True}
             db.commit()
             return view
+        if claimed_turn is None:
+            turn.started_at = now()
         context = context_defaults(db, principal)
         toolsets = set(agent.capabilities.get("tools", ()))
         tools_enabled = bool(FILE_TOOLSETS & toolsets)
@@ -964,6 +968,7 @@ def complete_turn(db, turn_id, status, answer, source, trace=None, context_usage
             or_(ChatTurn.status == "running", and_(ChatTurn.status == "interrupted", ChatTurn.stop_requested)),
         ).values(
             status=case((ChatTurn.stop_requested, "interrupted"), else_=status),
+            finished_at=func.coalesce(ChatTurn.finished_at, now()),
             answer=answer, model_text=source, run_trace=trace or [], context_usage=context_usage,
             failure_message=case((ChatTurn.stop_requested, None), else_=failure_message),
         ).returning(ChatTurn.status, ChatTurn.stop_requested)).one_or_none()
@@ -1598,7 +1603,7 @@ def interrupt_turns(request, principal, session_id, turn_id=None):
                 raise HTTPException(404, "会话消息不存在")
             criteria.append(ChatTurn.id == turn_id)
         stopped = db.scalars(update(ChatTurn).where(*criteria).values(
-            status="interrupted", stop_requested=True,
+            status="interrupted", stop_requested=True, finished_at=now(),
         ).returning(ChatTurn.id)).all()
         if stopped and getattr(request.app.state, "chat_queue_enabled", False):
             db.execute(delete(ChatJob).where(ChatJob.turn_id.in_(stopped)))
