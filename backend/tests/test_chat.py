@@ -130,13 +130,17 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
                               content_type="text/plain", object_key="upload/fixture",
                               expires_at=now() + timedelta(hours=1)))
             db.add_all([
-                SkillRecord(id="active", tenant_id="tenant-a", owner_id="owner", name="文件分析", description="梳理附件", content="Analyze files"),
+                SkillRecord(id="active", tenant_id="tenant-a", owner_id="owner", name="文件分析", description="梳理附件",
+                            content="Analyze files", visibility="team"),
+                SkillRecord(id="copy", tenant_id="tenant-a", owner_id="owner", name="文件分析", content="Personal copy",
+                            copied_from="active"),
                 SkillRecord(id="unbound", tenant_id="tenant-a", owner_id="owner", name="其他", content="Unbound"),
                 SkillRecord(id="disabled", tenant_id="tenant-a", owner_id="owner", name="禁用", content="Disabled"),
             ])
             db.flush()
             db.add_all([
                 SkillBinding(tenant_id="tenant-a", agent_id=agent["id"], skill_id="active"),
+                SkillBinding(tenant_id="tenant-a", agent_id=agent["id"], skill_id="copy"),
                 SkillBinding(tenant_id="tenant-a", agent_id=agent["id"], skill_id="disabled", enabled=False),
             ])
             db.commit()
@@ -147,10 +151,10 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
         assert system_skill["id"] == system_id and system_skill["is_builtin"]
         assert system_skill["source"] is None and system_skill["creator_username"] == "系统内置"
         assert system_skill["name"] == "连接器插件开发"
-        assert [item["id"] for item in api.get(options_path, params={"include_system_skills": "false"}).json()["skills"]] == ["active"]
+        assert {item["id"] for item in api.get(options_path, params={"include_system_skills": "false"}).json()["skills"]} == {"active", "copy"}
         assert options["skills"][0].pop("created_at")
         assert options["skills"] == [{
-            "id": "active", "name": "文件分析", "description": "梳理附件", "source": "personal",
+            "id": "active", "name": "文件分析", "description": "梳理附件", "source": "team",
             "is_builtin": False, "creator_username": None,
         }]
         assert [model["name"] for model in options["models"]] == ["default", "alternate"]
@@ -247,6 +251,7 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
         with app.state.db.session() as db:
             db.get(SkillBinding, ("tenant-a", agent["id"], "active")).enabled = False
             db.commit()
+        assert {item["id"] for item in api.get(options_path).json()["skills"]} == {"copy", system_id}
         assert api.post(endpoint + "/turns", json={
             **body, "request_id": "c97eeacd-e070-4bc3-bbd9-8d5c1c9dffd1",
         }).status_code == 422

@@ -353,6 +353,12 @@ def agent_options(agent_id: str, request: Request, principal: Reader, include_sy
         provider = configured_provider(db, agent)
         default = default_agent_model(provider) if provider else None
         skills = db.scalars(bound_skills(db, agent, principal).order_by(SkillRecord.name, SkillRecord.id)).all()
+        if include_system_skills:
+            sources = {skill.id: skill for skill in skills if skill.visibility == "team"}
+            skills = [skill for skill in skills if not (
+                skill.from_skillhub and (source := sources.get(skill.copied_from)) is not None
+                and skill.name.strip().casefold() == source.name.strip().casefold()
+            )]
         creators = usernames_by_id(db, agent.tenant_id, (skill.owner_id for skill in skills))
         items = [{
             "id": skill.id, "name": skill.name, "description": skill.description,
