@@ -4,12 +4,14 @@
 
 namespace local {
 namespace {
-enum { ROOTS = 10, ADD, REMOVE, ALIAS, WRITE, DELETE_PERMISSION, APPLY, CLOSE_WINDOW };
+enum { ROOTS = 10, ADD, REMOVE, ALIAS, WRITE, DELETE_PERMISSION, APPLY, CLOSE_WINDOW, WORKSPACE };
+constexpr auto WindowClass = L"TeamAgentLocalFileGrants";
+constexpr UINT WorkspaceChanged = WM_APP + 41;
 struct Dialog {
     string scope;
     std::vector<Root> roots;
-    string heading;
-    HWND window{}, list{}, alias{}, writable{}, deletable{}, apply{}, remove{};
+    std::vector<Json> connections;
+    HWND window{}, list{}, alias{}, writable{}, deletable{}, apply{}, remove{}, add_button{}, workspace{}, status{};
     static HWND control(HWND window, const wchar_t* name, const wchar_t* label, DWORD style,
                         int x, int y, int width, int height, int id) {
         HWND control = CreateWindowExW(0, name, label, WS_CHILD | WS_VISIBLE | style, x, y, width, height,
@@ -36,6 +38,40 @@ struct Dialog {
         }
         SendMessageW(list, LB_SETCURSEL, index, 0);
         edit();
+    }
+    void select_workspace() {
+        auto index = static_cast<int>(SendMessageW(workspace, CB_GETCURSEL, 0, 0));
+        if (index < 0 || index >= static_cast<int>(connections.size())) {
+            scope.clear();
+            roots.clear();
+            EnableWindow(add_button, FALSE);
+            SetWindowTextW(status, L"首次使用时，在已登录的工作台页从 Chrome 扩展菜单启用连接器。");
+        } else {
+            scope = hash_scope(connections[index]);
+            roots = grants(scope);
+            EnableWindow(add_button, TRUE);
+            SetWindowTextW(status, L"选择要开放给此工作台的本机目录。新目录默认只读。");
+        }
+        refresh(-1);
+    }
+    void reload_workspaces() {
+        auto active = scope;
+        connections = workspaces();
+        int selected = connections.empty() ? -1 : 0;
+        SendMessageW(workspace, CB_RESETCONTENT, 0, 0);
+        for (size_t i = 0; i < connections.size(); ++i) {
+            const auto& connection = connections[i];
+            string label = connection.at("origin").get<string>() + "    " + connection.at("account")[0].get<string>()
+                + " / " + connection.at("account")[1].get<string>();
+            SendMessageW(workspace, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(label).c_str()));
+            if (hash_scope(connection) == active) selected = static_cast<int>(i);
+        }
+        if (selected < 0) {
+            SendMessageW(workspace, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"尚未连接工作台"));
+            SendMessageW(workspace, CB_SETCURSEL, 0, 0);
+        } else SendMessageW(workspace, CB_SETCURSEL, selected, 0);
+        EnableWindow(workspace, selected >= 0);
+        select_workspace();
     }
     void persist(std::vector<Root> next, int index) {
         save_grants(scope, next);
@@ -88,30 +124,40 @@ struct Dialog {
     }
     void setup(HWND hwnd) {
         window = hwnd;
-        control(hwnd, L"STATIC", wide(heading).c_str(), 0, 14, 12, 703, 40, 0);
-        list = control(hwnd, L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | LBS_NOTIFY | WS_TABSTOP, 14, 62, 698, 192, ROOTS);
+        control(hwnd, L"STATIC", L"工作台", 0, 14, 16, 62, 22, 0);
+        workspace = control(hwnd, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 80, 12, 632, 210, WORKSPACE);
+        status = control(hwnd, L"STATIC", L"", 0, 14, 44, 698, 22, 0);
+        list = control(hwnd, L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | LBS_NOTIFY | WS_TABSTOP, 14, 70, 698, 180, ROOTS);
         control(hwnd, L"STATIC", L"目录别名", 0, 14, 268, 62, 20, 0);
         alias = control(hwnd, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, 82, 264, 225, 24, ALIAS);
         SendMessageW(alias, EM_SETLIMITTEXT, 60, 0);
         writable = control(hwnd, L"BUTTON", L"允许写入", BS_AUTOCHECKBOX | WS_TABSTOP, 322, 263, 96, 24, WRITE);
         deletable = control(hwnd, L"BUTTON", L"允许删除及移动", BS_AUTOCHECKBOX | WS_TABSTOP, 425, 263, 138, 24, DELETE_PERMISSION);
         apply = control(hwnd, L"BUTTON", L"保存权限", WS_TABSTOP, 587, 263, 125, 26, APPLY);
-        control(hwnd, L"BUTTON", L"添加目录", WS_TABSTOP, 14, 304, 100, 29, ADD);
+        add_button = control(hwnd, L"BUTTON", L"添加目录", WS_TABSTOP, 14, 304, 100, 29, ADD);
         remove = control(hwnd, L"BUTTON", L"撤销授权", WS_TABSTOP, 123, 304, 100, 29, REMOVE);
         control(hwnd, L"BUTTON", L"关闭", WS_TABSTOP, 620, 304, 92, 29, CLOSE_WINDOW);
-        refresh(-1);
+        reload_workspaces();
     }
     static LRESULT CALLBACK dispatch(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
         auto* context = reinterpret_cast<Dialog*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         if (message == WM_CREATE) {
             context = static_cast<Dialog*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(context));
-            context->setup(hwnd);
+            try { context->setup(hwnd); }
+            catch (...) { return -1; }
+            return 0;
+        }
+        if (message == WorkspaceChanged && context) {
+            try { context->reload_workspaces(); } catch (...) {
+                MessageBoxW(hwnd, L"无法读取已连接的工作台", L"本地文件处理器", MB_OK | MB_ICONWARNING);
+            }
             return 0;
         }
         if (message == WM_COMMAND && context) {
             try {
                 switch (LOWORD(wp)) {
+                    case WORKSPACE: if (HIWORD(wp) == CBN_SELCHANGE) context->select_workspace(); break;
                     case ROOTS: if (HIWORD(wp) == LBN_SELCHANGE) context->edit(); break;
                     case ADD: context->add(); break;
                     case REMOVE: context->revoke(); break;
@@ -130,21 +176,32 @@ struct Dialog {
     }
 };
 }
+bool activate_settings() {
+    HWND window = FindWindowW(WindowClass, nullptr);
+    if (!window) return false;
+    PostMessageW(window, WorkspaceChanged, 0, 0);
+    ShowWindow(window, SW_RESTORE);
+    if (!SetForegroundWindow(window)) FlashWindow(window, TRUE);
+    return true;
+}
+
+void refresh_settings() {
+    HWND window = FindWindowW(WindowClass, nullptr);
+    if (window) PostMessageW(window, WorkspaceChanged, 0, 0);
+}
+
 void settings(const Json& message) {
-    auto scope = hash_scope(message);
-    Handle lock(CreateMutexW(nullptr, FALSE, (L"Local\\TeamAgentLocalFilesSettings-" + wide(scope)).c_str()));
+    if (activate_settings()) return;
+    Handle lock(CreateMutexW(nullptr, FALSE, L"Local\\TeamAgentLocalFilesDesktop"));
     if (!lock || GetLastError() == ERROR_ALREADY_EXISTS) return;
     Dialog context{};
-    context.scope = scope;
-    context.roots = grants(scope);
-    context.heading = message["origin"].get<string>() + "   " + message["account"][0].get<string>() + " / "
-        + message["account"][1].get<string>() + "\n添加要开放给此工作台账号的目录。默认只读，写入和删除可分别授权。";
+    if (!message.is_null()) context.scope = hash_scope(message);
     WNDCLASSW klass{};
     klass.lpfnWndProc = Dialog::dispatch;
     klass.hInstance = GetModuleHandleW(nullptr);
     klass.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
     klass.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
-    klass.lpszClassName = L"TeamAgentLocalFileGrants";
+    klass.lpszClassName = WindowClass;
     RegisterClassW(&klass);
     int x = (GetSystemMetrics(SM_CXSCREEN) - 740) / 2;
     int y = (GetSystemMetrics(SM_CYSCREEN) - 385) / 2;

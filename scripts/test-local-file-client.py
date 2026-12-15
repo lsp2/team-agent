@@ -1,4 +1,6 @@
 """Exercise a built Win32 client through Chrome's stdin/stdout protocol on Windows."""
+import ctypes
+from ctypes import wintypes
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -8,6 +10,7 @@ import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from time import monotonic, sleep
 from uuid import uuid4
 from zipfile import ZipFile
 
@@ -15,12 +18,46 @@ EXTENSION = "chrome-extension://kelllbjpaknklfkgdloohkcohdceiknm/"
 ORIGIN = "http://127.0.0.1:37120"
 
 
-def smoke(executable: Path, expected_version: str):
+def check_desktop(executable, workspace):
+    user = ctypes.windll.user32
+    user.FindWindowW.restype = wintypes.HWND
+    assert not user.FindWindowW("TeamAgentLocalFileGrants", None), "Close the existing client window before the GUI test"
+    payload = json.dumps(workspace).encode().hex()
+    with subprocess.Popen([str(executable), "--settings", payload]) as process:
+        window = None
+        try:
+            deadline = monotonic() + 8
+            while monotonic() < deadline:
+                window = user.FindWindowW("TeamAgentLocalFileGrants", None)
+                if window:
+                    owner = wintypes.DWORD()
+                    user.GetWindowThreadProcessId(window, ctypes.byref(owner))
+                    if owner.value == process.pid and user.IsWindowVisible(window):
+                        break
+                assert process.poll() is None, "The desktop client exited before its window opened"
+                sleep(0.1)
+            else:
+                raise AssertionError("The desktop client did not show the settings window")
+        finally:
+            if window and process.poll() is None:
+                owner = wintypes.DWORD()
+                user.GetWindowThreadProcessId(window, ctypes.byref(owner))
+                if owner.value == process.pid:
+                    user.PostMessageW(window, 0x10, 0, 0)
+            try:
+                assert process.wait(timeout=3) == 0
+            except subprocess.TimeoutExpired:
+                process.terminate()
+                raise
+
+
+def smoke(executable: Path, expected_version: str, desktop: bool):
     account = ["fixture", uuid4().hex]
     scope = hashlib.sha256("\n".join([ORIGIN, *account]).encode()).hexdigest().upper()
     directory = Path(os.environ["LOCALAPPDATA"]) / "TeamAgent/LocalFiles/grants"
     directory.mkdir(parents=True, exist_ok=True)
     grants = directory / (scope + ".json")
+    workspace_file = directory.parent / "workspaces" / (scope + ".json")
     try:
         with TemporaryDirectory(prefix="team-agent-native-test-") as temporary:
             writable = Path(temporary) / "writable"
@@ -71,10 +108,13 @@ def smoke(executable: Path, expected_version: str):
             for extension in ("docx", "xlsx", "pptx"):
                 with ZipFile(writable / f"a.{extension}") as archive:
                     assert archive.testzip() is None
+            if desktop:
+                check_desktop(executable, {"account": account, "origin": ORIGIN})
             print("Native message, directory permissions, copy, text and three Office formats passed.")
     finally:
         grants.unlink(missing_ok=True)
+        workspace_file.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
-    smoke(Path(sys.argv[1]).resolve(), sys.argv[2])
+    smoke(Path(sys.argv[1]).resolve(), sys.argv[2], "--gui" in sys.argv[3:])

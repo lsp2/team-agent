@@ -130,6 +130,36 @@ string resource(int id) {
 }
 string version() { return Json::parse(resource(5)).at("version"); }
 
+void remember_workspace(const Json& message) {
+    auto scope = hash_scope(message);
+    auto directory = home() / L"workspaces";
+    auto file = directory / (wide(scope) + L".json");
+    if (fs::exists(file)) return;
+    fs::create_directories(directory);
+    save(file, Json{{"origin", message.at("origin")}, {"account", message.at("account")}}.dump());
+    refresh_settings();
+}
+
+std::vector<Json> workspaces() {
+    auto directory = home() / L"workspaces";
+    std::vector<Json> result;
+    if (!fs::is_directory(directory)) return result;
+    for (const auto& entry : fs::directory_iterator(directory)) {
+        if (entry.path().extension() != L".json" || !entry.is_regular_file() || entry.file_size() > 4096) continue;
+        try {
+            std::ifstream stream(entry.path(), std::ios::binary);
+            auto message = Json::parse(stream);
+            if (wide(hash_scope(message)) == entry.path().stem().wstring()) result.push_back(std::move(message));
+        } catch (const std::exception&) {
+            // A single damaged shortcut must not prevent access to other workspaces.
+        }
+    }
+    std::sort(result.begin(), result.end(), [](const Json& first, const Json& second) {
+        return first.dump() < second.dump();
+    });
+    return result;
+}
+
 void install() {
     auto base = home();
     fs::create_directories(base / L"extension");
@@ -162,8 +192,7 @@ void install() {
                                 (path.size() + 1) * sizeof(wchar_t));
     RegCloseKey(key);
     require(result == ERROR_SUCCESS, "无法保存 Chrome 客户端注册信息");
-    MessageBoxW(nullptr, L"客户端已安装。请在 Chrome 扩展管理页开启开发者模式，将同版本的扩展 ZIP 拖入页面。",
-                L"本地文件处理器", MB_OK | MB_ICONINFORMATION);
+
 }
 
 string Request::text(const char* key, const char* fallback) const {

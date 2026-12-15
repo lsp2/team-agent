@@ -1,4 +1,5 @@
 """Run allowlisted file operations on the current workbench device."""
+from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
@@ -65,7 +66,15 @@ class LocalFileAction(BaseModel):
     arguments: dict
 
 
+@dataclass(frozen=True)
+class LocalFileConnector:
+    key: str = CONNECTOR
+    name: str = CONNECTOR_NAME
+
+
 class LocalFileTool:
+    connector = LocalFileConnector()
+
     def __init__(self, name, description, schema):
         self.name = name
         self.schema = schema

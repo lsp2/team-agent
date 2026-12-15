@@ -1,3 +1,4 @@
+import asyncio
 from datetime import timedelta
 from types import SimpleNamespace
 from uuid import uuid4
@@ -47,3 +48,32 @@ def test_local_file_job_claim_and_completion_are_scoped(tmp_path, monkeypatch):
         assert checked == [("tenant-a", "session", "turn", jobs.CONNECTOR)] * 4
     finally:
         engine.dispose()
+
+
+def test_enabled_local_file_tools_reach_model_and_return_an_answer(monkeypatch):
+    from app import chat_runtime
+
+    calls = []
+
+    async def model(_, __, messages, options):
+        calls.append(list(messages))
+        assert {tool["function"]["name"] for tool in options["tools"]} == set(jobs.TOOLS)
+        if len(calls) == 1:
+            yield {"tool_calls": [{"index": 0, "id": "roots", "type": "function",
+                "function": {"name": "local_file_manage", "arguments": '{"operation":"roots"}'}}]}, "tool_calls"
+        else:
+            yield {"content": "已查询本机目录。"}, "stop"
+
+    async def invoke(tool, args):
+        assert tool is jobs.TOOLS["local_file_manage"] and args == {"operation": "roots"}
+        return {"text": "目录已授权"}
+
+    async def collect():
+        return [event async for event in chat_runtime.run_agent(
+            None, "model", [{"role": "system", "content": "test"}, {"role": "user", "content": "查看目录"}],
+            [], False, None, mcp_tools=jobs.TOOLS, invoke_mcp=invoke)]
+
+    monkeypatch.setattr(chat_runtime, "model_deltas", model)
+    updates = asyncio.run(collect())
+    assert "目录已授权" in calls[-1][-1]["content"]
+    assert ("delta", "已查询本机目录。") in updates

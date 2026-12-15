@@ -46,7 +46,11 @@ void save_grants(const string& scope, const std::vector<Root>& roots);
 string resource(int id);
 string version();
 void install();
-void settings(const Json& message);
+void remember_workspace(const Json& message);
+std::vector<Json> workspaces();
+bool activate_settings();
+void refresh_settings();
+void settings(const Json& message = Json());
 
 struct Request {
     string scope;

@@ -67,8 +67,16 @@ void launch_settings(const Json& message) {
 Json execute(const Json& message) {
     auto scope = hash_scope(message);
     auto type = message.at("type").get<string>();
-    if (type == "status") return {{"connected", !grants(scope).empty()}, {"version", version()}};
-    if (type == "settings") { launch_settings(message); return {{"opened", true}}; }
+    if (type == "status") {
+        auto connected = !grants(scope).empty();
+        if (connected) remember_workspace(message);
+        return {{"connected", connected}, {"version", version()}};
+    }
+    if (type == "settings") {
+        remember_workspace(message);
+        if (!activate_settings()) launch_settings(message);
+        return {{"opened", true}};
+    }
     require(type == "execute" && message.at("action") == "local_file", "未知的本机工具");
     auto id = message.at("job_id").get<string>();
     require(id.size() == 32 && std::regex_match(id, std::regex("[0-9a-f]+")), "任务标识无效");
@@ -120,7 +128,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     int status = 0;
     try {
-        if (mode.empty() || mode == L"--install") install();
+        if (mode.empty() || mode == L"--install") {
+            auto installed = home() / L"TeamAgent.LocalFiles.exe";
+            if (_wcsicmp(executable().c_str(), installed.c_str()) || !fs::exists(home() / L"host.json")) install();
+            settings();
+        }
         else if (mode == L"--settings") settings(Json::parse(hex_decode(argument)));
         else status = 1;
     } catch (const Failure& error) {
