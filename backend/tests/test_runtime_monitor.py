@@ -30,7 +30,7 @@ def test_runtime_snapshot_accumulates_usage_by_tenant_and_hides_offline_worker(t
             response = client.get("/api/v1/runtimes?limit=12").json()
             assert response["total"] == 1
             instance = response["items"][0]
-            assert instance["online"] and instance["active"] == 1
+            assert instance["active"] == 1
             assert (instance["input_tokens"], instance["output_tokens"], instance["total_tokens"]) == (30, 10, 40)
             assert (instance["requests"], instance["estimated_requests"]) == (2, 1)
             outsider = client.get("/api/v1/runtimes", headers={"x-test-user": "outsider"}).json()["items"][0]

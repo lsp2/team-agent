@@ -117,7 +117,7 @@ def runtimes(actor: Reader, db: DatabaseSession, page: Annotated[Page, Depends()
     for row in db.scalars(query):
         usage = row.tenants.get(actor.tenant_id, {})
         items.append({
-            "id": row.id, "role": row.role, "online": True, "started_at": row.started_at,
+            "id": row.id, "role": row.role, "started_at": row.started_at,
             "sampled_at": row.sampled_at, "slots": row.slots,
             "cpu_percent": row.cpu_percent, "rss_bytes": row.rss_bytes,
             "active": usage.get("active", 0),

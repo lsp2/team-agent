@@ -2,7 +2,6 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -10,7 +9,6 @@ import { formatTableDate } from '@/lib/table-date'
 
 type RuntimeInstance = {
   id: string
-  online: boolean
   started_at: string
   sampled_at: string
   slots: number
@@ -56,7 +54,6 @@ export function RuntimesPage({ scope }: { scope: string }) {
         <Table aria-label='运行时实例'>
           <TableHeader><TableRow>
             <TableHead>实例</TableHead>
-            <TableHead>状态</TableHead>
             <TableHead>执行中 / 容量</TableHead>
             <TableHead>CPU</TableHead>
             <TableHead>内存</TableHead>
@@ -69,8 +66,7 @@ export function RuntimesPage({ scope }: { scope: string }) {
             {rows.map((item) => (
               <TableRow key={item.id}>
                 <TableCell className='font-mono text-xs' title={item.id}>{item.id}</TableCell>
-                <TableCell><Badge variant={item.online ? 'default' : 'secondary'}>{item.online ? '在线' : '离线'}</Badge></TableCell>
-                <TableCell>{item.online ? `${item.active} / ${item.slots}` : '—'}</TableCell>
+                <TableCell>{item.active} / {item.slots}</TableCell>
                 <TableCell>{item.cpu_percent === null ? '—' : `${number.format(item.cpu_percent)}%`}</TableCell>
                 <TableCell>{item.rss_bytes === null ? '—' : `${number.format(item.rss_bytes / 1024 ** 2)} MiB`}</TableCell>
                 <TableCell>
@@ -89,7 +85,7 @@ export function RuntimesPage({ scope }: { scope: string }) {
                 <TableCell>{formatTableDate(item.sampled_at)}</TableCell>
               </TableRow>
             ))}
-            {!rows.length && <TableRow><TableCell colSpan={9} className='h-24 text-center'>暂无结果</TableCell></TableRow>}
+            {!rows.length && <TableRow><TableCell colSpan={8} className='h-24 text-center'>暂无结果</TableCell></TableRow>}
           </TableBody>
         </Table>
         <TablePagination {...paging} pageCount={tablePageCount(query.data.total, paging.pageSize)} pending={query.isFetching} />
