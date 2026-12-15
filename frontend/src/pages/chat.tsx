@@ -11,6 +11,7 @@ import { chatApi, ChatRequestError, type ChatFile, type ChatSession, type Histor
 import { ChatComposer } from '@/features/chat/composer'
 import { ChatContext } from '@/features/chat/chat-context'
 import { useChatDrafts } from '@/features/chat/chat-drafts'
+import { resolveChatModel } from '@/features/chat/chat-model'
 import { useChatAttachments } from '@/features/chat/use-chat-attachments'
 import { createRequestId } from '@/features/uploads/upload-api'
 import { ConversationList } from '@/features/chat/conversation-list'
@@ -148,8 +149,7 @@ export function ChatPage({ scope, browserClientId, dataClientId, localFileClient
   const viewingLatestResult = Boolean(unreadId && turns.some((turn) => turn.id === unreadId && turn.status === 'completed'))
   const contextTurn = turns.reduce<Turn | undefined>((latest, turn) =>
     turn.context_usage && (!latest || Date.parse(turn.created_at) >= Date.parse(latest.created_at)) ? turn : latest, undefined)
-  const contextModel = agentOptions.data?.models.find((model) =>
-    model.name === (contextTurn?.model ?? agentOptions.data?.default_model))
+  const { model: activeModel, maxTokens } = resolveChatModel(agentOptions.data, drafts.draft.model, contextTurn)
   const currentRun = live ?? persistedRun
   const runningTurn = currentRun?.status === 'running' ? currentRun : undefined
   const generating = !progressUnavailable && Boolean(currentRun ? runningTurn : listedSession?.running)
@@ -555,7 +555,7 @@ export function ChatPage({ scope, browserClientId, dataClientId, localFileClient
             <ChatAgentPicker agents={agents} value={agentId} unavailableName={session?.agent_name}
               loading={agentList.isPending} disabled={creating}
               onOpen={() => void client.prefetchQuery(agentListQuery(scope))} onSelect={(id) => changeSession(null, id)} />
-            <ChatContext usage={contextTurn?.context_usage} model={contextModel} />
+            <ChatContext usage={contextTurn?.context_usage} maxTokens={maxTokens} />
           </div>
           <Button ref={previewToggle} size='icon' variant='ghost' className='size-9' aria-label={dock.open ? '收起右侧面板' : '打开右侧面板'} title='右侧面板'
             aria-expanded={dock.open} aria-controls={dock.open ? 'chat-call-preview' : undefined}
@@ -573,7 +573,7 @@ export function ChatPage({ scope, browserClientId, dataClientId, localFileClient
           loading={Boolean(sessionId && history.isPending && !live)} loadingOlder={loadingOlder}
           canLoadOlder={Boolean(before)} onLoadOlder={() => void loadOlder()} retryDisabled={busy || waiting || generating || !sessionId}
           onRetry={retryTurn} onContinue={continueTurn} onFeedback={canFeedback ? submitFeedback : undefined} onPreview={showFile} onAnswer={answer} />
-        <ChatComposer key={draftKey} options={agentOptions.data} draft={drafts.draft} onDraftChange={drafts.update}
+        <ChatComposer key={draftKey} options={agentOptions.data} activeModel={activeModel} draft={drafts.draft} onDraftChange={drafts.update}
           attachments={attachments} canReadFiles={canReadFiles} onOpenOptions={loadAgentOptions}
           disabled={!agent || history.isError || agentOptions.isLoadingError || progressUnavailable} busy={busy} waiting={waiting}
           canUpload={canUpload} canStop={generating && stoppingSession !== sessionId}

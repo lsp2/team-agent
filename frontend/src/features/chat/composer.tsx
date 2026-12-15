@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button'
 import { Command, CommandGroup, CommandItem, CommandList } from '@/components/ui/command'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { createRequestId } from '@/features/uploads/upload-api'
-import { type Options, type RunDifficulty, type SendInput } from './api'
+import type { ChatModel, Options, RunDifficulty, SendInput } from './api'
 import { matchNames, referenceTerm, slashTerm } from './skill-match'
 import { emptyChatDraft, type ChatDraft, type ChatDraftChoice } from './chat-drafts'
 import type { useChatAttachments } from './use-chat-attachments'
@@ -27,6 +27,7 @@ function resizePromptTextarea(element: HTMLTextAreaElement) {
 
 type Props = {
   options?: Options
+  activeModel?: ChatModel
   draft: ChatDraft
   onDraftChange: (patch: Partial<ChatDraft>) => void
   attachments: ReturnType<typeof useChatAttachments>
@@ -54,7 +55,7 @@ const executionLevels = {
 const choicesLabel = { skill: '已绑定技能', library: '知识库', file: '个人文件' }
 const choiceKey = (item: Choice) => item.kind + ':' + item.id
 
-export function ChatComposer({ options, draft, onDraftChange, attachments, canReadFiles, disabled, busy, waiting, canUpload, canStop, onOpenOptions, onStop, onSupplement, onSend }: Props) {
+export function ChatComposer({ options, activeModel, draft, onDraftChange, attachments, canReadFiles, disabled, busy, waiting, canUpload, canStop, onOpenOptions, onStop, onSupplement, onSend }: Props) {
   const { text, selected, model, difficulty } = draft
   const [caret, setCaret] = useState(0)
   const [closed, setClosed] = useState(false)
@@ -106,9 +107,8 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, canRe
   }]
   const choices = matched.flatMap((group) => group.items)
   const active = choices.find((item) => choiceKey(item) === activeId) ?? choices[0]
-  const effectiveModel = model && options?.models.some((item) => item.name === model) ? model : null
-  const activeModel = effectiveModel ?? options?.default_model
-  const modelLabel = options?.models.find((item) => item.name === activeModel)?.display_name
+  const modelOverride = activeModel?.name === model ? model : null
+  const modelLabel = activeModel?.display_name
   const filesReady = attachments.files.every((item) => item.status === 'ready')
   const hasLibrary = selected.some((item) => item.kind === 'library')
   const referencedFiles = selected.filter((item) => item.kind === 'file')
@@ -215,7 +215,7 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, canRe
       return
     }
     await onSend({
-      request_id: createRequestId(), text: text.trim(), model: effectiveModel, difficulty,
+      request_id: createRequestId(), text: text.trim(), model: modelOverride, difficulty,
       skill_ids: selected.filter((item) => item.kind === 'skill').map((item) => item.id),
       library_ids: selected.filter((item) => item.kind === 'library').map((item) => item.id),
       file_references: referencedFiles.flatMap((file) => file.turn_id ? [{ turn_id: file.turn_id, file_id: file.id }] : []),
@@ -320,7 +320,7 @@ export function ChatComposer({ options, draft, onDraftChange, attachments, canRe
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align='end'>
                       <DropdownMenuLabel>{options?.models.length ? '模型' : '暂无可用模型'}</DropdownMenuLabel>
-                      <DropdownMenuRadioGroup value={activeModel ?? ''}
+                      <DropdownMenuRadioGroup value={activeModel?.name ?? ''}
                         onValueChange={(value) => onDraftChange({ model: value === options?.default_model ? null : value })}>
                         {options?.models.map((item) => <DropdownMenuRadioItem value={item.name} key={item.name}>{item.display_name}</DropdownMenuRadioItem>)}
                       </DropdownMenuRadioGroup>

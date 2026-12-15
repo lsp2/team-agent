@@ -2,13 +2,12 @@ import {
   Context, ContextCacheUsage, ContextContent, ContextContentBody, ContextContentHeader, ContextInputUsage,
   ContextOutputUsage, ContextReasoningUsage, ContextTrigger,
 } from '@/components/ai-elements/context'
-import type { ChatContextUsage, ChatModel } from './api'
+import type { ChatContextUsage } from './api'
 
-export function ChatContext({ usage, model }: {
+export function ChatContext({ usage, maxTokens }: {
   usage?: ChatContextUsage | null
-  model?: ChatModel
+  maxTokens: number
 }) {
-  const limit = usage?.max_tokens ?? model?.context_window ?? 0
   const tokenUsage = {
     inputTokens: usage?.input_tokens ?? 0,
     inputTokenDetails: { noCacheTokens: undefined, cacheReadTokens: usage?.cached_tokens, cacheWriteTokens: undefined },
@@ -20,7 +19,7 @@ export function ChatContext({ usage, model }: {
   }
 
   return (
-    <Context usedTokens={tokenUsage.totalTokens} maxTokens={limit} usage={tokenUsage}>
+    <Context usedTokens={tokenUsage.totalTokens} maxTokens={maxTokens} usage={tokenUsage}>
       <ContextTrigger aria-label={usage?.source === 'estimated' ? '会话上下文（估算）' : '会话上下文'} />
       <ContextContent>
         <ContextContentHeader />
