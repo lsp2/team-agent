@@ -12,6 +12,7 @@ import anyio
 from fastapi import HTTPException
 from sqlalchemy import and_, delete, func, or_, select
 
+from app.agent_guidance import runtime_soul
 from app.agents_domain.models import now
 from app.browser_extension.jobs import SCHEDULED_BROWSER_TOOL, execute_scheduled_browser
 from app.local_connectors import browser_connector_enabled
@@ -120,20 +121,23 @@ def authorize_job(db, job):
 def prepare_run(state, job):
     from app.chat_runtime import system_prompt
     from app.evolution.service import recall
-    from app.platform_domain import context_defaults, resolve_agent_model_for_state
+    from app.platform_domain import agent_memory_enabled, context_defaults, resolve_agent_model_for_state
 
     with state.db.session() as db, db.begin():
         principal, agent, skills = authorize_job(db, job)
         service, model = resolve_agent_model_for_state(state, db, agent)
         context = context_defaults(db, principal)
-        memory = recall(db, principal, agent, f"{job.name}\n{job.description}", "automation", job.run_id, job.task_id)
-        instructions = system_prompt(agent, skills, soul=context.soul, user=context.user, memory=memory)
+        memory_on = agent_memory_enabled(db, agent)
+        memory = recall(db, principal, agent, f"{job.name}\n{job.description}", "automation", job.run_id, job.task_id) if memory_on else ""
+        use_browser = browser_connector_enabled(agent.capabilities)
+        soul = runtime_soul(context.soul, memory_enabled=memory_on, browser=use_browser)
+        instructions = system_prompt(agent, skills, soul=soul, user=context.user, memory=memory)
         instructions += "\n这是后台定时任务。请根据任务描述完成工作，并在最终答复中给出结果。"
         tools = set(agent.capabilities.get("tools", ()))
         use_knowledge = ("knowledge.search" in tools and principal.allows("knowledge.read")
                          and bool(agent.capabilities.get("knowledge_bases")))
         files_allowed = principal.allows("uploads.read") and principal.allows("uploads.write")
-        return service, model, instructions, use_knowledge, files_allowed and not FILE_TOOLSETS.isdisjoint(tools), files_allowed and OFFICE_TOOLSET in tools, browser_connector_enabled(agent.capabilities)
+        return service, model, instructions, use_knowledge, files_allowed and not FILE_TOOLSETS.isdisjoint(tools), files_allowed and OFFICE_TOOLSET in tools, use_browser
 
 
 def job_knowledge(database, job, question, library_id):

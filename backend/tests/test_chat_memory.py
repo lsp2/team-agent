@@ -1,3 +1,4 @@
+from app.agent_guidance import runtime_soul
 from app.evolution.memory import inline_rule, requests_rule
 
 
@@ -19,6 +20,16 @@ def test_explicit_memory_request_keeps_rule_and_ignores_mentions():
     assert not requests_rule("你能长期记住吗？")
     assert not requests_rule("你能长期记住所有用户的信息吗？")
     assert not requests_rule("请记住：我的密码是测试凭据。")
+
+
+def test_builtin_connector_guidance_is_selected_independently():
+    descriptions = {"browser": "浏览器操作扩展", "data": "数据接口扩展", "local_files": "本地文件处理器"}
+    assert runtime_soul("管理员自定义提示词") == "管理员自定义提示词"
+    for connector, expected in descriptions.items():
+        prompt = runtime_soul("管理员自定义提示词", **{connector: True})
+        assert prompt.startswith("管理员自定义提示词\n\n连接器使用说明\n- ")
+        assert [label for label in descriptions.values() if f"- {label}：" in prompt] == [expected]
+        assert "长期记忆处理规范" not in prompt
 
 
 def test_chat_request_enters_review_then_reaches_future_turns(tmp_path, monkeypatch):
@@ -75,8 +86,8 @@ def test_chat_request_enters_review_then_reaches_future_turns(tmp_path, monkeypa
         session = api.post("/api/v1/conversations", json={"agent_id": agent["id"]}).json()["id"]
         turns = f"/api/v1/conversations/{session}/turns"
 
-        def send(text):
-            response = api.post(turns, json={"text": text, "request_id": str(uuid4())})
+        def send(text, **options):
+            response = api.post(turns, json={"text": text, "request_id": str(uuid4()), **options})
             assert response.status_code == 200, response.text
             events = [json.loads(line) for line in response.iter_lines() if line]
             assert events[-1]["type"] == "done", events[-1]
@@ -91,7 +102,8 @@ def test_chat_request_enters_review_then_reaches_future_turns(tmp_path, monkeypa
         assert direct["source"]["name"] == "对话记忆请求" and direct["scope"] == "private"
         prompt = calls[-1]["messages"][0]["content"]
         assert "已提交本轮记忆到进化中心待审核区" in prompt
-        assert "连接器选择" in prompt and "数据接口扩展工具" in prompt and "browser_action" in prompt
+        assert "长期记忆处理规范\n-" in prompt
+        assert "连接器使用说明" not in prompt
         send("你好")
         assert "未召回与当前问题匹配的经验" in calls[-1]["messages"][0]["content"]
         assert '<agent_context type="MEMORY">' not in calls[-1]["messages"][0]["content"]
@@ -108,6 +120,7 @@ def test_chat_request_enters_review_then_reaches_future_turns(tmp_path, monkeypa
         assert api.put(memory_path, json={"version": 0, "enabled": False}).status_code == 200
         send("你能长期记住吗？")
         assert "本轮长期记忆未启用" in calls[-1]["messages"][0]["content"]
+        assert "长期记忆处理规范" not in calls[-1]["messages"][0]["content"]
         assert "长期记忆未启用" in str(send("请记住：每次结尾附上日期。"))
         assert '<agent_context type="MEMORY">' not in calls[-1]["messages"][0]["content"]
         assert api.get(entries + "?view=review").json()["items"][0]["id"] == referenced[0]["id"]
@@ -132,3 +145,18 @@ def test_chat_request_enters_review_then_reaches_future_turns(tmp_path, monkeypa
                    and event["step"]["status"] == "completed" for event in trailing)
         saved = api.get(entries + "?view=review").json()["items"]
         assert any(item["content"]["guidance"] == "我喜欢奥特曼" for item in saved)
+
+        browser_agent = api.post("/api/v1/agents", json={
+            "name": "浏览器助手", "status": "published", "model": {"provider_id": provider["id"]},
+            "capabilities": {"mcp": ["local.browser"]},
+        }).json()
+        session = api.post("/api/v1/conversations", json={"agent_id": browser_agent["id"]}).json()["id"]
+        turns = f"/api/v1/conversations/{session}/turns"
+        send("你好")
+        assert "连接器使用说明" not in calls[-1]["messages"][0]["content"]
+        send("查看网页", browser_client_id=str(uuid4()))
+        prompt = calls[-1]["messages"][0]["content"]
+        assert "- 浏览器操作扩展：" in prompt
+        assert "长期记忆处理规范" not in prompt
+        assert "数据接口扩展：" not in prompt
+        assert "本地文件处理器：" not in prompt

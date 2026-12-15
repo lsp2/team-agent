@@ -250,6 +250,31 @@ def test_global_soul_keeps_single_tenant_value_and_ignores_later_legacy_updates(
         engine.dispose()
 
 
+def test_upgrade_moves_only_verbatim_builtin_guidance_out_of_saved_soul(tmp_path):
+    from app.platform_domain import _LEGACY_CONNECTOR_SOUL_GUIDANCE, _LEGACY_MEMORY_SOUL_GUIDANCE
+
+    app, _, engine = make_client(tmp_path)
+    custom = "自定义开头\n\n长期记忆：这里是管理员的备注。"
+    with app.state.db.session() as db, db.begin():
+        db.add(PlatformRecord(tenant_id=GLOBAL_SOUL_KEY[0], kind=GLOBAL_SOUL_KEY[1], id=GLOBAL_SOUL_KEY[2],
+                              version=3, data={"soul": "\n\n".join((
+                                  "自定义开头", _LEGACY_MEMORY_SOUL_GUIDANCE, _LEGACY_CONNECTOR_SOUL_GUIDANCE,
+                                  "长期记忆：这里是管理员的备注。",
+                              ))}))
+    try:
+        for _ in range(2):
+            with engine.begin() as connection:
+                initialize_shared_soul(connection)
+        with app.state.db.session() as db:
+            row = db.get(PlatformRecord, GLOBAL_SOUL_KEY)
+            assert row.data["soul"] == custom
+            assert row.version == 4
+    finally:
+        import asyncio
+        asyncio.run(app.state.platform_http.aclose())
+        engine.dispose()
+
+
 def test_upgrade_does_not_publish_legacy_tenant_context_in_multitenant_deployments(tmp_path):
     app, _, engine = make_client(tmp_path)
     try:

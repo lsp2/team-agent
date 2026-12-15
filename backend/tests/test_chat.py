@@ -210,7 +210,7 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
             "list_personal_files", "read_personal_file", "download_personal_files", "operate_personal_files",
         }
         instructions = calls[0]["messages"][0]["content"]
-        assert '<agent_context type="SOUL">live soul</agent_context>' in instructions
+        assert '<agent_context type="SOUL">live soul\n\n长期记忆处理规范\n- ' in instructions
         assert '<agent_context type="USER">current user</agent_context>' in instructions
         assert '<agent_context type="AGENT">agent profile</agent_context>' in instructions
         assert instructions.index("live soul") < instructions.index("current user") < instructions.index("agent profile")

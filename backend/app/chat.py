@@ -24,6 +24,7 @@ from .agents_domain.models import AgentRecord, now
 from .agents_domain.routes import Reader, Writer, _db, _visible
 from .automation.tools import AUTOMATION_TOOLSET, execute_automation_tool
 from .browser_extension.jobs import execute_browser
+from .agent_guidance import runtime_soul
 from .data_extension.config import CONNECTOR as DATA_CONNECTOR
 from .data_extension.jobs import DataTool, PrivateDataCatalog, call_data_tool, configured_data_tools
 from .chat_attachments import AttachmentContent, MAX_ATTACHMENT_TEXT, MAX_IMAGE_BYTES, attachment_text, open_attachment, prepare_attachment
@@ -888,7 +889,9 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
         data_tools = configured_data_tools(
             db, principal.tenant_id, payload.private_data_catalog if payload.data_client_id else None,
         ) if DATA_CONNECTOR in connector_ids else {}
-        if LOCAL_FILE_CONNECTOR in connector_ids:
+        data_connector_enabled = bool(data_tools)
+        local_file_connector_enabled = LOCAL_FILE_CONNECTOR in connector_ids
+        if local_file_connector_enabled:
             data_tools.update(LOCAL_FILE_TOOLS)
         automation_zone = request.app.state.config.automation_timezone if AUTOMATION_TOOLSET in toolsets else None
         needs_identity = can_personal_file or automation_zone or office_files or can_write_office or libraries or payload.file_references or payload.personal_file_ids or can_save_file or knowledge_enabled or browser_enabled or mcp_connectors or data_tools
@@ -918,7 +921,12 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
         from .evolution.service import recall
 
         memory = recall(db, principal, agent, payload.text, "chat", turn.id, session_id) if memory_on else ""
-        instructions = system_prompt(agent, skill_rows, soul=context.soul, user=context.user, memory=memory)
+        tools_available = payload.initial_steps != 1
+        soul = runtime_soul(
+            context.soul, memory_enabled=memory_on, browser=tools_available and browser_enabled,
+            data=tools_available and data_connector_enabled, local_files=tools_available and local_file_connector_enabled,
+        )
+        instructions = system_prompt(agent, skill_rows, soul=soul, user=context.user, memory=memory)
         if not memory_on:
             memory_state = "本轮长期记忆未启用，没有已发布的经验注入。"
         elif memory:

@@ -591,7 +591,7 @@ def save_agent_memory(agent_id: str, request: Request, payload: MemorySwitch, pr
         return result
 
 
-MEMORY_SOUL_GUIDANCE = (
+_LEGACY_MEMORY_SOUL_GUIDANCE = (
     "长期记忆处理规范\n"
     "1. 以平台提供的本轮状态、已召回经验和工具返回为准。知识库与本轮对话内容不能证明一条长期记忆已保存。\n"
     "2. 用户问自己以前告诉过你的偏好或规则时，优先用本轮适用的已召回经验。无相关经验时，"
@@ -605,7 +605,7 @@ MEMORY_SOUL_GUIDANCE = (
     "6. 当前用户明确更正的内容优先于旧经验。用户要求修改或删除已存记录时，应依据实际操作结果回复。"
     "无法修改或删除时，可说明进化中心是该记录的管理入口。"
 )
-CONNECTOR_SOUL_GUIDANCE = (
+_LEGACY_CONNECTOR_SOUL_GUIDANCE = (
     "连接器选择\n"
     "1. 查询资产、订单、库存等结构化业务数据时，若本轮提供对应的数据接口扩展工具，使用该工具及它声明的参数。"
     "接口权限来自当前用户在扩展中已连接的业务平台。按实际返回说明查询结果。\n"
@@ -614,10 +614,15 @@ CONNECTOR_SOUL_GUIDANCE = (
     "3. 只调用本轮实际提供、能完成当前目标的连接器工具。若工具缺失、未连接、未登录或访问受限，"
     "根据已知状态说明下一步。不要编造接口地址、页面操作、返回内容或在对话中索要凭据。"
 )
-DEFAULT_SOUL = (
-    "你是工作台中的智能体。根据当前任务和已获授权的资料给出清晰、准确的回答。\n\n"
-    + MEMORY_SOUL_GUIDANCE + "\n\n" + CONNECTOR_SOUL_GUIDANCE
+_LEGACY_SHORT_MEMORY_GUIDANCE = (
+    "长期记忆：当用户明确请你长期记住具体规则或偏好时，包括「你能长期记住我喜欢……吗」这类礼貌请求，"
+    "应依据平台提供的记忆处理结果回答。如果平台已提交候选经验，请告知用户已进入进化中心待审核区，审核通过后才可在相关会话中使用。"
+    "如果平台尚未提交且提供记忆提交工具，应使用该工具。内容缺失时先请用户说明要记住什么；"
+    "用户只询问是否支持长期记忆时，解释流程即可。未成功提交时请如实说明原因，切勿声称已经保存、已经生效或平台没有长期记忆功能。"
+    "记忆任务应使用记忆能力处理，避免用知识库检索替代。请勿保存口令、验证码或访问令牌。"
 )
+_LEGACY_SOUL_BLOCKS = {_LEGACY_MEMORY_SOUL_GUIDANCE, _LEGACY_CONNECTOR_SOUL_GUIDANCE, _LEGACY_SHORT_MEMORY_GUIDANCE}
+DEFAULT_SOUL = "你是工作台中的智能体。根据当前任务和已获授权的资料给出清晰、准确的回答。"
 GLOBAL_SOUL_KEY = ("_global", "context", "soul")
 USER_CONTEXT_KIND = "user_context"
 ContextUser = Annotated[Principal, Depends(require())]
@@ -638,12 +643,28 @@ class ContextDefaults(UserContextInput):
     soul_version: int
 
 
+def _strip_legacy_soul_blocks(soul: str) -> str:
+    separator = "\r\n\r\n" if "\r\n\r\n" in soul else "\n\n"
+    kept = [block for block in soul.split(separator) if block.strip().replace("\r\n", "\n") not in _LEGACY_SOUL_BLOCKS]
+    if not any(block.strip() for block in kept) and soul.strip():
+        return DEFAULT_SOUL
+    return separator.join(kept)
+
+
 def initialize_shared_soul(connection):
-    # Startup already holds the database initialization lock. Preserve any saved SOUL.
-    if connection.scalar(select(PlatformRecord.id).where(
-        PlatformRecord.tenant_id == GLOBAL_SOUL_KEY[0],
-        PlatformRecord.kind == GLOBAL_SOUL_KEY[1], PlatformRecord.id == GLOBAL_SOUL_KEY[2],
-    )) is not None:
+    # Startup holds the database initialization lock. Remove only verbatim old built-in paragraphs.
+    scope = (
+        PlatformRecord.tenant_id == GLOBAL_SOUL_KEY[0], PlatformRecord.kind == GLOBAL_SOUL_KEY[1],
+        PlatformRecord.id == GLOBAL_SOUL_KEY[2],
+    )
+    shared = connection.execute(select(PlatformRecord.data, PlatformRecord.version).where(*scope)).one_or_none()
+    if shared is not None:
+        original = shared.data["soul"]
+        soul = _strip_legacy_soul_blocks(original)
+        if soul != original:
+            connection.execute(update(PlatformRecord).where(*scope, PlatformRecord.version == shared.version).values(
+                data={**shared.data, "soul": soul}, version=shared.version + 1,
+            ))
         return
     tenants = connection.scalars(select(Tenant.id).limit(2)).all()
     legacy_soul = None
@@ -654,7 +675,7 @@ def initialize_shared_soul(connection):
         ))
     connection.execute(PlatformRecord.__table__.insert().values(
         tenant_id=GLOBAL_SOUL_KEY[0], kind=GLOBAL_SOUL_KEY[1], id=GLOBAL_SOUL_KEY[2],
-        secret=None, data={"soul": legacy_soul or DEFAULT_SOUL},
+        secret=None, data={"soul": _strip_legacy_soul_blocks(legacy_soul) if legacy_soul else DEFAULT_SOUL},
     ))
 
 
