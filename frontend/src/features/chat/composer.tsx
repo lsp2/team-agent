@@ -353,14 +353,15 @@ export function ChatComposer({ options, activeModel, draft, onDraftChange, attac
                       </DropdownMenuRadioGroup>
                     </DropdownMenuContent>
                   </DropdownMenu>
-                  {(busy || waiting || onSupplement) && (
+                  {(busy || waiting || onSupplement) && !text.trim() ? (
                     <InputGroupButton type='button' size='icon-sm' variant='outline' className='rounded-full' onClick={onStop} disabled={!canStop}
                       aria-label='停止生成' title='停止生成'><Square /></InputGroupButton>
+                  ) : (
+                    <InputGroupButton type='submit' size='icon-sm' variant='default' className='rounded-full'
+                      disabled={onSupplement ? !canSupplement : !canSend}
+                      aria-label={onSupplement ? '发送补充消息' : '发送消息'}
+                      title={onSupplement ? '发送补充消息' : '发送消息'}><ArrowUp /></InputGroupButton>
                   )}
-                  <InputGroupButton type='submit' size='icon-sm' variant='default' className='rounded-full'
-                    disabled={onSupplement ? !canSupplement : !canSend}
-                    aria-label={onSupplement ? '发送补充消息' : '发送消息'}
-                    title={onSupplement ? '发送补充消息' : '发送消息'}><ArrowUp /></InputGroupButton>
                 </InputGroupAddon>
               </InputGroup>
             </form>
