@@ -119,12 +119,7 @@ export function OverviewPage({ scope, data }: { scope: string; data: OverviewSta
             <UsageChart key={metric.key} metric={metric} points={report?.series ?? []} total={report?.totals[metric.key]} />
           ))}
         </div>
-        {report && report.totals.estimated_requests > 0 && (
-          <p className='text-xs text-muted-foreground'>{number.format(report.totals.estimated_requests)} 次请求的 Token 为估算。</p>
-        )}
-
-        <section className='min-w-0 space-y-4' aria-labelledby='overview-user-usage'>
-          <h2 id='overview-user-usage' className='text-base font-semibold'>用户 Token 消耗</h2>
+        <section className='min-w-0 space-y-4' aria-label='用户用量'>
           {users.isError && <Alert variant='destructive'><AlertDescription>无法加载用户用量。</AlertDescription></Alert>}
           {users.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载用户用量…</p>}
           {users.isSuccess && (users.data.items.length ? (
