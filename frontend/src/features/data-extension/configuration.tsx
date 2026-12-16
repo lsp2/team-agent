@@ -130,7 +130,7 @@ function PlatformForm({ platform, onSave }: { platform?: Platform; onSave: (valu
           <FieldDescription>小写字母开头，可包含数字和下划线。</FieldDescription></Field>
       </div>
       <Field><FieldLabel htmlFor='data-base-url'>Base URL</FieldLabel>
-        <Input id='data-base-url' type='url' required placeholder='http://192.168.1.61:880' value={baseURL}
+        <Input id='data-base-url' type='url' required placeholder='http://ip/domain:port' value={baseURL}
           onChange={(event) => setBaseURL(event.target.value)} />
         <FieldDescription>只填写协议、主机和端口。修改后会更新此平台的全部关联地址。</FieldDescription>
       </Field>

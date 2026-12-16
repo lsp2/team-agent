@@ -8,7 +8,7 @@ from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("origin", help="Workspace origin, e.g. http://192.168.1.61:5173")
+parser.add_argument("origin", help="Workspace origin, e.g. http://ip/domain:port")
 parser.add_argument("output", type=Path, help="Output ZIP path")
 args = parser.parse_args()
 origin = urlsplit(args.origin)

@@ -4,8 +4,7 @@
 
 ## 开发态
 
-当前开发目录是 `192.168.1.61:/home/ubuntu/team-agent`，工作台入口为 [5173 开发服务](http://192.168.1.61:5173/)。准备 Node 20、pnpm 10.28.2、Python 3.11 和 uv。在工程根目录执行：
-
+准备 Node 20、pnpm 10.28.2、Python 3.11 和 uv。在工程根目录执行：
 ```sh
 npm ci
 (cd backend && uv sync --frozen)
