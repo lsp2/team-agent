@@ -9,7 +9,11 @@ import { StatusBadge, type StatusTone } from '@/components/status-badge'
 import { TableEmptyState } from '@/components/table-empty-state'
 import { TablePagination, tablePageCount, useLocalTablePage, useServerTablePage } from '@/components/table-pagination'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Card as NovaCard, CardAction as NovaCardAction, CardContent as NovaCardContent,
+  CardHeader as NovaCardHeader, CardTitle as NovaCardTitle,
+} from '@/components/ui/radix-nova-card'
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -93,13 +97,13 @@ export function OverviewPage({ scope, data }: { scope: string; data: OverviewSta
     <div className='flex min-w-0 flex-col gap-5'>
       <div className='grid grid-cols-2 gap-4 xl:grid-cols-4'>
         {metrics.map(({ key, label, icon: Icon }) => (
-          <Card key={key} className='shadow'>
-            <CardHeader>
-              <CardDescription>{label}</CardDescription>
-              <CardAction><Icon aria-hidden='true' className='size-4 text-muted-foreground' /></CardAction>
-              <CardTitle className='text-2xl tabular-nums'>{number.format(data.metrics[key])}</CardTitle>
-            </CardHeader>
-          </Card>
+          <NovaCard key={key}>
+            <NovaCardHeader>
+              <NovaCardTitle>{label}</NovaCardTitle>
+              <NovaCardAction><Icon aria-hidden='true' className='size-4 text-muted-foreground' /></NovaCardAction>
+            </NovaCardHeader>
+            <NovaCardContent>{number.format(data.metrics[key])}</NovaCardContent>
+          </NovaCard>
         ))}
       </div>
 
