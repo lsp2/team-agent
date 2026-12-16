@@ -12,7 +12,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Card as NovaCard, CardAction as NovaCardAction, CardContent as NovaCardContent,
-  CardHeader as NovaCardHeader, CardTitle as NovaCardTitle,
+  CardDescription as NovaCardDescription, CardHeader as NovaCardHeader,
 } from '@/components/ui/radix-nova-card'
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -99,10 +99,12 @@ export function OverviewPage({ scope, data }: { scope: string; data: OverviewSta
         {metrics.map(({ key, label, icon: Icon }) => (
           <NovaCard key={key}>
             <NovaCardHeader>
-              <NovaCardTitle>{label}</NovaCardTitle>
+              <NovaCardDescription>{label}</NovaCardDescription>
               <NovaCardAction><Icon aria-hidden='true' className='size-4 text-muted-foreground' /></NovaCardAction>
             </NovaCardHeader>
-            <NovaCardContent>{number.format(data.metrics[key])}</NovaCardContent>
+            <NovaCardContent className='text-2xl font-semibold leading-none tabular-nums'>
+              {number.format(data.metrics[key])}
+            </NovaCardContent>
           </NovaCard>
         ))}
       </div>
