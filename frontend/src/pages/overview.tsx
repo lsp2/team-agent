@@ -60,7 +60,7 @@ function UsageChart({ metric, points, total }: {
   ]
 
   return (
-    <Card className='min-w-0 shadow'>
+    <Card className='min-w-0 shadow-none'>
       <CardHeader>
         <CardTitle>{title}</CardTitle>
         <CardDescription className='text-2xl font-semibold tabular-nums text-foreground'>{total == null ? '—' : number.format(total)}</CardDescription>
