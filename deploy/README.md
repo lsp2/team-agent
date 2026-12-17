@@ -30,11 +30,11 @@
 
 ## 2. 导入并启动
 
-    (cd images && sha256sum -c SHA256SUMS)
-    docker image load -i "images/team-agent-images-$(sed -n 's/^IMAGE_TAG=//p' .env).tar.gz"
-    docker compose config --quiet
-    docker compose up -d --wait --wait-timeout 180
-    docker compose ps
+在目标主机进入复制过来的 deploy 目录，执行：
+
+    bash start.sh
+
+脚本按 .env 的 IMAGE_TAG 校验 SHA-256、导入镜像、检查架构并启动 Compose，等待服务健康。目标机只需要 Linux AMD64、Docker Engine 和 Compose v2，启动过程使用随包镜像。
 
 打开 http://部署主机IP:8180，填写 .env 中的租户、初始管理员名和密码。也可用 curl 检查 /api/v1/health 和 /api/v1/storage/status。后者的 database 和 object_store 应均为 true。
 
@@ -42,6 +42,6 @@
 
 - 查看近期日志：docker compose logs --tail 80 web api chat-worker postgres minio
 - 停止并保留数据：docker compose down
-- 升级前备份 PostgreSQL、MinIO 和 .env，保留 Compose 项目名 team-agent。替换镜像与配置文件后沿用原 .env，再更新 IMAGE_TAG，重新执行导入和启动命令。
+- 升级前备份 PostgreSQL、MinIO 和 .env，保留 Compose 项目名 team-agent。替换镜像与配置文件后沿用原 .env，再更新 IMAGE_TAG，执行 bash start.sh。
 - PostgreSQL 账号参数和平台初始账号只在相应数据首次初始化时生效。已有的数据库凭据应在 PostgreSQL 内更改，已有的管理员密码在平台内修改。
 - 模型供应商可在平台配置中设置。容器访问内网服务请使用对应的内网 IP 或域名。

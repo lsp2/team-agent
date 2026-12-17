@@ -2,7 +2,7 @@
 
 | 环境 | 宿主机工程目录 | 开发入口 |
 | --- | --- | --- |
-| 当前开发主机 | `192.168.31.14:/home/ubuntu/team-agent` | [31.14:5173](http://192.168.31.14:5173/) |
+| 当前开发主机 | `192.168.31.6:/home/ubuntu/team-agent` | [31.6:5173](http://192.168.31.6:5173/) |
 | 原开发主机 | `192.168.200.181:/srv/agent-dev` | 旧工作目录及参考资料来源 |
 
 源码、Git 历史、参考资料和离线交付包保存在宿主机。Docker 卷只保存 PostgreSQL 和 MinIO 服务数据。用 `findmnt -T /home/ubuntu/team-agent` 查看当前承载文件系统。原主机用 `findmnt -T /srv/agent-dev` 核对 /dev/vdb 的挂载，再用 `test -w /srv/agent-dev` 核对写权限。
@@ -92,7 +92,7 @@ API 和 Worker 必须访问同一 PostgreSQL 与 MinIO，并使用同一套解�
 
 ## 离线部署
 
-把 deploy 目录完整复制到目标主机。按照 [离线部署步骤](../deploy/README.md#2-导入并启动) 校验归档、导入镜像和启动。Compose 使用随包镜像，首次部署无需访问外部仓库。
+把 deploy 目录完整复制到目标主机。在目标主机进入该目录，执行 `bash start.sh` 校验归档、导入镜像和启动。参见[离线部署步骤](../deploy/README.md#2-导入并启动)。Compose 使用随包镜像，首次部署无需访问外部仓库。
 
 ## 持久化服务
 
