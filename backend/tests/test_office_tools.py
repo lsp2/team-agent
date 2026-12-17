@@ -122,6 +122,8 @@ def test_chat_office_capability_and_live_permission(tmp_path):
 
     def upstream(request):
         body = json.loads(request.content)
+        if json.loads(request.content).get("stream") is False:
+            return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "材料阅读"}}]})
         requests.append(body)
         choice = {"delta": {"content": "回答"}, "finish_reason": "stop"}
         if call_office and body["messages"][-1]["role"] != "tool":
@@ -172,6 +174,11 @@ def test_chat_office_capability_and_live_permission(tmp_path):
         result = json.loads(requests[-1]["messages"][-1]["content"])
         assert result["location"] == "预算" and "测试文件正文 392" in result["text"]
         assert "材料.docx · 预算" in response.text
+        step = next(item["step"] for item in map(json.loads, response.iter_lines())
+                    if item.get("step", {}).get("name") == "office_read_word"
+                    and item["step"]["status"] == "completed")
+        assert step["input"]["section"] == "预算"
+        assert step["output"]["location"] == "预算"
 
         revoke_during_call = True
         response = api.post(endpoint, json={"request_id": str(uuid4()), "text": "读刚才的预算", "max_steps": 2})

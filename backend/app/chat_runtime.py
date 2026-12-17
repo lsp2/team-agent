@@ -326,6 +326,24 @@ def budget_timeout(remaining, reserve):
     return None if remaining is None else max(0, remaining() - reserve)
 
 
+def office_trace_preview(raw):
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (ValueError, RecursionError) as exc:
+            position = getattr(exc, "pos", None)
+            return {"格式错误": f"JSON 字符位置 {position + 1}" if position is not None else "参数无法解析"}
+    text = json.dumps(raw, ensure_ascii=False)
+    return raw if len(text) <= 4096 else {"预览": text[:4096], "已截断": True}
+
+
+def office_validation_failure(exc):
+    errors = [{"field": ".".join(map(str, error["loc"])) or "参数", "message": error["msg"]}
+              for error in exc.errors(include_input=False, include_url=False)[:12]]
+    return {"error": "Office 参数无效：" + "；".join(f"{item['field']}：{item['message']}" for item in errors)[:1000],
+            "fields": errors}
+
+
 async def run_agent(service, model, messages, attachments, tools_enabled, max_steps=None, *,
                     difficulty: RunDifficulty = "medium", remaining=None, track_context=False,
                     session_files=None, skill_names=None, ask_user=None,
@@ -581,6 +599,8 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             trace = {"id": f"tool-{step}-{index}", "kind": "tool", "title": titles.get(name, "未授权的工具调用")}
             if name in names:
                 trace["name"] = name
+                if name in OFFICE_INPUTS or name in OFFICE_WRITE_INPUTS:
+                    trace["input"] = office_trace_preview(call["function"]["arguments"])
             if len(ordered) > 1:
                 trace["batch"] = step
                 yield "trace", {**trace, "status": "pending"}
@@ -640,8 +660,8 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                         schema = OFFICE_WRITE_INPUTS[office_name][0]
                         try:
                             arguments = schema.model_validate_json(raw_args)
-                        except ValidationError:
-                            result = {"error": "Office 输出文件名或编辑参数无效"}
+                        except ValidationError as exc:
+                            result = office_validation_failure(exc)
                         else:
                             result = await write_office(office_name, arguments)
                     elif call["function"]["name"] == SAVE_FILE_NAME and SAVE_FILE_NAME in names:
@@ -675,8 +695,8 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                         schema, _ = OFFICE_INPUTS[name]
                         try:
                             arguments = schema.model_validate_json(call["function"]["arguments"])
-                        except ValidationError:
-                            result = {"error": "Office 工具参数无效，请检查附件 ID 和读取范围"}
+                        except ValidationError as exc:
+                            result = office_validation_failure(exc)
                         else:
                             result = await read_office(name, arguments)
                     else:
@@ -694,6 +714,8 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                         break
             if result.get("location"):
                 detail = f"{detail} · {result['location']}"
+            if name in names and (name in OFFICE_INPUTS or name in OFFICE_WRITE_INPUTS):
+                trace["output"] = office_trace_preview({key: value for key, value in result.items() if key != "error"})
             yield "trace", {**trace, "status": "failed" if error else "completed",
                             "detail": detail, "duration_ms": round((monotonic() - started_at) * 1000)}
             content = json.dumps(result, ensure_ascii=False)

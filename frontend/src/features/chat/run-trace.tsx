@@ -1,4 +1,4 @@
-import { Brain, CircleX, FileSearch, ListTodo, LoaderCircle } from 'lucide-react'
+import { Brain, ListTodo, LoaderCircle } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import {
@@ -36,46 +36,7 @@ function ReasoningStep({ step }: { step: RunStep }) {
   )
 }
 
-const CodeBlock = lazy(() => import('@/components/ai-elements/code-block').then((module) => ({ default: module.CodeBlock })))
-
-const browserActions: Record<string, string> = {
-  open: '打开网页', list: '列出网页', read: '读取网页', click: '点击', drag: '拖拽',
-  select: '选取文本', copy: '复制', paste: '粘贴',
-}
-
-function ToolStep({ step }: { step: RunStep }) {
-  const running = step.status === 'running'
-  const failed = step.status === 'failed'
-  const failure = failed ? step.detail : undefined
-  const action = step.input?.action
-  const operation = typeof action === 'string' ? browserActions[action] : undefined
-  const title = operation ? step.title + ' · ' + operation : step.title
-  const pending = step.status === 'pending'
-  const statusText = step.status === 'interrupted' ? '已中断' : failed ? '未完成' : pending ? '等待执行' : running ? '执行中' : '已完成'
-  const line = (
-    <TraceLine status={running ? 'running' : failed ? 'error' : pending ? 'pending' : undefined}>
-      <TraceIcon>
-        {running ? <LoaderCircle className='animate-spin motion-reduce:animate-none' /> : failed ? <CircleX /> : <FileSearch />}
-      </TraceIcon>
-      <TraceTitle title={failure || step.name}>{failure ? '失败 · ' + failure : title}</TraceTitle>
-      <TraceDescription>{statusText}{step.duration_ms !== undefined && ' · ' + (step.duration_ms / 1000).toFixed(1) + ' 秒'}</TraceDescription>
-    </TraceLine>
-  )
-  if (!step.input && !step.detail && !step.name) return <div>{line}</div>
-  return (
-    <TraceCollapsible>
-      <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
-      <TraceCollapsibleContent className='space-y-2'>
-        {failure && <p className='whitespace-pre-wrap break-words text-destructive'>{failure}</p>}
-        {step.name && <p>{title} <code>{step.name}</code></p>}
-        {step.input && (
-          <Suspense fallback={null}><CodeBlock code={JSON.stringify(step.input, null, 2)} language='json' /></Suspense>
-        )}
-        {!failed && step.detail && <p className='whitespace-pre-wrap break-words'>结果 {step.detail}</p>}
-      </TraceCollapsibleContent>
-    </TraceCollapsible>
-  )
-}
+const ToolStep = lazy(() => import('./tool-step').then((module) => ({ default: module.ToolStep })))
 
 export function RunTrace({ steps }: { steps: RunStep[] }) {
   if (!steps.length) return null
@@ -91,7 +52,7 @@ export function RunTrace({ steps }: { steps: RunStep[] }) {
       {groups.map((group) => {
         const first = group[0]
         if (first.kind === 'reasoning') return <ReasoningStep key={first.id} step={first} />
-        if (group.length === 1) return <ToolStep key={first.id} step={first} />
+        if (group.length === 1) return <Suspense key={first.id} fallback={null}><ToolStep step={first} /></Suspense>
         const finished = group.filter((step) => step.status !== 'pending' && step.status !== 'running').length
         return (
           <TraceCollapsible key={first.id} defaultOpen>
@@ -103,7 +64,7 @@ export function RunTrace({ steps }: { steps: RunStep[] }) {
               </TraceLine>
             </TraceCollapsibleTrigger>
             <TraceCollapsibleContent>
-              <Trace>{group.map((step) => <ToolStep key={step.id} step={step} />)}</Trace>
+              <Trace>{group.map((step) => <Suspense key={step.id} fallback={null}><ToolStep step={step} /></Suspense>)}</Trace>
             </TraceCollapsibleContent>
           </TraceCollapsible>
         )

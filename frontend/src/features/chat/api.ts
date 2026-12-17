@@ -38,7 +38,8 @@ export type RunStep = {
   title: string
   name?: string
   batch?: number
-  input?: Record<string, string | number>
+  input?: unknown
+  output?: Record<string, unknown>
   detail?: string | null
   detail_kind?: 'summary' | 'reasoning' | null
   duration_ms?: number
