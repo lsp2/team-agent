@@ -342,11 +342,11 @@ def edit_template(document, options, field_element, format_paragraph):
         table = targets.get(edit["table"], (None,))[0]
         if not isinstance(table, Table):
             raise ValueError(f"表格 {edit['table']} 不存在，请先检查原模板")
-        apply_rows(table, edit, field_element)
+        apply_rows(table, edit, field_element, row_numbers=edit.get("rows"))
 
 
-def apply_rows(table, options, field_element):
-    selected = options.get("rows", list(range(1, len(table.rows) + 1)))
+def apply_rows(table, options, field_element, *, row_numbers=None):
+    selected = row_numbers if row_numbers is not None else range(1, len(table.rows) + 1)
     rule = options.get("height_rule")
     if rule not in (None, "auto") and "row_height_mm" not in options:
         raise ValueError("固定行高或最小行高需要指定毫米值")

@@ -379,9 +379,8 @@ async def build_office_file(store, source, args):
                     await anyio.to_thread.run_sync(stage_file, store, source, path, required_entry)
                 async with office_mcp_session(workdir, commands, output_limit=MAX_WORKBOOK_BYTES) as session:
                     async def invoke(name, **kwargs):
-                        return await mcp_office_call(
-                            session, name, path.name, error_message=f"Office 操作 {name} 未完成。请检查附件是否可读，以及该操作涉及的元素和参数范围。", **kwargs,
-                        )
+                        failure = f"Office 处理步骤「{name}」执行异常，未保存此次修改。"
+                        return await mcp_office_call(session, name, path.name, error_message=failure, **kwargs)
 
                     await writer(invoke, args, source is None)
                 return await anyio.to_thread.run_sync(read_office_output, path, required_entry)

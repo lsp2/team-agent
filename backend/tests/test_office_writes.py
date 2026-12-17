@@ -68,6 +68,18 @@ def test_office_creates_and_edits_actual_files_through_mcp(kind):
     assert "新计划" in text(edited)
 
 
+def test_word_creates_table_without_row_layout():
+    from docx import Document
+    from app.office_writes import WordWrite, build_office_file
+
+    args = WordWrite.model_validate({"blocks": [{"kind": "table", "rows": [["姓名", "张三"]]}],
+                                    "name": "test-tbl.docx"})
+    result = asyncio.run(build_office_file(None, None, args))
+    table = Document(BytesIO(result)).tables[0]
+    assert [cell.text for cell in table.rows[0].cells] == ["姓名", "张三"]
+    assert table.rows[0]._tr.xpath("./w:trPr/w:tblHeader")
+
+
 def test_chat_publishes_office_artifacts_and_rechecks_write_access(tmp_path, monkeypatch):
     from dataclasses import replace
     import json
