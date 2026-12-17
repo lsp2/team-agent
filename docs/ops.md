@@ -36,12 +36,13 @@ pnpm --dir frontend install --frozen-lockfile
 
 正式环境使用 [deploy 目录](../deploy/README.md) 内的 Compose、Nginx 配置、环境文件和镜像归档。deploy/.env 管理监听地址、初始管理员、PostgreSQL、MinIO 和平台密钥。根目录的 Compose 供现有开发态使用。
 
-## Docker 部署验收
+## 打包新镜像与 Docker 部署验收
 
-在构建机准备 Docker Buildx、deploy/.env 和 PostgreSQL 16、MinIO 源镜像。运行以下脚本。
+在开发机准备 Docker Buildx、PostgreSQL 16 和 MinIO 源镜像。先在 `deploy/.env` 中设置新的 `IMAGE_TAG`，再从项目根目录运行：
 
 ```sh
-scripts/package-deploy.sh
+cd /home/ubuntu/team-agent
+bash scripts/package-deploy.sh
 ```
 
 脚本构建 Linux x86_64 的 API 与 Web，检验交付镜像的架构，把全部镜像和 SHA-256 校验写入 deploy/images。默认使用 postgres:16-alpine 和 agent-dev-minio:local，可用 POSTGRES_SOURCE_IMAGE 和 MINIO_SOURCE_IMAGE 指定其他兼容的本地镜像。已有通过测试的同版本 API 和 Web 镜像时可使用 --skip-build。

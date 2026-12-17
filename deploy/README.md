@@ -45,3 +45,12 @@
 - 升级前备份 PostgreSQL、MinIO 和 .env，保留 Compose 项目名 team-agent。替换镜像与配置文件后沿用原 .env，再更新 IMAGE_TAG，执行 bash start.sh。
 - PostgreSQL 账号参数和平台初始账号只在相应数据首次初始化时生效。已有的数据库凭据应在 PostgreSQL 内更改，已有的管理员密码在平台内修改。
 - 模型供应商可在平台配置中设置。容器访问内网服务请使用对应的内网 IP 或域名。
+
+## 4. 在开发机打包新镜像
+
+在开发机的 `deploy/.env` 中把 `IMAGE_TAG` 改为新的标签，例如 `2026.12.18-amd64`，然后运行：
+
+    cd /home/ubuntu/team-agent
+    bash scripts/package-deploy.sh
+
+脚本构建 Linux AMD64 的 Web 和 API/Worker 镜像，与本机已有的 PostgreSQL、MinIO 镜像一起写入 `deploy/images/team-agent-images-<IMAGE_TAG>.tar.gz`，并生成 `SHA256SUMS`。详见[打包与验收](../docs/ops.md#打包新镜像与-docker-部署验收)。
