@@ -500,7 +500,7 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
   async function supplement(text: string, requestId: string) {
     if (!sessionId || !runningTurn) throw new Error('本轮已结束，可作为下一条消息发送')
     const turnId = runningTurn.id
-    const item = await chatApi.supplement(sessionId, turnId, requestId, text)
+    const item = await chatApi.supplement(sessionId, turnId, requestId, text, runningTurn.answer.length)
     const append = (turn: Turn) => turn.id === turnId && !turn.supplements?.some((entry) => entry.id === item.id)
       ? { ...turn, supplements: [...(turn.supplements ?? []), item] } : turn
     updateLive(sessionId, (turn) => turn && append(turn))

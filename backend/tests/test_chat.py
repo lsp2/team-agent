@@ -404,9 +404,10 @@ def test_refresh_disconnect_preserves_checkpoint_and_explicit_stop(tmp_path):
                           receive, send)
                 return turn["id"]
 
+            from app.chat import AUTO_TITLE_LENGTH
             first_text = "请整理本周会议记录并提取所有待办事项和负责人"
             first = api.portal.call(post_then_disconnect, first_text)
-            assert api.get(endpoint).json()["title"] == first_text[:15]
+            assert api.get(endpoint).json()["title"] == first_text[:AUTO_TITLE_LENGTH]
             first_url = f"{endpoint}/turns/{first}"
             partial = wait_for(api, first_url + "/state", lambda turn: turn.get("answer") == "partial")
             assert partial["status"] == "running"
@@ -416,7 +417,7 @@ def test_refresh_disconnect_preserves_checkpoint_and_explicit_stop(tmp_path):
             api.portal.call(gates[0].set)
             finished = wait_for(api, first_url + "/state", lambda turn: turn.get("status") == "completed")
             assert finished["answer"] == "partial answer" and len(calls) == 1
-            assert api.get(endpoint).json()["title"] == first_text[:15]
+            assert api.get(endpoint).json()["title"] == first_text[:AUTO_TITLE_LENGTH]
 
             second = api.portal.call(post_then_disconnect)
             second_url = f"{endpoint}/turns/{second}"

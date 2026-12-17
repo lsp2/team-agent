@@ -10,7 +10,6 @@ import { type RunStep } from './api'
 function ReasoningStep({ step }: { step: RunStep }) {
   const [open, setOpen] = useState<boolean>()
   const running = step.status === 'running'
-  const duration = step.duration_ms === undefined ? undefined : Math.max(0.1, Math.round(step.duration_ms / 100) / 10)
   const line = (
     <TraceLine status={running ? 'running' : undefined}>
       <TraceIcon>
@@ -19,7 +18,6 @@ function ReasoningStep({ step }: { step: RunStep }) {
       <TraceTitle>
         {step.status === 'interrupted' ? '思考已中断' : step.detail_kind === 'summary' && !running ? '推理摘要' : step.title}
       </TraceTitle>
-      {!running && duration !== undefined && <TraceDescription>{duration} 秒</TraceDescription>}
     </TraceLine>
   )
   if (!step.detail) return <div>{line}</div>

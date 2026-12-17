@@ -1,5 +1,5 @@
 import { CircleAlert, CircleStop, FileText, Loader2, MessageCircleDashed, RefreshCcw } from 'lucide-react'
-import { Fragment } from 'react'
+import { Fragment, useState } from 'react'
 import { Streamdown } from 'streamdown'
 import { code } from '@streamdown/code'
 import { Attachment, AttachmentContent, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from '@/components/ui/attachment'
@@ -14,6 +14,7 @@ import {
   MessageScrollerProvider, MessageScrollerViewport,
 } from '@/components/ui/message-scroller'
 import { type ChatFile, type Feedback, type FeedbackRating, type QuestionAnswer, type Turn } from './api'
+import { Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceLine, TraceTitle } from '@/components/ui/trace'
 import { RunTrace } from './run-trace'
 import { ChatQuestionnaire } from './questionnaire'
 import { ChatMessageAction, CopyMessageAction } from './message-actions'
@@ -88,26 +89,10 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
                         </MessageContent>
                       </Message>
                     </MessageScrollerItem>
-                    {turn.supplements?.map((item) => (
-                      <MessageScrollerItem key={item.id} messageId={item.id} scrollAnchor>
-                        <Message align='end'>
-                          <MessageContent>
-                            <Bubble align='end' variant='muted'>
-                              <BubbleContent>
-                                <p className='text-xs text-muted-foreground'>本轮补充</p>
-                                <p className='whitespace-pre-wrap break-words'>{item.text}</p>
-                              </BubbleContent>
-                            </Bubble>
-                            <MessageFooter className='px-0'><CopyMessageAction text={item.text} label='复制消息' /></MessageFooter>
-                          </MessageContent>
-                        </Message>
-                      </MessageScrollerItem>
-                    ))}
+                    <TurnTimeline turn={turn} onAnswer={onAnswer} />
                     <MessageScrollerItem messageId={turn.id + '-assistant'}>
                       <Message>
                         <MessageContent>
-                          <RunTrace steps={turn.trace ?? []} />
-                          <AssistantReply turn={turn} onAnswer={onAnswer} />
                           <MessageFiles files={turn.files.filter((file) => file.origin === 'generated')}
                             onPreview={(file) => onPreview(turn.id, file)} />
                           {turn.status === 'running' && !turn.answer && !turn.trace?.some((step) => step.status === 'running') && <span role='status' className='text-muted-foreground'>{turn.queued ? '正在排队…' : '正在生成…'}</span>}
@@ -157,28 +142,91 @@ function TurnStatusAlert({ turn }: { turn: Turn }) {
   </Alert>
 }
 
-function AssistantReply({ turn, onAnswer }: { turn: Turn; onAnswer: Props['onAnswer'] }) {
-  let previous = 0
-  const parts = (turn.questions ?? []).map((question) => {
-    const offset = Math.max(previous, Math.min(question.answer_offset ?? turn.answer.length, turn.answer.length))
-    const text = turn.answer.slice(previous, offset)
-    previous = offset
-    return { question, text }
-  })
-  const running = turn.status === 'running'
+type Marker =
+  | { type: 'trace'; offset: number; at: number; step: Turn['trace'][number] }
+  | { type: 'question'; offset: number; at: number; question: Turn['questions'][number] }
+  | { type: 'user'; offset: number; at: number; item: NonNullable<Turn['supplements']>[number] }
 
+function ProcessHistory({ steps, running }: { steps: Turn['trace']; running: boolean }) {
+  const [expanded, setExpanded] = useState<boolean>()
+  if (!steps.length) return null
+  const times = steps.flatMap((step) => [step.started_ms, step.ended_ms]).filter((n): n is number => n !== undefined)
+  const seconds = Math.max(0, Math.round((Math.max(...times) - Math.min(...times)) / 1000))
+  const duration = times.length ? `用时 ${Math.floor(seconds / 60)} m ${seconds % 60} s` : '执行过程'
   return (
-    <>
-      {parts.map(({ question, text }) => (
-        <Fragment key={question.id}>
-          <ReplyMarkdown text={text} />
-          <ChatQuestionnaire question={question} active={running}
-            onAnswer={(answer) => onAnswer(turn.id, question.id, answer)} />
-        </Fragment>
-      ))}
-      <ReplyMarkdown text={turn.answer.slice(previous)} streaming={running} />
-    </>
+    <Trace>
+      <TraceCollapsible open={expanded ?? running} onOpenChange={setExpanded}>
+        <TraceCollapsibleTrigger>
+          <TraceLine status={running ? 'running' : undefined}><TraceTitle>{running ? '执行中' : duration}</TraceTitle></TraceLine>
+        </TraceCollapsibleTrigger>
+        <TraceCollapsibleContent><RunTrace steps={steps} /></TraceCollapsibleContent>
+      </TraceCollapsible>
+    </Trace>
   )
+}
+
+function TurnTimeline({ turn, onAnswer }: { turn: Turn; onAnswer: Props['onAnswer'] }) {
+  const running = turn.status === 'running'
+  const markers: Marker[] = [
+    ...(turn.trace ?? []).map((step): Marker => ({ type: 'trace', step, offset: step.answer_offset ?? 0, at: step.started_ms ?? 0 })),
+    ...(turn.questions ?? []).map((question): Marker => ({ type: 'question', question,
+      offset: question.answer_offset ?? turn.answer.length, at: question.sent_ms ?? 0 })),
+    ...(turn.supplements ?? []).map((item): Marker => ({ type: 'user', item, offset: item.answer_offset ?? 0, at: item.sent_ms ?? 0 })),
+  ]
+  markers.sort((a, b) => a.offset - b.offset || a.at - b.at)
+  const nodes: React.ReactNode[] = []
+  let cursor = 0
+  let process: Turn['trace'] = []
+  const flush = (active: boolean) => {
+    if (process.length && running) {
+      const steps = process
+      nodes.push(<MessageScrollerItem key={steps[0].id} messageId={turn.id + '-' + steps[0].id}>
+        <ProcessHistory steps={steps} running={active} />
+      </MessageScrollerItem>)
+    }
+    process = []
+  }
+  function replyTo(end: number) {
+    const text = turn.answer.slice(cursor, end)
+    const start = cursor
+    cursor = end
+    if (!text.trim()) return
+    flush(false)
+    nodes.push(<MessageScrollerItem key={'reply-' + start} messageId={turn.id + '-reply-' + start}>
+      <Message><MessageContent><ReplyMarkdown text={text} streaming={running && end === turn.answer.length} /></MessageContent></Message>
+    </MessageScrollerItem>)
+  }
+  for (const marker of markers) {
+    replyTo(Math.min(marker.offset, turn.answer.length))
+    if (marker.type === 'trace') {
+      process.push(marker.step)
+      continue
+    }
+    flush(false)
+    if (marker.type === 'question') {
+      nodes.push(<MessageScrollerItem key={marker.question.id} messageId={marker.question.id}>
+        <Message><MessageContent><ChatQuestionnaire question={marker.question} active={running}
+          onAnswer={(answer) => onAnswer(turn.id, marker.question.id, answer)} /></MessageContent></Message>
+      </MessageScrollerItem>)
+    } else {
+      nodes.push(<MessageScrollerItem key={marker.item.id} messageId={marker.item.id} scrollAnchor>
+        <Message align='end'><MessageContent>
+          <Bubble align='end' variant='muted'><BubbleContent>
+            <p className='whitespace-pre-wrap break-words'>{marker.item.text}</p>
+          </BubbleContent></Bubble>
+          <MessageFooter className='px-0'><CopyMessageAction text={marker.item.text} label='复制消息' /></MessageFooter>
+        </MessageContent></Message>
+      </MessageScrollerItem>)
+    }
+  }
+  replyTo(turn.answer.length)
+  flush(running)
+  return <>
+    {!running && turn.trace?.length > 0 && <MessageScrollerItem messageId={turn.id + '-process-history'}>
+      <ProcessHistory steps={turn.trace} running={false} />
+    </MessageScrollerItem>}
+    {nodes}
+  </>
 }
 
 function ReplyMarkdown({ text, streaming = false }: { text: string; streaming?: boolean }) {

@@ -1063,6 +1063,7 @@ class TurnFeed:
     def __init__(self, on_context=None):
         self.on_context = on_context
         self.pieces = []
+        self.answer_offset = 0
         self.trace = {}
         self.context_usage = None
         self.revision = 0
@@ -1077,10 +1078,17 @@ class TurnFeed:
     def publish(self, kind, **data):
         if kind == "delta":
             self.pieces.append(data["text"])
+            self.answer_offset += len(data["text"].encode("utf-16-le")) // 2
             self.revision += 1
         elif kind == "trace":
             step = data["step"]
-            self.trace[step["id"]] = step
+            existing = self.trace.get(step["id"], {})
+            instant = int(now().timestamp() * 1000)
+            step = {**step, "answer_offset": existing.get("answer_offset", self.answer_offset),
+                    "started_ms": existing.get("started_ms", instant)}
+            if step["status"] not in ("pending", "running"):
+                step["ended_ms"] = instant
+            data["step"] = self.trace[step["id"]] = step
             self.revision += 1
         elif kind == "context":
             self.context_usage = data["context"]
@@ -1180,6 +1188,7 @@ async def wait_for_choice(database, turn_id, feed, deadline, definition, managed
         "selected": None,
         # JavaScript string slicing counts UTF-16 code units.
         "answer_offset": len(answer.encode("utf-16-le")) // 2,
+        "sent_ms": int(now().timestamp() * 1000),
         "expires_at": (now() + timedelta(seconds=QUESTION_WAIT_SECONDS)).isoformat(),
     }
     try:
@@ -1247,6 +1256,7 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
     previous_answer = view["answer"] if payload.continuation_of else ""
     if previous_answer:
         feed.pieces.append(previous_answer)
+        feed.answer_offset = len(previous_answer.encode("utf-16-le")) // 2
     if payload.continuation_of:
         feed.trace.update((item["id"], item) for item in view["trace"])
     monitor = asyncio.create_task(monitor_turn(database, turn_id, feed, asyncio.current_task(), managed_lease))
@@ -1638,6 +1648,7 @@ def turn_state(session_id: str, turn_id: str, request: Request, principal: Reade
 
 class TurnSupplement(BaseModel):
     request_id: UUID
+    answer_offset: int | None = Field(default=None, ge=0, le=MAX_ANSWER * 2)
     text: Annotated[str, Field(min_length=1, max_length=6000)]
 
 
@@ -1661,7 +1672,8 @@ def add_turn_supplement(session_id: str, turn_id: str, payload: TurnSupplement, 
             raise HTTPException(409, "本轮已结束，补充内容已保留在输入框，可作为下一条消息发送")
         if len(items) >= 12:
             raise HTTPException(429, "每轮最多发送 12 条补充消息")
-        item = {"id": key, "text": text}
+        offset = payload.answer_offset if payload.answer_offset is not None else len(turn.answer.encode("utf-16-le")) // 2
+        item = {"id": key, "text": text, "answer_offset": offset, "sent_ms": int(now().timestamp() * 1000)}
         turn.supplements = {**state, "messages": [*items, item]}
         return item
 

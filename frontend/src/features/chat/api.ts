@@ -40,6 +40,9 @@ export type RunStep = {
   batch?: number
   input?: unknown
   output?: Record<string, unknown>
+  answer_offset?: number
+  started_ms?: number
+  ended_ms?: number
   detail?: string | null
   detail_kind?: 'summary' | 'reasoning' | null
   duration_ms?: number
@@ -55,6 +58,7 @@ export type ChatQuestion = {
   allow_text?: boolean
   answer?: QuestionAnswer
   answer_offset?: number
+  sent_ms?: number
   expires_at: string
 }
 export type ChatContextUsage = {
@@ -68,7 +72,7 @@ export type ChatContextUsage = {
 }
 export type FeedbackRating = 'good' | 'bad'
 export type Feedback = { rating: FeedbackRating; job_id: string }
-export type TurnSupplement = { id: string; text: string }
+export type TurnSupplement = { id: string; text: string; answer_offset?: number; sent_ms?: number }
 export type Turn = {
   id: string
   root_id?: string
@@ -173,9 +177,9 @@ export const chatApi = {
   async stopConversation(id: string, turnId?: string) {
     await request('/' + id + (turnId ? '/turns/' + turnId : '') + '/stop', { method: 'POST' })
   },
-  supplement: (sessionId: string, turnId: string, request_id: string, text: string) =>
+  supplement: (sessionId: string, turnId: string, request_id: string, text: string, answer_offset: number) =>
     json<TurnSupplement>('/' + sessionId + '/turns/' + turnId + '/supplements', {
-      method: 'POST', headers: jsonHeaders, body: JSON.stringify({ request_id, text }),
+      method: 'POST', headers: jsonHeaders, body: JSON.stringify({ request_id, text, answer_offset }),
     }),
   async answerQuestion(sessionId: string, turnId: string, questionId: string, answer: QuestionAnswer) {
     await request('/' + sessionId + '/turns/' + turnId + '/questions/' + questionId + '/answer', {
