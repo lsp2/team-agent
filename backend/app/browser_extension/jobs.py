@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 import anyio
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, ValidationError, model_validator
-from sqlalchemy import DateTime, Index, JSON, String, and_, delete, or_, select
+from sqlalchemy import DateTime, Index, JSON, String, and_, delete, or_, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -337,7 +337,9 @@ def claim_job(workspaces, principal, clients, digest, data_connector=False, loca
             return None
 
         job.client_id, job.status = client, "claimed"
-        return {"id": job.id, "turn_id": job.turn_id, "client_id": client, "command": job.command}
+        command = dict(job.command)
+        command.pop("summary", None)
+        return {"id": job.id, "turn_id": job.turn_id, "client_id": client, "command": command}
 
 
 @router.post("/jobs/{job_id}/authorize")
@@ -352,7 +354,8 @@ def authorize_execution(request: Request, job_id: str, payload: BrowserClient, p
         else:
             validate_chat_job(db, principal, job)
         job.status = "executing"
-        command = {**job.command, "turn_id": job.turn_id}
+        command = {key: value for key, value in job.command.items() if key != "summary"}
+        command["turn_id"] = job.turn_id
         if job.kind in ("data", "local_file"):
             command["account"] = [principal.tenant_id, principal.user_id]
         if job.kind == "local_file":
@@ -381,12 +384,13 @@ def finish(request: Request, job_id: str, payload: BrowserCompletion, principal:
                 return Response(status_code=204)
             result_model = DataResult
         elif job.kind == "local_file":
-            from app.local_file_extension.jobs import LocalFileResult
+            from app.local_file_extension.jobs import LocalFileResult, complete_local_file_record
 
             try:
                 validate_chat_job(db, principal, job)
             except HTTPException as error:
                 job.status, job.result = "done", {"error": error.detail}
+                complete_local_file_record(db, job.id, success=False, summary=job.command.get("summary") or job.command.get("arguments", {}).get("summary"))
                 return Response(status_code=204)
             result_model = LocalFileResult
         else:
@@ -398,6 +402,10 @@ def finish(request: Request, job_id: str, payload: BrowserCompletion, principal:
         if job.kind in ("data", "local_file") and job.status != "executing" and not result.error:
             raise HTTPException(409, "工具调用尚未授权执行")
         job.status, job.result = "done", result.model_dump(exclude_none=True)
+        if job.kind == "local_file":
+            from app.local_file_extension.jobs import complete_local_file_record
+
+            complete_local_file_record(db, job.id, success=not bool(result.error), summary=job.command.get("summary") or job.command.get("arguments", {}).get("summary"))
     return Response(status_code=204)
 
 
@@ -425,6 +433,14 @@ def enqueue(db, digest, client_id, session_id, turn_id, command):
 
 def add_job(session, principal, client_id, session_id, turn_id, command, kind, *, timeout=JOB_TIMEOUT):
     expired = select(BrowserJob.id).where(BrowserJob.expires_at <= now()).order_by(BrowserJob.expires_at).limit(100)
+    from app.local_file_extension.jobs import LocalFileProcessingRecord
+
+    expired_local = select(BrowserJob.id).where(
+        BrowserJob.expires_at <= now(), BrowserJob.kind == "local_file",
+    ).order_by(BrowserJob.expires_at).limit(100)
+    session.execute(update(LocalFileProcessingRecord).where(
+        LocalFileProcessingRecord.id.in_(expired_local), LocalFileProcessingRecord.status == "running",
+    ).values(status="failed"))
     session.execute(delete(BrowserJob).where(BrowserJob.id.in_(expired)))
     job_id = uuid4().hex
     session.add(BrowserJob(id=job_id, tenant_id=principal.tenant_id, user_id=principal.user_id,
@@ -445,7 +461,13 @@ def poll_result(db, digest, job_id):
 
 def discard(db, job_id):
     with db.session() as session, session.begin():
-        session.execute(delete(BrowserJob).where(BrowserJob.id == job_id))
+        job = session.get(BrowserJob, job_id)
+        if job is not None:
+            if job.kind == "local_file" and job.status != "done":
+                from app.local_file_extension.jobs import complete_local_file_record
+
+                complete_local_file_record(session, job.id, success=False, summary=job.command.get("summary") or job.command.get("arguments", {}).get("summary"))
+            session.delete(job)
 
 
 async def await_browser_job(db, submit, receive, timeout_message, *, timeout=JOB_TIMEOUT):

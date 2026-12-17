@@ -9,11 +9,13 @@ from sqlalchemy import case, func, literal, select, union, union_all
 
 from .agents_domain.models import AgentRecord, now
 from .automation.tasks import AutomationRun, AutomationTask
+from .browser_extension.jobs import BrowserJob
 from .chat import LEASE_SECONDS, ChatSession, ChatTurn, active_lease
 from .identity import Principal, require
 from .identity.creator_names import identities_by_id
 from .identity.http import DatabaseSession
 from .identity.models import User
+from .local_file_extension.jobs import LocalFileProcessingRecord
 from .model_usage import ModelUsageEvent
 from .pagination import Page
 from .sharing import Approval
@@ -21,7 +23,6 @@ from .sharing import Approval
 router = APIRouter(prefix="/overview", tags=["overview"])
 Reader = Annotated[Principal, Depends(require("platform.read"))]
 UsageRange = Literal["today", "yesterday", "7d", "30d", "month"]
-RECENT_RUNS_LIMIT = 60
 USAGE_FIELDS = ("requests", "input_tokens", "output_tokens", "total_tokens", "estimated_requests", "historical_samples")
 
 
@@ -47,32 +48,76 @@ def overview(actor: Reader, db: DatabaseSession):
         "agents": count(db, AgentRecord, *agents),
         "pending_approvals": count(db, Approval, Approval.tenant_id == tenant_id, Approval.status == "pending"),
     }
-    cutoff = instant - timedelta(seconds=LEASE_SECONDS)
-    status = case((~active_lease(cutoff) & (ChatTurn.status == "running"), "interrupted"), else_=ChatTurn.status)
+    return {"metrics": metrics}
+
+
+@router.get("/work-records")
+def work_records(request: Request, actor: Reader, db: DatabaseSession, page: Annotated[Page, Depends()],
+                 range_: Annotated[UsageRange, Query(alias="range")] = "7d"):
+    starts, stop = usage_period(range_, ZoneInfo(request.app.state.config.automation_timezone), now())
+    cutoff = now() - timedelta(seconds=LEASE_SECONDS)
     chat_at = func.coalesce(ChatTurn.started_at, ChatTurn.created_at)
-    rows = db.execute(chats.with_only_columns(
-        ChatTurn.id, status, chat_at, ChatTurn.started_at, ChatTurn.finished_at, ChatSession.owner_id, ChatSession.agent_name,
-    ).order_by(chat_at.desc(), ChatTurn.id).limit(RECENT_RUNS_LIMIT))
-    entries = [_run_view(row, "chat") for row in rows]
-    rows = db.execute(jobs.with_only_columns(
-        AutomationRun.id, AutomationRun.status, AutomationRun.started_at, AutomationRun.started_at,
-        AutomationRun.finished_at, AutomationTask.owner_id, AutomationTask.agent_name,
-    ).order_by(AutomationRun.started_at.desc(), AutomationRun.id).limit(RECENT_RUNS_LIMIT))
-    entries.extend(_run_view(row, "automation") for row in rows)
-    recent = sorted(entries, key=lambda entry: (entry[0]["at"], entry[0]["id"]), reverse=True)[:RECENT_RUNS_LIMIT]
-    users = identities_by_id(db, tenant_id, (owner for _, owner in recent))
-    return {"metrics": metrics, "recent_runs": [{**run, "user": users.get(owner)} for run, owner in recent]}
+    chat_status = case((~active_lease(cutoff) & (ChatTurn.status == "running"), "interrupted"),
+                       else_=ChatTurn.status)
+    chats = select(
+        ChatTurn.id.label("id"), literal("chat").label("kind"), chat_status.label("status"),
+        chat_at.label("at"), ChatTurn.started_at.label("started_at"), ChatTurn.finished_at.label("finished_at"),
+        ChatSession.owner_id.label("owner_id"), ChatSession.agent_name.label("agent_name"),
+    ).join(ChatSession, ChatSession.id == ChatTurn.conversation_id).where(
+        ChatSession.tenant_id == actor.tenant_id, chat_at >= starts[0], chat_at < stop,
+    )
+    automations = select(
+        AutomationRun.id.label("id"), literal("automation").label("kind"), AutomationRun.status.label("status"),
+        AutomationRun.started_at.label("at"), AutomationRun.started_at.label("started_at"),
+        AutomationRun.finished_at.label("finished_at"), AutomationTask.owner_id.label("owner_id"),
+        AutomationTask.agent_name.label("agent_name"),
+    ).join(AutomationTask, AutomationTask.id == AutomationRun.task_id).where(
+        AutomationTask.tenant_id == actor.tenant_id, AutomationRun.started_at >= starts[0],
+        AutomationRun.started_at < stop,
+    )
+    records = union_all(chats, automations).subquery("work_records")
+    query = select(records).order_by(records.c.at.desc(), records.c.id.desc())
+    query, total = page.apply(db, query)
+    rows = db.execute(query).mappings().all()
+    users = identities_by_id(db, actor.tenant_id, (row["owner_id"] for row in rows))
+    items = []
+    for row in rows:
+        started, finished = row["started_at"], row["finished_at"]
+        duration = max(0.0, (_utc(finished) - _utc(started)).total_seconds()) if started and finished else None
+        items.append({"id": row["id"], "status": row["status"], "kind": row["kind"],
+                      "at": _utc(row["at"]).isoformat(), "agent_name": row["agent_name"],
+                      "duration_seconds": duration, "user": users.get(row["owner_id"])})
+    return {"items": items, "total": total if total is not None else len(items)}
+
+
+@router.get("/local-files")
+def local_file_records(request: Request, actor: Reader, db: DatabaseSession, page: Annotated[Page, Depends()],
+                       range_: Annotated[UsageRange, Query(alias="range")] = "7d"):
+    starts, stop = usage_period(range_, ZoneInfo(request.app.state.config.automation_timezone), now())
+    query = select(LocalFileProcessingRecord, BrowserJob.status, BrowserJob.expires_at).outerjoin(
+        BrowserJob, BrowserJob.id == LocalFileProcessingRecord.id,
+    ).where(
+        LocalFileProcessingRecord.tenant_id == actor.tenant_id,
+        LocalFileProcessingRecord.started_at >= starts[0], LocalFileProcessingRecord.started_at < stop,
+    ).order_by(LocalFileProcessingRecord.started_at.desc(), LocalFileProcessingRecord.id.desc())
+    query, total = page.apply(db, query)
+    rows = db.execute(query).all()
+    users = identities_by_id(db, actor.tenant_id, (row[0].user_id for row in rows))
+    items = []
+    instant = now()
+    for record, job_status, expires_at in rows:
+        status = record.status
+        if status == "running" and (job_status not in ("claimed", "executing") or
+                                     expires_at is None or _utc(expires_at) <= instant):
+            status = "failed"
+        items.append({"id": record.id, "file_name": record.file_name, "summary": record.summary,
+                      "status": status, "started_at": _utc(record.started_at).isoformat(),
+                      "user": users.get(record.user_id)})
+    return {"items": items, "total": total if total is not None else len(items)}
 
 
 def _utc(at):
     return at.astimezone(timezone.utc) if at.tzinfo else at.replace(tzinfo=timezone.utc)
-
-
-def _run_view(row, kind):
-    id_, status, at, started, finished, owner_id, agent_name = row
-    duration = max(0.0, (_utc(finished) - _utc(started)).total_seconds()) if started and finished else None
-    return {"id": id_, "status": status, "kind": kind, "at": _utc(at).isoformat(),
-            "agent_name": agent_name, "duration_seconds": duration}, owner_id
 
 
 def usage_period(period: UsageRange, zone: ZoneInfo, instant: datetime):
