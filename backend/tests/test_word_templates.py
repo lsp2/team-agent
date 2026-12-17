@@ -130,3 +130,5 @@ def test_inspect_fill_and_paginate_real_word_template(tmp_path):
     assert not edited.sections[0].footer._element.xpath(".//w:fldSimple")
     assert [item.get(qn("w:instr")) for item in edited.sections[1].footer._element.xpath(".//w:fldSimple")] == ["PAGE", "SECTIONPAGES"]
     assert edited.sections[1]._sectPr.xpath("./w:pgNumType[@w:start='3'][@w:fmt='decimal']")
+
+    assert edited.sections[1].footer.paragraphs[-1].text == " / "

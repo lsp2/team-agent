@@ -55,6 +55,11 @@ FontName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
 Alignment = Literal["left", "center", "right", "justify"]
 
 
+PageNumberText = Annotated[str, StringConstraints(
+    max_length=80, pattern=r"^[^{}]*\{page\}[^{}]*(\{total\}[^{}]*)?$",
+)]
+
+
 class WordLayout(EditInput):
     paper: Literal["A4", "A3", "Letter", "Legal"] | None = None
     orientation: Literal["portrait", "landscape"] | None = None
@@ -66,8 +71,9 @@ class WordLayout(EditInput):
     header_text: ShortLine | None = None
     footer_text: ShortLine | None = None
     page_number: Literal["page", "page_and_total"] | None = Field(
-        default=None, description="Use real Word fields for page numbers and optional page count.",
+        default=None, description="Use a bare Word PAGE field, or PAGE / total. Literal wording is added only by page_number_text.",
     )
+    page_number_text: PageNumberText | None = Field(default=None, description="Optional explicit page text, for example 第 {page} 页. Omit for bare numeric page numbers. Use {total} only when requested.")
     start_page: int | None = Field(default=None, ge=1, le=999, description="First body page number. Cover and contents are unnumbered.")
     repeat_table_headers: bool | None = Field(default=None, description="Repeat the first row of existing tables across pages.")
 
@@ -140,6 +146,7 @@ class WordSectionEdit(EditInput):
     section: int = Field(ge=1, description="1-based section number from template inspection, including cover sections.")
     start: Literal["continuous", "new_page", "odd_page", "even_page"] | None = None
     page_number: Literal["none", "page", "page_and_total"] | None = None
+    page_number_text: PageNumberText | None = Field(default=None, description="Optional explicit page text, for example 第 {page} 页. Omit for bare numeric page numbers. Use {total} only when requested.")
     start_page: int | None = Field(default=None, ge=0, le=9999)
     continue_numbering: bool = False
     number_format: Literal["decimal", "lowerRoman", "upperRoman", "lowerLetter", "upperLetter"] | None = None

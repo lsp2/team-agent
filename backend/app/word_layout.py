@@ -92,6 +92,17 @@ def add_page_field(paragraph, code):
     paragraph._p.append(field_element("fldSimple", instr=code, dirty="true"))
 
 
+def write_page_fields(paragraph, mode, total_field, wording=None):
+    template = wording or ("{page} / {total}" if mode == "page_and_total" else "{page}")
+    for fragment in re.split(r"(\{page\}|\{total\})", template):
+        if fragment == "{page}":
+            add_page_field(paragraph, "PAGE")
+        elif fragment == "{total}":
+            add_page_field(paragraph, total_field)
+        elif fragment:
+            paragraph.add_run(fragment)
+
+
 def configure_footer(footer, layout, total_field):
     page_number = layout.get("page_number")
     paragraph = None
@@ -116,13 +127,7 @@ def configure_footer(footer, layout, total_field):
     paragraph.clear()
     paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
     paragraph.paragraph_format.first_line_indent = Mm(0)
-    paragraph.add_run("第 ")
-    add_page_field(paragraph, "PAGE")
-    paragraph.add_run(" 页")
-    if page_number == "page_and_total":
-        paragraph.add_run(" / 共 ")
-        add_page_field(paragraph, total_field)
-        paragraph.add_run(" 页")
+    write_page_fields(paragraph, page_number, total_field, layout.get("page_number_text"))
 
 
 def set_start_page(section, number):
@@ -249,7 +254,7 @@ def is_page_field(element):
     return PAGE_FIELD.match((element.get(qn("w:instr")) or element.text or "").strip())
 
 
-def set_footer_number(footer, mode, alignment):
+def set_footer_number(footer, mode, alignment, wording=None):
     from docx.text.paragraph import Paragraph
 
     candidates = []
@@ -277,13 +282,7 @@ def set_footer_number(footer, mode, alignment):
     paragraph.clear()
     if alignment is not None or not candidates:
         paragraph.alignment = ALIGNMENTS[alignment or "center"]
-    paragraph.add_run("第 ")
-    add_page_field(paragraph, "PAGE")
-    paragraph.add_run(" 页")
-    if mode == "page_and_total":
-        paragraph.add_run("（本节共 ")
-        add_page_field(paragraph, "SECTIONPAGES")
-        paragraph.add_run(" 页）")
+    write_page_fields(paragraph, mode, "SECTIONPAGES", wording)
     if props is not None:
         for run in paragraph.runs:
             run._r.insert(0, deepcopy(props))
@@ -322,7 +321,7 @@ def configure_section_edits(document, sections, edits):
             if edit["footer"] == "even" and not document.settings.odd_and_even_pages_header_footer:
                 raise ValueError("原文档未启用奇偶页分开排版，请选择普通页脚")
             footer = getattr(section, FOOTER_VARIANTS[edit["footer"]])
-            set_footer_number(footer, page_mode, edit.get("alignment"))
+            set_footer_number(footer, page_mode, edit.get("alignment"), edit.get("page_number_text"))
 
 
 def apply_word_layout(filename, options):
