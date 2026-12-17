@@ -40,15 +40,20 @@ def test_only_supported_vision_models_receive_recognized_image():
 
 
 @pytest.mark.parametrize("summary", [None, "供应商摘要"])
-def test_agent_streams_tool_events_and_displays_returned_reasoning(summary):
+@pytest.mark.parametrize("after_full_budget", [False, True])
+def test_agent_streams_tool_events_and_displays_returned_reasoning(summary, after_full_budget, monkeypatch):
     import asyncio
     import json
 
     import httpx
     from app.chat_attachments import AttachmentContent
+    from app import chat_runtime
     from app.chat_runtime import run_agent
     from app.providers import ModelProvider
 
+    if after_full_budget:
+        monkeypatch.setattr(chat_runtime, "MAX_REASONING_DISPLAY", 0)
+        monkeypatch.setattr(chat_runtime, "MAX_REASONING_EXCERPT_PER_STEP", 10)
     requests = []
 
     def upstream(request):
@@ -83,7 +88,9 @@ def test_agent_streams_tool_events_and_displays_returned_reasoning(summary):
         ("reasoning", "running"), ("reasoning", "completed"), ("tool", "running"), ("tool", "completed"),
     ]
     for step in steps[:2]:
-        assert step["detail"] == (summary or "vendor reasoning")
+        expected = summary or "vendor reasoning"
+        assert step["detail"] == (expected[:10] if after_full_budget else expected)
+        assert step["truncated"] == (after_full_budget and len(expected) > 10)
         assert step["detail_kind"] == ("summary" if summary else "reasoning")
     assert steps[1]["duration_ms"] >= 0
     assert requests[1]["tool_choice"] == "none"

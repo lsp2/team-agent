@@ -124,6 +124,8 @@ MAX_REASONING = 96_000
 MAX_REASONING_SUMMARY = 2000
 MAX_REASONING_DISPLAY = 24_000
 MAX_REASONING_PER_STEP = 8000
+MAX_REASONING_EXCERPTS = 24_000
+MAX_REASONING_EXCERPT_PER_STEP = 480
 REASONING_UPDATE_INTERVAL = 0.25
 
 def system_prompt(agent, skills, *, soul: str, user: str, memory: str = ""):
@@ -293,14 +295,17 @@ def tool_result(call, allowed, attachments, session_files, skill_names):
     return {"attachments": session_files}
 
 
-def reasoning_step(id_, status, started, summary, shown_thought, truncated):
+def reasoning_step(id_, status, started, summary, shown_thought, truncated, summary_truncated):
     detail = summary or shown_thought
+    title = "正在思考" if status == "running" else "思考过程"
+    if not detail:
+        title = "思考记录已达展示上限"
     return {
         "id": id_, "kind": "reasoning", "status": status,
-        "title": "正在思考" if status == "running" else "思考过程" if detail else "模型推理完成",
+        "title": title,
         "detail": detail,
         "detail_kind": "summary" if summary else "reasoning" if shown_thought else None,
-        "truncated": truncated and not summary,
+        "truncated": summary_truncated if summary else truncated,
         **({"duration_ms": round((monotonic() - started) * 1000)} if status == "completed" else {}),
     }
 
@@ -408,6 +413,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
     if messages and messages[0]["role"] == "system":
         messages[0] = {**messages[0], "content": messages[0]["content"] + "\n\n" + availability}
     display_remaining = MAX_REASONING_DISPLAY
+    excerpts_remaining = MAX_REASONING_EXCERPTS
     save_argument_budget = 256 * 1024
     seen_results = set()
     last_progress_step = 0
@@ -465,11 +471,13 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                 request_messages.insert(0, {"role": "system", "content": instruction})
         reasoning, summary, shown_thought, answer = "", "", "", ""
         answer_filter, thought_filter, summary_filter = ToolMarkupFilter(), ToolMarkupFilter(), ToolMarkupFilter()
-        display_limit = min(display_remaining, MAX_REASONING_PER_STEP)
+        excerpt_only = display_remaining < MAX_REASONING_EXCERPT_PER_STEP and excerpts_remaining > 0
+        display_limit = (min(excerpts_remaining, MAX_REASONING_EXCERPT_PER_STEP)
+                         if excerpt_only else min(display_remaining, MAX_REASONING_PER_STEP))
         reasoning_started = None
         last_trace_at = 0.0
         last_display = ""
-        truncated = False
+        truncated = summary_truncated = False
         reasoning_closed = False
         calls = {}
         reasoning_id = f"reasoning-{step}"
@@ -501,7 +509,9 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                             if reasoning_started is None:
                                 reasoning_started = timestamp
                             if public:
-                                summary = (summary + public[:MAX_REASONING_SUMMARY])[:min(display_limit, MAX_REASONING_SUMMARY)]
+                                capacity = min(display_limit, MAX_REASONING_SUMMARY) - len(summary)
+                                summary += public[:capacity]
+                                summary_truncated = summary_truncated or len(public) > capacity
                             if thought:
                                 capacity = display_limit - len(shown_thought)
                                 shown_thought += thought[:capacity]
@@ -509,10 +519,16 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                             display = summary or shown_thought
                             if not last_trace_at or (display != last_display and timestamp - last_trace_at >= REASONING_UPDATE_INTERVAL):
                                 last_trace_at, last_display = timestamp, display
-                                yield "trace", reasoning_step(reasoning_id, "running", reasoning_started, summary, shown_thought, truncated)
+                                yield "trace", reasoning_step(
+                                    reasoning_id, "running", reasoning_started, summary, shown_thought,
+                                    truncated, summary_truncated,
+                                )
                         if reasoning_started is not None and not reasoning_closed and (delta.get("content") or delta.get("tool_calls")):
                             reasoning_closed = True
-                            yield "trace", reasoning_step(reasoning_id, "completed", reasoning_started, summary, shown_thought, truncated)
+                            yield "trace", reasoning_step(
+                                reasoning_id, "completed", reasoning_started, summary, shown_thought,
+                                truncated, summary_truncated,
+                            )
                         if text := answer_filter.feed(delta.get("content") or ""):
                             answer += text
                             yield "delta", text
@@ -538,8 +554,13 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             yield "delta", text
 
         if reasoning_started is not None and not reasoning_closed:
-            yield "trace", reasoning_step(reasoning_id, "completed", reasoning_started, summary, shown_thought, truncated)
-        display_remaining -= len(summary or shown_thought)
+            yield "trace", reasoning_step(
+                reasoning_id, "completed", reasoning_started, summary, shown_thought, truncated, summary_truncated,
+            )
+        if excerpt_only:
+            excerpts_remaining -= len(summary or shown_thought)
+        else:
+            display_remaining -= len(summary or shown_thought)
         if track_context and not timed_out:
             yield "context", reported_usage or estimated_context_usage(request_messages, options.get("tools"), output_bytes)
         fresh = await pull_supplements(seal=not calls and not timed_out and not answer_filter.blocked and (
