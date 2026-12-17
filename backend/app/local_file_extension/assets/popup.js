@@ -3,7 +3,8 @@ const script = 'team-agent-local-file-bridge';
 const status = document.getElementById('status');
 const enable = document.getElementById('enable');
 const settings = document.getElementById('settings');
-const disconnect = document.getElementById('disconnect');
+let enabled = false;
+let busy = false;
 
 const currentTab = chrome.tabs.query({ active: true, currentWindow: true }).then(tabs => tabs[0]);
 
@@ -20,7 +21,11 @@ async function readWorkspace(tab) {
 
 async function update() {
   const { workspace } = await chrome.storage.local.get('workspace');
-  settings.disabled = disconnect.disabled = !workspace;
+  enabled = Boolean(workspace);
+  settings.disabled = busy || !enabled;
+  enable.textContent = enabled ? '停用扩展' : '在当前页启用扩展';
+  enable.classList.toggle('secondary', enabled);
+  enable.disabled = busy;
   if (workspace) {
     status.textContent = '工作台已启用，可管理授权目录';
   } else {
@@ -34,8 +39,16 @@ async function clearScript() {
 }
 
 enable.onclick = async () => {
-  enable.disabled = true;
+  if (busy) return;
+  busy = true;
+  enable.disabled = settings.disabled = true;
   try {
+    if (enabled) {
+      await clearScript();
+      await chrome.storage.local.remove('workspace');
+      await update();
+      return;
+    }
     const tab = await currentTab;
     const origin = new URL(tab.url);
     if (!['http:', 'https:'].includes(origin.protocol)) throw Error('请先打开并登录工作台');
@@ -54,7 +67,9 @@ enable.onclick = async () => {
   } catch (error) {
     status.textContent = error.message || '启用失败';
   } finally {
+    busy = false;
     enable.disabled = false;
+    settings.disabled = !enabled;
   }
 };
 
@@ -63,9 +78,4 @@ settings.onclick = async () => {
   const reply = await chrome.runtime.sendNativeMessage(host, { type: 'settings', ...workspace }).catch(() => null);
   if (!reply || reply.error) status.textContent = reply?.error || '请先安装本机文件客户端';
 };
-disconnect.onclick = async () => {
-  await chrome.storage.local.remove('workspace');
-  await clearScript();
-  await update();
-};
-void update();
+void update().catch(() => { status.textContent = '无法读取扩展状态，请重新打开菜单。'; });

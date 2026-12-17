@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "浏览器操作扩展",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "minimum_chrome_version": "109",
   "description": "为智能体打开独立的 Chrome 任务窗口，并在任务结束后自动关闭。",
   "permissions": [

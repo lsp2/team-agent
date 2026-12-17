@@ -1,16 +1,11 @@
 <!doctype html>
 <html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <title>本地文件连接器</title>
-  <link rel="stylesheet" href="popup.css">
-</head>
+<head><meta charset="utf-8"><title>本地文件连接器</title><link rel="stylesheet" href="popup.css"></head>
 <body>
-  <strong>本地文件连接器</strong>
-  <button id="enable">在当前页启用扩展</button>
-  <button id="disconnect" disabled>断开工作台连接</button>
-  <button id="settings" disabled>管理授权目录</button>
-  <p id="status" role="status"></p>
+  <header><img src="icon-32.png" alt=""><h1>本地文件连接器</h1></header>
+  <p id="status" role="status" aria-live="polite">正在读取启用状态…</p>
+  <button id="enable" disabled>在当前页启用扩展</button>
+  <div class="settings"><button class="secondary" id="settings" disabled>管理授权目录</button></div>
   <script src="popup.js"></script>
 </body>
 </html>

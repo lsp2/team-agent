@@ -1,16 +1,11 @@
 <!doctype html>
 <html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <title>数据接口扩展</title>
-  <link rel="stylesheet" href="popup.css">
-</head>
+<head><meta charset="utf-8"><title>数据接口扩展</title><link rel="stylesheet" href="popup.css"></head>
 <body>
-  <strong>数据接口扩展</strong>
+  <header><img src="icon-32.png" alt=""><h1>数据接口扩展</h1></header>
+  <p id="status" role="status" aria-live="polite">正在读取启用状态…</p>
   <button id="connect" disabled>在当前页启用扩展</button>
-  <button id="disconnect">断开工作台连接</button>
-  <a href="studio/extension-studio.html" target="_blank" rel="noopener">打开工具配置</a>
-  <p id="status" role="status"></p>
+  <div class="settings"><a class="secondary" href="studio/extension-studio.html" target="_blank" rel="noopener">工具配置</a></div>
   <script src="popup.js"></script>
 </body>
 </html>

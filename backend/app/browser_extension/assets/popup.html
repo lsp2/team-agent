@@ -1,16 +1,11 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><title>智能体工作台</title>
-<style>
-body{min-width:250px;margin:12px;font:14px system-ui;color:#1d2738}
-button{display:block;width:100%;margin:8px 0;padding:7px 10px;border:1px solid #cbd2df;border-radius:7px;background:#fff;color:inherit;text-align:left;cursor:pointer}
-p{margin:8px 0;color:#59677b}
-</style></head>
+<head><meta charset="utf-8"><title>浏览器操作扩展</title><link rel="stylesheet" href="popup.css"></head>
 <body>
-<strong>智能体工作台</strong>
-<button id="workbench">在当前页启用扩展</button>
-<button id="disconnect">断开工作台连接</button>
-<p id="status" role="status"></p>
-<script src="popup.js"></script>
+  <header><img src="icon-32.png" alt=""><h1>浏览器操作扩展</h1></header>
+  <p id="status" role="status" aria-live="polite">正在读取启用状态…</p>
+  <button id="workbench" disabled>在当前页启用扩展</button>
+
+  <script src="popup.js"></script>
 </body>
 </html>
