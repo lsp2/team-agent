@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ $# -ne 4 ]]; then
-    printf '%s\n' "Usage: $0 <Office templates> <signed extension build> <dependency sources> <output>" >&2
+    printf '%s\n' "Usage: $0 <Office templates> <extension ZIP build> <dependency sources> <output>" >&2
     exit 2
 fi
 
@@ -25,12 +25,13 @@ from pathlib import Path
 import json
 import sys
 sys.path.insert(0, sys.argv[3])
-from app.local_file_extension.crx import verify_crx
+from zipfile import ZipFile
 manifest = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 folder = Path(sys.argv[2])
-expected = (manifest["version"], (folder / "extension.zip").read_bytes())
-if verify_crx((folder / "TeamAgent.LocalFiles.crx").read_bytes(), manifest["key"]) != expected:
-    raise SystemExit("Extension ID, version or ZIP mismatch.")
+with ZipFile(folder / "extension.zip") as archive:
+    packaged = json.loads(archive.read("manifest.json"))
+if (packaged.get("version"), packaged.get("key")) != (manifest["version"], manifest["key"]):
+    raise SystemExit("Extension ID or version mismatch.")
 PY
 
 work=$(mktemp -d)
@@ -55,13 +56,13 @@ done
     -municode -mwindows -static -static-libgcc -static-libstdc++ -Wl,--major-subsystem-version,6,--minor-subsystem-version,1 \
     "$src/"*.cpp "$deps/pugixml.cpp" "$work/"*.o "$work/client.res" -lbcrypt -lole32 -lshell32 -lgdi32 -s \
     -o "$output/TeamAgent.LocalFiles.exe"
-cp -- "$extension/TeamAgent.LocalFiles.crx" "$output/TeamAgent.LocalFiles.crx"
+cp -- "$extension/extension.zip" "$output/TeamAgent.LocalFiles.zip"
 "$python" - "$output" "$version" <<'PY'
 from pathlib import Path
 import sys
 from zipfile import ZIP_DEFLATED, ZipFile
 output = Path(sys.argv[1])
 with ZipFile(output / f"TeamAgent.LocalFiles-{sys.argv[2]}.zip", "w", ZIP_DEFLATED) as archive:
-    for name in ("TeamAgent.LocalFiles.exe", "TeamAgent.LocalFiles.crx"):
+    for name in ("TeamAgent.LocalFiles.exe", "TeamAgent.LocalFiles.zip"):
         archive.write(output / name, name)
 PY

@@ -1,4 +1,5 @@
 import base64
+import pytest
 import json
 import struct
 from zlib import crc32
@@ -18,7 +19,8 @@ from app.local_file_extension.crx import sign_crx
 from test_platform_providers import make_client
 
 
-def test_local_file_version_downloads_bundle_and_rejects_invalid_signature(tmp_path, monkeypatch):
+@pytest.mark.parametrize("extension_format", ["crx", "zip"])
+def test_local_file_version_downloads_bundle_and_rejects_invalid_package(tmp_path, monkeypatch, extension_format):
     app, _, engine = make_client(tmp_path)
     package.LocalFileRelease.__table__.create(engine)
     app.include_router(package.router, prefix="/api/v1")
@@ -59,7 +61,7 @@ def test_local_file_version_downloads_bundle_and_rejects_invalid_signature(tmp_p
             if unsafe:
                 bundle.writestr("../outside.js", "invalid entry")
         payload = manifest_zip.getvalue()
-        return payload, sign_crx(payload, private, public)
+        return payload, sign_crx(payload, private, public) if extension_format == "crx" else payload
 
     payload, extension = signed_extension(version)
     client = b"MZ" + bytes(58) + bytes([64, 0, 0, 0]) + b"PE\0\0" + payload
@@ -68,7 +70,7 @@ def test_local_file_version_downloads_bundle_and_rejects_invalid_signature(tmp_p
         payload = BytesIO()
         with ZipFile(payload, "w") as bundle:
             bundle.writestr("TeamAgent.LocalFiles.exe", installer)
-            bundle.writestr("TeamAgent.LocalFiles.crx", crx)
+            bundle.writestr("TeamAgent.LocalFiles." + extension_format, crx)
         return {"package": ("release.zip", payload.getvalue(), "application/zip")}
 
     url = "/api/v1/connectors/local-files"
@@ -77,7 +79,7 @@ def test_local_file_version_downloads_bundle_and_rejects_invalid_signature(tmp_p
     monkeypatch.setattr(package, "DIST", tmp_path)
     (tmp_path / "TeamAgent.LocalFiles.exe").write_bytes(client)
     _, builtin_extension = signed_extension(package.builtin_version())
-    (tmp_path / "TeamAgent.LocalFiles.crx").write_bytes(builtin_extension)
+    (tmp_path / ("TeamAgent.LocalFiles." + extension_format)).write_bytes(builtin_extension)
 
     def check_bundle(response, expected_version):
         assert response.status_code == 200
@@ -109,7 +111,7 @@ def test_local_file_version_downloads_bundle_and_rejects_invalid_signature(tmp_p
                 assert api.get(url).json()["version"] == "1.0.0"
 
             assert api.post(url + "/releases", data=description, files=form(extension)).status_code == 403
-            tampered = extension[:-1] + bytes([extension[-1] ^ 1])
+            tampered = extension[:-1] + bytes([extension[-1] ^ 1]) if extension_format == "crx" else b"invalid ZIP"
             assert api.post(url + "/releases", data=description, files=form(tampered), headers=headers).status_code == 422
             unsafe_payload, unsafe_extension = signed_extension(version, unsafe=True)
             invalid_paths = form(unsafe_extension, client[:68] + unsafe_payload)

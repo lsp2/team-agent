@@ -11,6 +11,7 @@
 !backend/app/local_file_extension/dist/
 !backend/app/local_file_extension/dist/TeamAgent.LocalFiles.exe
 !backend/app/local_file_extension/dist/TeamAgent.LocalFiles.crx
+!backend/app/local_file_extension/dist/TeamAgent.LocalFiles.zip
 **/__pycache__
 **/.venv
 **/.env*

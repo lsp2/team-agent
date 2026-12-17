@@ -25,16 +25,15 @@
 
 ## 构建发布
 
-客户端使用 i686 MinGW-w64 交叉编译，目标为 Windows 7 SP1，兼容 32 位和 64 位系统。通过以下命令获取并校验固定版本的依赖源码，生成模板和签名扩展后编译客户端。离线构建机可提前复制依赖源码。发布者应持续使用与扩展 manifest 公钥匹配的私钥，并单独保管。
+客户端使用 i686 MinGW-w64 交叉编译，目标为 Windows 7 SP1，兼容32位和64位系统。常规构建只生成 EXE 和扩展 ZIP，不需要签名私钥。扩展 manifest 保留现有公开 `key`，以维持扩展ID和本机宿主绑定；该公钥随源码管理，不是私钥。
 
     bash scripts/fetch-local-file-native-deps.sh /tmp/team-agent-native-deps
     (cd backend && uv run --frozen python ../scripts/build-local-file-templates.py /tmp/team-agent-local-templates)
-    (cd backend && uv run --frozen python ../scripts/build-local-file-extension.py --signing-key <签名私钥> --output /tmp/team-agent-local-extension)
-
+    (cd backend && uv run --frozen python ../scripts/build-local-file-extension.py --output /tmp/team-agent-local-extension)
     bash scripts/build-local-file-client.sh /tmp/team-agent-local-templates /tmp/team-agent-local-extension /tmp/team-agent-native-deps <输出目录>
 
-构建后检查 EXE 的导入库与 Windows 子系统版本。可在 Windows 验证机执行 python scripts/test-local-file-client.py <客户端 EXE 路径> <版本号>，验证本地扩展通信和工具回归。Python 只用于构建和测试。
+构建输出 `TeamAgent.LocalFiles.exe`、`TeamAgent.LocalFiles.zip` 和包含二者的发布 ZIP。EXE内嵌同一份扩展 ZIP。平台校验版本、固定扩展公钥、包路径和EXE内嵌内容一致性；发布仍受「更新连接器工具」权限控制。兼容读取和发布历史签名CRX包，但新包不再依赖CRX和私钥。
 
-将版本号与「上传版本」所要求的版本保持一致。具有「更新连接器工具」权限的账号上传构建生成的版本 ZIP。应用校验签名、扩展 ID 及版本，在同一租户内同时发布 EXE 和 CRX。用户下载时平台将已验证签名的 CRX 中的扩展 ZIP 原样放入外层发布包。更新时重新运行包内 EXE，再将同版本的扩展 ZIP 拖入扩展管理页。客户端授权和扩展工作台绑定继续保留。
+首次内置部署将 EXE 和扩展 ZIP 放入 `backend/app/local_file_extension/dist`。平台下载时保持原有外层英文包名，内含中文名称的EXE与扩展ZIP。后续发布保存于对象存储和数据库。更新时运行新EXE并安装同版本扩展；本机目录授权和工作台绑定继续保留。
 
-部署首次内置版本时，把 TeamAgent.LocalFiles.exe 和 TeamAgent.LocalFiles.crx 放到 backend/app/local_file_extension/dist，离线 API 镜像将包含这两个文件。后续通过平台发布的版本保存在对象存储和数据库中。
+旧签名私钥存于原Windows构建端 `%LOCALAPPDATA%\TeamAgentRelease\signing\local-file-extension.pem`，仅用于历史CRX维护，不再是常规打包前提，也不应提交到Git。

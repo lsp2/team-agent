@@ -86,7 +86,7 @@ export function ConnectorsPage({ localStatus, customVersions }: { localStatus: L
         canDownload={!!localRelease.data?.downloads.client && !!localRelease.data.downloads.extension}
         updateTip='请同时更新本机客户端和 Chrome 扩展。'
         uploadPackage={publishLocalRelease} fileLimit={8 * 1024 * 1024}
-        packageDescription='上传同时包含客户端 EXE 和同版本签名 CRX 的发布 ZIP。'
+        packageDescription='上传同时包含客户端 EXE 和同版本扩展 ZIP 的发布包。'
         onPublished={() => void client.invalidateQueries({ queryKey: localKey })} />
     </ConnectorCatalog>
   )

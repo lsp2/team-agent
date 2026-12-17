@@ -1,4 +1,4 @@
-"""Tenant releases for the native installer and its signed Chrome extension."""
+"""Tenant releases for the native installer and Chrome ZIP; legacy CRX remains readable."""
 from contextlib import suppress
 from datetime import datetime, timezone
 from io import BytesIO
@@ -36,8 +36,38 @@ logger = logging.getLogger(__name__)
 MAX_PACKAGE = 8 * 1024 * 1024
 ARTIFACTS = {
     "client": ("TeamAgent.LocalFiles.exe", "application/octet-stream"),
-    "extension": ("TeamAgent.LocalFiles.crx", "application/x-chrome-extension"),
+    "extension": ("TeamAgent.LocalFiles.zip", "application/zip"),
 }
+
+LEGACY_EXTENSION = "TeamAgent.LocalFiles.crx"
+
+
+def builtin_artifact(kind):
+    name, content_type = ARTIFACTS[kind]
+    if kind == "extension" and not (DIST / name).is_file() and (DIST / LEGACY_EXTENSION).is_file():
+        return LEGACY_EXTENSION, "application/x-chrome-extension"
+    return name, content_type
+
+
+def extension_payload(name, data):
+    if name == LEGACY_EXTENSION:
+        return verify_crx(data, MANIFEST["key"])
+    with ZipFile(BytesIO(data)) as archive:
+        extension_entries(archive)
+        manifest = json.loads(archive.read("manifest.json"))
+    if (not isinstance(manifest, dict) or manifest.get("manifest_version") != 3 or manifest.get("key") != MANIFEST["key"]
+            or not re.fullmatch(VERSION_PATTERN, manifest.get("version", ""))):
+        raise ValueError("Extension ID or version invalid")
+    return manifest["version"], data
+
+
+def release_members(archive):
+    names = set(archive.namelist())
+    expected = {ARTIFACTS["client"][0], ARTIFACTS["extension"][0]}
+    legacy = {ARTIFACTS["client"][0], LEGACY_EXTENSION}
+    if len(archive.infolist()) != 2 or names not in (expected, legacy):
+        raise ValueError("Unexpected release members")
+    return ARTIFACTS["extension"][0] if ARTIFACTS["extension"][0] in names else LEGACY_EXTENSION
 
 
 class WindowsZipEntry(ZipInfo):
@@ -81,7 +111,7 @@ def metadata(row, principal, builtin):
         "description": row.description if row else "包含 Windows 客户端 EXE 和独立的 Chrome 扩展 ZIP。",
         "published_at": row.published_at.isoformat() if row else None,
         "can_publish": principal.allows(PUBLISH_PERMISSION) and principal.allows("uploads.write"),
-        "downloads": {kind: row is not None or (DIST / name).is_file() for kind, (name, _) in ARTIFACTS.items()},
+        "downloads": {kind: row is not None or (DIST / builtin_artifact(kind)[0]).is_file() for kind in ARTIFACTS},
     }
 
 
@@ -101,25 +131,23 @@ def inspect_release(payload, version):
     try:
         with ZipFile(BytesIO(payload)) as archive:
             entries = archive.infolist()
-            expected = {name for name, _ in ARTIFACTS.values()}
-            if len(entries) != len(expected) or {item.filename for item in entries} != expected:
-                raise ValueError("Unexpected release members")
+            extension_name = release_members(archive)
             if sum(item.file_size for item in entries) > MAX_PACKAGE:
                 raise ValueError("Uncompressed release is too large")
             client = archive.read(ARTIFACTS["client"][0])
-            extension = archive.read(ARTIFACTS["extension"][0])
+            extension = archive.read(extension_name)
             if len(client) < 64 or client[:2] != b"MZ":
                 raise ValueError("Invalid Windows installer")
             pe = int.from_bytes(client[60:64], "little")
             if not 64 <= pe <= len(client) - 4 or client[pe:pe+4] != b"PE\0\0":
                 raise ValueError("Invalid Windows executable header")
-            actual, extension_payload = verify_crx(extension, MANIFEST["key"])
-            if extension_payload not in client:
-                raise ValueError("Installer and CRX contain different extensions")
-            with ZipFile(BytesIO(extension_payload)) as unpacked:
+            actual, extension_zip = extension_payload(extension_name, extension)
+            if extension_zip not in client:
+                raise ValueError("Installer and ZIP contain different extensions")
+            with ZipFile(BytesIO(extension_zip)) as unpacked:
                 extension_entries(unpacked)
     except (BadZipFile, KeyError, IndexError, ValueError, TypeError, RuntimeError, InvalidSignature, NotImplementedError):
-        raise HTTPException(422, "请上传包含 Windows EXE 和同一连接器签名 CRX 的发布 ZIP") from None
+        raise HTTPException(422, "请上传包含 Windows EXE 和同版本扩展 ZIP 的发布包（兼容旧 CRX）") from None
     if actual != version:
         raise HTTPException(422, f"扩展版本为 {actual}，请使用 {version} 打包")
 
@@ -139,7 +167,7 @@ def download_release(request: Request, principal: Reader):
         key = row.object_key if row else None
         version = release_number(row.patch) if row else builtin
     client_name = ARTIFACTS["client"][0]
-    extension_name = ARTIFACTS["extension"][0]
+    extension_name = builtin_artifact("extension")[0]
     if key is None:
         try:
             client = (DIST / client_name).read_bytes()
@@ -149,9 +177,10 @@ def download_release(request: Request, principal: Reader):
     else:
         with ZipFile(BytesIO(read_release_archive(request, key))) as stored:
             client = stored.read(client_name)
+            extension_name = release_members(stored)
             extension = stored.read(extension_name)
     try:
-        extension_version, payload = verify_crx(extension, MANIFEST["key"])
+        extension_version, payload = extension_payload(extension_name, extension)
         if extension_version != version:
             raise ValueError("Extension and release versions differ")
         output = BytesIO()
@@ -173,7 +202,7 @@ def download_release(request: Request, principal: Reader):
 
 @router.get("/download/{kind}")
 def local_file_download(kind: Literal["client", "extension"], request: Request, principal: Reader):
-    name, content_type = ARTIFACTS[kind]
+    name, content_type = builtin_artifact(kind)
     with database(request).session() as session:
         row = latest(session, principal.tenant_id, builtin_version())
         key = row.object_key if row else None
@@ -184,6 +213,10 @@ def local_file_download(kind: Literal["client", "extension"], request: Request, 
             raise HTTPException(404, "本地文件连接器安装包尚未构建")
         return FileResponse(path, headers=headers, media_type=content_type)
     with ZipFile(BytesIO(read_release_archive(request, key))) as archive:
+        if kind == "extension":
+            name = release_members(archive)
+            content_type = "application/zip" if name.endswith(".zip") else "application/x-chrome-extension"
+            headers["Content-Disposition"] = f'attachment; filename="{name}"'
         return Response(archive.read(name), media_type=content_type, headers=headers)
 
 
