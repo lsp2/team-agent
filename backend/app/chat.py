@@ -131,7 +131,7 @@ class NewSession(BaseModel):
 
 
 class SessionUpdate(BaseModel):
-    title: str | None = Field(default=None, min_length=1, max_length=128)
+    title: str | None = Field(default=None, min_length=1, max_length=20)
     pinned: bool | None = Field(default=None, strict=True)
 
     @field_validator("title", mode="before")

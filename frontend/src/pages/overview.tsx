@@ -2,12 +2,12 @@ import { useState } from 'react'
 import { Boxes, ChartColumn, ClipboardCheck, MessageSquare } from 'lucide-react'
 import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from 'recharts'
 import { formatTableDate } from '@/lib/table-date'
-import { useOverviewUsage, useOverviewUsers, type OverviewStatus, type UsagePoint, type UsageRange } from '@/state/queries'
+import { useOverviewLocalFiles, useOverviewUsage, useOverviewUsers, useOverviewWorkRecords, type OverviewStatus, type UsagePoint, type UsageRange } from '@/state/queries'
 import { UserDisplay } from '@/components/user-display'
 import { ResourceCreator } from '@/components/username-avatar'
 import { StatusBadge, type StatusTone } from '@/components/status-badge'
 import { TableEmptyState } from '@/components/table-empty-state'
-import { TablePagination, tablePageCount, useLocalTablePage, useServerTablePage } from '@/components/table-pagination'
+import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -34,12 +34,26 @@ const status: Record<string, { label: string; tone: StatusTone }> = {
   failed: { label: '失败', tone: 'danger' },
   interrupted: { label: '已中断', tone: 'neutral' },
 }
+const fileProcessingStatus: Record<'running' | 'success' | 'failed', { label: string; tone: StatusTone }> = {
+  running: { label: '执行中', tone: 'info' },
+  success: { label: '成功', tone: 'success' },
+  failed: { label: '失败', tone: 'danger' },
+}
 const compact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 })
 const number = new Intl.NumberFormat('zh-CN')
 const chartKeys = [
   { key: 'requests', title: 'API requests', label: '请求数', light: '#2563eb', dark: '#60a5fa' },
   { key: 'total_tokens', title: 'Tokens', label: 'Token 用量', light: '#0f766e', dark: '#2dd4bf' },
 ] as const
+
+function RecordRangeSelect({ label, value, onChange }: {
+  label: string; value: UsageRange; onChange: (value: UsageRange) => void
+}) {
+  return <Select value={value} onValueChange={(next) => onChange(next as UsageRange)}>
+    <SelectTrigger size='sm' aria-label={label}><SelectValue /></SelectTrigger>
+    <SelectContent>{Object.entries(periods).map(([key, name]) => <SelectItem key={key} value={key}>{name}</SelectItem>)}</SelectContent>
+  </Select>
+}
 
 function UsageChart({ metric, points, total }: {
   metric: (typeof chartKeys)[number]
@@ -87,10 +101,15 @@ function UsageChart({ metric, points, total }: {
 
 export function OverviewPage({ scope, data }: { scope: string; data: OverviewStatus }) {
   const [range, setRange] = useState<UsageRange>('7d')
+  const [workRange, setWorkRange] = useState<UsageRange>('7d')
+  const [fileRange, setFileRange] = useState<UsageRange>('7d')
   const usage = useOverviewUsage(scope, range)
   const paging = useServerTablePage(range)
+  const workPaging = useServerTablePage(workRange)
+  const filePaging = useServerTablePage(fileRange)
+  const workRecords = useOverviewWorkRecords(scope, workRange, workPaging.offset, workPaging.pageSize)
+  const localFiles = useOverviewLocalFiles(scope, fileRange, filePaging.offset, filePaging.pageSize)
   const users = useOverviewUsers(scope, range, paging.offset, paging.pageSize)
-  const recent = useLocalTablePage(data.recent_runs)
   const report = usage.data
 
   return (
@@ -160,9 +179,14 @@ export function OverviewPage({ scope, data }: { scope: string; data: OverviewSta
       </section>
 
       <section className='min-w-0 space-y-4' aria-labelledby='overview-recent-runs'>
-        <h2 id='overview-recent-runs' className='text-base font-semibold'>最近运行记录</h2>
-        {recent.rows.length ? (
-          <Table aria-label='最近运行记录'>
+        <div className='flex flex-wrap items-center justify-between gap-2'>
+          <h2 id='overview-recent-runs' className='text-base font-semibold'>智能体工作记录</h2>
+          <RecordRangeSelect label='智能体工作记录时间范围' value={workRange} onChange={setWorkRange} />
+        </div>
+        {workRecords.isError && <Alert variant='destructive'><AlertDescription>无法加载智能体工作记录。</AlertDescription></Alert>}
+        {workRecords.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载智能体工作记录…</p>}
+        {workRecords.isSuccess && (workRecords.data.items.length ? (
+          <Table aria-label='智能体工作记录'>
             <TableHeader><TableRow>
               <TableHead>用户</TableHead>
               <TableHead>智能体</TableHead>
@@ -172,7 +196,7 @@ export function OverviewPage({ scope, data }: { scope: string; data: OverviewSta
               <TableHead className='text-right'>结束耗时</TableHead>
             </TableRow></TableHeader>
             <TableBody>
-              {recent.rows.map((run) => {
+              {workRecords.data.items.map((run) => {
                 const state = status[run.status]
                 return <TableRow key={run.kind + ':' + run.id}>
                   <TableCell><UserDisplay user={run.user} /></TableCell>
@@ -180,15 +204,50 @@ export function OverviewPage({ scope, data }: { scope: string; data: OverviewSta
                   <TableCell>{run.kind === 'chat' ? '对话' : '自动化'}</TableCell>
                   <TableCell><StatusBadge tone={state?.tone ?? 'neutral'}>{state?.label ?? run.status}</StatusBadge></TableCell>
                   <TableCell className='tabular-nums'><time dateTime={run.at}>{formatTableDate(run.at)}</time></TableCell>
-                  <TableCell className='text-right tabular-nums'>
-                    {run.duration_seconds == null ? '—' : run.duration_seconds.toFixed(2) + ' s'}
-                  </TableCell>
+                  <TableCell className='text-right tabular-nums'>{run.duration_seconds == null ? '—' : run.duration_seconds.toFixed(2) + ' s'}</TableCell>
                 </TableRow>
               })}
             </TableBody>
           </Table>
-        ) : <TableEmptyState />}
-        <TablePagination {...recent.pagination} />
+        ) : <TableEmptyState />)}
+        {workRecords.isSuccess && <TablePagination page={workPaging.page}
+          pageCount={tablePageCount(workRecords.data.total, workPaging.pageSize)} pageSize={workPaging.pageSize}
+          onPageSizeChange={workPaging.onPageSizeChange} onPageChange={workPaging.onPageChange} pending={workRecords.isFetching} />}
+      </section>
+
+      <section className='min-w-0 space-y-4' aria-labelledby='overview-local-file-records'>
+        <div className='flex flex-wrap items-center justify-between gap-2'>
+          <h2 id='overview-local-file-records' className='text-base font-semibold'>本地文件处理记录</h2>
+          <RecordRangeSelect label='本地文件处理记录时间范围' value={fileRange} onChange={setFileRange} />
+        </div>
+        {localFiles.isError && <Alert variant='destructive'><AlertDescription>无法加载本地文件处理记录。</AlertDescription></Alert>}
+        {localFiles.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载本地文件处理记录…</p>}
+        {localFiles.isSuccess && (localFiles.data.items.length ? (
+          <Table aria-label='本地文件处理记录'>
+            <TableHeader><TableRow>
+              <TableHead>文件名</TableHead>
+              <TableHead>用户</TableHead>
+              <TableHead>开始时间</TableHead>
+              <TableHead>处理概要</TableHead>
+              <TableHead>状态</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>
+              {localFiles.data.items.map((item) => {
+                const state = fileProcessingStatus[item.status]
+                return <TableRow key={item.id}>
+                  <TableCell className='max-w-72 break-all font-medium'>{item.file_name}</TableCell>
+                  <TableCell><UserDisplay user={item.user} /></TableCell>
+                  <TableCell className='whitespace-nowrap tabular-nums'><time dateTime={item.started_at}>{formatTableDate(item.started_at)}</time></TableCell>
+                  <TableCell>{item.summary}</TableCell>
+                  <TableCell><StatusBadge tone={state.tone}>{state.label}</StatusBadge></TableCell>
+                </TableRow>
+              })}
+            </TableBody>
+          </Table>
+        ) : <TableEmptyState />)}
+        {localFiles.isSuccess && <TablePagination page={filePaging.page}
+          pageCount={tablePageCount(localFiles.data.total, filePaging.pageSize)} pageSize={filePaging.pageSize}
+          onPageSizeChange={filePaging.onPageSizeChange} onPageChange={filePaging.onPageChange} pending={localFiles.isFetching} />}
       </section>
     </div>
   )

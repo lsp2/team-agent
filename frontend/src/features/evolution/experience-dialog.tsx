@@ -16,8 +16,8 @@ const titles = { correct: '记录人工纠正', detail: '查看经验', review: 
 
 export type Mutate = (path: string, body: unknown, label: string, method?: string) => Promise<boolean>
 
-export function ExperienceDialog({ operation, agents, teamAgents, directions, mutate, busy, close }: {
-  operation: Operation; agents: Choice[]; teamAgents: Choice[]; directions: Direction[]
+export function ExperienceDialog({ operation, agents, teamAgents, agentVisibilities, directions, mutate, busy, close }: {
+  operation: Operation; agents: Choice[]; teamAgents: Choice[]; agentVisibilities: ReadonlyMap<string, 'private' | 'team'>; directions: Direction[]
   mutate: Mutate; busy: boolean; close: () => void
 }) {
   const form = useId()
@@ -48,7 +48,7 @@ export function ExperienceDialog({ operation, agents, teamAgents, directions, mu
     if (review) ok = await mutate(base + '/review', { action, content: action === 'approve' ? content : null, note }, '已保存审核结果')
     if (release) ok = await mutate(base + '/team', { ...target, content, source_note: note }, '已提交团队发布申请')
     if (operation.type === 'revise') {
-      const directlyPublished = row?.scope === 'private' && agents.find((agent) => agent.id === row.agent_id)?.visibility === 'private'
+      const directlyPublished = row?.scope === 'private' && agentVisibilities.get(row.agent_id) === 'private'
       ok = await mutate(base + '/candidate', content, directlyPublished ? '已更新版本' : '已提交候选版本', 'PUT')
     }
     if (ok) close()

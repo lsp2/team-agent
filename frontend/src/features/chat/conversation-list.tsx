@@ -127,7 +127,7 @@ export function ConversationList({ sessions, selectedId, runningIds, disabled, o
           }}>
             <Field>
               <FieldLabel htmlFor='chat-session-title'>会话名称 <span className='text-destructive' aria-hidden='true'>*</span></FieldLabel>
-              <Input id='chat-session-title' value={title} required maxLength={128} readOnly={pending}
+              <Input id='chat-session-title' value={title} required maxLength={20} readOnly={pending}
                 onChange={(event) => setTitle(event.target.value)} />
             </Field>
             <DialogFooter>

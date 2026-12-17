@@ -307,6 +307,7 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
   async function loadOlder() {
     if (!sessionId || !before || loadingOlder) return
     const controller = new AbortController()
+    const loadingStartedAt = performance.now()
     olderRequest.current = controller
     setLoadingOlder(true)
     try {
@@ -317,6 +318,8 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
     } catch (error) {
       if (!controller.signal.aborted) toast.error(error instanceof Error ? error.message : '无法加载更早的消息')
     } finally {
+      const remaining = 200 - (performance.now() - loadingStartedAt)
+      if (remaining > 0) await new Promise((resolve) => window.setTimeout(resolve, remaining))
       if (olderRequest.current === controller) {
         olderRequest.current = null
         setLoadingOlder(false)

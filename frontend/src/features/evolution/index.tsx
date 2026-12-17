@@ -115,6 +115,7 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
     ? history.data?.next_offset : jobs.data?.next_offset
   const agentList = agents.data?.items ?? []
   const agentNames = new Map(agentList.map((agent) => [agent.id, agent.name]))
+  const agentVisibilities = new Map<string, 'private' | 'team'>(agentList.map((agent) => [agent.id, agent.visibility]))
   function openUsage(row: Experience) {
     changeTab('records')
     setRecords('usage')
@@ -166,7 +167,7 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
     {tab !== 'settings' && <TablePagination page={offset / pageSize} pageSize={pageSize}
       onPageSizeChange={(size) => { setPageSize(size); setOffset(0) }} hasNext={next != null} pending={active.isFetching}
       onPageChange={page => setOffset(page * pageSize)} />}
-    {operation && <ExperienceDialog operation={operation} agents={agentList}
+    {operation && <ExperienceDialog operation={operation} agents={agentList} agentVisibilities={agentVisibilities}
       teamAgents={agentList.filter((agent) => agent.visibility === 'team')} directions={directions.data?.items ?? []}
       mutate={mutate} busy={mutation.isPending} close={() => setOperation(undefined)} />}
     {learning && <LearningDialog agents={agentList} directions={directions.data?.items ?? []} scope={scope}

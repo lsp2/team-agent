@@ -9,12 +9,22 @@ export interface WorkspaceModule {
   stage: string
 }
 
+export type LocalFileProcessingRecord = {
+  id: string
+  file_name: string
+  summary: string
+  status: 'running' | 'success' | 'failed'
+  started_at: string
+  user: UserIdentity | null
+}
+
 export interface OverviewStatus {
   metrics: Record<'sessions' | 'active_agents' | 'agents' | 'pending_approvals', number>
-  recent_runs: {
-    id: string; status: string; kind: 'chat' | 'automation'; at: string
-    user: UserIdentity | null; agent_name: string; duration_seconds: number | null
-  }[]
+}
+
+export type OverviewWorkRecord = {
+  id: string; status: string; kind: 'chat' | 'automation'; at: string
+  user: UserIdentity | null; agent_name: string; duration_seconds: number | null
 }
 
 export type UsageRange = 'today' | 'yesterday' | '7d' | '30d' | 'month'
@@ -54,6 +64,24 @@ export function useOverviewUsage(scope: string, range: UsageRange) {
     queryKey: ['overview', scope, 'usage', range],
     placeholderData: keepPreviousData,
     queryFn: ({ signal }) => getJson<OverviewUsage>('/overview/usage?range=' + range, signal),
+  })
+}
+
+export function useOverviewWorkRecords(scope: string, range: UsageRange, offset: number, limit: number) {
+  const params = new URLSearchParams({ range, offset: String(offset), limit: String(limit) })
+  return useQuery({
+    queryKey: ['overview', scope, 'work-records', range, offset, limit],
+    staleTime: 0,
+    queryFn: ({ signal }) => getJson<{ items: OverviewWorkRecord[]; total: number }>('/overview/work-records?' + params, signal),
+  })
+}
+
+export function useOverviewLocalFiles(scope: string, range: UsageRange, offset: number, limit: number) {
+  const params = new URLSearchParams({ range, offset: String(offset), limit: String(limit) })
+  return useQuery({
+    queryKey: ['overview', scope, 'local-files', range, offset, limit],
+    staleTime: 0,
+    queryFn: ({ signal }) => getJson<{ items: LocalFileProcessingRecord[]; total: number }>('/overview/local-files?' + params, signal),
   })
 }
 

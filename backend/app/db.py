@@ -79,6 +79,8 @@ class Database:
                     self._migrate_browser_publish_permission(connection)
                     self._retire_duplicate_sharing_actions(connection)
                     initialize_shared_soul(connection)
+                    connection.exec_driver_sql("ALTER TABLE IF EXISTS local_file_processing_records ADD COLUMN IF NOT EXISTS status VARCHAR(16) NOT NULL DEFAULT 'success'")
+                    connection.exec_driver_sql("ALTER TABLE IF EXISTS local_file_processing_records ALTER COLUMN status SET DEFAULT 'running'")
                     connection.exec_driver_sql("ALTER TABLE IF EXISTS browser_extension_jobs ADD COLUMN IF NOT EXISTS kind VARCHAR(16) NOT NULL DEFAULT 'chat'")
                     connection.exec_driver_sql("ALTER TABLE IF EXISTS automation_runs ADD COLUMN IF NOT EXISTS browser_client_id VARCHAR(36)")
                     connection.exec_driver_sql(
