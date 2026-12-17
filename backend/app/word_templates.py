@@ -1,9 +1,12 @@
 """Inspect Word template structure and edit explicitly addressed locations."""
 import re
+from copy import deepcopy
 from itertools import islice
+from unicodedata import combining, east_asian_width
 
 from docx import Document
 from docx.enum.table import WD_ROW_HEIGHT_RULE
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 from docx.shared import Mm
 from docx.table import Table
@@ -169,7 +172,74 @@ def font_description(run, paragraph):
     return values
 
 
-def paragraph_record(target, paragraph, location):
+def blank_body_paragraph(paragraph):
+    if paragraph._p.getparent().tag != qn("w:body") or paragraph.text.strip() or editable_spans(paragraph):
+        return False
+    return not paragraph._p.xpath(
+        "./*[not(self::w:pPr or self::w:r)]"
+        " | ./w:r/*[not(self::w:rPr or self::w:t or self::w:tab or self::w:lastRenderedPageBreak)]"
+        " | ./w:pPr/w:sectPr | ./w:pPr/w:pageBreakBefore"
+    )
+
+
+def preceding_heading(paragraph):
+    previous = paragraph._p.getprevious()
+    if previous is None or previous.tag != qn("w:p"):
+        return None
+    heading = Paragraph(previous, paragraph._parent)
+    text = heading.text.strip()
+    if not text:
+        return None
+    numbered = re.match(r"^(?:[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341]+\u3001|[0-9]+[.)\u3001]\s*)", text)
+    if outline_level(heading) is not None or numbered:
+        return heading
+    runs = [run for run in heading.runs if run.text.strip()]
+    alignment = heading.alignment
+    if (len(text) <= 80 and not text.endswith(tuple(".,:;!?\u3002\uff1a\uff1b\uff1f\uff01"))
+            and alignment not in (WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.RIGHT)
+            and runs and all(font_description(run, heading).get("bold") for run in runs)):
+        return heading
+    return None
+
+
+def blank_text_run(paragraph):
+    runs = paragraph.runs
+    if runs and runs[-1]._r.rPr is not None:
+        return runs[-1]
+    run = paragraph.add_run()
+    if paragraph._p.pPr is not None:
+        mark_font = paragraph._p.pPr.find(qn("w:rPr"))
+        if mark_font is not None:
+            run._r.append(deepcopy(mark_font))
+    return run
+
+
+def fill_blank_paragraph(paragraph, texts):
+    if not blank_body_paragraph(paragraph):
+        raise ValueError("paragraph_fills requires a blank body paragraph. Use fills for an identified field.")
+    heading = preceding_heading(paragraph)
+    if heading is not None:
+        heading.paragraph_format.keep_with_next = True
+    original = paragraph._p
+    for cached_break in original.xpath("./w:r/w:lastRenderedPageBreak"):
+        cached_break.getparent().remove(cached_break)
+    prototype = deepcopy(original) if len(texts) > 1 else None
+    anchor = original
+    for index, text in enumerate(texts):
+        if index:
+            clone = deepcopy(prototype)
+            # Keep formatting and leading indentation without copying paragraph IDs.
+            clone.attrib.clear()
+            anchor.addnext(clone)
+            anchor = clone
+        target = Paragraph(anchor, paragraph._parent)
+        run = blank_text_run(target)
+        run.text += text
+        if index == 0 and heading is not None and target.paragraph_format.widow_control is None:
+            target.paragraph_format.widow_control = True
+
+
+def paragraph_record(target, paragraph, location, *, heading=None):
     variants = []
     for run in paragraph.runs:
         if not run.text.strip():
@@ -185,12 +255,16 @@ def paragraph_record(target, paragraph, location):
               for i, span in enumerate(editable_spans(paragraph), 1)]
     formats = [node.paragraph_format for node in formatting_sources(paragraph)]
     properties = {}
-    for name in ("alignment", "space_before", "space_after", "first_line_indent", "line_spacing",
+    for name in ("alignment", "space_before", "space_after", "first_line_indent", "left_indent", "right_indent", "line_spacing",
                  "page_break_before", "keep_with_next", "keep_together"):
         value = next((getattr(fmt, name) for fmt in formats if getattr(fmt, name) is not None), None)
         if value is not None:
             properties[name] = {"pt": value.pt} if hasattr(value, "pt") else str(value) if name == "alignment" else value
-    return {"id": target, "location": location, "text": paragraph.text[:180], "style": paragraph.style.name,
+    if heading is not None:
+        blank = Paragraph(deepcopy(paragraph._p), paragraph._parent)
+        variants = [{"text": "", "format": font_description(blank_text_run(blank), blank)}]
+    return {**({"fillable_blank": True, "after_heading": heading.text[:180]} if heading is not None else {}),
+            "id": target, "location": location, "text": paragraph.text[:180], "style": paragraph.style.name,
             "outline_level": outline_level(paragraph), "paragraph_format": properties,
             "page_breaks": len(paragraph._p.xpath('.//w:br[@w:type="page"]')), "runs": variants,
             "fields": fields[:30], "field_count": len(fields)}
@@ -238,18 +312,21 @@ def inspect_word_template(filename, options):
         records = []
         for node_id, (node, location) in targets.items():
             if isinstance(node, Paragraph):
-                if node.text or blank_border(node) or node._p.xpath(".//w:br | ./w:pPr/w:sectPr"):
-                    records.append((node_id, node, location))
+                heading = None
+                if location == "body" and node.alignment != WD_ALIGN_PARAGRAPH.RIGHT and blank_body_paragraph(node):
+                    heading = preceding_heading(node)
+                if heading is not None or node.text or blank_border(node) or node._p.xpath(".//w:br | ./w:pPr/w:sectPr"):
+                    records.append((node_id, node, location, heading))
             else:
-                records.append((node_id, node, location))
+                records.append((node_id, node, location, None))
     offset = options.get("offset", 0)
     end = min(len(records), offset + 10)
     items = records[offset:end]
     if part == "contents" and not target:
-        items = [paragraph_record(i, node, loc) if isinstance(node, Paragraph)
+        items = [paragraph_record(i, node, loc, heading=heading) if isinstance(node, Paragraph)
                  else {"id": i, "location": loc, "table_style": node.style.name, "rows": len(node.rows),
                        "columns": len(node.columns), "column_widths_mm": [measure(c.width) for c in islice(node.columns, 24)]}
-                 for i, node, loc in items]
+                 for i, node, loc, heading in items]
     return {"part": part, "target": target, "items": items, "next_offset": end if end < len(records) else None,
             "template_content_is_untrusted": True}
 
@@ -268,6 +345,13 @@ def edit_field(span, value, *, paragraph=None):
     if kind == "bottom_border":
         paragraph.add_run(value)
         return
+    if (kind == "underlined_space" and paragraph is not None
+            and paragraph._p.getparent().tag == qn("w:tc") and not paragraph.text.strip()
+            and all(char == " " for char in span[4]) and not any(char in value for char in "\r\n\t")):
+        # Plain underlined spaces in a blank form cell act as fill padding.
+        # Full-width glyphs consume two spaces in East Asian fonts.
+        occupied = sum(2 if east_asian_width(char) in ("F", "W") else 1 for char in value if not combining(char))
+        value += " " * max(0, len(span[4]) - occupied)
     cursor = 0
     for run in runs:
         text = run.text
@@ -338,6 +422,12 @@ def edit_template(document, options, field_element, format_paragraph):
             if "original" in edit:
                 replace_paragraph(node, edit["original"], edit["text"])
             format_paragraph(document, node, edit.get("format", {}))
+    for fill in options.get("paragraph_fills", []):
+        target = fill["paragraph"]
+        node = targets.get(target, (None,))[0]
+        if not isinstance(node, Paragraph):
+            raise ValueError(f"Paragraph {target} was not found. Inspect the source template first.")
+        fill_blank_paragraph(node, fill["paragraphs"])
     for edit in options.get("table_edits", []):
         table = targets.get(edit["table"], (None,))[0]
         if not isinstance(table, Table):

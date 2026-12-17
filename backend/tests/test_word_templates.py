@@ -48,6 +48,12 @@ def inspection_template(path):
     for index in range(1, 30):
         table.cell(index, 0).text = f"Equipment {index:02}"
         table.cell(index, 1).text = "Passed"
+    heading = document.add_paragraph()
+    heading.add_run("Inspection summary").bold = True
+    placeholder = document.add_paragraph()
+    placeholder.paragraph_format.line_spacing = 1.5
+    placeholder.paragraph_format.left_indent = Mm(7)
+    placeholder.add_run("\t").font.size = Pt(12)
     approval = document.add_paragraph("Approval and sign-off")
     approval.add_run("\tSignature line")
     document.sections[0].footer.paragraphs[0].text = "Internal equipment register"
@@ -85,12 +91,19 @@ def test_inspect_fill_and_paginate_real_word_template(tmp_path):
         layout = await inspect(part="layout")
         assert len(layout["items"]) == 2
         assert (await inspect(target="t1"))["next_offset"] == 10
+        records = list(first["items"])
         while "Approval and sign-off\tSignature line" not in [item.get("text") for item in first["items"]]:
             assert first["next_offset"] is not None
             first = await inspect(offset=first["next_offset"])
+            records.extend(first["items"])
         approval = next(item for item in first["items"] if item.get("text") == "Approval and sign-off\tSignature line")
 
+        blank = next(item for item in records if item.get("fillable_blank"))
+        assert blank["after_heading"] == "Inspection summary"
+        assert blank["paragraph_format"]["line_spacing"] == 1.5
+        assert blank["runs"][0]["format"]["size"] == 12
         args = WordWrite(name="inspection-result.docx", source_file_id=attachment_id,
+                         paragraph_fills=[{"paragraph": blank["id"], "paragraphs": ["First finding", "Second finding"]}],
                          fills=[{"field": field["id"], "text": value} for field, value in
                                 zip(fields, ("East Campus", "Avery", "Jordan", "2026-12-17", "Permit A-17"))],
                          paragraph_edits=[
@@ -126,6 +139,13 @@ def test_inspect_fill_and_paginate_real_word_template(tmp_path):
     assert abs(rows[1].height.mm - 10.5) < .05 and rows[1].height_rule.name == "AT_LEAST"
     assert rows[0]._tr.xpath("./w:trPr/w:tblHeader[@w:val='1']")
     assert all(row._tr.xpath("./w:trPr/w:cantSplit[@w:val='1']") for row in rows)
+    heading, first, second = edited.paragraphs[-5:-2]
+    assert heading.text == "Inspection summary" and heading.paragraph_format.keep_with_next
+    assert [p.text for p in (first, second)] == ["\tFirst finding", "\tSecond finding"]
+    for paragraph in (first, second):
+        assert paragraph.paragraph_format.line_spacing == 1.5
+        assert abs(paragraph.paragraph_format.left_indent.mm - 7) < .05
+        assert paragraph.runs[0].font.size.pt == 12
     assert edited.paragraphs[-2].text == "Approved\tSignature line"
     assert edited.paragraphs[-2].paragraph_format.page_break_before
     assert str(edited.paragraphs[-2].runs[0].font.color.rgb) == "274E42"

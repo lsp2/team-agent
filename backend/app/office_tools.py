@@ -85,7 +85,7 @@ class PowerPointInput(OfficeInput):
 
 
 OFFICE_INPUTS = {
-    "office_read_word": (WordInput, "Read DOCX text, or set mode=template to inspect an uploaded template when the user asks to fill or match its formatting. Use part=contents for paragraph/field IDs, part=styles for named styles, or part=layout for section/page settings. Use next_offset to continue."),
+    "office_read_word": (WordInput, "Read DOCX text, or set mode=template to inspect an uploaded template when the user asks to fill or match its formatting. Use part=contents for paragraph/field IDs and fillable_blank body paragraphs after headings, part=styles for named styles, or part=layout for section/page settings. Use next_offset to continue."),
     "office_read_excel": (ExcelInput, "List XLSX worksheets or read an A1 range of up to 1000 cells. Formula cells show their formulas."),
     "office_read_powerpoint": (PowerPointInput, "Read PPTX slide text, or a single numbered slide with optional speaker notes."),
 }

@@ -145,6 +145,19 @@ class WordParagraphEdit(EditInput):
         return self
 
 
+class WordParagraphFill(EditInput):
+    paragraph: str = Field(pattern=r"^p[1-9][0-9]*$", description="Blank body paragraph ID from template inspection.")
+    paragraphs: list[Annotated[str, StringConstraints(min_length=1, max_length=4000, pattern=r"[^\s]")]] = Field(
+        min_length=1, max_length=30, description="One string per paragraph. The first fills the target; subsequent paragraphs follow it with the same formatting."
+    )
+
+    @model_validator(mode="after")
+    def one_paragraph_per_item(self):
+        if any("\n" in text or "\r" in text for text in self.paragraphs):
+            raise ValueError("Use one paragraphs item per paragraph")
+        return self
+
+
 class WordSectionEdit(EditInput):
     section: int = Field(ge=1, description="1-based section number from template inspection, including cover sections.")
     start: Literal["continuous", "new_page", "odd_page", "even_page"] | None = None
@@ -205,6 +218,7 @@ class WordWrite(OfficeWriteInput):
     title_format_from: str | None = Field(default=None, pattern=r"^p[1-9][0-9]*$", description="Use the formatting of an inspected template paragraph for the new title.")
     fills: list[WordFieldFill] = Field(default_factory=list, max_length=50)
     paragraph_edits: list[WordParagraphEdit] = Field(default_factory=list, max_length=40)
+    paragraph_fills: list[WordParagraphFill] = Field(default_factory=list, max_length=40)
     table_edits: list[WordTableEdit] = Field(default_factory=list, max_length=30)
     section_edits: list[WordSectionEdit] = Field(default_factory=list, max_length=20)
     paragraphs: list[Text] = Field(default_factory=list, max_length=16)
@@ -216,7 +230,7 @@ class WordWrite(OfficeWriteInput):
 
     @model_validator(mode="after")
     def validate_replacements(self):
-        if (self.replacements or self.fills or self.paragraph_edits or self.table_edits) and not self.source_file_id:
+        if (self.replacements or self.fills or self.paragraph_edits or self.paragraph_fills or self.table_edits) and not self.source_file_id:
             raise ValueError("编辑原位内容需要会话中的 Word 文件 ID")
         if not self.source_file_id and (self.title_format_from or any(
             isinstance(block, WordTextBlock) and block.format_from for block in self.blocks
@@ -231,6 +245,12 @@ class WordWrite(OfficeWriteInput):
         if self.paragraph_edits and self.fills and any(item.original is not None and
                 item.paragraph in {fill.field.split(".")[0] for fill in self.fills} for item in self.paragraph_edits):
             raise ValueError("同一段落不可同时替换文字和填写字段")
+        blanks = [item.paragraph for item in self.paragraph_fills]
+        if len(blanks) != len(set(blanks)):
+            raise ValueError("Specify each blank paragraph only once")
+        other_targets = {item.paragraph for item in self.paragraph_edits} | {item.field.split(".")[0] for item in self.fills}
+        if set(blanks) & other_targets:
+            raise ValueError("paragraph_fills cannot target the same paragraph as fills or paragraph_edits")
         if self.source_file_id and (self.cover or self.toc):
             raise ValueError("当前仅支持为新建文档插入独立封面与目录")
         return self
@@ -285,7 +305,7 @@ class PowerPointWrite(OfficeWriteInput):
 
 OFFICE_WRITE_INPUTS = {
     "office_write_word": (WordWrite, "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                          "Create a downloadable DOCX or edit a copy via source_file_id. For template work, inspect with office_read_word mode=template when needed, then use fills, paragraph_edits, table_edits and section_edits with returned IDs. Keep template settings unless explicitly requested. Adding title/blocks appends content; use paragraph_edits to change an existing title in place. Use format_from or title_format_from to reuse inspected heading formatting, including headings manually formatted in the template. Do not set built-in Heading/Title styles by default. Set outline level separately. Use page_break_before for an existing paragraph and section_break for a new section."),
+                          "Create a downloadable DOCX or edit a copy via source_file_id. For template work, inspect with office_read_word mode=template when needed, then use the returned IDs. Use paragraph_fills on fillable_blank body paragraphs to insert one or more paragraphs in place under the existing heading. Use fills for cover fields and other identified placeholders. Use paragraph_edits, table_edits and section_edits for targeted changes. Keep template settings unless explicitly requested. Adding title/blocks appends content; use paragraph_edits to change an existing title in place. Use format_from or title_format_from to reuse inspected heading formatting, including headings manually formatted in the template. Do not set built-in Heading/Title styles by default. Set outline level separately. Use page_break_before for an existing paragraph and section_break for a new section."),
     "office_write_excel": (ExcelWrite, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                            "Create an Excel workbook or edit a conversation XLSX. Write one or more cell ranges and add missing worksheets. Returns a downloadable XLSX."),
     "office_write_powerpoint": (PowerPointWrite, "application/vnd.openxmlformats-officedocument.presentationml.presentation",

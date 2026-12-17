@@ -361,6 +361,9 @@ def write_word_layout(filename, options):
     if "repeat_table_headers" in layout:
         for table in document.tables:
             repeat_header(table, layout["repeat_table_headers"])
+    template_paragraphs = {} if options["creating"] else {
+        id_: node for id_, (node, _) in word_targets(document).items() if isinstance(node, Paragraph)
+    }
     edit_template(document, options, field_element, format_paragraph)
     configure_body_style(document, layout)
     front_sections = 0
@@ -373,9 +376,6 @@ def write_word_layout(filename, options):
         document.add_section(WD_SECTION.NEW_PAGE)
         front_sections += 1
 
-    template_paragraphs = {} if options["creating"] else {
-        id_: node for id_, (node, _) in word_targets(document).items() if isinstance(node, Paragraph)
-    }
     if title := options.get("title"):
         title_options = {**options.get("title_format", {}), "format_from": options.get("title_format_from")}
         append_text(document, title, title_options, level=1, template_paragraphs=template_paragraphs)

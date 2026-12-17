@@ -41,7 +41,10 @@ def test_formal_word_document_has_separate_cover_and_index_and_numbered_body():
     assert body.page_width > body.page_height
     assert document.styles["Normal"].font.name == "宋体"
     assert document.styles["Normal"].paragraph_format.line_spacing == 1.5
-    assert any(paragraph.style.name == "Heading 2" for paragraph in document.paragraphs)
+    from app.word_templates import outline_level
+    heading = next(paragraph for paragraph in document.paragraphs if paragraph.text == "\u9a8c\u6536\u8bb0\u5f55")
+    assert outline_level(heading) == 2
+    assert not heading.style.style_id.startswith("Heading")
     assert document.tables[0].rows[0]._tr.xpath("./w:trPr/w:tblHeader")
     assert document._element.xpath(".//w:instrText")[0].text.strip().startswith("TOC")
     assert document.settings._element.xpath("./w:updateFields")[0].get(qn("w:val")) == "true"
