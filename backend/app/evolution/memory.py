@@ -34,7 +34,7 @@ POLITE_RULE = re.compile(r"^(?:我(?:喜欢|不喜欢|偏好|习惯|希望|讨�
 SENSITIVE_RULE = re.compile(
     r"(?i)(?:密码|口令|验证码|访问令牌|api[_ -]?key|password|access[_ -]?token)\s*(?:是|为|[:：=])\s*\S"
 )
-BEFORE_RULE = re.compile(r"^(?:以下|下面|这条|这个)?\s*(?:规则|偏好|要求|经验)?\s*[:：\n]\s*")
+BEFORE_RULE = re.compile(r"^(?:以下|下面|这条|这个)?\s*(?:规则|偏好|要求|经验)?\s*[:：，,、\n]+\s*")
 ENGLISH_PREFIX = re.compile(r"^(?:rule\s*)?[:：]\s*", re.IGNORECASE)
 ALWAYS = re.compile(r"始终|每次|每轮|永远|任何时候|所有回复|一直|\balways\b|\bevery (?:reply|time|turn)\b", re.IGNORECASE)
 

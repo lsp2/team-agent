@@ -413,6 +413,9 @@ def delete_agent(agent_id: str, request: Request, principal: Writer, version: An
             status = 202
         else:
             cancel_publication(session, principal, "agent", row.id)
+            from app.evolution.service import delete_agent_data
+
+            delete_agent_data(session, row.tenant_id, row.id)
             session.delete(row)
             status = 204
         session.commit()
@@ -492,6 +495,9 @@ def apply_agent_decision(session, approval, approved, *, request=None):
     elif approval.action == "delete":
         if approved:
             reject_member_change(session, row)
+            from app.evolution.service import delete_agent_data
+
+            delete_agent_data(session, row.tenant_id, row.id)
             session.delete(row)
         return
     else:

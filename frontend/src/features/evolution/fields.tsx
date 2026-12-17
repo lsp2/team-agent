@@ -5,7 +5,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea'
 import { type Content } from './api'
 
-export type Choice = { id: string; name: string }
+export type Choice = { id: string; name: string; visibility?: 'private' | 'team' }
 
 export function Picker({ label, value, set, items, required, disabled, placeholder }: {
   label: string; value: string; set: (value: string) => void; items: Choice[]

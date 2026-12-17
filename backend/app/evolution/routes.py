@@ -158,10 +158,15 @@ def revise(id_: str, payload: Content, request: Request, principal: Writer):
         if item.draft and not item.decision:
             raise HTTPException(409, "已有正在审核的版本")
         revision = db.get(Revision, (item.id, item.version)) if item.version else None
-        item.draft_source = item.draft_source or (revision.source if revision else {})
-        item.draft, item.decision, item.updated_at = payload.model_dump(), None, now()
-        if not item.version:
-            item.status = "pending"
+        source = item.draft_source or (revision.source if revision else {})
+        agent = get_agent(db, principal, item.agent_id)
+        if item.scope == "private" and agent.visibility == "private":
+            publish_revision(db, item, payload.model_dump(), source, principal.user_id)
+        else:
+            item.draft_source = source
+            item.draft, item.decision, item.updated_at = payload.model_dump(), None, now()
+            if not item.version:
+                item.status = "pending"
         record(db, request, action="evolution.update", kind="变更", target_type="evolution",
                target_id=item.id, target_name=payload.title, changes={"version": item.version})
         return {"id": item.id}

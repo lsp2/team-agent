@@ -131,7 +131,8 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
       {confirming && !confirming.withdraw_approval_id && <DeleteConfirmation
         title={isTemplate(confirming.visibility) ? '删除模板' : '删除智能体'}
         name={confirming.name}
-        consequence={confirming.delete_mode === 'approval' ? '管理员通过审核后删除此团队版。' : '删除后无法恢复。'}
+        consequence={(confirming.delete_mode === 'approval' ? '管理员通过审核后删除此团队版。' : '删除后无法恢复。') +
+          (isTemplate(confirming.visibility) ? '' : '该智能体的长期记忆也会一并删除。')}
         close={() => setConfirming(undefined)} remove={() => remove(confirming)} />}
       {mode && (
         <AgentConfigSheet mode={mode} scope={scope} canWrite={canWrite}

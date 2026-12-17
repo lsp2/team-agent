@@ -233,7 +233,7 @@ function ExperienceTable({ rows, review, canWrite, canShare, busy, mutate, open,
             <span className='text-xs text-muted-foreground'>v{row.version}</span></div>}</TableCell>
         <TableCell className='whitespace-nowrap tabular-nums'><time dateTime={row.updated_at}>{formatTableDate(row.updated_at)}</time></TableCell>
         <TableCell><TableRowActions name={row.content.title} configureLabel={reviewable ? '审核经验' : '查看详情'}
-          configure={reviewable ? () => open({ type: 'review', row }) : detail} actions={actions} /></TableCell>
+          configure={review ? (reviewable ? () => open({ type: 'review', row }) : detail) : undefined} actions={actions} /></TableCell>
       </TableRow>
     })}
   </DataTable>

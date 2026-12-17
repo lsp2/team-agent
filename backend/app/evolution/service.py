@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 from xml.sax.saxutils import escape
 
 from fastapi import HTTPException
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, case, delete, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.agents_domain.models import now
@@ -23,6 +23,29 @@ ALWAYS_TERM = "_evolution_always_"
 FOOD_PREFERENCE_QUERY = re.compile(r"吃什么|[早午晚]饭|[早午晚]餐|口味|忌口")
 SETTINGS_KEY = ("evolution", "defaults")
 BUDGETS = {"compact": (1, 256), "standard": (3, 768), "full": (5, 1500)}
+
+
+def delete_agent_data(db, tenant_id: str, agent_id: str) -> None:
+    """Delete evolution records owned by an agent before removing its definition."""
+    from .models import LearningJob
+
+    # Remove/lock learning jobs first. An active worker may finish a candidate while
+    # this delete waits; removing experiences afterward prevents a late orphan.
+    db.execute(delete(LearningJob).where(
+        LearningJob.tenant_id == tenant_id, LearningJob.agent_id == agent_id,
+    ))
+    experience_ids = select(Experience.id).where(
+        Experience.tenant_id == tenant_id, Experience.agent_id == agent_id,
+    )
+    db.execute(delete(Term).where(Term.experience_id.in_(experience_ids)))
+    db.execute(delete(Revision).where(Revision.experience_id.in_(experience_ids)))
+    db.execute(delete(Usage).where(
+        Usage.tenant_id == tenant_id,
+        or_(Usage.agent_id == agent_id, Usage.experience_id.in_(experience_ids)),
+    ))
+    db.execute(delete(Experience).where(
+        Experience.tenant_id == tenant_id, Experience.agent_id == agent_id,
+    ))
 
 
 def settings(db, tenant):
@@ -65,6 +88,8 @@ def candidate(db, principal, agent, direction, content, source, *, scope="privat
                      draft=content, draft_source=source)
     db.add(row)
     db.flush()
+    if agent.visibility == "private":
+        publish_revision(db, row, content, source, principal.user_id)
     return row
 
 

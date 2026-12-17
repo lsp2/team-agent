@@ -47,7 +47,10 @@ export function ExperienceDialog({ operation, agents, teamAgents, directions, mu
     if (operation.type === 'correct') ok = await mutate('/corrections', { ...target, content }, '已提交审核')
     if (review) ok = await mutate(base + '/review', { action, content: action === 'approve' ? content : null, note }, '已保存审核结果')
     if (release) ok = await mutate(base + '/team', { ...target, content, source_note: note }, '已提交团队发布申请')
-    if (operation.type === 'revise') ok = await mutate(base + '/candidate', content, '已提交候选版本', 'PUT')
+    if (operation.type === 'revise') {
+      const directlyPublished = row?.scope === 'private' && agents.find((agent) => agent.id === row.agent_id)?.visibility === 'private'
+      ok = await mutate(base + '/candidate', content, directlyPublished ? '已更新版本' : '已提交候选版本', 'PUT')
+    }
     if (ok) close()
   }
 

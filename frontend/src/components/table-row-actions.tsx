@@ -6,16 +6,16 @@ type MenuAction = { label: string; run: () => void }
 
 export function TableRowActions({ name, configure, configureLabel = '配置', actions, remove, locked = false }: {
   name: string
-  configure: () => void
+  configure?: () => void
   configureLabel?: string
   actions: MenuAction[]
   remove?: () => void
   locked?: boolean
 }) {
   return <div className='flex justify-end gap-1'>
-    <Button type='button' variant='outline' size='icon-sm' title={configureLabel} aria-label={configureLabel + ' ' + name} onClick={configure} disabled={locked}>
+    {configure && <Button type='button' variant='outline' size='icon-sm' title={configureLabel} aria-label={configureLabel + ' ' + name} onClick={configure} disabled={locked}>
       <Settings2 aria-hidden='true' />
-    </Button>
+    </Button>}
     {(locked || actions.length > 0) && <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button type='button' variant='outline' size='icon-sm' title='更多' aria-label={'更多操作 ' + name} disabled={locked}>
