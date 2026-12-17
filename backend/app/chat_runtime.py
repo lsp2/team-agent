@@ -651,8 +651,10 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                             raise HTTPException(502, "模型本轮生成的文件内容超出总长度限制")
                         try:
                             arguments = SaveFileInput.model_validate_json(raw_args)
-                        except ValidationError:
-                            result = {"error": "请输入支持的文件名，以及 UTF-8 文本或当前会话的已生成文件 ID"}
+                        except ValidationError as exc:
+                            details = "; ".join(f"{'.'.join(map(str, error['loc']))}: {error['msg']}" for error in exc.errors(include_input=False))
+                            result = {"error": "文件保存参数无效：" + details[:1200],
+                                      "hint": "文本使用 name+content；插件 ZIP 使用 name（.zip）+entries（每项 path、content），不要同时传 content/source_file_id。"}
                         else:
                             result = await save_file(arguments)
                     elif call["function"]["name"] in names and call["function"]["name"] in ("list_knowledge_libraries", "search_knowledge"):

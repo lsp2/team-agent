@@ -23,7 +23,14 @@ class ConversationSkill:
 
 @lru_cache(maxsize=1)
 def _connector_skill_content() -> str:
-    return Path(__file__).with_name("connector-development.md").read_text(encoding="utf-8")
+    base = Path(__file__).parent
+    instructions = (base / "connector-development.md").read_text(encoding="utf-8")
+    template = base / "connector-template"
+    examples = []
+    for path in sorted(template.iterdir()):
+        language = "json" if path.suffix == ".json" else "html" if path.suffix == ".html" else "javascript"
+        examples.append(f"### {path.name}\n```{language}\n{path.read_text(encoding='utf-8')}\n```")
+    return instructions + "\n\n" + "\n\n".join(examples)
 
 
 def connector_skill(tenant_id: str) -> ConversationSkill:

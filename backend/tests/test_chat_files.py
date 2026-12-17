@@ -1,7 +1,7 @@
 from datetime import timedelta
 from io import BytesIO
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -78,6 +78,22 @@ def test_save_file_is_durable_idempotent_and_scoped(tmp_path):
                              SaveFileInput(name="副本.md", source_file_id=created["id"]))
     assert copy["size"] == created["size"]
 
+    # A connector is published through the same durable session/personal-file path.
+    from app.chat_files import ArchiveEntry
+    from app.custom_connectors import read_catalog
+    entries = connector_sources()
+    package_args = SaveFileInput(name="connector-1.0.0.zip", entries=[ArchiveEntry(**entry) for entry in entries])
+    package = save_session_file(database, store, authorize, session_id, turn_id, package_args)
+    assert package["content_type"] == "application/zip"
+    assert save_session_file(database, store, authorize, session_id, turn_id, package_args) == package
+    with database.session() as db:
+        from app.personal_files.entries import origin_entry
+        from app.personal_files.sources import chat_origin
+        entry = origin_entry(db, caller, chat_origin(session_id, package["id"]))
+        assert entry is not None and entry.name == package["name"]
+        upload = db.get(Upload, UUID(package["id"]))
+        assert read_catalog(sdk.objects[upload.object_key], "1.0.0").id == "example_echo"
+
     checks = 0
 
     def revoke_during_save(db):
@@ -99,3 +115,44 @@ def test_save_file_is_durable_idempotent_and_scoped(tmp_path):
     assert key in sdk.objects
     assert expire_batch(database, store) == 1
     assert key not in sdk.objects
+
+
+def connector_sources():
+    from pathlib import Path
+    template = Path(__file__).parents[1] / "app/skills_domain/builtins/connector-template"
+    return [{"path": path.name, "content": path.read_text().replace("__BUILD_ID__", "a" * 32)
+             .replace("__CONNECTOR_ID__", "example_echo")} for path in sorted(template.iterdir())]
+
+
+def test_connector_archive_rejects_incomplete_package():
+    from app.chat_files import ArchiveEntry, connector_archive
+    entries = [ArchiveEntry(**entry) for entry in connector_sources() if entry["path"] != "content.js"]
+    with pytest.raises(HTTPException, match="引用文件缺失"):
+        connector_archive(entries)
+    entries = [ArchiveEntry(**entry) for entry in connector_sources() if entry["path"] != "team-agent-connector.json"]
+    with pytest.raises(HTTPException):
+        connector_archive(entries)
+
+
+@pytest.mark.parametrize("path", ["../background.js", "/background.js", "a\\b.js", "a//b.js", "a/./b.js"])
+def test_connector_entry_rejects_unsafe_paths(path):
+    from app.chat_files import ArchiveEntry
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        ArchiveEntry(path=path, content="source")
+
+
+def test_connector_save_has_unambiguous_input_and_bundled_guidance():
+    from app.chat_files import SaveFileInput
+    from app.skills_domain.builtins import connector_skill
+    from pydantic import ValidationError
+    sources = connector_sources()
+    with pytest.raises(ValidationError):
+        SaveFileInput(name="plugin.zip", content="fake ZIP", entries=sources)
+    with pytest.raises(ValidationError):
+        SaveFileInput(name="plugin.zip", entries=[sources[0], sources[0]])
+    guidance = connector_skill("test").content
+    assert "save_session_file" in guidance
+    for source in sources:
+        assert "### " + source["path"] in guidance
+    assert "当前会话目录" in guidance

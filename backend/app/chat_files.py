@@ -4,6 +4,7 @@ from hashlib import sha256
 from io import BytesIO
 import json
 from pathlib import PurePath
+from zipfile import ZIP_DEFLATED, ZipFile
 import re
 from uuid import NAMESPACE_URL, UUID, uuid5
 
@@ -35,15 +36,43 @@ def valid_file_name(name, extensions):
             and not WINDOWS_RESERVED_NAME.match(name))
 
 
+class ArchiveEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(min_length=1, max_length=200, description="Relative ZIP path, e.g. background.js; no parent traversal.")
+    content: str = Field(max_length=64 * 1024, description="Complete UTF-8 source; never base64 or placeholders.")
+
+    @model_validator(mode="after")
+    def check_path(self):
+        parts = self.path.split("/")
+        if (any(part in ("", ".", "..") for part in parts)
+                or any(not valid_file_name(part + ".txt", {".txt"}) for part in parts)):
+            raise ValueError("ZIP entries need safe relative paths")
+        return self
+
+
 class SaveFileInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    name: str = Field(min_length=1, max_length=128, description="File name ending in .txt, .md, .csv, .tsv or .json.")
+    name: str = Field(min_length=1, max_length=128, description="File name ending in .txt, .md, .csv, .tsv, .json; use .zip for a connector package.")
     content: str | None = Field(default=None, max_length=MAX_FILE_BYTES, description="UTF-8 text, at most 16 KiB.")
     source_file_id: UUID | None = Field(default=None, description="Instead of text, use the ID of an existing generated file in this conversation.")
 
+    entries: list[ArchiveEntry] | None = Field(default=None, min_length=2, max_length=64,
+        description="For connector .zip only: all source files as {path, content}. Include manifest.json and team-agent-connector.json at root. Server builds and validates the ZIP, then saves it in the current session folder in personal files.")
+
     @model_validator(mode="after")
     def check_file(self):
+        if PurePath(self.name).suffix.lower() == ".zip":
+            if not valid_file_name(self.name, {".zip"}) or not self.entries or self.content is not None or self.source_file_id is not None:
+                raise ValueError("For .zip provide name and entries only; no content/source_file_id")
+            if len({entry.path for entry in self.entries}) != len(self.entries):
+                raise ValueError("ZIP entry paths must be unique")
+            if sum(len(entry.content.encode("utf-8")) for entry in self.entries) > 80 * 1024:
+                raise ValueError("Connector source exceeds 80 KiB")
+            return self
+        if self.entries is not None:
+            raise ValueError("entries requires a .zip file name")
         if not valid_file_name(self.name, CONTENT_TYPES):
             raise ValueError("Invalid file name")
         if (self.content is None) == (self.source_file_id is None):
@@ -56,13 +85,44 @@ SAVE_FILE_TOOL = {
     "function": {
         "name": SAVE_FILE_NAME,
         "description": (
-            "Save a small text file to the current conversation so the user can preview and download it. "
+            "Save a text file or a complete Chrome connector ZIP into personal files, in the CURRENT conversation folder. "
+            "For a connector use name='plugin-1.0.0.zip' and entries=[{path:'manifest.json',content:'...'}, ...]; "
+            "supply all source files, not base64, local paths or a shell command. The server packs and validates it. "
             "When asked to save or generate a downloadable text file, call this tool. "
             "Reply with the name returned by the tool. Identical saves in the same turn reuse the file."
         ),
         "parameters": SaveFileInput.model_json_schema(),
     },
 }
+
+
+def connector_archive(entries):
+    """Build a source-only connector package, without executing model-generated code."""
+    from .custom_connectors import read_catalog
+
+    sources = {entry.path: entry.content for entry in entries}
+    try:
+        manifest = json.loads(sources["manifest.json"])
+        version = manifest["version"]
+        paths = [manifest.get("background", {}).get("service_worker")]
+        popup = manifest.get("action", {}).get("default_popup")
+        if popup:
+            paths.append(popup)
+        for script in manifest.get("content_scripts", []):
+            paths.extend(script.get("js", []))
+            paths.extend(script.get("css", []))
+        paths.extend(manifest.get("icons", {}).values())
+        if any(path not in sources for path in paths):
+            raise ValueError("Manifest references a missing file")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise HTTPException(422, "插件清单无效或引用文件缺失；请补齐 manifest.json、版本号及其引用的文件") from None
+    output = BytesIO()
+    with ZipFile(output, "w", ZIP_DEFLATED) as bundle:
+        for path, content in sources.items():
+            bundle.writestr(path, content.encode("utf-8"))
+    data = output.getvalue()
+    read_catalog(data, version)
+    return data
 
 
 def saved_file_view(file):
@@ -106,6 +166,9 @@ def file_content(database, store, authorize, source_prefix, args, content_type):
 
 
 def save_session_file(database, store, authorize, session_id, turn_id, args):
+    if args.entries is not None:
+        data = connector_archive(args.entries)
+        return publish_session_file(database, store, authorize, session_id, turn_id, args.name, "application/zip", data)
     content_type = CONTENT_TYPES[PurePath(args.name).suffix.lower()]
     data = file_content(database, store, authorize, f"{CHAT_FILE_PREFIX}{session_id}/", args, content_type)
     return publish_session_file(database, store, authorize, session_id, turn_id, args.name, content_type, data)
