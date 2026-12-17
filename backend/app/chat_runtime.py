@@ -554,7 +554,13 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
         if answer_filter.blocked and not calls:
             if not recovery_used and budget_timeout(remaining, 2) != 0:
                 recovery_used = True
-                final_reason = TOOL_FORMAT_RECOVERY
+                if can_call and any(name in names for name in OFFICE_WRITE_INPUTS):
+                    messages.append({"role": "user", "content": (
+                        "上一条写在正文中的工具调用没有执行。若需要处理文件，请通过已声明的 Office 工具发出结构化调用，"
+                        "参数使用工具 schema 中的 JSON 字段。请勿在正文输出工具协议。"
+                    )})
+                else:
+                    final_reason = TOOL_FORMAT_RECOVERY
                 yield "trace", {
                     "id": "tool-format", "kind": "tool", "status": "failed",
                     "title": "模型工具调用格式无效", "detail": BLOCKED_TOOL_NOTE,
@@ -662,8 +668,11 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                             arguments = schema.model_validate_json(raw_args)
                         except ValidationError as exc:
                             result = office_validation_failure(exc)
+                            result["hint"] = "按字段路径修正后重试。name 要含对应扩展名；source_file_id 使用附件 ID；填空字段使用模板检查返回的 ID。"
                         else:
                             result = await write_office(office_name, arguments)
+                            if result.get("error"):
+                                result["hint"] = "本次改动未保存。可以检查当前附件，仅修正失败的操作后重试。"
                     elif call["function"]["name"] == SAVE_FILE_NAME and SAVE_FILE_NAME in names:
                         raw_args = call["function"]["arguments"]
                         save_argument_budget -= len(raw_args)

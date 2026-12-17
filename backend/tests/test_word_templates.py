@@ -48,7 +48,8 @@ def inspection_template(path):
     for index in range(1, 30):
         table.cell(index, 0).text = f"Equipment {index:02}"
         table.cell(index, 1).text = "Passed"
-    document.add_paragraph("Approval and sign-off")
+    approval = document.add_paragraph("Approval and sign-off")
+    approval.add_run("\tSignature line")
     document.sections[0].footer.paragraphs[0].text = "Internal equipment register"
     document.save(path)
 
@@ -84,17 +85,17 @@ def test_inspect_fill_and_paginate_real_word_template(tmp_path):
         layout = await inspect(part="layout")
         assert len(layout["items"]) == 2
         assert (await inspect(target="t1"))["next_offset"] == 10
-        while "Approval and sign-off" not in [item.get("text") for item in first["items"]]:
+        while "Approval and sign-off\tSignature line" not in [item.get("text") for item in first["items"]]:
             assert first["next_offset"] is not None
             first = await inspect(offset=first["next_offset"])
-        approval = next(item for item in first["items"] if item.get("text") == "Approval and sign-off")
+        approval = next(item for item in first["items"] if item.get("text") == "Approval and sign-off\tSignature line")
 
         args = WordWrite(name="inspection-result.docx", source_file_id=attachment_id,
                          fills=[{"field": field["id"], "text": value} for field, value in
                                 zip(fields, ("East Campus", "Avery", "Jordan", "2026-12-17", "Permit A-17"))],
                          paragraph_edits=[
                              {"paragraph": title["id"], "original": title["text"], "text": "Equipment Inspection Report"},
-                             {"paragraph": approval["id"], "format": {"page_break_before": True, "color": "274E42", "bold": True}},
+                             {"paragraph": approval["id"], "original": "Approval and sign-off", "text": "Approved", "format": {"page_break_before": True, "color": "274E42", "bold": True}},
                          ],
                          table_edits=[
                              {"table": table["id"], "rows": [1], "row_height_mm": 12, "height_rule": "exact",
@@ -125,6 +126,7 @@ def test_inspect_fill_and_paginate_real_word_template(tmp_path):
     assert abs(rows[1].height.mm - 10.5) < .05 and rows[1].height_rule.name == "AT_LEAST"
     assert rows[0]._tr.xpath("./w:trPr/w:tblHeader[@w:val='1']")
     assert all(row._tr.xpath("./w:trPr/w:cantSplit[@w:val='1']") for row in rows)
+    assert edited.paragraphs[-2].text == "Approved\tSignature line"
     assert edited.paragraphs[-2].paragraph_format.page_break_before
     assert str(edited.paragraphs[-2].runs[0].font.color.rgb) == "274E42"
     assert edited.sections[0].footer.paragraphs[0].text == "Internal equipment register"

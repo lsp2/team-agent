@@ -285,15 +285,34 @@ def edit_field(span, value, *, paragraph=None):
 
 
 def replace_paragraph(paragraph, old, text):
-    runs = paragraph.runs
-    if not runs or any(node.tag not in {qn("w:r"), qn("w:pPr")} for node in paragraph._p):
-        raise ValueError("该段落含特殊对象，请定位具体可填写字段")
-    if any(node.tag not in {qn("w:rPr"), qn("w:t")} for run in runs for node in run._r):
-        raise ValueError("该段落含域、制表位或换行，请定位具体可填写字段")
-    original = "".join(run.text for run in runs)
-    if not old or original.count(old) != 1:
-        raise ValueError("原文字必须在选定段落内唯一匹配")
-    start = original.index(old)
+    groups = []
+    runs = []
+    field_depth = 0
+    for child in paragraph._p:
+        if child.tag == qn("w:pPr"):
+            continue
+        markers = child.findall(qn("w:fldChar"))
+        for marker in markers:
+            kind = marker.get(qn("w:fldCharType"))
+            if kind == "begin":
+                field_depth += 1
+            elif kind == "end":
+                field_depth = max(0, field_depth - 1)
+        if (child.tag == qn("w:r") and not markers and not field_depth
+                and all(node.tag in (qn("w:rPr"), qn("w:t")) for node in child)):
+            runs.append(Run(child, paragraph))
+        elif runs:
+            groups.append(runs)
+            runs = []
+    if runs:
+        groups.append(runs)
+    candidates = []
+    for group in groups:
+        original = "".join(run.text for run in group)
+        candidates.extend((group, match.start()) for match in re.finditer(re.escape(old), original))
+    if len(candidates) != 1:
+        raise ValueError("待替换文字需在该段普通文字中唯一匹配。若跨越域或制表位，请拆分文字范围或使用字段 ID。")
+    runs, start = candidates[0]
     edit_field((runs, start, start + len(old), "marker", old), text)
 
 

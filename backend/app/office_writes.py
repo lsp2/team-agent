@@ -380,7 +380,7 @@ async def build_office_file(store, source, args):
                 async with office_mcp_session(workdir, commands, output_limit=MAX_WORKBOOK_BYTES) as session:
                     async def invoke(name, **kwargs):
                         return await mcp_office_call(
-                            session, name, path.name, error_message="Office 编辑失败，请检查文件和编辑范围", **kwargs,
+                            session, name, path.name, error_message=f"Office 操作 {name} 未完成。请检查附件是否可读，以及该操作涉及的元素和参数范围。", **kwargs,
                         )
 
                     await writer(invoke, args, source is None)
