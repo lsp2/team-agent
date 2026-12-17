@@ -34,7 +34,7 @@ class MemoryObjects:
 
 def test_save_file_is_durable_idempotent_and_scoped(tmp_path):
     from app.chat import read_session_references, read_uploads, FileReference
-    from app.chat_files import SaveFileInput, save_session_file
+    from app.chat_files import SaveFileInput, replace_current_session_file, save_session_file
 
     app, _, engine = make_client(tmp_path)
     for table in (ChatSession, ChatTurn, Upload):
@@ -93,6 +93,21 @@ def test_save_file_is_durable_idempotent_and_scoped(tmp_path):
         assert entry is not None and entry.name == package["name"]
         upload = db.get(Upload, UUID(package["id"]))
         assert read_catalog(sdk.objects[upload.object_key], "1.0.0").id == "example_echo"
+
+    with database.session() as db:
+        source = db.get(ChatTurn, turn_id).attachments[0]
+        count = len(db.get(ChatTurn, turn_id).attachments)
+    edited = replace_current_session_file(database, store, authorize, session_id, turn_id,
+                                          source, "text/markdown", b"Revised document")
+    assert edited["id"] == created["id"]
+    with database.session() as db:
+        attachments = db.get(ChatTurn, turn_id).attachments
+        assert len(attachments) == count
+        assert sdk.objects[attachments[0]["key"]] == b"Revised document"
+        assert db.get(Upload, UUID(edited["id"])).object_key == attachments[0]["key"]
+    with pytest.raises(HTTPException, match="文件已发生变化"):
+        replace_current_session_file(database, store, authorize, session_id, turn_id,
+                                     source, "text/markdown", b"Stale revision")
 
     checks = 0
 

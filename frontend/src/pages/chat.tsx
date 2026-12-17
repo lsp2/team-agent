@@ -413,8 +413,16 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
           })
         } else if (event.type === 'file') {
           if (streamedTurn && !abort.signal.aborted) openGeneratedFiles(id, streamedTurn.id, [event.file])
-          updateLive(id, (turn) => turn && !turn.files.some((file) => file.id === event.file.id) ?
-            { ...turn, files: [...turn.files, event.file] } : turn)
+          updateLive(id, (turn) => turn ? {
+            ...turn,
+            files: turn.files.some((file) => file.id === event.file.id)
+              ? turn.files.map((file) => file.id === event.file.id ? event.file : file)
+              : [...turn.files, event.file],
+          } : turn)
+          void client.invalidateQueries({ queryKey: ['protected-file-preview'], predicate: (query) =>
+            query.queryKey.includes(chatApi.fileUrl(id, streamedTurn?.id ?? '', event.file.id)),
+          })
+          void client.invalidateQueries({ queryKey: ['personal-files', 'conversation', id] }, { cancelRefetch: false })
         } else if (event.type === 'question') {
           updateLive(id, (turn) => {
             if (!turn) return turn

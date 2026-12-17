@@ -6,7 +6,7 @@ import json
 from pathlib import PurePath
 from zipfile import ZIP_DEFLATED, ZipFile
 import re
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -233,4 +233,52 @@ def publish_generated_file(database, store, authorize, prefix, run_id, name, con
             row.status, row.etag = "completed", stored.etag
             db.flush()
             publish(db, principal, context, row, entry)
+    return saved_file_view(entry)
+
+
+def replace_current_session_file(database, store, authorize, session_id, turn_id, source, content_type, data):
+    """Stage revised bytes, then publish them under the current turn's existing attachment ID."""
+    from .personal_files.entries import lock_tree, origin_entry
+    from .personal_files.sources import chat_origin
+
+    if not store.available or store._client is None:
+        raise HTTPException(503, "文件存储暂时不可用")
+    file_id = UUID(source["id"])
+    staged_id = uuid4()
+    prefix = f"{CHAT_FILE_PREFIX}{session_id}/{turn_id}/"
+    object_key = prefix + str(staged_id)
+
+    def previous(db, principal, turn):
+        lock_tree(db, principal)
+        item = next((item for item in turn.attachments if item.get("id") == str(file_id)
+                     and item.get("origin") == "generated"), None)
+        entry = origin_entry(db, principal, chat_origin(session_id, file_id))
+        row = db.get(Upload, file_id, with_for_update=True)
+        if (not item or not row or row.status != "completed" or row.object_key != source["key"]
+                or not row.object_key.startswith(prefix)
+                or (row.tenant_id, row.user_id) != (principal.tenant_id, principal.user_id)
+                or (entry is not None and entry.deleted_at is not None)):
+            raise HTTPException(409, "文件已发生变化，请重新选择或读取文件")
+        return row
+
+    with database.session() as db, db.begin():
+        principal, turn = authorize(db)
+        row = previous(db, principal, turn)
+        db.add(Upload(id=staged_id, request_id=staged_id, tenant_id=principal.tenant_id, user_id=principal.user_id,
+                      name=row.name, size=len(data), content_type=content_type, status="saving",
+                      object_key=object_key, expires_at=now() + UPLOAD_TTL))
+    with object_storage_errors():
+        stored = store._client.put_object(store.bucket, object_key, BytesIO(data), len(data), content_type=content_type)
+    with database.session() as db, db.begin():
+        principal, turn = authorize(db)
+        row = previous(db, principal, turn)
+        staged = db.get(Upload, staged_id, with_for_update=True)
+        if staged is None or staged.status != "saving":
+            raise HTTPException(409, "文件修订已过期")
+        staged.object_key, staged.size, staged.etag = row.object_key, row.size, row.etag
+        staged.status, staged.expires_at = "deleting", now() + UPLOAD_TTL
+        row.object_key, row.size, row.etag = object_key, len(data), stored.etag
+        entry = {"id": str(file_id), "name": row.name, "key": object_key,
+                 "size": len(data), "content_type": content_type, "origin": "generated"}
+        turn.attachments = [entry if item.get("id") == str(file_id) else item for item in turn.attachments]
     return saved_file_view(entry)

@@ -36,6 +36,8 @@ class OfficeWriteInput(EditInput):
     name: str = Field(min_length=1, max_length=128, description="Name of the downloadable output file.")
     source_file_id: UUID | None = Field(default=None, description="Current conversation Office attachment ID to edit.")
 
+    save_as_copy: bool = Field(default=False, description="Set true only when a separate version is wanted. Editing a file generated in this turn otherwise updates its existing file ID and name. Uploaded originals and prior-turn files are edited as copies.")
+
     @model_validator(mode="after")
     def validate_name(self):
         if not valid_file_name(self.name, {self.suffix}):
