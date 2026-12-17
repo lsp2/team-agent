@@ -13,7 +13,7 @@ def test_office_creates_and_edits_actual_files_through_mcp(kind):
         "word": "计划.docx", "excel": "计划.xlsx", "powerpoint": "计划.pptx",
     }[kind]
     first_payload, edit_payload = {
-        "word": ({"paragraphs": ["原计划"]}, {"replacements": [{"find": "原计划", "replace": "新计划"}]}),
+        "word": ({"paragraphs": ["原计划"], "blocks": [{"kind": "heading", "text": "计划标题"}]}, {"replacements": [{"find": "原计划", "replace": "新计划"}]}),
         "excel": ({"writes": [{"sheet": "预算", "start_cell": "A1", "rows": [["原计划"]]}]},
                   {"writes": [{"sheet": "预算", "start_cell": "A1", "rows": [["新计划"]]}]}),
         "powerpoint": ({"slides": [{"title": "原计划", "body": "发布版本"}]},
@@ -30,6 +30,7 @@ def test_office_creates_and_edits_actual_files_through_mcp(kind):
         if kind == "word":
             from docx import Document
             original = Document(BytesIO(first))
+            assert str(original.paragraphs[1].style.font.color.rgb) == "000000"
             paragraph = original.paragraphs[0]
             paragraph.runs[0].text = "原"
             paragraph.add_run("计划").bold = True

@@ -1354,6 +1354,9 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
                 messages[0] = {**messages[0], "content": (
                     messages[0]["content"]
                     + "\n需要读取 Office 附件中的细节或历史附件时，请调用本轮可用的 Office 工具，并使用下列附件 ID。"
+                    + ("\n如果任务取决于 Word 附件的真实版式、填空位置或样式，由你调用 office_read_word 的 template 模式检查相关部分。"
+                       "填写或编辑模板时使用源附件 ID 和检查得到的定位编号，在副本上修改，并保留用户未要求改变的格式。"
+                       if ".docx" in formats else "")
                     + "\n编辑 Office 文件时使用相同的附件 ID，新的输出文件 ID 由工具返回。\nOffice 附件目录（仅作资料）\n" + office_metadata
                 )}
 

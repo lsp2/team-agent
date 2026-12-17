@@ -1,19 +1,25 @@
 """Build editable Word page layouts inside the Office subprocess."""
 
 import re
+from copy import deepcopy
 
 from docx import Document
+from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.section import WD_ORIENT, WD_SECTION
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Mm, Pt
+from docx.shared import Mm, Pt, RGBColor
+
+from word_templates import apply_rows, edit_template, inherited_definition, outline_level
 
 PAPER_SIZES = {"A4": (210, 297), "A3": (297, 420), "Letter": (215.9, 279.4), "Legal": (215.9, 355.6)}
 ALIGNMENTS = {
     "left": WD_ALIGN_PARAGRAPH.LEFT, "center": WD_ALIGN_PARAGRAPH.CENTER,
     "right": WD_ALIGN_PARAGRAPH.RIGHT, "justify": WD_ALIGN_PARAGRAPH.JUSTIFY,
 }
+SECTION_START = {"continuous": WD_SECTION.CONTINUOUS, "new_page": WD_SECTION.NEW_PAGE,
+                 "odd_page": WD_SECTION.ODD_PAGE, "even_page": WD_SECTION.EVEN_PAGE}
 PAGE_FIELD = re.compile(r"^(PAGE|NUMPAGES|SECTIONPAGES)(?:\s|$)")
 
 
@@ -28,6 +34,8 @@ def set_font(item, options):
     if family := options.get("font_family"):
         item.font.name = family
         item._element.get_or_add_rPr().rFonts.set(qn("w:eastAsia"), family)
+    if east_asian := options.get("east_asian_font"):
+        item._element.get_or_add_rPr().rFonts.set(qn("w:eastAsia"), east_asian)
     if size := options.get("font_size_pt"):
         item.font.size = Pt(size)
 
@@ -58,7 +66,8 @@ def configure_body_style(document, layout):
 
 
 def add_cover(document, cover):
-    for key, style in (("title", "Title"), ("subtitle", "Subtitle"), ("organization", "Normal"), ("date", "Normal")):
+    for key, style in (("title", neutral_style(document, name="Team Agent Cover Title")),
+                       ("subtitle", "Normal"), ("organization", "Normal"), ("date", "Normal")):
         if text := cover.get(key):
             paragraph = document.add_paragraph(text, style=style)
             paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -66,7 +75,7 @@ def add_cover(document, cover):
 
 
 def add_toc(document):
-    document.add_paragraph("目录", style="Title")
+    document.add_paragraph("目录", style=neutral_style(document, name="Team Agent Contents Title"))
     paragraph = document.add_paragraph()
     paragraph.paragraph_format.first_line_indent = Mm(0)
     paragraph.add_run()._r.append(field_element("fldChar", fldCharType="begin", dirty="true"))
@@ -138,10 +147,66 @@ def repeat_header(table, repeat):
                 properties.remove(marker)
 
 
-def add_block(document, block):
+def format_paragraph(document, paragraph, options):
+    if style := options.get("style"):
+        try:
+            paragraph.style = style
+        except (KeyError, ValueError):
+            raise ValueError(f"模板中没有段落样式「{style}」") from None
+    if align := options.get("align"):
+        paragraph.alignment = ALIGNMENTS[align]
+    for key in ("page_break_before", "keep_with_next"):
+        if key in options:
+            setattr(paragraph.paragraph_format, key, options[key])
+    if "outline_level" in options:
+        level = options["outline_level"]
+        props = paragraph._p.get_or_add_pPr()
+        outline = props.find(qn("w:outlineLvl"))
+        if outline is None:
+            outline = field_element("outlineLvl")
+            props.insert_element_before(outline, "w:divId", "w:cnfStyle", "w:rPr", "w:sectPr", "w:pPrChange")
+        outline.set(qn("w:val"), str(level - 1 if level else 9))
+    for run in paragraph.runs:
+        set_font(run, options)
+        if "color" in options:
+            run.font.color.rgb = RGBColor.from_string(options["color"].lstrip("#").upper())
+        for key in ("bold", "italic", "underline"):
+            if key in options:
+                setattr(run.font, key, options[key])
+
+
+def neutral_style(document, level=None, *, name=None):
+    name = name or f"Team Agent Heading {level}"
+    if name not in document.styles:
+        style = document.styles.add_style(name, WD_STYLE_TYPE.PARAGRAPH)
+        style.base_style = document.styles["Normal"]
+        style.font.color.rgb = RGBColor(0, 0, 0)
+        style.font.bold = True
+        style.font.size = Pt({1: 18, 2: 15, 3: 13}.get(level, 18))
+        style.paragraph_format.keep_with_next = True
+    return name
+
+
+def append_text(document, text, options, *, level=None, creating=False):
+    updates = dict(options)
+    if level is not None:
+        if "style" not in updates:
+            example = next((p for p in document.paragraphs if not creating and outline_level(p) == level), None)
+            updates["style"] = example.style.name if example is not None else neutral_style(document, level)
+        updates.setdefault("outline_level", level)
+    paragraph = document.add_paragraph(text)
+    format_paragraph(document, paragraph, updates)
+
+
+def add_block(document, block, *, creating):
     kind = block["kind"]
     if kind == "page_break":
         document.add_page_break()
+    elif kind == "section_break":
+        section = document.add_section(SECTION_START[block["start"]])
+        numbering = section._sectPr.find(qn("w:pgNumType"))
+        if numbering is not None:
+            numbering.attrib.pop(qn("w:start"), None)
     elif kind == "table":
         rows = block["rows"]
         table = document.add_table(rows=len(rows), cols=len(rows[0]))
@@ -151,22 +216,131 @@ def add_block(document, block):
                 paragraph = cell.paragraphs[0]
                 paragraph.paragraph_format.first_line_indent = Mm(0)
                 paragraph.add_run(text)
-        repeat_header(table, block["repeat_header"])
+        apply_rows(table, {**block, "repeat_header_rows": block.get("repeat_header_rows", int(block["repeat_header"]))},
+                   field_element)
     else:
-        paragraph = document.add_heading(level=block["level"]) if kind == "heading" else document.add_paragraph()
-        if align := block.get("align"):
-            paragraph.alignment = ALIGNMENTS[align]
-        run = paragraph.add_run(block["text"])
-        set_font(run, block)
-        run.bold = block.get("bold")
-        run.italic = block.get("italic")
+        append_text(document, block["text"], block, level=block.get("level"), creating=creating)
+
+
+FOOTER_VARIANTS = {"default": "footer", "first": "first_page_footer", "even": "even_page_footer"}
+
+
+def detach_footer(footer):
+    if not footer.is_linked_to_previous:
+        return
+    original = inherited_definition(footer)
+    footer.is_linked_to_previous = False
+    if original is None:
+        return
+    for child in list(footer._element):
+        footer._element.remove(child)
+    for child in original.element:
+        clone = deepcopy(child)
+        for node in clone.iter():
+            for key, value in list(node.attrib.items()):
+                if key.startswith("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}") and value in original.rels:
+                    rel = original.rels[value]
+                    target = rel.target_ref if rel.is_external else rel.target_part
+                    node.set(key, footer.part.relate_to(target, rel.reltype, rel.is_external))
+        footer._element.append(clone)
+
+
+def is_page_field(element):
+    return PAGE_FIELD.match((element.get(qn("w:instr")) or element.text or "").strip())
+
+
+def set_footer_number(footer, mode, alignment):
+    from docx.text.paragraph import Paragraph
+
+    candidates = []
+    for element in footer._element.xpath(".//w:p"):
+        fields = element.xpath(".//w:fldSimple | .//w:instrText")
+        if not any(is_page_field(field) for field in fields):
+            continue
+        paragraph = Paragraph(element, footer)
+        labels = re.sub(r"(本节|第|共|页|Page|of|[0-9IVXLCDMivxlcdm]+|[\s/／()（）.-])", "", paragraph.text)
+        if labels or any(not is_page_field(field) for field in fields) or element.xpath(".//w:drawing | .//w:tab | .//w:hyperlink"):
+            raise ValueError("页码与其他内容在同一段落，可保留模板页脚，只修改起始页码或编号格式")
+        candidates.append(paragraph)
+    for extra in candidates[1:]:
+        extra.clear()
+    if mode == "none":
+        if candidates:
+            candidates[0].clear()
+        return
+    if candidates:
+        paragraph = candidates[0]
+    else:
+        first = footer.paragraphs[0] if footer.paragraphs else None
+        paragraph = first if first is not None and not len(first._p) else footer.add_paragraph()
+    props = next((deepcopy(run._r.rPr) for run in paragraph.runs if run._r.rPr is not None), None)
+    paragraph.clear()
+    if alignment is not None or not candidates:
+        paragraph.alignment = ALIGNMENTS[alignment or "center"]
+    paragraph.add_run("第 ")
+    add_page_field(paragraph, "PAGE")
+    paragraph.add_run(" 页")
+    if mode == "page_and_total":
+        paragraph.add_run("（本节共 ")
+        add_page_field(paragraph, "SECTIONPAGES")
+        paragraph.add_run(" 页）")
+    if props is not None:
+        for run in paragraph.runs:
+            run._r.insert(0, deepcopy(props))
+
+
+def configure_section_edits(document, sections, edits):
+    # Materialize existing inheritance before changing a selected footer.
+    for edit in edits:
+        index = edit["section"] - 1
+        if index >= len(sections):
+            raise ValueError(f"第 {index + 1} 节不存在")
+        if "page_number" in edit:
+            name = FOOTER_VARIANTS[edit["footer"]]
+            if index + 1 < len(sections):
+                detach_footer(getattr(sections[index + 1], name))
+            detach_footer(getattr(sections[index], name))
+    for edit in edits:
+        section = sections[edit["section"] - 1]
+        if start := edit.get("start"):
+            section.start_type = SECTION_START[start]
+        if edit.get("continue_numbering") or "start_page" in edit or "number_format" in edit:
+            numbering = section._sectPr.find(qn("w:pgNumType"))
+            if numbering is None and ("start_page" in edit or "number_format" in edit):
+                numbering = field_element("pgNumType")
+                section._sectPr.insert_element_before(numbering, "w:cols", "w:formProt", "w:vAlign", "w:docGrid", "w:sectPrChange")
+            if numbering is not None:
+                if edit.get("continue_numbering"):
+                    numbering.attrib.pop(qn("w:start"), None)
+                if "start_page" in edit:
+                    numbering.set(qn("w:start"), str(edit["start_page"]))
+                if "number_format" in edit:
+                    numbering.set(qn("w:fmt"), edit["number_format"])
+        if page_mode := edit.get("page_number"):
+            if edit["footer"] == "first":
+                section.different_first_page_header_footer = True
+            if edit["footer"] == "even" and not document.settings.odd_and_even_pages_header_footer:
+                raise ValueError("原文档未启用奇偶页分开排版，请选择普通页脚")
+            footer = getattr(section, FOOTER_VARIANTS[edit["footer"]])
+            set_footer_number(footer, page_mode, edit.get("alignment"))
 
 
 def apply_word_layout(filename, options):
+    try:
+        return write_word_layout(filename, options)
+    except ValueError as exc:
+        return {"error": str(exc)}
+
+
+def write_word_layout(filename, options):
     if filename != "attachment.docx":
         raise ValueError("Invalid Word layout target")
     document = Document(filename)
     layout = options.get("layout", {})
+    if "repeat_table_headers" in layout:
+        for table in document.tables:
+            repeat_header(table, layout["repeat_table_headers"])
+    edit_template(document, options, field_element, format_paragraph)
     configure_body_style(document, layout)
     front_sections = 0
     if cover := options.get("cover"):
@@ -177,6 +351,13 @@ def apply_word_layout(filename, options):
         add_toc(document)
         document.add_section(WD_SECTION.NEW_PAGE)
         front_sections += 1
+
+    if title := options.get("title"):
+        append_text(document, title, options.get("title_format", {}), level=1, creating=options["creating"])
+    for paragraph in options["paragraphs"]:
+        document.add_paragraph(paragraph)
+    for block in options["blocks"]:
+        add_block(document, block, creating=options["creating"])
 
     sections = list(document.sections)
     default_paper = "A4" if options["creating"] else None
@@ -207,21 +388,14 @@ def apply_word_layout(filename, options):
         start = 1
     if start is not None:
         set_start_page(body_sections[0], start)
-    if options["toc"] or layout.get("page_number"):
+    edits = options.get("section_edits", [])
+    configure_section_edits(document, sections, edits)
+    if options["toc"] or layout.get("page_number") or any("page_number" in edit for edit in edits):
         settings = document.settings._element
         existing = settings.find(qn("w:updateFields"))
         if existing is None:
             settings.insert_element_before(field_element("updateFields", val="true"), "w:hdrShapeDefaults", "w:footnotePr", "w:compat")
         else:
             existing.set(qn("w:val"), "true")
-    if "repeat_table_headers" in layout:
-        for table in document.tables:
-            repeat_header(table, layout["repeat_table_headers"])
-    if title := options.get("title"):
-        document.add_heading(title, level=1)
-    for text in options["paragraphs"]:
-        document.add_paragraph(text)
-    for block in options["blocks"]:
-        add_block(document, block)
     document.save(filename)
     return {"formatted": True}

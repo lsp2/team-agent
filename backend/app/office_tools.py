@@ -4,6 +4,7 @@ import asyncio
 from contextlib import asynccontextmanager
 import json
 import logging
+from typing import Literal
 from pathlib import Path, PurePath
 import sys
 from tempfile import TemporaryDirectory
@@ -38,11 +39,18 @@ class OfficeInput(BaseModel):
 
 
 class WordInput(OfficeInput):
+    mode: Literal["text", "template"] = Field(default="text", description="Use template to inspect Word styles, positions, fillable blanks and layout when the task needs them.")
+    part: Literal["contents", "styles", "layout"] = "contents"
+    target: str | None = Field(default=None, pattern=r"^t[1-9][0-9]*$", description="Template mode only: select an inspected table ID for per-row settings.")
     section: str | None = Field(default=None, min_length=1, max_length=512, description="Exact heading from the returned outline.")
     table: int | None = Field(default=None, ge=1, description="Optional 1-based table number.")
 
     @model_validator(mode="after")
     def one_selector(self):
+        if self.mode == "template" and (self.section is not None or self.table is not None):
+            raise ValueError("Template mode uses part and optional target, not section/table")
+        if (self.target and (self.part != "contents" or self.mode != "template")) or (self.part != "contents" and self.mode != "template"):
+            raise ValueError("part and target require template mode")
         if self.section is not None and self.table is not None:
             raise ValueError("Specify either a section or a table")
         return self
@@ -77,7 +85,7 @@ class PowerPointInput(OfficeInput):
 
 
 OFFICE_INPUTS = {
-    "office_read_word": (WordInput, "Read a DOCX outline, body or table. Pass an exact section heading or a table number to read it separately."),
+    "office_read_word": (WordInput, "Read DOCX text, or set mode=template to inspect an uploaded template when the user asks to fill or match its formatting. Use part=contents for paragraph/field IDs, part=styles for named styles, or part=layout for section/page settings. Use next_offset to continue."),
     "office_read_excel": (ExcelInput, "List XLSX worksheets or read an A1 range of up to 1000 cells. Formula cells show their formulas."),
     "office_read_powerpoint": (PowerPointInput, "Read PPTX slide text, or a single numbered slide with optional speaker notes."),
 }
@@ -220,10 +228,17 @@ async def execute_office_tool(store, file, tool, args, *, limit=MAX_OFFICE_TEXT,
                 with TemporaryDirectory(prefix="agent-office-") as workdir:
                     path = Path(workdir, "attachment" + suffix)
                     await anyio.to_thread.run_sync(stage_file, store, file, path, required_entry)
-                    async with office_mcp_session(workdir) as session:
+                    inspect_template = tool == "office_read_word" and args.get("mode") == "template"
+                    commands = ("app_word_inspect",) if inspect_template else OFFICE_READ_COMMANDS
+                    async with office_mcp_session(workdir, commands) as session:
                         async def read(name, **arguments):
                             return await mcp_office_call(session, name, path.name, **arguments)
 
+                        if inspect_template:
+                            result = await read("app_word_inspect", options={
+                                key: args[key] for key in ("part", "target", "offset") if key in args
+                            })
+                            return {"name": file["name"], **result}
                         if tool == "office_read_word":
                             text, location = await read_word(read, args)
                         elif tool == "office_read_excel":
@@ -305,6 +320,7 @@ async def extract_pdf_index_text(store, file, limit):
 _READ_PDF = r"""
 from itertools import islice
 import logging
+from typing import Literal
 import resource
 import sys
 

@@ -89,10 +89,17 @@ def run():
             TOOL_DEFINITIONS.append(Tool(name=name, input_schema={
                 "type": "object", "properties": fields, "required": list(fields),
             }))
-    if "app_word_layout" in allowed:
-        path = Path(__file__).with_name("word_layout.py")
-        TOOL_HANDLERS["app_word_layout"] = runpy.run_path(str(path))["apply_word_layout"]
-        TOOL_DEFINITIONS.append(Tool(name="app_word_layout", input_schema={
+    # Isolated mode excludes the script directory from sys.path. Add only our application folder.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    for name, filename, handler in (
+        ("app_word_layout", "word_layout.py", "apply_word_layout"),
+        ("app_word_inspect", "word_templates.py", "inspect_word_template"),
+    ):
+        if name not in allowed:
+            continue
+        function = runpy.run_path(str(Path(__file__).with_name(filename)))[handler]
+        TOOL_HANDLERS[name] = function
+        TOOL_DEFINITIONS.append(Tool(name=name, input_schema={
             "type": "object",
             "properties": {"filename": {"type": "string"}, "options": {"type": "object"}},
             "required": ["filename", "options"],

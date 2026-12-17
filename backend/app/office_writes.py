@@ -79,13 +79,80 @@ class WordCover(EditInput):
     date: ShortLine = ""
 
 
-class WordTextBlock(EditInput):
-    text: Annotated[str, StringConstraints(min_length=1, max_length=4000)]
+class WordTextFormat(EditInput):
+    style: FontName | None = Field(default=None, description="Exact template paragraph style name from inspection.")
     align: Alignment | None = None
     font_family: FontName | None = None
-    font_size_pt: float | None = Field(default=None, ge=8, le=48)
+    east_asian_font: FontName | None = None
+    font_size_pt: float | None = Field(default=None, ge=5, le=96)
+    color: str | None = Field(default=None, pattern=r"^#?[0-9a-fA-F]{6}$")
     bold: bool | None = None
     italic: bool | None = None
+    underline: bool | None = None
+    outline_level: int | None = Field(default=None, ge=0, le=9, description="1–9 for outline headings, 0 for body text.")
+    page_break_before: bool | None = None
+    keep_with_next: bool | None = None
+
+
+class WordTextBlock(WordTextFormat):
+    text: Annotated[str, StringConstraints(min_length=1, max_length=4000)]
+
+
+class WordRowLayout(EditInput):
+    row_height_mm: float | None = Field(default=None, gt=0, le=250)
+    height_rule: Literal["auto", "minimum", "exact"] | None = None
+    allow_row_split: bool | None = None
+    repeat_header_rows: int | None = Field(default=None, ge=0, le=20)
+
+    @model_validator(mode="after")
+    def check_height(self):
+        if self.height_rule in ("minimum", "exact") and self.row_height_mm is None:
+            raise ValueError("固定行高或最小行高需要 row_height_mm")
+        if self.height_rule == "auto" and self.row_height_mm is not None:
+            raise ValueError("自动行高不需要 row_height_mm")
+        return self
+
+
+class WordTableEdit(WordRowLayout):
+    table: str = Field(pattern=r"^t[1-9][0-9]*$")
+    rows: list[Annotated[int, Field(ge=1)]] | None = Field(default=None, min_length=1, max_length=100)
+
+
+class WordFieldFill(EditInput):
+    field: str = Field(pattern=r"^p[1-9][0-9]*\.f[1-9][0-9]*$")
+    text: Text
+
+
+class WordParagraphEdit(EditInput):
+    paragraph: str = Field(pattern=r"^p[1-9][0-9]*$")
+    original: Annotated[str, StringConstraints(min_length=1, max_length=4000)] | None = None
+    text: Text | None = None
+    format: WordTextFormat | None = None
+
+    @model_validator(mode="after")
+    def check_pair(self):
+        if (self.original is None) != (self.text is None) or (self.original is None and self.format is None):
+            raise ValueError("请指定原文字和替换文字，或指定段落格式")
+        return self
+
+
+class WordSectionEdit(EditInput):
+    section: int = Field(ge=1, description="1-based section number from template inspection, including cover sections.")
+    start: Literal["continuous", "new_page", "odd_page", "even_page"] | None = None
+    page_number: Literal["none", "page", "page_and_total"] | None = None
+    start_page: int | None = Field(default=None, ge=0, le=9999)
+    continue_numbering: bool = False
+    number_format: Literal["decimal", "lowerRoman", "upperRoman", "lowerLetter", "upperLetter"] | None = None
+    footer: Literal["default", "first", "even"] = Field(default="default", description="Even-page footer requires a template with different odd and even pages enabled.")
+    alignment: Literal["left", "center", "right"] | None = None
+
+    @model_validator(mode="after")
+    def check_numbering(self):
+        if self.alignment is not None and self.page_number not in ("page", "page_and_total"):
+            raise ValueError("设置页码对齐时请选择页码样式")
+        if self.continue_numbering and self.start_page is not None:
+            raise ValueError("页码续排和指定起始号不能同时使用")
+        return self
 
 
 class WordHeading(WordTextBlock):
@@ -97,7 +164,7 @@ class WordParagraph(WordTextBlock):
     kind: Literal["paragraph"]
 
 
-class WordTable(EditInput):
+class WordTable(WordRowLayout):
     kind: Literal["table"]
     rows: Annotated[list[Annotated[list[Text], Field(min_length=1, max_length=12)]], Field(min_length=1, max_length=100)]
     repeat_header: bool = True
@@ -113,12 +180,22 @@ class WordPageBreak(EditInput):
     kind: Literal["page_break"]
 
 
-WordBlock = Annotated[WordHeading | WordParagraph | WordTable | WordPageBreak, Field(discriminator="kind")]
+class WordSectionBreak(EditInput):
+    kind: Literal["section_break"]
+    start: Literal["continuous", "new_page", "odd_page", "even_page"] = "new_page"
+
+
+WordBlock = Annotated[WordHeading | WordParagraph | WordTable | WordPageBreak | WordSectionBreak, Field(discriminator="kind")]
 
 
 class WordWrite(OfficeWriteInput):
     suffix = ".docx"
     title: Annotated[str, StringConstraints(max_length=160)] | None = None
+    title_format: WordTextFormat | None = None
+    fills: list[WordFieldFill] = Field(default_factory=list, max_length=50)
+    paragraph_edits: list[WordParagraphEdit] = Field(default_factory=list, max_length=40)
+    table_edits: list[WordTableEdit] = Field(default_factory=list, max_length=30)
+    section_edits: list[WordSectionEdit] = Field(default_factory=list, max_length=20)
     paragraphs: list[Text] = Field(default_factory=list, max_length=16)
     replacements: list[Replacement] = Field(default_factory=list, max_length=12)
     layout: WordLayout | None = None
@@ -128,8 +205,17 @@ class WordWrite(OfficeWriteInput):
 
     @model_validator(mode="after")
     def validate_replacements(self):
-        if self.replacements and not self.source_file_id:
-            raise ValueError("替换内容时需要选择会话中的 Word 文件")
+        if (self.replacements or self.fills or self.paragraph_edits or self.table_edits) and not self.source_file_id:
+            raise ValueError("编辑原位内容需要会话中的 Word 文件 ID")
+        if self.title_format is not None and not self.title:
+            raise ValueError("title_format 需要 title；若要修改模板标题，使用 paragraph_edits")
+        if len({item.field for item in self.fills}) != len(self.fills):
+            raise ValueError("同一字段只能填写一次")
+        if len({item.paragraph for item in self.paragraph_edits}) != len(self.paragraph_edits):
+            raise ValueError("同一段落只能指定一条 paragraph_edits")
+        if self.paragraph_edits and self.fills and any(item.original is not None and
+                item.paragraph in {fill.field.split(".")[0] for fill in self.fills} for item in self.paragraph_edits):
+            raise ValueError("同一段落不可同时替换文字和填写字段")
         if self.source_file_id and (self.cover or self.toc):
             raise ValueError("当前仅支持为新建文档插入独立封面与目录")
         return self
@@ -184,7 +270,7 @@ class PowerPointWrite(OfficeWriteInput):
 
 OFFICE_WRITE_INPUTS = {
     "office_write_word": (WordWrite, "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                          "Create or edit a downloadable DOCX. Use layout for margins, typography, headers, footers, and page numbers. Use blocks for headings, styled paragraphs, tables, and page breaks. For new documents, cover and toc add separate unnumbered front sections."),
+                          "Create a downloadable DOCX or edit a copy via source_file_id. For template work, inspect with office_read_word mode=template when needed, then use fills, paragraph_edits, table_edits and section_edits with returned IDs. Keep template settings unless explicitly requested. Adding title/blocks appends content; use paragraph_edits to change an existing title in place. Use page_break_before for an existing paragraph and section_break for a new section."),
     "office_write_excel": (ExcelWrite, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                            "Create an Excel workbook or edit a conversation XLSX. Write one or more cell ranges and add missing worksheets. Returns a downloadable XLSX."),
     "office_write_powerpoint": (PowerPointWrite, "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -206,16 +292,12 @@ async def write_word(invoke, args, creating):
         result = await invoke("app_word_replace_text", find_text=edit.find, replace_text=edit.replace)
         if not result["replaced_count"]:
             raise OfficeError("未在 Word 文档中找到要替换的文字")
-    if args.layout or args.cover or args.toc or args.blocks:
-        await invoke("app_word_layout", options={
-            **args.model_dump(include={"title", "paragraphs", "layout", "cover", "toc", "blocks"}, exclude_none=True),
-            "creating": creating,
-        })
-    else:
-        if args.title:
-            await invoke("word_add_heading", text=args.title, level=1)
-        for paragraph in args.paragraphs:
-            await invoke("word_add_paragraph", text=paragraph)
+    result = await invoke("app_word_layout", options={
+        **args.model_dump(exclude={"name", "source_file_id", "replacements"}, exclude_none=True, mode="json"),
+        "creating": creating,
+    })
+    if error := result.get("error"):
+        raise OfficeError(error)
 
 
 async def write_excel(invoke, args, creating):
@@ -254,7 +336,7 @@ async def write_powerpoint(invoke, args, creating):
 
 
 WRITERS = {
-    ".docx": (write_word, ("word_create_document", "app_word_replace_text", "app_word_layout", "word_add_heading", "word_add_paragraph")),
+    ".docx": (write_word, ("word_create_document", "app_word_replace_text", "app_word_layout")),
     ".xlsx": (write_excel, ("excel_create_workbook", "excel_get_overview", "excel_manage_sheet", "excel_write")),
     ".pptx": (write_powerpoint, ("ppt_create_presentation", "app_ppt_replace_text", "ppt_slide_notes", "ppt_add_slide", "ppt_add_text")),
 }
