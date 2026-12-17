@@ -83,7 +83,10 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
     app.dependency_overrides[get_principal] = upload_principal
 
     def respond(request):
-        calls.append(json.loads(request.content))
+        payload = json.loads(request.content)
+        if payload.get("stream") is False:
+            return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "附件内容核对"}}]})
+        calls.append(payload)
         if upstream_status != 200:
             return httpx.Response(upstream_status, json={"error": "upstream failure"})
         if raw_format:
@@ -198,6 +201,7 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
         assert [(step["title"], step["status"]) for step in turn["trace"]] == [("准备附件", "completed")]
         listing = "/api/v1/conversations"
         assert api.get(listing).json()["items"][0]["running"] is False
+        assert api.get(listing).json()["items"][0]["title"] == "附件内容核对"
         assert api.get(listing).json()["items"][0]["unread_turn_id"] == turn["id"]
         read = endpoint + "/read"
         assert api.post(read, json={"turn_id": turn["id"]}, headers={"x-test-user": "reader"}).status_code == 404
@@ -239,7 +243,7 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
             memory_usage = db.query(Usage).filter_by(run_id=turn["id"]).one()
             assert memory_usage.version == 1 and memory_usage.input_summary == body["text"]
             events = db.query(ModelUsageEvent).filter_by(turn_id=turn["id"]).all()
-            assert len(events) == len(calls)
+            assert len(events) == len(calls) + 1
             assert any(not event.estimated and event.total_tokens > 0 for event in events)
 
 
@@ -315,6 +319,8 @@ def test_refresh_disconnect_preserves_checkpoint_and_explicit_stop(tmp_path):
     upstream = app.state.platform_http
 
     def respond(request):
+        if json.loads(request.content).get("stream") is False:
+            return httpx.Response(503)
         calls.append(request)
         headers = {"content-type": "text/event-stream"}
         messages = json.loads(request.content)["messages"]
@@ -398,7 +404,9 @@ def test_refresh_disconnect_preserves_checkpoint_and_explicit_stop(tmp_path):
                           receive, send)
                 return turn["id"]
 
-            first = api.portal.call(post_then_disconnect)
+            first_text = "请整理本周会议记录并提取所有待办事项和负责人"
+            first = api.portal.call(post_then_disconnect, first_text)
+            assert api.get(endpoint).json()["title"] == first_text[:15]
             first_url = f"{endpoint}/turns/{first}"
             partial = wait_for(api, first_url + "/state", lambda turn: turn.get("answer") == "partial")
             assert partial["status"] == "running"
@@ -408,6 +416,7 @@ def test_refresh_disconnect_preserves_checkpoint_and_explicit_stop(tmp_path):
             api.portal.call(gates[0].set)
             finished = wait_for(api, first_url + "/state", lambda turn: turn.get("status") == "completed")
             assert finished["answer"] == "partial answer" and len(calls) == 1
+            assert api.get(endpoint).json()["title"] == first_text[:15]
 
             second = api.portal.call(post_then_disconnect)
             second_url = f"{endpoint}/turns/{second}"
@@ -577,7 +586,10 @@ def test_retry_reuses_original_input_without_adding_a_user_message(tmp_path):
     prompts = []
 
     def reply(request):
-        prompts.append(json.loads(request.content))
+        payload = json.loads(request.content)
+        if payload.get("stream") is False:
+            return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "重试会话"}}]})
+        prompts.append(payload)
         data = {"choices": [{"delta": {"content": f"回复 {len(prompts)}"}, "finish_reason": "stop"}]}
         return httpx.Response(200, headers={"Content-Type": "text/event-stream"},
                               text="data: " + json.dumps(data) + "\n\ndata: [DONE]\n\n")

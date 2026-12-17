@@ -385,14 +385,16 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
             void client.invalidateQueries({ queryKey: ['personal-files', 'conversation', id] }, { cancelRefetch: false })
           }
           if (newSessionRequest.current === abort) {
+            const firstText = event.turn.text.trim().replace(/\s+/g, ' ') || event.turn.files[0]?.name || current.title
+            const provisional = { ...current, title: Array.from(firstText).slice(0, 20).join('') }
             drafts.initializeSession(id, false)
             client.setQueryData<History>(['chat', scope, 'history', id], {
-              ...current, running: true, turns: [event.turn], before: null,
+              ...provisional, running: true, turns: [event.turn], before: null,
             })
             client.setQueryData<InfiniteData<Awaited<ReturnType<typeof chatApi.sessions>>>>(['chat', scope, 'sessions', ''], (cached) =>
               cached && { ...cached, pages: cached.pages.map((page, index) => index === 0 ?
-                { ...page, items: [current, ...page.items.filter((row) => row.id !== id)] } : page) })
-            selectSession(current)
+                { ...page, items: [provisional, ...page.items.filter((row) => row.id !== id)] } : page) })
+            selectSession(provisional)
             releaseNewSession()
           }
         } else if (event.type === 'snapshot') {
