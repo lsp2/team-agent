@@ -24,6 +24,8 @@
 
 有美元符号、井号或空格的 .env 值请用单引号包裹。数据库、MinIO、API、Worker 均仅通过 Compose 网络访问。Nginx 配置位于 nginx.conf，可按内网入口需求调整，修改后执行 docker compose restart web。
 
+外部技能中心和 SKILL.md URL 导入默认关闭。如需启用，在 .env 中按需添加 SKILLS_HUB_URL 或 SKILLS_URL_ALLOWLIST，参见[技能来源配置](../docs/skills-hub.md)。内置与平台上传的扩展无需设置 LOCAL_MCP_CONNECTORS。如需接入运维管理的内网 MCP 服务，参见[连接器配置](../docs/connectors.md)。
+
 如需分发 Windows 本地文件连接器，构建 API 镜像前先准备客户端安装包。参见[本地文件连接器](../docs/local-file-connector.md)。
 
 ## 2. 导入并启动
