@@ -101,6 +101,7 @@ class WordTextFormat(EditInput):
 
 
 class WordTextBlock(WordTextFormat):
+    format_from: str | None = Field(default=None, pattern=r"^p[1-9][0-9]*$", description="Use the paragraph and character formatting of this inspected template paragraph. Prefer this for manually formatted template headings.")
     text: Annotated[str, StringConstraints(min_length=1, max_length=4000)]
 
 
@@ -199,6 +200,7 @@ class WordWrite(OfficeWriteInput):
     suffix = ".docx"
     title: Annotated[str, StringConstraints(max_length=160)] | None = None
     title_format: WordTextFormat | None = None
+    title_format_from: str | None = Field(default=None, pattern=r"^p[1-9][0-9]*$", description="Use the formatting of an inspected template paragraph for the new title.")
     fills: list[WordFieldFill] = Field(default_factory=list, max_length=50)
     paragraph_edits: list[WordParagraphEdit] = Field(default_factory=list, max_length=40)
     table_edits: list[WordTableEdit] = Field(default_factory=list, max_length=30)
@@ -214,7 +216,11 @@ class WordWrite(OfficeWriteInput):
     def validate_replacements(self):
         if (self.replacements or self.fills or self.paragraph_edits or self.table_edits) and not self.source_file_id:
             raise ValueError("编辑原位内容需要会话中的 Word 文件 ID")
-        if self.title_format is not None and not self.title:
+        if not self.source_file_id and (self.title_format_from or any(
+            isinstance(block, WordTextBlock) and block.format_from for block in self.blocks
+        )):
+            raise ValueError("引用模板段落格式需要 source_file_id")
+        if (self.title_format is not None or self.title_format_from) and not self.title:
             raise ValueError("title_format 需要 title；若要修改模板标题，使用 paragraph_edits")
         if len({item.field for item in self.fills}) != len(self.fills):
             raise ValueError("同一字段只能填写一次")
@@ -277,7 +283,7 @@ class PowerPointWrite(OfficeWriteInput):
 
 OFFICE_WRITE_INPUTS = {
     "office_write_word": (WordWrite, "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                          "Create a downloadable DOCX or edit a copy via source_file_id. For template work, inspect with office_read_word mode=template when needed, then use fills, paragraph_edits, table_edits and section_edits with returned IDs. Keep template settings unless explicitly requested. Adding title/blocks appends content; use paragraph_edits to change an existing title in place. Use page_break_before for an existing paragraph and section_break for a new section."),
+                          "Create a downloadable DOCX or edit a copy via source_file_id. For template work, inspect with office_read_word mode=template when needed, then use fills, paragraph_edits, table_edits and section_edits with returned IDs. Keep template settings unless explicitly requested. Adding title/blocks appends content; use paragraph_edits to change an existing title in place. Use format_from or title_format_from to reuse inspected heading formatting, including headings manually formatted in the template. Do not set built-in Heading/Title styles by default. Set outline level separately. Use page_break_before for an existing paragraph and section_break for a new section."),
     "office_write_excel": (ExcelWrite, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                            "Create an Excel workbook or edit a conversation XLSX. Write one or more cell ranges and add missing worksheets. Returns a downloadable XLSX."),
     "office_write_powerpoint": (PowerPointWrite, "application/vnd.openxmlformats-officedocument.presentationml.presentation",

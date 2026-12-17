@@ -102,6 +102,7 @@ def test_inspect_fill_and_paginate_real_word_template(tmp_path):
                              {"table": table["id"], "rows": list(range(2, 31)), "row_height_mm": 10.5,
                               "height_rule": "minimum", "allow_row_split": False},
                          ],
+                         blocks=[{"kind": "heading", "level": 1, "text": "Inspection appendix", "format_from": title["id"]}],
                          section_edits=[{"section": 2, "start": "new_page", "page_number": "page_and_total",
                                          "start_page": 3, "number_format": "decimal", "alignment": "right"}])
         return await build_office_file(store, file, args)
@@ -124,11 +125,15 @@ def test_inspect_fill_and_paginate_real_word_template(tmp_path):
     assert abs(rows[1].height.mm - 10.5) < .05 and rows[1].height_rule.name == "AT_LEAST"
     assert rows[0]._tr.xpath("./w:trPr/w:tblHeader[@w:val='1']")
     assert all(row._tr.xpath("./w:trPr/w:cantSplit[@w:val='1']") for row in rows)
-    assert edited.paragraphs[-1].paragraph_format.page_break_before
-    assert str(edited.paragraphs[-1].runs[0].font.color.rgb) == "274E42"
+    assert edited.paragraphs[-2].paragraph_format.page_break_before
+    assert str(edited.paragraphs[-2].runs[0].font.color.rgb) == "274E42"
     assert edited.sections[0].footer.paragraphs[0].text == "Internal equipment register"
     assert not edited.sections[0].footer._element.xpath(".//w:fldSimple")
     assert [item.get(qn("w:instr")) for item in edited.sections[1].footer._element.xpath(".//w:fldSimple")] == ["PAGE", "SECTIONPAGES"]
     assert edited.sections[1]._sectPr.xpath("./w:pgNumType[@w:start='3'][@w:fmt='decimal']")
 
     assert edited.sections[1].footer.paragraphs[-1].text == " / "
+
+    appended = edited.paragraphs[-1]
+    assert appended.style.name == "Inspection Title"
+    assert appended._p.pPr.numPr.numId.val == 0

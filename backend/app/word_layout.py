@@ -10,8 +10,9 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Mm, Pt, RGBColor
+from docx.text.paragraph import Paragraph
 
-from word_templates import apply_rows, edit_template, inherited_definition, outline_level
+from word_templates import apply_rows, edit_template, inherited_definition, outline_level, word_targets
 
 PAPER_SIZES = {"A4": (210, 297), "A3": (297, 420), "Letter": (215.9, 279.4), "Legal": (215.9, 355.6)}
 ALIGNMENTS = {
@@ -192,18 +193,39 @@ def neutral_style(document, level=None, *, name=None):
     return name
 
 
-def append_text(document, text, options, *, level=None, creating=False):
+def append_text(document, text, options, *, level=None, template_paragraphs):
     updates = dict(options)
-    if level is not None:
-        if "style" not in updates:
-            example = next((p for p in document.paragraphs if not creating and outline_level(p) == level), None)
-            updates["style"] = example.style.name if example is not None else neutral_style(document, level)
-        updates.setdefault("outline_level", level)
+    target = updates.pop("format_from", None)
+    example = template_paragraphs.get(target) if target else None
+    if target and example is None:
+        raise ValueError(f"模板段落 {target} 不存在")
+    if example is None and level is not None and "style" not in updates:
+        example = next((p for p in template_paragraphs.values()
+                        if not p.style.builtin and outline_level(p) == level), None)
     paragraph = document.add_paragraph(text)
+    if example is not None:
+        props = example._p.pPr
+        if props is not None:
+            copied = deepcopy(props)
+            for name in ("sectPr", "pPrChange"):
+                for element in copied.findall(qn("w:" + name)):
+                    copied.remove(element)
+            paragraph._p.insert(0, copied)
+        sample = next((run for run in example.runs if run.text.strip()), None)
+        if sample is not None and sample._r.rPr is not None:
+            paragraph.runs[0]._r.insert(0, deepcopy(sample._r.rPr))
+    if level is not None:
+        if example is None and "style" not in updates:
+            updates["style"] = neutral_style(document, level)
+        updates.setdefault("outline_level", level)
+        if "style" not in options:
+            # Keep outline navigation independent of numbering inherited from a template style.
+            numbering = paragraph._p.get_or_add_pPr().get_or_add_numPr()
+            numbering.get_or_add_numId().val = 0
     format_paragraph(document, paragraph, updates)
 
 
-def add_block(document, block, *, creating):
+def add_block(document, block, *, template_paragraphs):
     kind = block["kind"]
     if kind == "page_break":
         document.add_page_break()
@@ -224,7 +246,7 @@ def add_block(document, block, *, creating):
         apply_rows(table, {**block, "repeat_header_rows": block.get("repeat_header_rows", int(block["repeat_header"]))},
                    field_element)
     else:
-        append_text(document, block["text"], block, level=block.get("level"), creating=creating)
+        append_text(document, block["text"], block, level=block.get("level"), template_paragraphs=template_paragraphs)
 
 
 FOOTER_VARIANTS = {"default": "footer", "first": "first_page_footer", "even": "even_page_footer"}
@@ -351,12 +373,16 @@ def write_word_layout(filename, options):
         document.add_section(WD_SECTION.NEW_PAGE)
         front_sections += 1
 
+    template_paragraphs = {} if options["creating"] else {
+        id_: node for id_, (node, _) in word_targets(document).items() if isinstance(node, Paragraph)
+    }
     if title := options.get("title"):
-        append_text(document, title, options.get("title_format", {}), level=1, creating=options["creating"])
+        title_options = {**options.get("title_format", {}), "format_from": options.get("title_format_from")}
+        append_text(document, title, title_options, level=1, template_paragraphs=template_paragraphs)
     for paragraph in options["paragraphs"]:
         document.add_paragraph(paragraph)
     for block in options["blocks"]:
-        add_block(document, block, creating=options["creating"])
+        add_block(document, block, template_paragraphs=template_paragraphs)
 
     sections = list(document.sections)
     default_paper = "A4" if options["creating"] else None
