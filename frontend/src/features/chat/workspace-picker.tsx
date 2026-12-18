@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ChevronDown, Folder, FolderOpen } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
+import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { personalFiles, type Entry } from '@/features/personal-files/api'
 import { folderChain } from '@/features/personal-files/dialogs'
@@ -16,7 +16,11 @@ export function WorkspacePicker({ scope, value, folder, enabled, disabled, onCha
   onChange: (entry: Entry | null) => void
 }) {
   const [open, setOpen] = useState(false)
-  useEffect(() => { if (disabled) setOpen(false) }, [disabled])
+  const [search, setSearch] = useState('')
+  useEffect(() => {
+    if (!open || disabled) setSearch('')
+    if (disabled) setOpen(false)
+  }, [open, disabled])
   const tree = useQuery({
     queryKey: ['personal-files', 'workspace-picker', scope],
     queryFn: ({ signal }) => personalFiles.tree(signal),
@@ -36,25 +40,23 @@ export function WorkspacePicker({ scope, value, folder, enabled, disabled, onCha
         </Button>
       </PopoverTrigger>
       <PopoverContent align='end' className='w-72 p-0'>
-        <Command>
-          <CommandInput placeholder='搜索目录' />
+        <Command shouldFilter={false}>
+          <CommandInput placeholder='搜索目录' value={search} onValueChange={setSearch} />
           <CommandList>
-            <CommandGroup heading='工作区'>
+            <CommandGroup>
               <CommandItem value='default 默认工作区' data-checked={!current} onSelect={() => {
                 setOpen(false)
                 onChange(null)
               }}><FolderOpen />默认工作区</CommandItem>
-            </CommandGroup>
-            <CommandGroup heading='个人网盘'>
               {[...folders.values()].map((entry) => {
                 const path = folderChain(folders, entry.id).map((part) => part.name).join(' / ')
+                if (search.trim() && !path.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())) return null
                 return <CommandItem key={entry.id} value={entry.id + ' ' + path} data-checked={entry.id === current}
                   onSelect={() => { setOpen(false); onChange(entry) }}>
                   <Folder /><span className='min-w-0 truncate' title={path}>{path}</span>
                 </CommandItem>
               })}
             </CommandGroup>
-            <CommandEmpty>{tree.isFetching ? '正在加载…' : '暂无结果'}</CommandEmpty>
           </CommandList>
         </Command>
       </PopoverContent>
