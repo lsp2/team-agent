@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeftRight, Folder, FolderOpen } from 'lucide-react'
+import { Folder, FolderOpen } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
@@ -32,7 +32,7 @@ export function WorkspacePicker({ scope, value, folder, enabled, disabled, onCha
         <Button type='button' variant='ghost' className='min-w-0 max-w-64 shrink justify-start gap-2 px-2'
           aria-label={'工作区，当前为 ' + label} title={label} disabled={!enabled || disabled}>
           <span className='truncate'>{label}</span>
-          <ArrowLeftRight aria-hidden='true' className='size-4 text-muted-foreground' />
+          <FolderOpen aria-hidden='true' className='size-4 text-muted-foreground' />
         </Button>
       </PopoverTrigger>
       <PopoverContent align='end' className='w-72 p-0'>
