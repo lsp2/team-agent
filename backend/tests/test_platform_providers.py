@@ -21,6 +21,8 @@ from app.platform_domain import DEFAULT_SOUL, GLOBAL_SOUL_KEY, PlatformRecord, i
 def make_client(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'platform.db'}")
     Entry.__table__.create(engine)
+    from app.chat import ChatSessionTurn
+    ChatSessionTurn.__table__.create(engine)
     PlatformRecord.__table__.create(engine)
     ModelUsageEvent.__table__.create(engine)
     DataRelease.__table__.create(engine)

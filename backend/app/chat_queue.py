@@ -42,7 +42,7 @@ def prepare_job(app, turn_id, digest, browser_client_id):
             raise HTTPException(404, "会话消息不存在")
         session = db.get(ChatSession, turn.conversation_id)
         principal = principal_for_digest(db, digest)
-        if not principal.allows("agents.read") or (session.tenant_id, session.owner_id) != (principal.tenant_id, principal.user_id):
+        if not session or session.deleted_at is not None or not principal.allows("agents.read") or (session.tenant_id, session.owner_id) != (principal.tenant_id, principal.user_id):
             raise HTTPException(403, "当前账号无权执行此会话")
         session_id = session.id
         payload = NewTurn(**turn.run_input, request_id=turn.request_id, text=turn.text, model=turn.model,
@@ -63,7 +63,7 @@ def snapshot(database, turn_id, digest=None):
         if digest is not None:
             principal = principal_for_digest(db, digest)
             session = db.get(ChatSession, row.conversation_id)
-            if not session or not principal.allows("agents.read") or (
+            if not session or session.deleted_at is not None or not principal.allows("agents.read") or (
                 session.tenant_id, session.owner_id
             ) != (principal.tenant_id, principal.user_id):
                 raise HTTPException(403, "会话访问权限已变更")

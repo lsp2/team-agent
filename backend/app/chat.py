@@ -4,6 +4,7 @@ from collections import deque
 from contextlib import aclosing
 from dataclasses import replace
 from datetime import datetime, timedelta
+from hashlib import blake2b
 import json
 import logging
 from pathlib import PurePath
@@ -17,7 +18,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, and_, case, delete, false, func, or_, select, update
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, and_, case, delete, false, func, insert, literal, or_, select, text, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .agents_domain.models import AgentRecord, now
@@ -82,6 +83,9 @@ class ChatSession(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     unread_turn_id: Mapped[str | None] = mapped_column(String(32))
     workspace_folder_id: Mapped[str | None] = mapped_column(String(32))
+    branch_from_id: Mapped[str | None] = mapped_column(String(32))
+    branch_turn_id: Mapped[str | None] = mapped_column(String(32))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ChatTurn(Base):
@@ -117,6 +121,23 @@ class ChatTurn(Base):
     supplements: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     stop_requested: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+
+
+class ChatSessionTurn(Base):
+    """Immutable shared prefix; locally executed turns keep their existing owner."""
+    __tablename__ = "chat_session_turns"
+    __table_args__ = (
+        UniqueConstraint("session_id", "turn_id"),
+        Index("ix_chat_session_turn_reference", "turn_id"),
+    )
+
+    session_id: Mapped[str] = mapped_column(ForeignKey("chat_sessions.id", ondelete="CASCADE"), primary_key=True)
+    position: Mapped[int] = mapped_column(Integer, primary_key=True)
+    turn_id: Mapped[str] = mapped_column(ForeignKey("chat_turns.id"))
+
+
+class NewBranch(BaseModel):
+    request_id: UUID
 
 
 class ChatJob(Base):
@@ -280,7 +301,7 @@ def configured_provider(db, agent):
 def owned_session(db, principal, session_id, *, lock=False):
     stmt = select(ChatSession).where(
         ChatSession.id == session_id, ChatSession.tenant_id == principal.tenant_id,
-        ChatSession.owner_id == principal.user_id,
+        ChatSession.owner_id == principal.user_id, ChatSession.deleted_at.is_(None),
     )
     row = db.scalar(stmt.with_for_update() if lock else stmt)
     if row is None:
@@ -301,13 +322,13 @@ def running_turns(session_id, cutoff):
 
 def session_view(row, running=False):
     return {
-        **{key: getattr(row, key) for key in ("id", "agent_id", "agent_name", "title", "updated_at", "unread_turn_id", "workspace_folder_id")},
+        **{key: getattr(row, key) for key in ("id", "agent_id", "agent_name", "title", "updated_at", "unread_turn_id", "workspace_folder_id", "branch_from_id")},
         "running": running,
         "pinned": row.pinned_at is not None,
     }
 
 
-def turn_view(row, *, queued=False):
+def turn_view(row, *, queued=False, inherited=False):
     data = {key: getattr(row, key) for key in ("id", "text", "answer", "status", "model", "skills", "created_at")}
     answer = strip_tool_markup(row.answer)
     data["answer"] = answer
@@ -327,6 +348,8 @@ def turn_view(row, *, queued=False):
         for file in row.attachments
     ]
     data["root_id"] = row.retry_of or row.id
+    if inherited:
+        data["inherited"] = True
     data["context_usage"] = row.context_usage
     data["feedback"] = row.feedback
     data["libraries"] = row.libraries
@@ -398,7 +421,8 @@ def list_conversations(request: Request, principal: Reader, search: Annotated[st
     with _db(request).session() as db:
         running = running_turns(ChatSession.id, now() - timedelta(seconds=LEASE_SECONDS)).exists()
         stmt = select(ChatSession, running).where(ChatSession.tenant_id == principal.tenant_id,
-                                                  ChatSession.owner_id == principal.user_id)
+                                                  ChatSession.owner_id == principal.user_id,
+                                                  ChatSession.deleted_at.is_(None))
         if term := search.strip():
             stmt = stmt.where(or_(ChatSession.title.icontains(term, autoescape=True),
                                   ChatSession.agent_name.icontains(term, autoescape=True)))
@@ -449,14 +473,60 @@ def latest_replies(db, session_id, roots, *, completed=False):
     return [retries.get(root.id, root) for root in roots]
 
 
+def previous_roots(turn):
+    return or_(ChatTurn.created_at < turn.created_at,
+               and_(ChatTurn.created_at == turn.created_at, ChatTurn.id < turn.id))
+
+
+def shared_position(db, session, turn_id):
+    if not session.branch_turn_id:
+        return None
+    return db.scalar(select(ChatSessionTurn.position).where(
+        ChatSessionTurn.session_id == session.id, ChatSessionTurn.turn_id == turn_id,
+    ))
+
+
+def visible_turn(db, session, turn_id):
+    turn = db.get(ChatTurn, turn_id)
+    if turn is None:
+        return None
+    if turn.conversation_id == session.id or shared_position(db, session, turn_id) is not None:
+        return turn
+    return None
+
+
+def history_page(db, session, before=None, *, limit=30, completed=False):
+    """Newest first, retaining the exact shared reply selected at fork time."""
+    position = shared_position(db, session, before.id) if before is not None else None
+    replies = []
+    if position is None:
+        stmt = select(ChatTurn).where(ChatTurn.conversation_id == session.id, ChatTurn.retry_of.is_(None))
+        if completed:
+            stmt = stmt.where(ChatTurn.status != "running")
+        if before is not None:
+            root = db.get(ChatTurn, before.retry_of) if before.retry_of else before
+            if root is None or root.conversation_id != session.id:
+                raise HTTPException(404, "会话消息不存在")
+            stmt = stmt.where(previous_roots(root))
+        roots = db.scalars(stmt.order_by(ChatTurn.created_at.desc(), ChatTurn.id.desc()).limit(limit)).all()
+        replies = [(turn, False) for turn in latest_replies(db, session.id, roots, completed=completed)]
+    if session.branch_turn_id and len(replies) < limit:
+        stmt = select(ChatTurn).join(ChatSessionTurn, ChatSessionTurn.turn_id == ChatTurn.id).where(
+            ChatSessionTurn.session_id == session.id,
+        )
+        if position is not None:
+            stmt = stmt.where(ChatSessionTurn.position < position)
+        ancestors = db.scalars(stmt.order_by(ChatSessionTurn.position.desc()).limit(limit - len(replies))).all()
+        replies.extend((turn, True) for turn in ancestors)
+    return replies
+
+
 def conversation_context(db, session_id, before=None):
-    query = select(ChatTurn).where(ChatTurn.conversation_id == session_id,
-                                  ChatTurn.retry_of.is_(None), ChatTurn.status != "running")
-    if before is not None:
-        query = query.where(previous_roots(before))
-    roots = db.scalars(query.order_by(ChatTurn.created_at.desc(), ChatTurn.id.desc()).limit(20)).all()
+    session = db.get(ChatSession, session_id)
+    if session is None:
+        return []
     groups, remaining = [], MAX_HISTORY
-    for old in latest_replies(db, session_id, roots, completed=True):
+    for old, _ in history_page(db, session, before, limit=20, completed=True):
         source = (old.model_text or old.text)[:min(12_000, remaining)]
         remaining -= len(source)
         parts = [{"role": "user", "content": source}] if source else []
@@ -477,35 +547,94 @@ def conversation_context(db, session_id, before=None):
     return [message for group in reversed(groups) for message in group]
 
 
-def previous_roots(turn):
-    return or_(ChatTurn.created_at < turn.created_at,
-               and_(ChatTurn.created_at == turn.created_at, ChatTurn.id < turn.id))
-
-
 @router.get("/{session_id}")
 def conversation(session_id: str, request: Request, principal: Reader,
                  before: Annotated[str | None, Query(max_length=32)] = None):
     with _db(request).session() as db:
         row = owned_session(db, principal, session_id)
-        stmt = select(ChatTurn).where(ChatTurn.conversation_id == row.id, ChatTurn.retry_of.is_(None))
-        if before:
-            cursor = db.get(ChatTurn, before)
-            if cursor is None or cursor.conversation_id != row.id:
-                raise HTTPException(404, "会话消息不存在")
-            if cursor.retry_of:
-                cursor = db.get(ChatTurn, cursor.retry_of)
-                if cursor is None or cursor.conversation_id != row.id:
-                    raise HTTPException(404, "会话消息不存在")
-            stmt = stmt.where(previous_roots(cursor))
-        turns = db.scalars(stmt.order_by(ChatTurn.created_at.desc(), ChatTurn.id.desc()).limit(31)).all()
+        cursor = visible_turn(db, row, before) if before else None
+        if before and cursor is None:
+            raise HTTPException(404, "会话消息不存在")
+        replies = history_page(db, row, cursor, limit=31)
         active = bool(db.scalar(select(running_turns(row.id, now() - timedelta(seconds=LEASE_SECONDS)).exists())))
-        replies = latest_replies(db, row.id, turns[:30])
-        pending_ids = [turn.id for turn in replies if turn.status == "running"]
+        pending_ids = [turn.id for turn, inherited in replies[:30] if not inherited and turn.status == "running"]
         queued = set(db.scalars(select(ChatJob.turn_id).where(ChatJob.turn_id.in_(pending_ids)))) if (
             pending_ids and getattr(request.app.state, "chat_queue_enabled", False)
         ) else set()
-        return {**session_view(row, active), "turns": [turn_view(turn, queued=turn.id in queued) for turn in reversed(replies)],
-                "before": turns[29].id if len(turns) > 30 else None}
+        next_before = None
+        if len(replies) > 30:
+            last, inherited = replies[29]
+            next_before = last.id if inherited else last.retry_of or last.id
+        return {**session_view(row, active),
+                "turns": [turn_view(turn, queued=turn.id in queued, inherited=inherited)
+                          for turn, inherited in reversed(replies[:30])],
+                "before": next_before}
+
+
+def lock_branches(db, principal):
+    # Serialize fork/retention changes for a single owner across API processes.
+    if db.get_bind().dialect.name == "postgresql":
+        scope = (principal.tenant_id + "\x00" + principal.user_id).encode()
+        key = int.from_bytes(blake2b(scope, digest_size=8, person=b"chat-branches").digest(), "big", signed=True)
+        db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
+
+
+@router.post("/{session_id}/turns/{turn_id}/branch", status_code=201)
+def branch_conversation(session_id: str, turn_id: str, payload: NewBranch, request: Request, principal: Reader):
+    with _db(request).session() as db, db.begin():
+        lock_branches(db, principal)
+        source = owned_session(db, principal, session_id, lock=True)
+        branch_id = payload.request_id.hex
+        existing = db.get(ChatSession, branch_id)
+        if existing is not None:
+            if ((existing.tenant_id, existing.owner_id, existing.branch_from_id, existing.branch_turn_id)
+                    == (principal.tenant_id, principal.user_id, source.id, turn_id) and existing.deleted_at is None):
+                return session_view(existing)
+            raise HTTPException(409, "分支请求标识已被使用")
+        selected = visible_turn(db, source, turn_id)
+        if selected is None:
+            raise HTTPException(404, "会话消息不存在")
+        if selected.status == "running":
+            raise HTTPException(409, "回复结束后才能创建分支")
+        suffix = " · 分支"
+        branch = ChatSession(id=branch_id, tenant_id=source.tenant_id, owner_id=source.owner_id,
+                             agent_id=source.agent_id, agent_name=source.agent_name,
+                             title=source.title[:AUTO_TITLE_LENGTH - len(suffix)] + suffix, custom_title=True,
+                             branch_from_id=source.id, branch_turn_id=selected.id)
+        db.add(branch)
+        db.flush()
+
+        position = shared_position(db, source, selected.id)
+        inherited_count = 0
+        if source.branch_turn_id:
+            links = select(literal(branch.id), ChatSessionTurn.position, ChatSessionTurn.turn_id).where(
+                ChatSessionTurn.session_id == source.id,
+            )
+            if position is not None:
+                links = links.where(ChatSessionTurn.position <= position)
+            db.execute(insert(ChatSessionTurn).from_select(["session_id", "position", "turn_id"], links))
+            if position is not None:
+                return session_view(branch)
+            inherited_count = db.scalar(select(func.count()).select_from(ChatSessionTurn).where(
+                ChatSessionTurn.session_id == source.id))
+
+        root = db.get(ChatTurn, selected.retry_of) if selected.retry_of else selected
+        if root is None or root.conversation_id != source.id:
+            raise HTTPException(404, "会话消息不存在")
+        # Resolve previous displayed replies once. Later retries in the source cannot alter this fork.
+        ranked = select(ChatTurn.id, ChatTurn.retry_of, func.row_number().over(
+            partition_by=ChatTurn.retry_of, order_by=(ChatTurn.created_at.desc(), ChatTurn.id.desc()),
+        ).label("rank")).where(ChatTurn.conversation_id == source.id, ChatTurn.retry_of.is_not(None),
+                               ChatTurn.status != "running").subquery()
+        links = select(
+            literal(branch.id), inherited_count + func.row_number().over(order_by=(ChatTurn.created_at, ChatTurn.id)),
+            case((ChatTurn.id == root.id, selected.id), else_=func.coalesce(ranked.c.id, ChatTurn.id)),
+        ).outerjoin(ranked, and_(ranked.c.retry_of == ChatTurn.id, ranked.c.rank == 1)).where(
+            ChatTurn.conversation_id == source.id, ChatTurn.retry_of.is_(None),
+            or_(ChatTurn.id == root.id, previous_roots(root)),
+        )
+        db.execute(insert(ChatSessionTurn).from_select(["session_id", "position", "turn_id"], links))
+        return session_view(branch)
 
 
 @router.patch("/{session_id}")
@@ -535,15 +664,35 @@ def update_conversation(session_id: str, payload: SessionUpdate, request: Reques
 @router.delete("/{session_id}", status_code=204)
 def delete_conversation(session_id: str, request: Request, principal: Reader):
     with _db(request).session() as db:
+        lock_branches(db, principal)
         row = owned_session(db, principal, session_id, lock=True)
         # Lock running turns before queuing their generated files for cleanup.
         db.execute(update(ChatTurn).where(
             ChatTurn.conversation_id == row.id, ChatTurn.status == "running",
-        ).values(stop_requested=True))
+        ).values(stop_requested=True, status="interrupted"))
         has_attachments = db.scalar(select(ChatTurn.id).where(ChatTurn.conversation_id == row.id).limit(1))
         if has_attachments:
             conversation_folder(db, principal, row)
-        db.delete(row)
+        origins = set(db.scalars(select(ChatTurn.conversation_id).join(
+            ChatSessionTurn, ChatSessionTurn.turn_id == ChatTurn.id,
+        ).where(ChatSessionTurn.session_id == row.id)))
+        db.execute(delete(ChatSessionTurn).where(ChatSessionTurn.session_id == row.id))
+        if getattr(request.app.state, "chat_queue_enabled", False):
+            db.execute(delete(ChatJob).where(ChatJob.turn_id.in_(
+                select(ChatTurn.id).where(ChatTurn.conversation_id == row.id))))
+        row.deleted_at = now()
+        db.flush()
+        # Physical owners remain until the last branch reference is released.
+        for origin in origins | {row.id}:
+            archived = db.get(ChatSession, origin)
+            if archived is None or archived.deleted_at is None:
+                continue
+            referenced = db.scalar(select(ChatSessionTurn.turn_id).join(
+                ChatTurn, ChatTurn.id == ChatSessionTurn.turn_id,
+            ).where(ChatTurn.conversation_id == origin).limit(1))
+            if referenced is None:
+                db.execute(delete(ChatTurn).where(ChatTurn.conversation_id == origin))
+                db.delete(archived)
         db.commit()
     return Response(status_code=204)
 
@@ -590,26 +739,42 @@ def available_chat_libraries(db, principal, agent):
 def read_session_references(db, principal, session_id, references):
     if not references:
         return []
-    turns = {turn.id: turn.attachments for turn in db.scalars(select(ChatTurn).where(
-        ChatTurn.conversation_id == session_id,
-        ChatTurn.id.in_({reference.turn_id for reference in references}),
+    session = owned_session(db, principal, session_id)
+    scope = ChatTurn.conversation_id == session_id
+    if session.branch_turn_id:
+        scope = or_(scope, ChatTurn.id.in_(select(ChatSessionTurn.turn_id).where(
+            ChatSessionTurn.session_id == session_id,
+        )))
+    turns = {turn.id: turn for turn in db.scalars(select(ChatTurn).where(
+        scope, ChatTurn.id.in_({ref.turn_id for ref in references}),
     ))}
-    uploads, entries = [], []
+    uploads, entries = {}, []
     for ref in references:
-        file = next((file for file in turns.get(ref.turn_id, []) if file["id"] == str(ref.file_id)), None)
+        turn = turns.get(ref.turn_id)
+        file = next((item for item in turn.attachments if item["id"] == str(ref.file_id)), None) if turn else None
         if file is None:
             raise HTTPException(404, "无法引用此会话以外的附件")
         if personal_id := file.get("personal_entry_id"):
             entries.append(personal_id)
-        else:
-            uploads.append(ref.file_id)
-    return [
-        *read_uploads(db, principal, uploads, permission="uploads.read", session_id=session_id),
-        *read_file_references(db, principal, entries),
-    ]
+            continue
+        origin_session = file.get("reference_session_id", turn.conversation_id)
+        if origin_session != session_id:
+            entry = origin_entry(db, principal, chat_origin(origin_session, ref.file_id))
+            if entry is not None:
+                entries.append(entry.id)
+                continue
+        uploads.setdefault(origin_session, []).append(ref.file_id)
+    result = []
+    for origin_session, ids in uploads.items():
+        files = read_uploads(db, principal, ids, permission="uploads.read", session_id=origin_session)
+        if origin_session != session_id:
+            for file in files:
+                file["reference_session_id"] = origin_session
+        result.extend(files)
+    return [*result, *read_file_references(db, principal, entries)]
 
 
-def check_live_file_reference(database, digest, session_id, file_id, personal_id=None):
+def check_live_file_reference(database, digest, session_id, file_id, personal_id=None, origin_session=None):
     with database.session() as db:
         principal = principal_for_digest(db, digest)
         if not principal.allows("agents.read"):
@@ -618,7 +783,8 @@ def check_live_file_reference(database, digest, session_id, file_id, personal_id
         if personal_id:
             read_file_references(db, principal, [personal_id])
         else:
-            read_uploads(db, principal, [UUID(file_id)], permission="uploads.read", session_id=session_id)
+            read_uploads(db, principal, [UUID(file_id)], permission="uploads.read",
+                         session_id=origin_session or session_id)
 
 
 def live_knowledge(database, digest, session_id, library_ids, *, question=None, library_id=None, requires_tool=False):
@@ -717,30 +883,50 @@ def read_uploads(db, principal, ids, *, permission="uploads.write", session_id=N
              "size": by_id[id_].size, "key": by_id[id_].object_key} for id_ in ids]
 
 
-def recent_attachment_metadata(db, conversation_id, current):
-    previous = db.scalars(select(ChatTurn.attachments).where(
+def recent_attachment_turns(db, conversation_id):
+    rows = list(db.execute(select(ChatTurn.conversation_id, ChatTurn.attachments).where(
         ChatTurn.conversation_id == conversation_id,
-    ).order_by(ChatTurn.created_at.desc(), ChatTurn.id.desc()).limit(12))
+    ).order_by(ChatTurn.created_at.desc(), ChatTurn.id.desc()).limit(12)))
+    session = db.get(ChatSession, conversation_id)
+    if session and session.branch_turn_id and len(rows) < 12:
+        rows.extend(db.execute(select(ChatTurn.conversation_id, ChatTurn.attachments).join(
+            ChatSessionTurn, ChatSessionTurn.turn_id == ChatTurn.id,
+        ).where(ChatSessionTurn.session_id == conversation_id)
+         .order_by(ChatSessionTurn.position.desc()).limit(12 - len(rows))))
+    return rows
+
+
+def recent_attachment_metadata(db, principal, conversation_id, current):
     entries = {}
-    for files in (current, *previous):
+    for origin, files in [(conversation_id, current), *recent_attachment_turns(db, conversation_id)]:
         for file in files:
+            if file["id"] in entries:
+                continue
             item = {key: file[key] for key in ("name", "size", "content_type")}
             if file["key"].startswith(f"{CHAT_FILE_PREFIX}{conversation_id}/") and not file.get("personal_entry_id"):
                 item["source_file_id"] = file["id"]
-            entries.setdefault(file["id"], item)
+            if personal_id := file.get("personal_entry_id"):
+                item["personal_entry_id"] = personal_id
+            elif origin != conversation_id:
+                entry = origin_entry(db, principal, chat_origin(file.get("reference_session_id", origin), file["id"]))
+                if entry is not None and entry.deleted_at is None:
+                    item["personal_entry_id"] = entry.id
+            entries[file["id"]] = item
             if len(entries) >= 16:
                 return list(entries.values())
     return list(entries.values())
 
 
 def office_attachment_catalog(db, principal, conversation_id, current):
-    older = db.scalars(select(ChatTurn.attachments).where(
-        ChatTurn.conversation_id == conversation_id,
-    ).order_by(ChatTurn.created_at.desc(), ChatTurn.id.desc()).limit(12))
     ids = {}
-    for files in (current, *older):
+    for origin, files in [(conversation_id, current), *recent_attachment_turns(db, conversation_id)]:
         for file in files:
             if PurePath(file["name"]).suffix.lower() in OFFICE_FORMATS:
+                if not file.get("personal_entry_id") and origin != conversation_id:
+                    source = file.get("reference_session_id", origin)
+                    entry = origin_entry(db, principal, chat_origin(source, file["id"]))
+                    file = {**file, **({"personal_entry_id": entry.id} if entry is not None
+                                      else {"reference_session_id": source})}
                 ids.setdefault(file["id"], file)
     session = db.get(ChatSession, conversation_id)
     if session and principal.allows("uploads.read"):
@@ -766,7 +952,7 @@ def office_attachment_catalog(db, principal, conversation_id, current):
     return {id_: ids[id_] for id_ in candidates if UUID(id_) in visible}
 
 
-def live_office_attachment(database, digest, session_id, file_id, personal_id=None):
+def live_office_attachment(database, digest, session_id, file_id, personal_id=None, origin_session=None):
     with database.session() as db:
         actor = principal_for_digest(db, digest)
         if not actor.allows("agents.read") or not actor.allows("uploads.read"):
@@ -780,7 +966,7 @@ def live_office_attachment(database, digest, session_id, file_id, personal_id=No
             if file["id"] != file_id:
                 raise HTTPException(404, "Office 附件已不可用")
             return file
-        entry = origin_entry(db, actor, chat_origin(session_id, file_id))
+        entry = origin_entry(db, actor, chat_origin(origin_session or session_id, file_id))
         if entry is not None and entry.deleted_at is not None:
             raise HTTPException(404, "该会话附件已删除")
         file = db.scalar(select(Upload).where(
@@ -940,7 +1126,7 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
         context = context_defaults(db, principal)
         toolsets = set(agent.capabilities.get("tools", ()))
         tools_enabled = bool(FILE_TOOLSETS & toolsets)
-        session_files = recent_attachment_metadata(db, session_id, files) if tools_enabled and principal.allows("uploads.read") else None
+        session_files = recent_attachment_metadata(db, principal, session_id, files) if tools_enabled and principal.allows("uploads.read") else None
         office_enabled = OFFICE_TOOLSET in toolsets and principal.allows("uploads.read")
         office_files = office_attachment_catalog(db, principal, session_id, files) if office_enabled else {}
         can_write_office = office_enabled and principal.allows("uploads.write")
@@ -1067,22 +1253,25 @@ async def summarize_first_turn(database, service, model, turn_id, question, answ
 
 def complete_turn(db, turn_id, status, answer, source, trace=None, context_usage=None, failure_message=None, suggested_title=None):
     with db.session() as session:
-        conversation = None
-        if status == "completed":
-            # Match reserve_turn's lock order before updating the turn and conversation.
-            conversation = session.scalar(select(ChatSession).join(
-                ChatTurn, ChatTurn.conversation_id == ChatSession.id,
-            ).where(ChatTurn.id == turn_id).with_for_update(of=ChatSession))
+        # Serialize finalization with branch creation, including late updates from a stopped worker.
+        conversation = session.scalar(select(ChatSession).join(
+            ChatTurn, ChatTurn.conversation_id == ChatSession.id,
+        ).where(ChatTurn.id == turn_id).with_for_update(of=ChatSession))
+        shared = select(ChatSessionTurn.turn_id).where(ChatSessionTurn.turn_id == turn_id).exists()
         result = session.execute(update(ChatTurn).where(
             ChatTurn.id == turn_id,
-            or_(ChatTurn.status == "running", and_(ChatTurn.status == "interrupted", ChatTurn.stop_requested)),
+            or_(ChatTurn.status == "running", and_(ChatTurn.status == "interrupted", ChatTurn.stop_requested, ~shared)),
         ).values(
             status=case((ChatTurn.stop_requested, "interrupted"), else_=status),
             finished_at=func.coalesce(ChatTurn.finished_at, now()),
             answer=answer, model_text=source, run_trace=trace or [], context_usage=context_usage,
             failure_message=case((ChatTurn.stop_requested, None), else_=failure_message),
         ).returning(ChatTurn.status, ChatTurn.stop_requested)).one_or_none()
-        final_status, stopped_by_user = result if result is not None else ("interrupted", False)
+        if result is None:
+            stopped_by_user = bool(session.scalar(select(ChatTurn.stop_requested).where(ChatTurn.id == turn_id)))
+            final_status = "interrupted"
+        else:
+            final_status, stopped_by_user = result
         if final_status == "completed" and conversation is not None:
             conversation.unread_turn_id = turn_id
             conversation.updated_at = now()
@@ -1394,11 +1583,11 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
                     return {"error": "请使用当前会话中列出的 Office 附件 ID"}
                 try:
                     file = await anyio.to_thread.run_sync(
-                        live_office_attachment, database, reference_digest, session_id, file_id, office_files[file_id].get("personal_entry_id"),
+                        live_office_attachment, database, reference_digest, session_id, file_id, office_files[file_id].get("personal_entry_id"), office_files[file_id].get("reference_session_id"),
                     )
                     result = await execute_office_tool(store, file, tool, args, limit=limit, preview=preview)
                     await anyio.to_thread.run_sync(
-                        live_office_attachment, database, reference_digest, session_id, file_id, office_files[file_id].get("personal_entry_id"),
+                        live_office_attachment, database, reference_digest, session_id, file_id, office_files[file_id].get("personal_entry_id"), office_files[file_id].get("reference_session_id"),
                     )
                     return result
                 except HTTPException as exc:
@@ -1423,7 +1612,7 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
                         if file_id not in office_files:
                             return {"error": "请使用当前会话中列出的 Office 附件 ID"}
                         source = await anyio.to_thread.run_sync(
-                            live_office_attachment, database, reference_digest, session_id, file_id, office_files[file_id].get("personal_entry_id"),
+                            live_office_attachment, database, reference_digest, session_id, file_id, office_files[file_id].get("personal_entry_id"), office_files[file_id].get("reference_session_id"),
                         )
                     content_type = OFFICE_WRITE_INPUTS[tool][1]
                     async with _file_write_slots:
@@ -1503,14 +1692,14 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
                         referenced = personal_id is not None or file["id"] in referenced_file_ids
                         if referenced:
                             await anyio.to_thread.run_sync(
-                                check_live_file_reference, database, reference_digest, session_id, file["id"], personal_id,
+                                check_live_file_reference, database, reference_digest, session_id, file["id"], personal_id, file.get("reference_session_id"),
                             )
                         attachment = await anyio.to_thread.run_sync(
                             prepare_attachment, store, file, vision, text_budget, image_budget, abandon_on_cancel=True,
                         )
                         if referenced:
                             await anyio.to_thread.run_sync(
-                                check_live_file_reference, database, reference_digest, session_id, file["id"], personal_id,
+                                check_live_file_reference, database, reference_digest, session_id, file["id"], personal_id, file.get("reference_session_id"),
                             )
                     except HTTPException as exc:
                         attachment = AttachmentContent(file["id"], file["name"], exc.detail)
@@ -1681,12 +1870,12 @@ def submit_feedback(session_id: str, turn_id: str, payload: FeedbackInput, reque
 @router.get("/{session_id}/turns/{turn_id}/state")
 def turn_state(session_id: str, turn_id: str, request: Request, principal: Reader):
     with _db(request).session() as db:
-        owned_session(db, principal, session_id)
-        turn = db.get(ChatTurn, turn_id)
-        if not turn or turn.conversation_id != session_id:
+        session = owned_session(db, principal, session_id)
+        turn = visible_turn(db, session, turn_id)
+        if not turn:
             raise HTTPException(404, "会话消息不存在")
         queued = getattr(request.app.state, "chat_queue_enabled", False) and db.get(ChatJob, turn_id) is not None
-        return turn_view(turn, queued=queued)
+        return turn_view(turn, queued=queued, inherited=turn.conversation_id != session_id)
 
 
 class TurnSupplement(BaseModel):
@@ -1801,11 +1990,9 @@ def attachment(session_id: str, turn_id: str, file_id: UUID, request: Request, p
     if not principal.allows("uploads.read"):
         raise HTTPException(403, "没有查看附件的权限")
     with _db(request).session() as db:
-        owned_session(db, principal, session_id)
-        turn = db.get(ChatTurn, turn_id)
-        file = next((item for item in turn.attachments if item["id"] == str(file_id)), None) if (
-            turn and turn.conversation_id == session_id
-        ) else None
+        session = owned_session(db, principal, session_id)
+        turn = visible_turn(db, session, turn_id)
+        file = next((item for item in turn.attachments if item["id"] == str(file_id)), None) if turn else None
         if file and (personal_id := file.get("personal_entry_id")):
             current = read_file_references(db, principal, [personal_id])[0]
             if current["id"] != str(file_id):
@@ -1813,7 +2000,7 @@ def attachment(session_id: str, turn_id: str, file_id: UUID, request: Request, p
             file = current
             entry = None
         else:
-            entry = origin_entry(db, principal, chat_origin(session_id, file_id)) if file else None
+            entry = origin_entry(db, principal, chat_origin(file.get("reference_session_id", turn.conversation_id), file_id)) if file else None
         if file is None or (entry is not None and entry.deleted_at is not None):
             raise HTTPException(404, "消息附件不存在")
         name = entry.name if entry is not None else file["name"]

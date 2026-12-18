@@ -43,7 +43,7 @@ def overview(actor: Reader, db: DatabaseSession):
     )
     agents = (AgentRecord.tenant_id == tenant_id, AgentRecord.visibility.in_(("private", "team")))
     metrics = {
-        "sessions": count(db, ChatSession, ChatSession.tenant_id == tenant_id),
+        "sessions": count(db, ChatSession, ChatSession.tenant_id == tenant_id, ChatSession.deleted_at.is_(None)),
         "active_agents": count(db, AgentRecord, *agents, AgentRecord.id.in_(active)),
         "agents": count(db, AgentRecord, *agents),
         "pending_approvals": count(db, Approval, Approval.tenant_id == tenant_id, Approval.status == "pending"),

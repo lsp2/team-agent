@@ -53,7 +53,7 @@ def empty_input_tool(name, description):
 
 
 LIST_ATTACHMENTS = empty_input_tool(
-    "list_conversation_attachments", "List the current and recent attachments in this private conversation.")
+    "list_conversation_attachments", "List current and recent attachments, including shared branch history. Use a returned personal_entry_id with read_personal_file.")
 LIST_SKILLS = empty_input_tool(
     "list_enabled_skills", "List the enabled skills bound to this agent that the current user can access.")
 class QuestionInput(BaseModel):

@@ -71,6 +71,8 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
   const [liveTurns, setLiveTurns] = useState(() => new Map<string, Turn>())
   const [runningIds, setRunningIds] = useState<ReadonlySet<string>>(() => new Set())
   const [creating, setCreating] = useState(false)
+  const [branching, setBranching] = useState(false)
+  const branchPending = useRef(false)
   const [visible, setVisible] = useState(() => !document.hidden)
   const [older, setOlder] = useState<Turn[]>([])
   const [cursor, setCursor] = useState<string | null>()
@@ -171,7 +173,7 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
   const turns = [...messages.values()]
   const viewingLatestResult = Boolean(unreadId && turns.some((turn) => turn.id === unreadId && turn.status === 'completed'))
   const contextTurn = turns.reduce<Turn | undefined>((latest, turn) =>
-    turn.context_usage && (!latest || Date.parse(turn.created_at) >= Date.parse(latest.created_at)) ? turn : latest, undefined)
+    !turn.inherited && turn.context_usage && (!latest || Date.parse(turn.created_at) >= Date.parse(latest.created_at)) ? turn : latest, undefined)
   const { model: activeModel, maxTokens } = resolveChatModel(agentOptions.data, drafts.draft.model, contextTurn)
   const currentRun = live ?? persistedRun
   const runningTurn = currentRun?.status === 'running' ? currentRun : undefined
@@ -338,6 +340,22 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
     await client.invalidateQueries({ queryKey: ['chat', scope, 'sessions'] })
   }
 
+  async function branchConversation(turn: Turn) {
+    if (!sessionId || turn.status === 'running' || branchPending.current || newSessionRequest.current) return
+    branchPending.current = true
+    setBranching(true)
+    try {
+      const next = await chatApi.branch(sessionId, turn.id, createRequestId())
+      changeSession(next)
+      void client.invalidateQueries({ queryKey: ['chat', scope, 'sessions'] })
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '创建分支失败')
+    } finally {
+      branchPending.current = false
+      setBranching(false)
+    }
+  }
+
   async function deleteConversation(row: ChatSession) {
     await chatApi.delete(row.id)
     runs.current.get(row.id)?.abort()
@@ -389,7 +407,7 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
   }
 
   async function send(input: SendInput | RetryInput, accepted?: () => void) {
-    if (!agentId || changingWorkspace || newSessionRequest.current || (sessionId && (waiting || runs.current.has(sessionId)))) return
+    if (!agentId || branchPending.current || changingWorkspace || newSessionRequest.current || (sessionId && (waiting || runs.current.has(sessionId)))) return
     const abort = new AbortController()
     function releaseNewSession() {
       if (newSessionRequest.current === abort) {
@@ -661,10 +679,11 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
           description={agent?.description || (agentList.isSuccess && !agents.length && !session ? '发布一个智能体后，即可在这里开始对话。' : undefined)}
           loading={Boolean(sessionId && history.isPending && !live)} loadingOlder={loadingOlder}
           canLoadOlder={Boolean(before)} onLoadOlder={() => void loadOlder()} retryDisabled={busy || waiting || generating || !sessionId}
+          branchDisabled={creating || branching || changingWorkspace || !sessionId} onBranch={(turn) => void branchConversation(turn)}
           onRetry={retryTurn} onContinue={continueTurn} onFeedback={canFeedback ? submitFeedback : undefined} onPreview={showFile} onAnswer={answer} />
         <ChatComposer key={draftKey} options={agentOptions.data} activeModel={activeModel} draft={drafts.draft} onDraftChange={drafts.update}
           attachments={attachments} canReadFiles={canReadFiles} onOpenOptions={loadAgentOptions}
-          disabled={changingWorkspace || !agent || history.isError || agentOptions.isLoadingError || progressUnavailable} busy={busy} waiting={waiting}
+          disabled={branching || changingWorkspace || !agent || history.isError || agentOptions.isLoadingError || progressUnavailable} busy={busy} waiting={waiting}
           canUpload={canUpload} canStop={generating && stoppingSession !== sessionId}
           onStop={() => void stop()} onSend={send}
           onSupplement={runningTurn && runningTurn.accepts_supplements !== false ? supplement : undefined} />

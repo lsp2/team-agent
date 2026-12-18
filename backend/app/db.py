@@ -106,6 +106,11 @@ class Database:
                             connection.exec_driver_sql("ALTER TABLE chat_sessions ADD COLUMN unread_turn_id VARCHAR(32)")
                         if "custom_title" not in session_columns:
                             connection.exec_driver_sql("ALTER TABLE chat_sessions ADD COLUMN custom_title BOOLEAN NOT NULL DEFAULT false")
+                        for column in ("branch_from_id", "branch_turn_id"):
+                            if column not in session_columns:
+                                connection.exec_driver_sql(f"ALTER TABLE chat_sessions ADD COLUMN {column} VARCHAR(32)")
+                        if "deleted_at" not in session_columns:
+                            connection.exec_driver_sql("ALTER TABLE chat_sessions ADD COLUMN deleted_at TIMESTAMPTZ")
                         if "workspace_folder_id" not in session_columns:
                             connection.exec_driver_sql("ALTER TABLE chat_sessions ADD COLUMN workspace_folder_id VARCHAR(32)")
                         if "pinned_at" not in session_columns:

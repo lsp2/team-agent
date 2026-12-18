@@ -125,7 +125,9 @@ def test_waiting_turn_is_claimed_once_and_permission_is_rechecked(tmp_path):
             continued = snapshot(app.state.db, active["id"])
             assert len(requests) == 2 and continued["status"] == "completed"
             assert continued["answer"] == "初稿\n\n好。"
-            assert continued["supplements"] == [{"id": request["request_id"], "text": request["text"]}]
+            assert [{key: item[key] for key in ("id", "text")} for item in continued["supplements"]] == [
+                {"id": request["request_id"], "text": request["text"]}]
+            assert continued["supplements"][0]["answer_offset"] == 0
             assert api.post(path, json={**request, "request_id": str(uuid4())}).status_code == 409
             with app.state.db.session() as db:
                 assert {"role": "user", "content": request["text"]} in conversation_context(db, session["id"])

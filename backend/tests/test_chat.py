@@ -684,3 +684,133 @@ def test_workspace_selection_persists_and_requires_owned_folder(tmp_path):
             assert api.get(listing).json()["items"][0]["name"] == "report.txt"
     finally:
         engine.dispose()
+
+
+def test_branch_reuses_fixed_history_and_survives_source_deletion(tmp_path):
+    from app.chat import ChatSessionTurn, FileReference, conversation_context, read_session_references
+    from app.identity import Principal
+    from sqlalchemy import func, select
+
+    app, _, engine = make_client(tmp_path)
+    for table in (Upload.__table__, ChatSession.__table__, ChatTurn.__table__):
+        table.create(engine)
+    app.include_router(router, prefix="/api/v1")
+    base_principal = app.dependency_overrides[get_principal]
+
+    def principal(request: Request):
+        actor = base_principal(request)
+        return replace(actor, permissions=actor.permissions | {"uploads.read", "uploads.write"})
+
+    app.dependency_overrides[get_principal] = principal
+    raw = b"shared output"
+    file_id = uuid4()
+
+    class Body(io.BytesIO):
+        def stream(self, size):
+            while block := self.read(size):
+                yield block
+
+        def release_conn(self):
+            pass
+
+    app.state.store = SimpleNamespace(available=True, bucket="test", _client=SimpleNamespace(
+        get_object=lambda *args, **kwargs: Body(raw),
+    ))
+    actor = Principal("tenant-a", "owner", frozenset({"agents.read", "uploads.read", "uploads.write"}), "owner", "Owner", "session")
+    try:
+        with TestClient(app) as api:
+            path = "/api/v1/conversations"
+            agent = api.post("/api/v1/agents", json={"name": "Agent", "status": "published"}).json()
+            source = api.post(path, json={"agent_id": agent["id"]}).json()["id"]
+            instant = now() - timedelta(minutes=10)
+            with app.state.db.session() as db, db.begin():
+                rows = []
+                for index in range(35):
+                    row = ChatTurn(id=uuid4().hex, conversation_id=source, request_id=str(uuid4()),
+                                   created_at=instant + timedelta(seconds=index), status="completed",
+                                   text=f"Question {index}", answer=f"Answer {index}", model="model",
+                                   max_steps=10, skills=[], attachments=[])
+                    rows.append(row)
+                    db.add(row)
+                db.flush()
+                old_reply = ChatTurn(id=uuid4().hex, conversation_id=source, request_id=str(uuid4()),
+                                     created_at=instant + timedelta(seconds=40), status="completed", retry_of=rows[3].id,
+                                     text=rows[3].text, answer="Old retry", model="model", max_steps=10,
+                                     skills=[], attachments=[])
+                db.add(old_reply)
+                selected = rows[32]
+                selected.status = "interrupted"
+                selected.stop_requested = True
+                key = f"chat-generated/{source}/{selected.id}/{file_id}"
+                db.add(Upload(id=file_id, request_id=file_id, tenant_id=actor.tenant_id, user_id=actor.user_id,
+                              name="report.txt", size=len(raw), content_type="text/plain",
+                              status="completed", object_key=key, expires_at=now() + timedelta(hours=1)))
+                selected.attachments = [{"id": str(file_id), "name": "report.txt", "size": len(raw),
+                                         "content_type": "text/plain", "key": key, "origin": "generated"}]
+                selected_id, old_reply_id, original_id = selected.id, old_reply.id, rows[3].id
+            endpoint = f"{path}/{source}/turns/{selected_id}/branch"
+            payload = {"request_id": str(uuid4())}
+            assert api.post(endpoint, json=payload, headers={"x-test-user": "outsider"}).status_code == 404
+            response = api.post(endpoint, json=payload)
+            assert response.status_code == 201, response.text
+            branch = response.json()
+            bid = branch["id"]
+            assert branch["branch_from_id"] == source and branch["workspace_folder_id"] is None
+            assert api.post(endpoint, json=payload).json()["id"] == bid
+            complete_turn(app.state.db, selected_id, "interrupted", "late worker update", "question")
+            assert api.get(f"{path}/{bid}").json()["turns"][-1]["answer"] == "Answer 32"
+            fork_before = api.post(f"{path}/{bid}/turns/{old_reply_id}/branch", json={"request_id": str(uuid4())})
+            assert fork_before.status_code == 201, fork_before.text
+            earlier = fork_before.json()["id"]
+            assert len(api.get(f"{path}/{earlier}").json()["turns"]) == 4
+            assert api.get(f"{path}/{earlier}/turns/{selected_id}/files/{file_id}").status_code == 404
+            with app.state.db.session() as db, db.begin():
+                assert db.scalar(select(func.count()).select_from(ChatTurn).where(ChatTurn.conversation_id == bid)) == 0
+                assert db.scalar(select(func.count()).select_from(ChatSessionTurn).where(ChatSessionTurn.session_id == bid)) == 33
+                db.add(ChatTurn(id=uuid4().hex, conversation_id=source, request_id=str(uuid4()),
+                                created_at=instant + timedelta(seconds=45), status="completed", retry_of=original_id,
+                                text="Question 3", answer="New retry", model="model", max_steps=10,
+                                skills=[], attachments=[]))
+            page = api.get(f"{path}/{bid}").json()
+            assert page["before"] and len(page["turns"]) == 30
+            assert page["turns"][-1]["id"] == selected_id
+            old_page = api.get(f"{path}/{bid}", params={"before": page["before"]}).json()
+            all_turns = old_page["turns"] + page["turns"]
+            assert len(all_turns) == 33 and all(turn["inherited"] for turn in all_turns)
+            assert all_turns[3]["id"] == old_reply_id
+            assert all_turns[3]["answer"] == "Old retry"
+            assert api.delete(f"{path}/{source}").status_code == 204
+            assert api.get(f"{path}/{source}").status_code == 404
+            assert not any(item["id"] == source for item in api.get(path).json()["items"])
+            preview = api.get(f"{path}/{bid}/turns/{selected_id}/files/{file_id}")
+            assert preview.status_code == 200 and preview.content == raw
+            with app.state.db.session() as db, db.begin():
+                assert db.get(ChatSession, source).deleted_at is not None
+                context = conversation_context(db, bid)
+                assert context[-1] == {"role": "assistant", "content": "Answer 32"}
+                files = read_session_references(db, actor, bid, [FileReference(turn_id=selected_id, file_id=file_id)])
+                assert files[0]["id"] == str(file_id)
+                local = ChatTurn(id=uuid4().hex, conversation_id=bid, request_id=str(uuid4()), status="completed",
+                                 text="Branch question", answer="Branch answer", model="model", max_steps=10,
+                                 skills=[], attachments=[])
+                db.add(local)
+                db.flush()
+                local_id = local.id
+            assert api.get(f"{path}/{bid}").json()["turns"][-1]["id"] == local_id
+            nested = api.post(f"{path}/{bid}/turns/{local_id}/branch", json={"request_id": str(uuid4())})
+            assert nested.status_code == 201, nested.text
+            child = nested.json()["id"]
+            assert api.delete(f"{path}/{bid}").status_code == 204
+            assert api.get(f"{path}/{child}").json()["turns"][-1]["answer"] == "Branch answer"
+            assert api.get(f"{path}/{child}/turns/{selected_id}/files/{file_id}").content == raw
+            assert api.delete(f"{path}/{child}").status_code == 204
+            assert api.get(f"{path}/{earlier}").json()["turns"][-1]["answer"] == "Old retry"
+            with app.state.db.session() as db:
+                assert db.get(ChatSession, source).deleted_at is not None
+            assert api.delete(f"{path}/{earlier}").status_code == 204
+            with app.state.db.session() as db:
+                assert db.get(ChatSession, source) is None and db.get(ChatSession, bid) is None
+                assert db.get(ChatTurn, selected_id) is None
+                assert db.get(Upload, file_id) is not None
+    finally:
+        engine.dispose()

@@ -1,4 +1,4 @@
-import { CircleAlert, CircleStop, FileText, Loader2, MessageCircleDashed, RefreshCcw } from 'lucide-react'
+import { CircleAlert, CircleStop, FileText, GitFork, Loader2, MessageCircleDashed, RefreshCcw } from 'lucide-react'
 import { Fragment, useState } from 'react'
 import { Streamdown } from 'streamdown'
 import { code } from '@streamdown/code'
@@ -32,6 +32,8 @@ type Props = {
   loadingOlder: boolean
   canLoadOlder: boolean
   retryDisabled: boolean
+  branchDisabled: boolean
+  onBranch: (turn: Turn) => void
   onLoadOlder: () => void
   onRetry: (turn: Turn) => void
   onContinue: (turn: Turn) => void
@@ -40,7 +42,7 @@ type Props = {
   onAnswer: (turnId: string, questionId: string, answer: QuestionAnswer) => Promise<void>
 }
 
-export function ChatTranscript({ turns, agentName, description, loading, loadingOlder, canLoadOlder, retryDisabled, onLoadOlder, onRetry, onContinue, onFeedback, onPreview, onAnswer }: Props) {
+export function ChatTranscript({ turns, agentName, description, loading, loadingOlder, canLoadOlder, retryDisabled, branchDisabled, onBranch, onLoadOlder, onRetry, onContinue, onFeedback, onPreview, onAnswer }: Props) {
   return (
     <div className='min-h-0 flex-1'>
       {loading ? (
@@ -97,17 +99,20 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
                             onPreview={(file) => onPreview(turn.id, file)} />
                           {turn.status === 'running' && !turn.answer && !turn.trace?.some((step) => step.status === 'running') && <span role='status' className='text-muted-foreground'>{turn.queued ? '正在排队…' : '正在生成…'}</span>}
                           <TurnStatusAlert turn={turn} />
-                          {(turn.status === 'failed' || turn.status === 'interrupted') &&
+                          {!turn.inherited && (turn.status === 'failed' || turn.status === 'interrupted') &&
                             <Button size='sm' variant='outline' className='self-start' disabled={retryDisabled}
                               onClick={() => onContinue(turn)}>继续执行</Button>}
                           {turn.status !== 'running' && <MessageFooter className='gap-1 px-0'>
                             {turn.answer.trim() && <CopyMessageAction text={turn.answer} label='复制回复' />}
-                            {onFeedback && turn.status === 'completed' && turn.answer.trim() && (
+                            {!turn.inherited && onFeedback && turn.status === 'completed' && turn.answer.trim() && (
                               <ReplyFeedback key={turn.id} feedback={turn.feedback}
                                 submit={(rating, reason) => onFeedback(turn.id, rating, reason)} />
                             )}
-                            <ChatMessageAction label='重新执行' disabled={retryDisabled} onClick={() => onRetry(turn)}>
+                            {!turn.inherited && <ChatMessageAction label='重新执行' disabled={retryDisabled} onClick={() => onRetry(turn)}>
                               <RefreshCcw aria-hidden='true' />
+                            </ChatMessageAction>}
+                            <ChatMessageAction label='从此处创建分支' disabled={branchDisabled} onClick={() => onBranch(turn)}>
+                              <GitFork aria-hidden='true' />
                             </ChatMessageAction>
                           </MessageFooter>}
                         </MessageContent>
@@ -130,7 +135,7 @@ function TurnStatusAlert({ turn }: { turn: Turn }) {
     return <Alert role='status'>
       <CircleStop aria-hidden='true' />
       <AlertTitle>已停止生成</AlertTitle>
-      <AlertDescription>可通过下方操作重新执行。</AlertDescription>
+      <AlertDescription>{turn.inherited ? '此回复已停止。' : '可通过下方操作重新执行。'}</AlertDescription>
     </Alert>
   }
   if (turn.status !== 'failed' && turn.status !== 'interrupted' && !turn.failure_message) return null
@@ -138,7 +143,7 @@ function TurnStatusAlert({ turn }: { turn: Turn }) {
   return <Alert variant='destructive'>
     <CircleAlert aria-hidden='true' />
     <AlertTitle>{turn.status === 'interrupted' ? '本轮执行中断' : '回复未完成'}</AlertTitle>
-    <AlertDescription>{turn.failure_message ?? '可通过下方操作重新执行。'}</AlertDescription>
+    <AlertDescription>{turn.failure_message ?? (turn.inherited ? '原回复未完成。' : '可通过下方操作重新执行。')}</AlertDescription>
   </Alert>
 }
 
