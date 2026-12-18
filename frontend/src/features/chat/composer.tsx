@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { personalFiles } from '@/features/personal-files/api'
 import { personalUploadAccept } from '@/lib/file-formats'
-import { ArrowUp, BookOpen, ChevronDown, File, FileText, Plus, RotateCw, Sparkles, Square, X } from 'lucide-react'
+import { ArrowUp, BookOpen, ChevronDown, FileText, Plus, RotateCw, Sparkles, Square, Upload, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment'
@@ -14,6 +14,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover'
+import { Separator } from '@/components/ui/separator'
 import { createRequestId } from '@/features/uploads/upload-api'
 import type { ChatModel, Options, RunDifficulty, SendInput } from './api'
 import { matchNames } from './skill-match'
@@ -259,17 +260,25 @@ export function ChatComposer({ options, activeModel, draft, onDraftChange, attac
                 }
               }} />
           <InputGroupAddon align='block-end'>
-            <InputGroupButton size='icon-sm' variant='outline' className='rounded-full'
-              aria-label='上传文件' title={canUpload ? '上传文件（每个文件最多 512 MiB）' : '当前角色无上传权限'}
-              disabled={disabled || busy || waiting || !canUpload}
-              onClick={() => picker.current?.click()}><Plus /></InputGroupButton>
-            {([{ mode: 'skill', label: '选择技能', icon: Sparkles }, { mode: 'reference', label: '引用文件或知识库', icon: File }] as const).map(({ mode, label, icon: Icon }) => (
+            {([{ mode: 'reference', label: '添加文件或知识库', icon: Plus }, { mode: 'skill', label: '选择技能', icon: Sparkles }] as const).map(({ mode, label, icon: Icon }) => (
               <Popover key={mode} open={open && pickerMode === mode} onOpenChange={(next) => changePicker(mode, next)}>
                 <PopoverTrigger asChild>
                   <InputGroupButton size='icon-sm' variant='outline' className='rounded-full'
                     disabled={disabled || busy || waiting} aria-label={label} title={label}><Icon /></InputGroupButton>
                 </PopoverTrigger>
                 <PopoverContent side='top' align='start' className='w-72 p-0'>
+                  {mode === 'reference' && (
+                    <>
+                      <div className='p-1'>
+                        <Button type='button' variant='ghost' size='sm' className='w-full justify-start'
+                          disabled={!canUpload} onClick={() => {
+                            changePicker('reference', false)
+                            picker.current?.click()
+                          }}><Upload />本地上传</Button>
+                      </div>
+                      <Separator />
+                    </>
+                  )}
                   <Command shouldFilter={false}>
                     <CommandInput placeholder='搜索' value={query} onValueChange={setQuery} maxLength={255} />
                     <CommandList>
