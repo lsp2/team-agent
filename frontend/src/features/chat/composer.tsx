@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { personalFiles } from '@/features/personal-files/api'
 import { personalUploadAccept } from '@/lib/file-formats'
-import { ArrowUp, AtSign, BookOpen, ChevronDown, FileText, Plus, RotateCw, Sparkles, Square, X } from 'lucide-react'
+import { ArrowUp, BookOpen, ChevronDown, File, FileText, Plus, RotateCw, Sparkles, Square, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment'
@@ -208,7 +208,7 @@ export function ChatComposer({ options, activeModel, draft, onDraftChange, attac
             <InputGroupAddon align='block-start' className='flex-wrap'>
               {selected.map((item) => {
                 return (
-                  <Badge key={choiceKey(item)} variant='outline' className='max-w-full gap-1 ps-2 pe-1'>
+                  <Badge key={choiceKey(item)} variant='secondary' className='max-w-full gap-1 ps-2 pe-1'>
                     {item.kind === 'file' && <FileTypeIcon file={item} className='size-3' />}
                     {item.kind === 'library' && <BookOpen className='size-3' />}
                     <span className='truncate' title={item.name}>{item.name}</span>
@@ -224,7 +224,7 @@ export function ChatComposer({ options, activeModel, draft, onDraftChange, attac
                   item.status === 'queued' ? '等待上传' : `上传中 ${progress}%`
                 const state = { ready: 'done', failed: 'error', queued: 'idle', uploading: 'uploading' } as const
                 return (
-                  <Attachment key={item.record.requestId} size='sm' state={state[item.status]}>
+                  <Attachment key={item.record.requestId} size='sm' state={state[item.status]} className='bg-muted'>
                     <AttachmentMedia><FileText /></AttachmentMedia>
                     <AttachmentContent>
                       <AttachmentTitle title={item.file.name}>{item.file.name}</AttachmentTitle>
@@ -263,7 +263,7 @@ export function ChatComposer({ options, activeModel, draft, onDraftChange, attac
               aria-label='上传文件' title={canUpload ? '上传文件（每个文件最多 512 MiB）' : '当前角色无上传权限'}
               disabled={disabled || busy || waiting || !canUpload}
               onClick={() => picker.current?.click()}><Plus /></InputGroupButton>
-            {([{ mode: 'skill', label: '选择技能', icon: Sparkles }, { mode: 'reference', label: '引用文件或知识库', icon: AtSign }] as const).map(({ mode, label, icon: Icon }) => (
+            {([{ mode: 'skill', label: '选择技能', icon: Sparkles }, { mode: 'reference', label: '引用文件或知识库', icon: File }] as const).map(({ mode, label, icon: Icon }) => (
               <Popover key={mode} open={open && pickerMode === mode} onOpenChange={(next) => changePicker(mode, next)}>
                 <PopoverTrigger asChild>
                   <InputGroupButton size='icon-sm' variant='outline' className='rounded-full'
