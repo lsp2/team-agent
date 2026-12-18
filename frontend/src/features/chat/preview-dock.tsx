@@ -9,7 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
 import type { ChatFile, ChatLibrary } from './api'
 import { KnowledgeTree } from './knowledge-tree'
-import { personalFiles } from '@/features/personal-files/api'
+import { personalFiles, type Entry } from '@/features/personal-files/api'
 import { ConversationDirectory } from '@/features/personal-files/conversation-directory'
 import { libraryPath } from '@/features/knowledge/api'
 
@@ -24,11 +24,11 @@ export type DockState = { open: boolean; active?: string; tabs: PreviewTab[] }
 
 export const emptyDock: DockState = { open: false, tabs: [] }
 export const guideTab: PreviewTab = { id: 'new', kind: 'new', title: '新标签页' }
-export const directoryTab: PreviewTab = { id: 'directory', kind: 'directory', title: '文件目录' }
+export const directoryTab: PreviewTab = { id: 'directory', kind: 'directory', title: '工作区' }
 const knowledgeTab: PreviewTab = { id: 'knowledge', kind: 'knowledge', title: '知识库' }
 const guideEntries = [
   { tab: knowledgeTab, label: '知识库', icon: BookOpen },
-  { tab: directoryTab, label: '会话附件', icon: FolderOpen },
+  { tab: directoryTab, label: '工作区', icon: FolderOpen },
 ]
 
 export function openTab(dock: DockState, tab: PreviewTab, replaceGuide = false): DockState {
@@ -64,6 +64,7 @@ const FilePreview = lazy(() => import('@/components/file-preview').then((module)
 type Props = {
   dock: DockState
   sessionId?: string
+  workspace?: Entry | null
   scope: string
   libraries: ChatLibrary[]
   librariesLoading: boolean
@@ -72,7 +73,7 @@ type Props = {
   onReturnFocus: () => void
 }
 
-export function PreviewDock({ dock, sessionId, scope, libraries, librariesLoading, canReadFiles, onChange, onReturnFocus }: Props) {
+export function PreviewDock({ dock, sessionId, workspace, scope, libraries, librariesLoading, canReadFiles, onChange, onReturnFocus }: Props) {
   const strip = useRef<HTMLDivElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   useEffect(() => {
@@ -155,7 +156,7 @@ export function PreviewDock({ dock, sessionId, scope, libraries, librariesLoadin
                       ))}
                     </div>
                   )}
-                  {tab.kind === 'directory' && <ConversationDirectory key={sessionId} sessionId={sessionId} canRead={canReadFiles}
+                  {tab.kind === 'directory' && <ConversationDirectory key={(sessionId ?? 'new') + ':' + (workspace?.id ?? '')} sessionId={sessionId} workspace={workspace} canRead={canReadFiles}
                     preview={(entry) => onChange((current) => openTab(current, fileTab({
                       id: entry.id, name: entry.name, size: entry.size ?? 0,
                       content_type: entry.content_type ?? 'application/octet-stream', url: personalFiles.download(entry.id),

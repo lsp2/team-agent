@@ -634,3 +634,53 @@ def test_retry_reuses_original_input_without_adding_a_user_message(tmp_path):
             ]
     finally:
         engine.dispose()
+
+
+def test_workspace_selection_persists_and_requires_owned_folder(tmp_path):
+    from app.personal_files.routes import router as files_router
+    from app.personal_files.sources import conversation_folder
+    from app.personal_files.entries import list_entries
+
+    app, _, engine = make_client(tmp_path)
+    for table in (Upload.__table__, ChatSession.__table__, ChatTurn.__table__):
+        table.create(engine)
+    app.include_router(router, prefix="/api/v1")
+    app.include_router(files_router, prefix="/api/v1")
+    base_principal = app.dependency_overrides[get_principal]
+
+    def principal(request: Request):
+        actor = base_principal(request)
+        return replace(actor, permissions=actor.permissions | {"uploads.read", "uploads.write"})
+
+    app.dependency_overrides[get_principal] = principal
+    try:
+        with TestClient(app) as api:
+            agent = api.post("/api/v1/agents", json={"name": "Assistant", "status": "published"}).json()
+            folder_path = "/api/v1/personal-files/folders"
+            folder = api.post(folder_path, json={"name": "Project"}).json()
+            outsider = api.post(folder_path, json={"name": "Other"}, headers={"x-test-user": "reader"}).json()
+            path = "/api/v1/conversations"
+            assert api.post(path, json={"agent_id": agent["id"], "workspace_folder_id": outsider["id"]}).status_code == 404
+            session = api.post(path, json={"agent_id": agent["id"], "workspace_folder_id": folder["id"]}).json()
+            endpoint = path + "/" + session["id"]
+            assert api.get(endpoint).json()["workspace_folder_id"] == folder["id"]
+            listing = "/api/v1/personal-files/conversations/" + session["id"]
+            assert api.get(listing).json()["folder"]["id"] == folder["id"]
+            assert api.patch(endpoint, json={"workspace_folder_id": outsider["id"]}).status_code == 404
+            assert api.patch(endpoint, json={"workspace_folder_id": None}).status_code == 200
+            assert api.get(listing).json()["folder"] is None
+            assert api.patch(endpoint, json={"workspace_folder_id": folder["id"]}).status_code == 200
+            from app.identity import Principal
+            actor = Principal("tenant-a", "owner", frozenset({"uploads.read", "uploads.write"}), "owner", "Owner", "session")
+            with app.state.db.session() as db, db.begin():
+                row = db.get(ChatSession, session["id"])
+                upload = Upload(id=uuid4(), request_id=uuid4(), tenant_id=actor.tenant_id, user_id=actor.user_id,
+                                name="report.txt", size=3, content_type="text/plain", status="completed",
+                                object_key="fixture", expires_at=now() + timedelta(hours=1))
+                db.add(upload)
+                db.flush()
+                assert conversation_folder(db, actor, row, [upload.id]).id == folder["id"]
+                assert list_entries(db, actor, folder["id"])["items"][0]["name"] == "report.txt"
+            assert api.get(listing).json()["items"][0]["name"] == "report.txt"
+    finally:
+        engine.dispose()

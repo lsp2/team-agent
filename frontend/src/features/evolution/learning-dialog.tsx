@@ -51,7 +51,7 @@ export function LearningDialog({ agents, directions, scope, canUpload, canReadFi
   const fileId = kind === 'upload' ? upload?.id : sourceId
   const sourceChoices = [
     ...(canUpload ? [{ id: 'upload', name: '上传文件' }] : []),
-    ...(canReadFiles ? [{ id: 'personal', name: '个人文件' }] : []),
+    ...(canReadFiles ? [{ id: 'personal', name: '个人网盘' }] : []),
     ...(canReadKnowledge ? [{ id: 'knowledge', name: '知识库文档' }] : []),
   ]
 

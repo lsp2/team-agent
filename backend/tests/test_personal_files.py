@@ -147,15 +147,35 @@ def test_agent_personal_tools_use_live_owner_and_legacy_toolset(tmp_path, monkey
         return execute_personal_tool(app.state.db, None, "digest", "conversation", "turn", name, arguments)
 
     try:
+        from app.personal_files.sources import conversation_folder
+        with app.state.db.session() as db:
+            session = db.get(ChatSession, "conversation")
+            assert conversation_folder(db, actor, session) is None
+        assert tool("list_personal_files", "{}")["items"] == []
         created = tool("operate_personal_files", '{"action":"mkdir","name":"我的目录"}')
         assert created["name"] == "我的目录"
         visible = tool("list_personal_files", "{}")
         assert [item["name"] for item in visible["items"]] == ["我的目录"]
+        with app.state.db.session() as db, db.begin():
+            session = db.get(ChatSession, "conversation")
+            automatic = conversation_folder(db, actor, session)
+            assert automatic.parent_id == ""
+            assert db.get(Entry, created["id"]).parent_id == automatic.id
+            chosen = create_entry(db, actor, "", "Chosen workspace")
+            session.workspace_folder_id = chosen.id
+            chosen_id = chosen.id
+        assert tool("list_personal_files", "{}")["items"] == []
+        another = tool("operate_personal_files", '{"action":"mkdir","name":"child"}')
+        with app.state.db.session() as db:
+            assert db.get(Entry, another["id"]).parent_id == chosen_id
+        assert [item["name"] for item in tool("list_personal_files", "{}")["items"]] == ["child"]
+        root_items = tool("list_personal_files", '{"workspace":false}')["items"]
+        assert {item["id"] for item in root_items} == {automatic.id, chosen_id}
         download = tool("download_personal_files", '{"ids":["' + created["id"] + '"]}')
         assert download["download_url"].endswith("/archive?ids=" + created["id"])
         actor = replace(actor, permissions=frozenset({"agents.read", "uploads.read"}))
         deletion = tool("operate_personal_files", '{"action":"delete","ids":["' + created["id"] + '"]}')
-        assert deletion["error"] == "当前账号无权修改个人文件"
+        assert deletion["error"] == "当前账号无权修改个人网盘"
         assert len(tool("list_personal_files", "{}")["items"]) == 1
     finally:
         engine.dispose()

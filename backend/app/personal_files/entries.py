@@ -242,7 +242,7 @@ def read_file_references(db, actor, ids):
     if not ids:
         return []
     if not actor.allows("uploads.read"):
-        raise HTTPException(403, "当前账号无权引用个人文件")
+        raise HTTPException(403, "当前账号无权引用个人网盘")
     ids = list(dict.fromkeys(ids))
     rows = db.execute(select(Entry, Upload).join(Upload, Upload.id == Entry.upload_id).where(
         *visible(actor), Entry.id.in_(ids), Upload.tenant_id == actor.tenant_id,
@@ -252,7 +252,7 @@ def read_file_references(db, actor, ids):
                        "size": upload.size, "key": upload.object_key, "content_type": upload.content_type}
              for row, upload in rows}
     if len(files) != len(ids):
-        raise HTTPException(404, "引用的个人文件已删除或不可用")
+        raise HTTPException(404, "引用的网盘文件已删除或不可用")
     return [files[id_] for id_ in ids]
 
 

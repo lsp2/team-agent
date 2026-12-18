@@ -8,13 +8,15 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Link } from '@/lib/router'
 import { folderPath, personalFiles, type Entry } from './api'
 
-export function ConversationDirectory({ sessionId, canRead, preview }: {
+export function ConversationDirectory({ sessionId, workspace, canRead, preview }: {
   sessionId?: string
+  workspace?: Entry | null
   canRead: boolean
   preview: (entry: Entry) => void
 }) {
   const [folders, setFolders] = useState<Entry[]>([])
   const current = folders[folders.length - 1]
+  const parent = current ?? (!sessionId ? workspace : undefined)
   const root = useInfiniteQuery({
     queryKey: ['personal-files', 'conversation', sessionId], enabled: Boolean(sessionId && canRead && !current),
     // Keep a pending read available when the user quickly closes and reopens the tab.
@@ -23,17 +25,17 @@ export function ConversationDirectory({ sessionId, canRead, preview }: {
     staleTime: 3000,
   })
   const children = useInfiniteQuery({
-    queryKey: ['personal-files', 'conversation', sessionId, 'children', current?.id],
-    enabled: Boolean(sessionId && current && canRead),
-    queryFn: ({ pageParam }) => personalFiles.list(current.id, '', 'name', false, pageParam),
+    queryKey: ['personal-files', 'conversation', sessionId, 'children', parent?.id],
+    enabled: Boolean(parent && canRead),
+    queryFn: ({ pageParam }) => personalFiles.list(parent!.id, '', 'name', false, pageParam),
     initialPageParam: 0, getNextPageParam: (page) => page.next_offset ?? undefined,
     staleTime: 3000,
   })
 
   if (!canRead) return <p className='text-sm text-muted-foreground'>当前角色无查看附件的权限。</p>
-  if (!sessionId) return <p className='text-sm text-muted-foreground'>本会话暂无附件。</p>
-  const listing = current ? children : root
-  const directory = current ?? root.data?.pages[0]?.folder
+  if (!sessionId && !workspace) return <p className='text-sm text-muted-foreground'>默认工作区将在首次保存文件时创建。</p>
+  const listing = parent ? children : root
+  const directory = parent ?? root.data?.pages[0]?.folder
   const items = listing.data?.pages.flatMap((page) => page.items) ?? []
 
   return (
@@ -44,13 +46,13 @@ export function ConversationDirectory({ sessionId, canRead, preview }: {
         </Button>}
         {directory && <>
           <h3 className='min-w-0 flex-1 truncate text-sm font-medium' title={directory.name}>{directory.name}</h3>
-          <Button asChild variant='ghost' size='icon-sm'><Link to={folderPath(directory.id)} title='在个人文件中打开' aria-label='在个人文件中打开'><ExternalLink /></Link></Button>
+          <Button asChild variant='ghost' size='icon-sm'><Link to={folderPath(directory.id)} title='在个人网盘中打开' aria-label='在个人网盘中打开'><ExternalLink /></Link></Button>
         </>}
       </div>
       {listing.isPending && <Skeleton className='h-12' />}
       {listing.isError && <Button variant='outline' size='sm' onClick={() => void listing.refetch({ cancelRefetch: false })}>重新加载目录</Button>}
       {listing.isSuccess && !items.length && <p className='text-sm text-muted-foreground'>暂无文件。</p>}
-      {items.length > 0 && <FileTree className='rounded-none border-0 bg-transparent font-sans [&>div]:p-0' aria-label='会话附件'
+      {items.length > 0 && <FileTree className='rounded-none border-0 bg-transparent font-sans [&>div]:p-0' aria-label='工作区'
         onSelect={(id) => {
           const entry = items.find((item) => item.id === id)
           if (!entry) return

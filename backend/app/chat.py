@@ -46,7 +46,7 @@ from .model_usage import ModelUsageMeter
 from .local_connectors import browser_connector_enabled, call_mcp_tool, configured_connectors, discover_mcp_tools
 from .office_tools import MAX_OFFICE_TEXT, OFFICE_FORMATS, OFFICE_TOOLSET, execute_office_tool
 from .office_writes import OFFICE_WRITE_INPUTS, build_office_file
-from .personal_files.entries import origin_entry, lock_tree, read_file_references
+from .personal_files.entries import Entry, get_entry, origin_entry, lock_tree, read_file_references, visible as visible_entries
 from .personal_files.sources import chat_origin, conversation_folder
 from .personal_files.tools import FILE_TOOLSETS, execute_personal_tool
 from .platform_domain import PlatformRecord, _model_service, agent_memory_enabled, context_defaults, default_agent_model
@@ -81,6 +81,7 @@ class ChatSession(Base):
     pinned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     unread_turn_id: Mapped[str | None] = mapped_column(String(32))
+    workspace_folder_id: Mapped[str | None] = mapped_column(String(32))
 
 
 class ChatTurn(Base):
@@ -130,11 +131,13 @@ class ChatJob(Base):
 
 class NewSession(BaseModel):
     agent_id: str = Field(min_length=1, max_length=64)
+    workspace_folder_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
 
 
 class SessionUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=20)
     pinned: bool | None = Field(default=None, strict=True)
+    workspace_folder_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
 
     @field_validator("title", mode="before")
     @classmethod
@@ -143,7 +146,7 @@ class SessionUpdate(BaseModel):
 
     @model_validator(mode="after")
     def require_change(self):
-        if self.title is None and self.pinned is None:
+        if self.title is None and self.pinned is None and "workspace_folder_id" not in self.model_fields_set:
             raise ValueError("请提供会话名称或置顶状态")
         return self
 
@@ -298,7 +301,7 @@ def running_turns(session_id, cutoff):
 
 def session_view(row, running=False):
     return {
-        **{key: getattr(row, key) for key in ("id", "agent_id", "agent_name", "title", "updated_at", "unread_turn_id")},
+        **{key: getattr(row, key) for key in ("id", "agent_id", "agent_name", "title", "updated_at", "unread_turn_id", "workspace_folder_id")},
         "running": running,
         "pinned": row.pinned_at is not None,
     }
@@ -406,12 +409,21 @@ def list_conversations(request: Request, principal: Reader, search: Annotated[st
                 "next_offset": offset + 50 if len(rows) > 50 else None}
 
 
+def validate_workspace(db, principal, folder_id):
+    if not principal.allows("uploads.read"):
+        raise HTTPException(403, "\u5f53\u524d\u8d26\u53f7\u65e0\u6743\u8bbf\u95ee\u5de5\u4f5c\u533a")
+    if folder_id:
+        get_entry(db, principal, folder_id, directory=True)
+
+
 @router.post("", status_code=201)
 def create_conversation(payload: NewSession, request: Request, principal: Reader):
     with _db(request).session() as db:
         agent = get_agent(db, principal, payload.agent_id)
+        if payload.workspace_folder_id:
+            validate_workspace(db, principal, payload.workspace_folder_id)
         row = ChatSession(id=uuid4().hex, tenant_id=principal.tenant_id, owner_id=principal.user_id,
-                          agent_id=agent.id, agent_name=agent.name)
+                          agent_id=agent.id, agent_name=agent.name, workspace_folder_id=payload.workspace_folder_id)
         db.add(row)
         db.flush()
         data = session_view(row)
@@ -508,6 +520,14 @@ def update_conversation(session_id: str, payload: SessionUpdate, request: Reques
         elif payload.pinned and row.pinned_at is None:
             row.pinned_at = now()
         active = db.scalar(running_turns(row.id, now() - timedelta(seconds=LEASE_SECONDS)).limit(1)) is not None
+        if "workspace_folder_id" in payload.model_fields_set:
+            if active:
+                raise HTTPException(409, "\u6267\u884c\u4e2d\u65e0\u6cd5\u5207\u6362\u5de5\u4f5c\u533a")
+            lock_tree(db, principal)
+            validate_workspace(db, principal, payload.workspace_folder_id)
+            if not row.workspace_folder_id:
+                conversation_folder(db, principal, row)
+            row.workspace_folder_id = payload.workspace_folder_id
         db.commit()
         return session_view(row, active)
 
@@ -722,6 +742,20 @@ def office_attachment_catalog(db, principal, conversation_id, current):
         for file in files:
             if PurePath(file["name"]).suffix.lower() in OFFICE_FORMATS:
                 ids.setdefault(file["id"], file)
+    session = db.get(ChatSession, conversation_id)
+    if session and principal.allows("uploads.read"):
+        folder = conversation_folder(db, principal, session)
+        if folder is not None and folder.deleted_at is None:
+            rows = db.execute(select(Entry, Upload).join(Upload, Entry.upload_id == Upload.id).where(
+                *visible_entries(principal), Entry.parent_id == folder.id,
+                Upload.tenant_id == principal.tenant_id, Upload.user_id == principal.user_id,
+                Upload.status == "completed",
+                or_(*(func.lower(Entry.name).endswith(suffix) for suffix in OFFICE_FORMATS)),
+            ).order_by(Entry.name_key, Entry.id).limit(24))
+            for entry, upload in rows:
+                file_id = str(upload.id)
+                ids.setdefault(file_id, {"id": file_id, "personal_entry_id": entry.id, "name": entry.name,
+                                         "size": upload.size, "key": upload.object_key, "content_type": upload.content_type})
     candidates = list(ids)[:24]
     if not candidates:
         return {}
@@ -958,6 +992,11 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
             data=tools_available and data_connector_enabled, local_files=tools_available and local_file_connector_enabled,
         )
         instructions = system_prompt(agent, skill_rows, soul=soul, user=context.user, memory=memory)
+        if can_personal_file:
+            instructions += ("\n\nThe conversation has a workspace in the personal drive. "
+                             "Use list_personal_files to inspect it. "
+                             "Create new output in the workspace unless the user requests another directory. "
+                             "Use workspace=false to explicitly browse or create at the personal drive root.")
         if not memory_on:
             memory_state = "本轮长期记忆未启用，没有已发布的经验注入。"
         elif memory:
@@ -974,7 +1013,7 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
         supplement_base = len((continuation.supplements or {}).get("messages", [])) if continuation else 0
         return payload, (service, model, files, [{"role": "system", "content": instructions}, *history], view,
                 selected.get("context_window"), bool(selected.get("multimodal")), tools_enabled, session_files, skill_names,
-                office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone, can_personal_file, memory_denial, supplement_base, data_tools)
+                office_files, office_enabled, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone, can_personal_file, memory_denial, supplement_base, data_tools)
 
 
 def first_turn_title_candidate(database, turn_id):
@@ -1251,7 +1290,7 @@ _file_write_slots = anyio.CapacityLimiter(8)
 
 async def generate_turn(database, store, payload, reservation, feed, *, managed_lease=False):
     (service, model, files, messages, view, model_window, vision, tools_enabled, session_files, skill_names,
-     office_files, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone, can_personal_file, memory_denial, supplement_base, data_tools) = reservation
+     office_files, office_enabled, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone, can_personal_file, memory_denial, supplement_base, data_tools) = reservation
     turn_id = view["id"]
     previous_answer = view["answer"] if payload.continuation_of else ""
     if previous_answer:
@@ -1310,9 +1349,13 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
                 )
 
             async def personal_files(name, arguments):
-                return await anyio.to_thread.run_sync(
+                result = await anyio.to_thread.run_sync(
                     execute_personal_tool, database, store, reference_digest, session_id, turn_id, name, arguments,
                 )
+                if name == "read_personal_file" and (file_id := result.get("office_attachment_id")):
+                    office_files[file_id] = {"id": file_id, "personal_entry_id": result["id"],
+                                             "name": result["name"]}
+                return result
 
             async def invoke_mcp(tool, arguments):
                 if isinstance(tool, CustomTool):
@@ -1418,7 +1461,7 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
 
             formats = {PurePath(file["name"]).suffix.lower() for file in office_files.values()}
             office_tools = tuple(definition[0] for suffix, definition in OFFICE_FORMATS.items()
-                                 if can_write_office or suffix in formats)
+                                 if can_write_office or suffix in formats or (office_enabled and can_personal_file))
             if office_files:
                 office_metadata = json.dumps([
                     {"attachment_id": id_, "name": file["name"]} for id_, file in office_files.items()

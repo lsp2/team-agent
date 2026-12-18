@@ -143,7 +143,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     if (route === 'personal-files') return can('uploads.read')
       ? <PersonalFilesPage selectedFolder={folderId ?? null} writable={can('uploads.write')}
         canAddToKnowledge={can('knowledge.read') && can('knowledge.write')} />
-      : <Alert><AlertDescription>当前角色无法读取个人文件</AlertDescription></Alert>
+      : <Alert><AlertDescription>当前角色无法读取个人网盘</AlertDescription></Alert>
     if (route === 'runtimes') return can('platform.read')
       ? <RuntimesPage key={scope} scope={scope} />
       : <Alert><AlertDescription>当前角色无法查看运行时实例</AlertDescription></Alert>

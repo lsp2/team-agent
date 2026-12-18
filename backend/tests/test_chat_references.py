@@ -88,6 +88,8 @@ def test_chat_uses_session_file_and_authorized_library_references(tmp_path):
 
     def model(request):
         body = json.loads(request.content)
+        if body.get("stream") is False:
+            return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "Title"}}]})
         upstream.append(body)
         command = body["messages"][-1]
         choice = {"delta": {"content": "答复"}, "finish_reason": "stop"}

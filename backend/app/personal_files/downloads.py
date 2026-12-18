@@ -68,7 +68,7 @@ def archive_manifest(db, actor, ids):
         else:
             manifest.append((path + "/", None))
             stack.extend((child, path + "/" + child.name) for child in reversed(children[entry.id]))
-    name = roots[0].name + ".zip" if len(roots) == 1 else "个人文件.zip"
+    name = roots[0].name + ".zip" if len(roots) == 1 else "个人网盘.zip"
     return name, manifest
 
 

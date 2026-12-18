@@ -28,8 +28,9 @@ export type ChatSession = {
   running: boolean
   unread_turn_id: string | null
   pinned: boolean
+  workspace_folder_id?: string | null
 }
-export type SessionChanges = { title: string } | { pinned: boolean }
+export type SessionChanges = { title: string } | { pinned: boolean } | { workspace_folder_id: string | null }
 export type ChatFile = { id: string; name: string; size: number; content_type: string; origin?: 'generated' }
 export type RunStep = {
   id: string
@@ -154,8 +155,8 @@ export const chatApi = {
   ),
   sessions: (search: string, offset: number, signal: AbortSignal) =>
     json<{ items: ChatSession[]; next_offset: number | null }>('?' + new URLSearchParams({ search, offset: String(offset) }), { signal }),
-  create: (agent_id: string, signal: AbortSignal) => json<ChatSession>('', {
-    method: 'POST', headers: jsonHeaders, body: JSON.stringify({ agent_id }), signal,
+  create: (agent_id: string, signal: AbortSignal, workspace_folder_id?: string | null) => json<ChatSession>('', {
+    method: 'POST', headers: jsonHeaders, body: JSON.stringify({ agent_id, workspace_folder_id }), signal,
   }),
   update: (id: string, changes: SessionChanges) => json<ChatSession>('/' + id, {
     method: 'PATCH', headers: jsonHeaders, body: JSON.stringify(changes),

@@ -1,6 +1,6 @@
 import { readPrivateDataCatalog } from '@/features/data-extension/api'
 import { queryOptions, type InfiniteData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { PanelRight, Plus, Search } from 'lucide-react'
+import { PanelLeft, PanelRight, Plus, Search } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -18,6 +18,8 @@ import { ConversationList } from '@/features/chat/conversation-list'
 import { ChatTranscript } from '@/features/chat/transcript'
 import { emptyDock, fileTab, guideTab, openTab, PreviewDock, type DockState } from '@/features/chat/preview-dock'
 import { ChatWorkspace } from '@/features/chat/workspace'
+import { WorkspacePicker } from '@/features/chat/workspace-picker'
+import { personalFiles, type Entry } from '@/features/personal-files/api'
 
 type Props = { scope: string; browserClientId?: string; customClientId?: string; dataClientId?: string; localFileClientId?: string; canUpload: boolean; canReadFiles: boolean; canFeedback: boolean }
 
@@ -45,6 +47,9 @@ function unavailableTurn(error: unknown) {
 
 export function ChatPage({ scope, browserClientId, customClientId, dataClientId, localFileClientId, canUpload, canReadFiles, canFeedback }: Props) {
   const client = useQueryClient()
+  const [showSessions, setShowSessions] = useState(true)
+  const [changingWorkspace, setChangingWorkspace] = useState(false)
+  const [newFolders, setNewFolders] = useState<Record<string, Entry | null>>({})
   const [search, setSearch] = useState('')
   const [term, setTerm] = useState('')
   const storageKey = 'chat:last-session:' + scope
@@ -114,6 +119,20 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
   const draftKey = sessionId ?? 'new:' + agentId
   const drafts = useChatDrafts(scope, draftKey)
   const attachments = useChatAttachments(scope + ':' + draftKey)
+  const workspaceQuery = useQuery({
+    queryKey: ['personal-files', 'conversation', sessionId, 'workspace'],
+    queryFn: ({ signal }) => personalFiles.conversation(sessionId!, 0, signal, 1),
+    enabled: Boolean(sessionId && canReadFiles), staleTime: 3000,
+  })
+  const newFolderId = drafts.draft.workspace_folder_id
+  const workspaceFolder = sessionId ? workspaceQuery.data?.folder : newFolders[draftKey]?.id === newFolderId ? newFolders[draftKey] : undefined
+  const workspaceId = sessionId ? session?.workspace_folder_id ?? workspaceFolder?.id : newFolderId
+  const draftFolder = useQuery({
+    queryKey: ['personal-files', 'workspace-picker', scope],
+    queryFn: ({ signal }) => personalFiles.tree(signal),
+    enabled: Boolean(!sessionId && newFolderId && !workspaceFolder && canReadFiles), staleTime: 3000,
+  })
+  const activeFolder = workspaceFolder ?? (!sessionId ? draftFolder.data?.items.find((item) => item.id === newFolderId) : undefined)
   const availableAgentId = agent?.id ?? ''
   const agentOptions = useQuery({
     ...agentOptionsQuery(scope, agentId),
@@ -183,6 +202,7 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
 
   useEffect(() => {
     if (!persistedRun || !progress.data || progress.data.status === 'running') return
+    void client.invalidateQueries({ queryKey: ['personal-files', 'conversation', sessionId] })
     void client.invalidateQueries({ queryKey: ['chat', scope, 'history', sessionId] }, { cancelRefetch: false })
     void client.invalidateQueries({ queryKey: ['chat', scope, 'sessions'] }, { cancelRefetch: false })
   }, [client, scope, sessionId, persistedRun?.id, progress.data])
@@ -244,6 +264,7 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
       [id]: tabs.reduce((state, tab) => openTab(state, tab), current[id] ?? emptyDock),
     }))
     void client.invalidateQueries({ queryKey: ['personal-files', 'conversation', id] })
+    void client.invalidateQueries({ queryKey: ['personal-files', 'workspace-picker'] })
   }, [client])
 
   useEffect(() => {
@@ -251,6 +272,36 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
       openGeneratedFiles(sessionId, progress.data.id, progress.data.files)
     }
   }, [canReadFiles, sessionId, progress.data, openGeneratedFiles])
+
+  async function changeWorkspace(folder: Entry | null) {
+    if (!sessionId) {
+      drafts.update({ workspace_folder_id: folder?.id ?? null })
+      setNewFolders((current) => ({ ...current, [draftKey]: folder }))
+      return
+    }
+    const id = sessionId
+    setChangingWorkspace(true)
+    try {
+      const updated = await chatApi.update(id, { workspace_folder_id: folder?.id ?? null })
+      setSelected((current) => current?.id === id ? { ...current, ...updated } : current)
+      client.setQueryData<History>(['chat', scope, 'history', id], (cached) => cached && { ...cached, ...updated })
+      await client.invalidateQueries({ queryKey: ['personal-files', 'conversation', id] })
+      void client.invalidateQueries({ queryKey: ['chat', scope, 'sessions'] })
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '工作区切换失败')
+    } finally {
+      setChangingWorkspace(false)
+    }
+  }
+
+  const fileOperations = currentRun?.trace?.filter((step) => step.kind === 'tool' &&
+    step.name === 'operate_personal_files' && step.status === 'completed').length ?? 0
+  useEffect(() => {
+    if (sessionId && fileOperations) {
+      void client.invalidateQueries({ queryKey: ['personal-files', 'conversation', sessionId] })
+      void client.invalidateQueries({ queryKey: ['personal-files', 'workspace-picker', scope] })
+    }
+  }, [client, sessionId, scope, fileOperations])
 
   function selectSession(next: ChatSession | null) {
     setSelected(next)
@@ -338,7 +389,7 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
   }
 
   async function send(input: SendInput | RetryInput, accepted?: () => void) {
-    if (!agentId || newSessionRequest.current || (sessionId && (waiting || runs.current.has(sessionId)))) return
+    if (!agentId || changingWorkspace || newSessionRequest.current || (sessionId && (waiting || runs.current.has(sessionId)))) return
     const abort = new AbortController()
     function releaseNewSession() {
       if (newSessionRequest.current === abort) {
@@ -352,7 +403,7 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
       newSessionRequest.current = abort
       setCreating(true)
       try {
-        target = await chatApi.create(agentId, abort.signal)
+        target = await chatApi.create(agentId, abort.signal, drafts.draft.workspace_folder_id)
         if (abort.signal.aborted) {
           releaseNewSession()
           return
@@ -388,6 +439,11 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
             const firstText = event.turn.text.trim().replace(/\s+/g, ' ') || event.turn.files[0]?.name || current.title
             const provisional = { ...current, title: Array.from(firstText).slice(0, 20).join('') }
             drafts.initializeSession(id, false)
+            setPreviewDocks((currentDocks) => {
+              const next = { ...currentDocks, [id]: currentDocks['new-conversation'] ?? emptyDock }
+              delete next['new-conversation']
+              return next
+            })
             client.setQueryData<History>(['chat', scope, 'history', id], {
               ...provisional, running: true, turns: [event.turn], before: null,
             })
@@ -461,6 +517,7 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
         await Promise.all([
           client.invalidateQueries({ queryKey: ['chat', scope, 'history', id] }, { cancelRefetch: false }),
           client.invalidateQueries({ queryKey: ['chat', scope, 'sessions'] }, { cancelRefetch: false }),
+          client.invalidateQueries({ queryKey: ['personal-files', 'conversation', id] }, { cancelRefetch: false }),
         ])
       }
       updateLive(id, () => undefined)
@@ -542,12 +599,12 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
 
   return (
     <ChatWorkspace
-      preview={dock.open ? <PreviewDock dock={dock} sessionId={sessionId ?? undefined} canReadFiles={canReadFiles}
+      preview={dock.open ? <PreviewDock dock={dock} sessionId={sessionId ?? undefined} workspace={activeFolder} canReadFiles={canReadFiles}
         scope={scope} libraries={agentOptions.isError ? [] : agentOptions.data?.libraries ?? []}
         librariesLoading={agentOptions.isFetching && !agentOptions.data}
         onChange={updateDock} onReturnFocus={() => previewToggle.current?.focus()} /> : undefined}
-      sidebar={
-        <section aria-label='会话列表' className='flex h-full min-h-0 min-w-0 flex-col'>
+      sidebar={showSessions ? (
+        <section id='chat-session-list' aria-label='会话列表' className='flex h-full min-h-0 min-w-0 flex-col'>
           <div className='space-y-3 p-3'>
             <Button className='w-full justify-start' size='sm' variant='outline' disabled={creating}
               onClick={() => changeSession(null)}><Plus />新会话</Button>
@@ -571,20 +628,28 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
             </div>
           </ScrollArea>
         </section>
-      }
+      ) : undefined}
     >
       <section aria-label='智能体对话' className='flex h-full min-h-0 min-w-0 flex-col'>
         <div className='flex min-h-14 shrink-0 items-center justify-between gap-3 border-b px-4 py-2'>
           <div className='flex min-w-0 items-center gap-1'>
+            <Button type='button' size='icon' variant='ghost' aria-label={showSessions ? '收起会话列表' : '打开会话列表'}
+              title={showSessions ? '收起会话列表' : '打开会话列表'} aria-expanded={showSessions} aria-controls={showSessions ? 'chat-session-list' : undefined}
+              onClick={() => setShowSessions((current) => !current)}><PanelLeft /></Button>
             <ChatAgentPicker agents={agents} value={agentId} unavailableName={session?.agent_name}
               loading={agentList.isPending} disabled={creating}
               onOpen={() => void client.prefetchQuery(agentListQuery(scope))} onSelect={(id) => changeSession(null, id)} />
             <ChatContext usage={contextTurn?.context_usage} maxTokens={maxTokens} />
           </div>
+          <div className='flex min-w-0 items-center gap-2'>
+            <WorkspacePicker scope={scope} value={workspaceId} folder={activeFolder} enabled={canReadFiles}
+              disabled={busy || waiting || generating || changingWorkspace || Boolean(sessionId && history.isPending)}
+              onChange={(folder) => void changeWorkspace(folder)} />
           <Button ref={previewToggle} size='icon' variant='ghost' className='size-9' aria-label={dock.open ? '收起右侧面板' : '打开右侧面板'} title='右侧面板'
             aria-expanded={dock.open} aria-controls={dock.open ? 'chat-call-preview' : undefined}
             onClick={() => updateDock((current) => current.open ? { ...current, open: false } :
               current.tabs.length ? { ...current, open: true } : openTab(current, guideTab))}><PanelRight /></Button>
+          </div>
         </div>
         {history.isError && (
           <Button size='sm' variant='ghost' className='mt-2 self-center' onClick={() => void history.refetch()}>重新加载会话</Button>
@@ -599,7 +664,7 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
           onRetry={retryTurn} onContinue={continueTurn} onFeedback={canFeedback ? submitFeedback : undefined} onPreview={showFile} onAnswer={answer} />
         <ChatComposer key={draftKey} options={agentOptions.data} activeModel={activeModel} draft={drafts.draft} onDraftChange={drafts.update}
           attachments={attachments} canReadFiles={canReadFiles} onOpenOptions={loadAgentOptions}
-          disabled={!agent || history.isError || agentOptions.isLoadingError || progressUnavailable} busy={busy} waiting={waiting}
+          disabled={changingWorkspace || !agent || history.isError || agentOptions.isLoadingError || progressUnavailable} busy={busy} waiting={waiting}
           canUpload={canUpload} canStop={generating && stoppingSession !== sessionId}
           onStop={() => void stop()} onSend={send}
           onSupplement={runningTurn && runningTurn.accepts_supplements !== false ? supplement : undefined} />

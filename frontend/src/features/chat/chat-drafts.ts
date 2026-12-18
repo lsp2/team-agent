@@ -11,9 +11,10 @@ export type ChatDraft = {
   selected: ChatDraftChoice[]
   model: string | null
   difficulty: RunDifficulty
+  workspace_folder_id?: string | null
 }
 
-export const emptyChatDraft: ChatDraft = { text: '', selected: [], model: null, difficulty: 'medium' }
+export const emptyChatDraft: ChatDraft = { text: '', selected: [], model: null, difficulty: 'medium', workspace_folder_id: null }
 
 function readDraft(key: string): ChatDraft {
   try {
@@ -39,7 +40,7 @@ export function useChatDrafts(scope: string, key: string) {
     const draft = { ...get(id), ...patch }
     cache.current.set(name, draft)
     try {
-      if (!draft.text && !draft.selected.length && !draft.model && draft.difficulty === 'medium') sessionStorage.removeItem(name)
+      if (!draft.text && !draft.selected.length && !draft.model && !draft.workspace_folder_id && draft.difficulty === 'medium') sessionStorage.removeItem(name)
       else sessionStorage.setItem(name, JSON.stringify(draft))
     } catch {
       // Keep the current draft in memory when browser storage is unavailable.

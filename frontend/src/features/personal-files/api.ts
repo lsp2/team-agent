@@ -20,7 +20,7 @@ async function request<T>(path: string, options?: RequestInit) {
   const response = await fetch(base + path, { credentials: 'same-origin', ...options })
   if (!response.ok) {
     const error = await response.json().catch(() => null) as { detail?: unknown } | null
-    throw new Error(typeof error?.detail === 'string' ? error.detail : '个人文件请求失败，请重试')
+    throw new Error(typeof error?.detail === 'string' ? error.detail : '个人网盘请求失败，请重试')
   }
   return response.json() as Promise<T>
 }
@@ -38,8 +38,8 @@ export const personalFiles = {
     if (parent) search.set('parent_id', parent)
     return request<Listing>('/entries?' + search, { signal })
   },
-  conversation: (id: string, offset: number, signal?: AbortSignal) =>
-    request<Directory>('/conversations/' + id + '?offset=' + offset, { signal }),
+  conversation: (id: string, offset: number, signal?: AbortSignal, limit = 200) =>
+    request<Directory>('/conversations/' + id + '?offset=' + offset + '&limit=' + limit, { signal }),
   folder: (name: string, parent_id: string | null) => request<Entry>('/folders', json('POST', { name, parent_id })),
   upload: (upload_id: string, parent_id: string | null, signal: AbortSignal) =>
     request<Entry>('/uploads', { ...json('POST', { upload_id, parent_id }), signal }),

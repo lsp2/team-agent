@@ -12,7 +12,7 @@ const layoutStorage = {
 }
 
 export function ChatWorkspace({ sidebar, children, preview }: {
-  sidebar: ReactNode
+  sidebar?: ReactNode
   children: ReactNode
   preview?: ReactNode
 }) {
@@ -29,9 +29,9 @@ export function ChatWorkspace({ sidebar, children, preview }: {
   }, [])
 
   const orientation = horizontal ? 'horizontal' : 'vertical'
-  const ids = preview ? ['chat-list', 'chat-main', 'chat-preview'] : ['chat-list', 'chat-main']
+  const ids = [...(sidebar ? ['chat-list'] : []), 'chat-main', ...(preview ? ['chat-preview'] : [])]
   const layout = useDefaultLayout({
-    id: 'agent-chat-' + orientation,
+    id: 'agent-chat-' + orientation + '-' + ids.join('-'),
     storage: layoutStorage,
     panelIds: ids,
     onlySaveAfterUserInteractions: true,
@@ -41,12 +41,13 @@ export function ChatWorkspace({ sidebar, children, preview }: {
     <div ref={workspace} className='h-[calc(100dvh-5rem)] min-h-[32rem] w-full min-w-0 overflow-hidden rounded-xl border bg-background'>
       <ResizablePanelGroup orientation={orientation} defaultLayout={layout.defaultLayout} onLayoutChanged={layout.onLayoutChanged}
         className='min-h-0 min-w-0'>
-        <ResizablePanel id='chat-list' className='min-h-0 min-w-0'
+        {sidebar && <><ResizablePanel id='chat-list' className='min-h-0 min-w-0'
           defaultSize={horizontal ? 224 : 156} minSize={horizontal ? 144 : 128} maxSize={horizontal ? 440 : 256}
           groupResizeBehavior='preserve-pixel-size'>
           {sidebar}
         </ResizablePanel>
         <ResizableHandle aria-label='调整会话列表尺寸' className='shrink-0 hover:bg-primary/40 focus-visible:bg-primary/40' />
+        </>}
         <ResizablePanel id='chat-main' className='min-h-0 min-w-0' minSize={horizontal ? 264 : 220}>
           {children}
         </ResizablePanel>

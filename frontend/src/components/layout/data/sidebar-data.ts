@@ -31,7 +31,7 @@ export const navGroups: NavGroup[] = [
     title: '工作台',
     items: [
       { title: '概览', url: '/overview', icon: LayoutGrid },
-      { title: '个人文件', url: '/personal-files', icon: Folder },
+      { title: '个人网盘', url: '/personal-files', icon: Folder },
     ],
   },
   {

@@ -55,7 +55,7 @@ def get_store(request):
 
 def require_reader(principal):
     if not principal.allows("uploads.read"):
-        raise HTTPException(403, "没有个人文件管理权限")
+        raise HTTPException(403, "没有个人网盘管理权限")
 
 
 @router.get("/tree")
@@ -81,7 +81,8 @@ def mentions(request: Request, principal: Reader, q: Annotated[str, Query(max_le
 
 @router.get("/conversations/{session_id}")
 def conversation_directory(request: Request, session_id: NodeId, principal: Reader,
-                           offset: Annotated[int, Query(ge=0)] = 0):
+                           offset: Annotated[int, Query(ge=0)] = 0,
+                           limit: Annotated[int, Query(ge=1, le=200)] = 200):
     from app.chat import owned_session
 
     if not principal.allows("agents.read"):
@@ -91,7 +92,7 @@ def conversation_directory(request: Request, session_id: NodeId, principal: Read
         folder = conversation_folder(db, principal, conversation)
         if folder is None or folder.deleted_at is not None:
             return {"folder": None, "items": [], "next_offset": None}
-        return {"folder": entry_view(folder), **list_entries(db, principal, folder.id, offset=offset)}
+        return {"folder": entry_view(folder), **list_entries(db, principal, folder.id, offset=offset, limit=limit)}
 
 
 @router.post("/folders", status_code=201)
