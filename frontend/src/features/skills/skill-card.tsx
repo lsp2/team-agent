@@ -1,0 +1,97 @@
+import { useState } from 'react'
+import { Bot, CircleCheck, Plus, Puzzle, Share2, Trash2 } from 'lucide-react'
+import { formatTableDate } from '@/lib/table-date'
+import { UserDisplay } from '@/components/user-display'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { ItemMedia } from '@/components/ui/item'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import type { SkillSummary } from './api'
+import { SkillDetailLink } from './skill-detail-link'
+import { SkillSourceBadge, systemSkillCreator } from './skill-source-badge'
+
+type SkillCardProps = {
+  scope: string
+  skill: SkillSummary
+  hub: boolean
+  showAdded: boolean
+  busy: boolean
+  canAdd: boolean
+  canShare: boolean
+  canDelete: boolean
+  onAdd: () => void
+  onShare: (button: HTMLButtonElement) => void
+  onRemove: () => void
+}
+
+export function SkillCard({ scope, skill, hub, showAdded, busy, canAdd, canShare, canDelete,
+  onAdd, onShare, onRemove }: SkillCardProps) {
+  const [open, setOpen] = useState(false)
+  return (
+    <Card role='listitem'
+      className='w-full min-w-0 max-w-full cursor-pointer gap-4 py-5 transition-[background-color,border-color,box-shadow] hover:border-ring/40 hover:bg-accent/20 hover:shadow-md'
+      onClick={event => {
+        const target = event.target as HTMLElement
+        if (!event.currentTarget.contains(target) || target.closest('button, a, [role="button"], [role="img"]')) return
+        setOpen(true)
+      }}>
+      <CardHeader className='flex min-w-0 flex-row items-center gap-3 px-5'>
+        <ItemMedia variant='icon' className='size-11' aria-hidden='true'><Puzzle className='size-5' /></ItemMedia>
+        <div className='min-w-0 flex-1 space-y-1'>
+          <CardTitle className='flex min-w-0 items-center gap-1.5 leading-snug'>
+            {showAdded && skill.is_added && <Tooltip>
+              <TooltipTrigger asChild><span role='img' aria-label='已添加到个人库' tabIndex={0} className='shrink-0'>
+                <CircleCheck className='size-4 text-emerald-700 dark:text-emerald-300' aria-hidden='true' />
+              </span></TooltipTrigger>
+              <TooltipContent>已添加到个人库</TooltipContent>
+            </Tooltip>}
+            <SkillDetailLink scope={scope} skill={skill} open={open} onOpenChange={setOpen} />
+          </CardTitle>
+          {(skill.is_builtin || (!hub && skill.from_skillhub)) && (
+            <div className='flex min-w-0 items-center gap-1.5'>
+              {skill.is_builtin && <SkillSourceBadge isBuiltin />}
+              {!hub && skill.from_skillhub && <Badge variant='secondary'>来自 SkillHub</Badge>}
+            </div>
+          )}
+        </div>
+      </CardHeader>
+      <CardContent className='flex w-full min-w-0 flex-1 flex-col gap-3 px-5'>
+        <CardDescription className='line-clamp-2 h-10 min-w-0 break-words leading-5' title={skill.description || undefined}>
+          {skill.description?.trim() || '无描述'}
+        </CardDescription>
+        <div className='flex min-w-0 items-center gap-2 text-xs text-muted-foreground'>
+          <div className='min-w-0 flex-1 [&>button]:w-full'>
+            {skill.is_builtin ? <span>{systemSkillCreator}</span>
+              : <UserDisplay user={skill.creator} fallbackUsername={skill.creator_username} />}
+          </div>
+          <time dateTime={skill.created_at} className='shrink-0 whitespace-nowrap'>{formatTableDate(skill.created_at)}</time>
+        </div>
+        <div className='mt-auto flex min-w-0 items-center justify-between gap-2 border-t pt-3'>
+          <span className='flex min-w-0 items-center gap-1.5 truncate text-xs text-muted-foreground'
+            title={'绑定智能体 ' + skill.bound_agents}>
+            <Bot className='size-4 shrink-0' aria-hidden='true' />
+            <span className='truncate'>绑定智能体 {skill.bound_agents}</span>
+          </span>
+          <div className='flex shrink-0 items-center gap-1'>
+            {canAdd && <Button size='xs' variant='outline' disabled={busy} onClick={onAdd}><Plus />添加到个人库</Button>}
+            {canShare && <Tooltip>
+              <TooltipTrigger asChild>
+                <Button size='xs' variant='ghost' className='rounded-full' aria-label={'共享 ' + skill.name}
+                  disabled={busy} onClick={event => onShare(event.currentTarget)}><Share2 /></Button>
+              </TooltipTrigger>
+              <TooltipContent>共享到 SkillHub</TooltipContent>
+            </Tooltip>}
+            {canDelete && <Tooltip>
+              <TooltipTrigger asChild>
+                <Button size='xs' variant='ghost' className='rounded-full' aria-label={'删除 ' + skill.name}
+                  disabled={busy} onClick={onRemove}><Trash2 /></Button>
+              </TooltipTrigger>
+              <TooltipContent>删除</TooltipContent>
+            </Tooltip>}
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  )
+}

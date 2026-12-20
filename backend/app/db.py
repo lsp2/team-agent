@@ -390,7 +390,7 @@ class Database:
                 existing = session.scalar(select(func.count()).select_from(Module))
                 if existing:
                     for item in catalog:
-                        if item["id"] not in ("overview", "chat", "agents", "platform", "approvals", "users", "automation", "collaboration", "personal-files", "knowledge"):
+                        if item["id"] not in ("overview", "chat", "agents", "platform", "approvals", "users", "automation", "collaboration", "personal-files", "knowledge", "skills"):
                             continue
                         entries = json.dumps(item["entries"], ensure_ascii=False)
                         if session.get(Module, item["id"]) is None:

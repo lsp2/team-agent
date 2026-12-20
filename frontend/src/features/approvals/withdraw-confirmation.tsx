@@ -14,8 +14,8 @@ export function WithdrawApprovalConfirmation({ id, name, scope, publication, clo
   const client = useQueryClient()
   async function withdraw() {
     await platformRequest('/approvals/' + encodeURIComponent(id) + '/withdraw', 'POST')
-    void Promise.all(['approvals', 'agents', 'expert-teams', 'skill-agents', 'skill-agent-bindings'].map(
-      key => client.invalidateQueries({ queryKey: [key, scope] }),
+    void Promise.all(['approvals', 'agents', 'expert-teams', 'skills'].map(
+      key => client.invalidateQueries({ queryKey: key === 'skills' ? ['skills'] : [key, scope] }),
     ))
     toast.success('申请已撤消')
     await onWithdrawn?.()

@@ -55,8 +55,6 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
       if (mode.kind === 'view' && result?.id === mode.id) queryClient.setQueryData(detailKey, result)
     }
     void queryClient.invalidateQueries({ queryKey: listKey })
-    void queryClient.invalidateQueries({ queryKey: ['skill-agents', scope] })
-    void queryClient.invalidateQueries({ queryKey: ['skill-agent-bindings', scope] })
     void queryClient.invalidateQueries({ queryKey: ['skills'] })
     const resource = isTemplate(result?.visibility ?? (mode?.kind === 'new' ? mode.visibility : 'private')) ? '草稿' : '智能体'
     const action = mode?.kind === 'view' && result?.id === mode.id ? '保存' : '新建'
@@ -76,8 +74,7 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
     if (!row.delete_mode) throw new Error('此记录的删除权限已变更，请刷新列表')
     await agentApi.remove(row.id, row.version, row.delete_mode)
     void queryClient.invalidateQueries({ queryKey: listKey })
-    void queryClient.invalidateQueries({ queryKey: ['skill-agents', scope] })
-    void queryClient.invalidateQueries({ queryKey: ['skill-agent-bindings', scope] })
+    void queryClient.invalidateQueries({ queryKey: ['skills'] })
     void queryClient.invalidateQueries({ queryKey: ['approvals', scope] })
     toast.success(row.delete_mode === 'approval'
       ? '已提交审核申请' : isTemplate(row.visibility) ? '已删除草稿' : '已删除智能体')

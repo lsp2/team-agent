@@ -1,24 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState, type FormEvent } from 'react'
-import { CircleCheck, FileArchive, Link2, Plus, Share2, Trash2 } from 'lucide-react'
+import { FileArchive, Link2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
-import { formatTableDate } from '@/lib/table-date'
-import { UserDisplay } from '@/components/user-display'
+import { TableEmptyState } from '@/components/table-empty-state'
 import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { AgentSkillGroups } from './agent-skill-groups'
-import { SkillDetailLink } from './skill-detail-link'
-import { SkillSourceBadge } from './skill-source-badge'
+import { SkillCard } from './skill-card'
 import { skillsApi, type PublishCheck, type SkillSummary } from './api'
 
 export function SkillsPage({ scope, canWrite, canShare, canManage }: {
@@ -43,7 +37,7 @@ export function SkillsPage({ scope, canWrite, canShare, canManage }: {
   const mutation = useMutation({
     mutationFn: ({ run }: { run: () => Promise<unknown>; message: string }) => run(),
     onSuccess: (_, { message }) => {
-      for (const key of ['skills', 'agents', 'skill-agents', 'skill-agent-bindings', 'approvals', 'chat']) {
+      for (const key of ['skills', 'agents', 'approvals', 'chat']) {
         void client.invalidateQueries({ queryKey: [key] })
       }
       toast.success(message)
@@ -71,7 +65,6 @@ export function SkillsPage({ scope, canWrite, canShare, canManage }: {
     <TabsList aria-label='技能视图'>
       <TabsTrigger value='personal'>个人库</TabsTrigger>
       <TabsTrigger value='hub'>SkillHub</TabsTrigger>
-      <TabsTrigger value='agents'>智能体分组</TabsTrigger>
     </TabsList>
     <TabsContent value={library} className='mt-4 space-y-4'>
       {!hub && canWrite && <div className='grid gap-3 md:grid-cols-2'>
@@ -101,50 +94,25 @@ export function SkillsPage({ scope, canWrite, canShare, canManage }: {
         {hub && <h2 className='text-sm font-medium'>{section.title}</h2>}
         {section.query.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载技能…</p>}
         {section.query.isError && <Alert variant='destructive'><AlertDescription>{section.query.error.message}</AlertDescription></Alert>}
-        {section.query.isSuccess && <Table aria-label={section.title}>
-          <TableHeader><TableRow><TableHead>技能名称</TableHead><TableHead>创建者</TableHead><TableHead>创建时间</TableHead><TableHead>绑定智能体</TableHead><TableHead className='w-px whitespace-nowrap text-right'>操作</TableHead></TableRow></TableHeader>
-          <TableBody>
-            {section.query.data.items.map(skill => <TableRow key={skill.id}>
-              <TableCell className='min-w-48'>
-                <div className='flex items-center gap-2'>
-                  {section === team && skill.is_added && (
-                    <Tooltip>
-                      <TooltipTrigger asChild><span role='img' aria-label='已添加到个人库' tabIndex={0}>
-                        <CircleCheck className='size-4 text-emerald-700 dark:text-emerald-300' aria-hidden='true' />
-                      </span></TooltipTrigger>
-                      <TooltipContent>已添加到个人库</TooltipContent>
-                    </Tooltip>
-                  )}
-                  <SkillDetailLink scope={scope} skill={skill} />
-                  {skill.is_builtin && <SkillSourceBadge isBuiltin />}
-                  {!hub && skill.from_skillhub && <Badge variant='secondary'>来自 SkillHub</Badge>}
-                </div>
-                {skill.description && <p className='max-w-md truncate text-sm text-muted-foreground'>{skill.description}</p>}
-              </TableCell>
-              <TableCell><UserDisplay user={skill.creator} fallbackUsername={skill.creator_username} /></TableCell>
-              <TableCell className='whitespace-nowrap'><time dateTime={skill.created_at}>{formatTableDate(skill.created_at)}</time></TableCell>
-              <TableCell className='tabular-nums'>{skill.bound_agents}</TableCell>
-              <TableCell className='whitespace-nowrap'><div className='flex items-center justify-end gap-2'>
-                {hub && !skill.is_added && canWrite && <Button size='sm' variant='outline' disabled={mutation.isPending}
-                  onClick={() => mutation.mutate({ run: () => skillsApi.addToLibrary(skill.id), message: '已添加到个人库' })}><Plus />添加到个人库</Button>}
-                {!hub && canWrite && canShare && !skill.is_builtin && !skill.from_skillhub && <Button size='icon-sm' variant='outline'
-                  aria-label={'共享 ' + skill.name} title='共享到 SkillHub'
-                  disabled={mutation.isPending || shareCheck.isPending} onClick={event => {
-                    shareTrigger.current = event.currentTarget
-                    shareCheck.mutate(skill)
-                  }}><Share2 /></Button>}
-                {skill.can_delete && (canWrite || canManage) && <Button size='icon-sm' variant='destructive' aria-label={'删除 ' + skill.name}
-                  disabled={mutation.isPending} onClick={() => setRemoving(skill)}><Trash2 /></Button>}
-              </div></TableCell>
-            </TableRow>)}
-            {!section.query.data.items.length && <TableRow><TableCell colSpan={5} className='h-24 text-center text-muted-foreground'>暂无结果</TableCell></TableRow>}
-          </TableBody>
-        </Table>}
+        {section.query.isSuccess && (section.query.data.items.length ? (
+          <div role='list' aria-label={section.title}
+            className='grid w-full min-w-0 max-w-full auto-rows-fr grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-4 [contain:inline-size]'>
+            {section.query.data.items.map(skill => (
+              <SkillCard key={skill.id} scope={scope} skill={skill} hub={hub} showAdded={section === team}
+                busy={mutation.isPending || shareCheck.isPending}
+                canAdd={hub && !skill.is_added && canWrite}
+                canShare={!hub && canWrite && canShare && !skill.is_builtin && !skill.from_skillhub}
+                canDelete={skill.can_delete && (canWrite || canManage)}
+                onAdd={() => mutation.mutate({ run: () => skillsApi.addToLibrary(skill.id), message: '已添加到个人库' })}
+                onShare={button => { shareTrigger.current = button; shareCheck.mutate(skill) }}
+                onRemove={() => setRemoving(skill)} />
+            ))}
+          </div>
+        ) : <TableEmptyState />)}
         <TablePagination {...section.paging} pageCount={tablePageCount(section.query.data?.total, section.paging.pageSize)}
           pending={section.query.isFetching} />
       </section>)}
     </TabsContent>
-    <TabsContent value='agents' className='mt-4'><AgentSkillGroups scope={scope} /></TabsContent>
     {sharing && <AlertDialog open onOpenChange={open => { if (!open && !mutation.isPending) setSharing(undefined) }}>
       <AlertDialogContent onCloseAutoFocus={event => {
         event.preventDefault()
