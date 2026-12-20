@@ -4,6 +4,7 @@ import { FileArchive, Link2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { TableEmptyState } from '@/components/table-empty-state'
+import { CardGrid } from '@/components/card-grid'
 import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -61,12 +62,12 @@ export function SkillsPage({ scope, canWrite, canShare, canManage }: {
     })
   }
 
-  return <Tabs value={tab} onValueChange={setTab}>
+  return <Tabs value={tab} onValueChange={setTab} className='w-full min-w-0'>
     <TabsList aria-label='技能视图'>
       <TabsTrigger value='personal'>个人库</TabsTrigger>
       <TabsTrigger value='hub'>SkillHub</TabsTrigger>
     </TabsList>
-    <TabsContent value={library} className='mt-4 space-y-4'>
+    <TabsContent value={library} className='mt-4 min-w-0 space-y-4'>
       {!hub && canWrite && <div className='grid gap-3 md:grid-cols-2'>
         <form onSubmit={importUrl}><Field>
           <FieldLabel htmlFor='skill-url'>从 URL 导入</FieldLabel>
@@ -90,13 +91,12 @@ export function SkillsPage({ scope, canWrite, canShare, canManage }: {
         <TableRefresh busy={sections.some(section => section.query.isFetching)}
           refresh={() => { void Promise.all(sections.map(section => section.query.refetch())) }} />
       </div>
-      {sections.map(section => <section key={section.title} className='space-y-2'>
+      {sections.map(section => <section key={section.title} className='min-w-0 space-y-2'>
         {hub && <h2 className='text-sm font-medium'>{section.title}</h2>}
         {section.query.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载技能…</p>}
         {section.query.isError && <Alert variant='destructive'><AlertDescription>{section.query.error.message}</AlertDescription></Alert>}
         {section.query.isSuccess && (section.query.data.items.length ? (
-          <div role='list' aria-label={section.title}
-            className='grid w-full min-w-0 max-w-full auto-rows-fr grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-4 [contain:inline-size]'>
+          <CardGrid label={section.title}>
             {section.query.data.items.map(skill => (
               <SkillCard key={skill.id} scope={scope} skill={skill} hub={hub} showAdded={section === team}
                 busy={mutation.isPending || shareCheck.isPending}
@@ -107,7 +107,7 @@ export function SkillsPage({ scope, canWrite, canShare, canManage }: {
                 onShare={button => { shareTrigger.current = button; shareCheck.mutate(skill) }}
                 onRemove={() => setRemoving(skill)} />
             ))}
-          </div>
+          </CardGrid>
         ) : <TableEmptyState />)}
         <TablePagination {...section.paging} pageCount={tablePageCount(section.query.data?.total, section.paging.pageSize)}
           pending={section.query.isFetching} />

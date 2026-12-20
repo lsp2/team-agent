@@ -2,6 +2,7 @@ import { TablePagination, tablePageCount, useServerTablePage } from '@/component
 import { WithdrawApprovalConfirmation } from '@/features/approvals/withdraw-confirmation'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { OverflowTags } from '@/components/overflow-tags'
+import { CardGrid } from '@/components/card-grid'
 import { TableEmptyState } from '@/components/table-empty-state'
 import { formatTableDate } from '@/lib/table-date'
 import { Badge } from '@/components/ui/badge'
@@ -114,11 +115,10 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
       )}
       {list.isSuccess && (
         rows.length ? (
-          <div role='list' aria-label={group === 'private' ? '个人智能体' : '团队智能体'}
-            className='grid w-full min-w-0 max-w-full auto-rows-fr grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-4 [contain:inline-size]'>
+          <CardGrid label={group === 'private' ? '个人智能体' : '团队智能体'}>
             {rows.map((row) => <AgentCard key={row.id} row={row} canWrite={canWrite} canShare={canShare}
               canCreateTeam={canCreateTeam} onOpen={setMode} onRemove={setConfirming} />)}
-          </div>
+          </CardGrid>
         ) : <TableEmptyState />
       )}
       {confirming?.withdraw_approval_id && <WithdrawApprovalConfirmation id={confirming.withdraw_approval_id}

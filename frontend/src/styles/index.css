@@ -3,6 +3,10 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    @apply [scrollbar-gutter:stable];
+  }
+
   :root {
     --radius: 0.625rem;
     --popover: theme('colors.popover.DEFAULT');

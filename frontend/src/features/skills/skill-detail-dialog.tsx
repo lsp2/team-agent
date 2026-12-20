@@ -1,25 +1,21 @@
 import { useQuery } from '@tanstack/react-query'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { formatTableDate } from '@/lib/table-date'
 import { skillsApi, type SkillSummary } from './api'
 import { SkillSourceBadge, systemSkillCreator } from './skill-source-badge'
 
-export function SkillDetailLink({ scope, skill, open, onOpenChange }: {
+export function SkillDetailDialog({ scope, skill, open, onOpenChange, restoreFocus }: {
   scope: string
   skill: Pick<SkillSummary, 'id' | 'name' | 'description' | 'created_at' | 'is_builtin'>
   open: boolean
   onOpenChange: (open: boolean) => void
+  restoreFocus: () => void
 }) {
   return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogTrigger asChild>
-      <Button variant='link' size='sm' title={skill.name} className='h-auto min-w-0 max-w-full justify-start p-0 text-start text-sm font-semibold text-foreground'>
-        <span className='truncate'>{skill.name}</span>
-      </Button>
-    </DialogTrigger>
-    <DialogContent className='max-h-[85dvh] grid-rows-[auto_minmax(0,1fr)] overflow-hidden sm:max-w-3xl'>
+    <DialogContent className='max-h-[85dvh] grid-rows-[auto_minmax(0,1fr)] overflow-hidden sm:max-w-3xl'
+      onCloseAutoFocus={event => { event.preventDefault(); restoreFocus() }}>
       <DialogHeader className='pe-6'>
         <div className='flex items-center gap-2'>
           <DialogTitle className='break-words'>{skill.name}</DialogTitle>

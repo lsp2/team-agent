@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Bot, Plus, Puzzle, Share2, Trash2 } from 'lucide-react'
 import { formatTableDate } from '@/lib/table-date'
 import { UserDisplay } from '@/components/user-display'
@@ -8,7 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { ItemMedia } from '@/components/ui/item'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { SkillSummary } from './api'
-import { SkillDetailLink } from './skill-detail-link'
+import { SkillDetailDialog } from './skill-detail-dialog'
 import { SkillSourceBadge, systemSkillCreator } from './skill-source-badge'
 
 type SkillCardProps = {
@@ -28,8 +28,14 @@ type SkillCardProps = {
 export function SkillCard({ scope, skill, hub, showAdded, busy, canAdd, canShare, canDelete,
   onAdd, onShare, onRemove }: SkillCardProps) {
   const [open, setOpen] = useState(false)
+  const cardRef = useRef<HTMLDivElement>(null)
   return (
-    <Card role='listitem'
+    <Card ref={cardRef} role='listitem' tabIndex={0} aria-label={skill.name} aria-haspopup='dialog'
+      onKeyDown={event => {
+        if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
+        event.preventDefault()
+        setOpen(true)
+      }}
       className='w-full min-w-0 max-w-full cursor-pointer gap-4 py-5 transition-[background-color,border-color,box-shadow] hover:border-ring/40 hover:bg-accent/20 hover:shadow-md'
       onClick={event => {
         const target = event.target as HTMLElement
@@ -40,7 +46,7 @@ export function SkillCard({ scope, skill, hub, showAdded, busy, canAdd, canShare
         <ItemMedia variant='icon' className='size-11' aria-hidden='true'><Puzzle className='size-5' /></ItemMedia>
         <div className='min-w-0 flex-1 space-y-1'>
           <CardTitle className='flex min-w-0 items-center gap-1.5 leading-snug'>
-            <SkillDetailLink scope={scope} skill={skill} open={open} onOpenChange={setOpen} />
+            <span className='min-w-0 truncate' title={skill.name}>{skill.name}</span>
           </CardTitle>
           {(skill.is_builtin || (!hub && skill.from_skillhub) || (showAdded && skill.is_added)) && (
             <div className='flex min-w-0 items-center gap-1.5'>
@@ -87,6 +93,8 @@ export function SkillCard({ scope, skill, hub, showAdded, busy, canAdd, canShare
           </div>
         </div>
       </CardContent>
+      <SkillDetailDialog scope={scope} skill={skill} open={open} onOpenChange={setOpen}
+        restoreFocus={() => cardRef.current?.focus({ preventScroll: true })} />
     </Card>
   )
 }
