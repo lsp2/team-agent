@@ -9,10 +9,10 @@ import { PlatformAuditPolicy } from '@/features/platform/audit-policy'
 const settings = [
   { name: '模型管理', fields: ['供应商与服务地址', 'LLM 模型列表', '接入情况与最近变更'] },
   { name: '长期记忆', fields: [] },
-  { name: '联网搜索', fields: ['搜索引擎', '自托管地址与授权凭证'] },
-  { name: '网关与限流', fields: ['网关策略与调用限额'] },
+  // { name: '联网搜索', fields: ['搜索引擎', '自托管地址与授权凭证'] },
+  // { name: '网关与限流', fields: ['网关策略与调用限额'] },
   { name: '智能体上下文', fields: [] },
-  { name: '密钥与凭证', fields: ['凭证名称', '租户或智能体作用域'] },
+  // { name: '密钥与凭证', fields: ['凭证名称', '租户或智能体作用域'] },
   { name: '配置审计', fields: [] },
 ]
 
