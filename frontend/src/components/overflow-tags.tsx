@@ -42,7 +42,7 @@ export function OverflowTags({ tags }: { tags: readonly string[] }) {
       <Tooltip>
         <TooltipTrigger asChild>
           <div ref={container} aria-label={tags.join(', ')} tabIndex={tags.length ? 0 : undefined}
-            className='flex h-13 w-full min-w-0 max-w-full flex-wrap content-start items-start gap-1.5 overflow-hidden'>
+            className='flex max-h-13 w-full min-w-0 max-w-full flex-wrap content-start items-start gap-1.5 overflow-hidden'>
             {tags.slice(0, visible).map((tag, index) => (
               <Badge key={index + ':' + tag} variant='outline' className='min-w-0 max-w-full'>
                 <span className='min-w-0 truncate'>{tag}</span>

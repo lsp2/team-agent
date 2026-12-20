@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bot, Ellipsis, LayoutTemplate, Plus } from 'lucide-react'
 import { useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { ItemMedia } from '@/components/ui/item'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -118,7 +118,7 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
       {list.isSuccess && (
         rows.length ? (
           <div role='list' aria-label={group === 'private' ? '个人智能体' : '团队智能体'}
-            className='grid w-full min-w-0 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-4'>
+            className='grid w-full min-w-0 auto-rows-fr grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-4'>
             {rows.map((row) => <AgentCard key={row.id} row={row} canWrite={canWrite} canShare={canShare}
               canCreateTeam={canCreateTeam} onOpen={setMode} onRemove={setConfirming} />)}
           </div>
@@ -184,23 +184,26 @@ function AgentCard({ row, canWrite, canShare, canCreateTeam, onOpen, onRemove }:
   }
 
   return (
-    <Card role='listitem' className={cn('w-full min-w-0 max-w-full', !locked && 'cursor-pointer')}
+    <Card role='listitem' className={cn('w-full min-w-0 max-w-full',
+      !locked && 'cursor-pointer transition-[background-color,border-color,box-shadow] hover:border-ring/40 hover:bg-accent/20 hover:shadow-md focus-within:border-ring/40')}
       onClick={(event) => {
         const target = event.target as HTMLElement
         if (!event.currentTarget.contains(target) || target.closest('button, a, [role="menuitem"]')) return
         configure()
       }}>
-      <CardHeader className='min-w-0 has-[[data-slot=card-action]]:grid-cols-[minmax(0,1fr)_auto]'>
-        <CardTitle className='min-w-0'>
-          {locked ? <span className='block truncate' title={row.name}>{row.name}</span> :
-            <button ref={configureTarget} type='button' title={row.name} aria-label={'配置 ' + row.name}
-              className='block w-full cursor-pointer truncate rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-              onClick={configure}>{row.name}</button>}
-        </CardTitle>
-        <div>{status}</div>
-        <CardAction className='flex items-start gap-2'>
+      <CardHeader className='min-w-0 grid-cols-[minmax(0,1fr)] gap-3'>
+        <div className='flex min-w-0 items-start gap-3'>
           <ItemMedia variant='icon' aria-hidden='true'><Icon /></ItemMedia>
-          <div onClick={(event) => event.stopPropagation()}>
+          <div className='min-w-0 flex-1 space-y-1.5'>
+            <CardTitle className='min-w-0 leading-snug'>
+              {locked ? <span className='block truncate' title={row.name}>{row.name}</span> :
+                <button ref={configureTarget} type='button' title={row.name} aria-label={'配置 ' + row.name}
+                  className='block w-full cursor-pointer truncate rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+                  onClick={configure}>{row.name}</button>}
+            </CardTitle>
+            <div>{status}</div>
+          </div>
+          <div className='shrink-0' onClick={(event) => event.stopPropagation()}>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button type='button' size='icon-sm' variant='ghost' title='更多' aria-label={'更多操作 ' + row.name}
@@ -217,13 +220,14 @@ function AgentCard({ row, canWrite, canShare, canCreateTeam, onOpen, onRemove }:
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
-        </CardAction>
-      </CardHeader>
-      <CardContent className='grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-3'>
-        <CardDescription className='line-clamp-2 h-10 break-words leading-5' title={row.description || undefined}>
+        </div>
+        <CardDescription className='line-clamp-2 h-10 min-w-0 break-words leading-5' title={row.description || undefined}>
           {row.description?.trim() || '无描述'}
         </CardDescription>
-        <div className='flex min-w-0 items-center gap-2 text-sm'>
+      </CardHeader>
+      <CardContent className='flex w-full min-w-0 flex-1 flex-col gap-3'>
+        {row.tags.length > 0 && <OverflowTags tags={row.tags} />}
+        <div className='mt-auto flex min-w-0 items-center gap-2 border-t pt-3 text-sm'>
           <div className='min-w-0 flex-1 [&>button]:w-full'>
             <UserDisplay user={row.creator} fallbackUsername={row.creator_username} />
           </div>
@@ -239,7 +243,6 @@ function AgentCard({ row, canWrite, canShare, canCreateTeam, onOpen, onRemove }:
             </TooltipContent>
           </Tooltip>
         </div>
-        <OverflowTags tags={row.tags} />
       </CardContent>
     </Card>
   )
