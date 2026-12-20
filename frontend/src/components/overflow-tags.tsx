@@ -38,17 +38,17 @@ export function OverflowTags({ tags }: { tags: readonly string[] }) {
 
   const hidden = Math.max(0, tags.length - visible)
   return (
-    <div className='relative min-w-0'>
+    <div className='relative w-full min-w-0 max-w-full'>
       <Tooltip>
         <TooltipTrigger asChild>
           <div ref={container} aria-label={tags.join(', ')} tabIndex={tags.length ? 0 : undefined}
-            className='flex h-13 min-w-0 flex-wrap content-start items-start gap-1.5 overflow-hidden'>
+            className='flex h-13 w-full min-w-0 max-w-full flex-wrap content-start items-start gap-1.5 overflow-hidden'>
             {tags.slice(0, visible).map((tag, index) => (
-              <Badge key={index + ':' + tag} variant='outline' className='max-w-full'>
+              <Badge key={index + ':' + tag} variant='outline' className='min-w-0 max-w-full'>
                 <span className='min-w-0 truncate'>{tag}</span>
               </Badge>
             ))}
-            {hidden > 0 && <Badge variant='outline' className='max-w-full'><span className='truncate'>+{hidden}</span></Badge>}
+            {hidden > 0 && <Badge variant='outline' className='min-w-0 max-w-full'><span className='truncate'>+{hidden}</span></Badge>}
           </div>
         </TooltipTrigger>
         {tags.length > 0 && <TooltipContent className='max-w-sm break-words'>{tags.join(', ')}</TooltipContent>}

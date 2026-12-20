@@ -84,7 +84,7 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
   }
 
   return (
-    <section className='flex min-w-0 flex-col gap-4'>
+    <section className='flex w-full min-w-0 flex-col gap-4'>
       <Tabs value={group} onValueChange={value => { setGroup(value); setStatus('all') }}>
         <TabsList aria-label='智能体类型'>
           <TabsTrigger value='private'>个人</TabsTrigger>
@@ -118,7 +118,7 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
       {list.isSuccess && (
         rows.length ? (
           <div role='list' aria-label={group === 'private' ? '个人智能体' : '团队智能体'}
-            className='grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-4'>
+            className='grid w-full min-w-0 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-4'>
             {rows.map((row) => <AgentCard key={row.id} row={row} canWrite={canWrite} canShare={canShare}
               canCreateTeam={canCreateTeam} onOpen={setMode} onRemove={setConfirming} />)}
           </div>
@@ -184,13 +184,13 @@ function AgentCard({ row, canWrite, canShare, canCreateTeam, onOpen, onRemove }:
   }
 
   return (
-    <Card role='listitem' className={cn('min-w-0', !locked && 'cursor-pointer')}
+    <Card role='listitem' className={cn('w-full min-w-0 max-w-full', !locked && 'cursor-pointer')}
       onClick={(event) => {
         const target = event.target as HTMLElement
         if (!event.currentTarget.contains(target) || target.closest('button, a, [role="menuitem"]')) return
         configure()
       }}>
-      <CardHeader className='min-w-0'>
+      <CardHeader className='min-w-0 has-[[data-slot=card-action]]:grid-cols-[minmax(0,1fr)_auto]'>
         <CardTitle className='min-w-0'>
           {locked ? <span className='block truncate' title={row.name}>{row.name}</span> :
             <button ref={configureTarget} type='button' title={row.name} aria-label={'配置 ' + row.name}
@@ -219,7 +219,7 @@ function AgentCard({ row, canWrite, canShare, canCreateTeam, onOpen, onRemove }:
           </div>
         </CardAction>
       </CardHeader>
-      <CardContent className='grid min-w-0 gap-3'>
+      <CardContent className='grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-3'>
         <CardDescription className='line-clamp-2 h-10 break-words leading-5' title={row.description || undefined}>
           {row.description?.trim() || '无描述'}
         </CardDescription>
