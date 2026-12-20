@@ -193,7 +193,7 @@ function AgentCard({ row, canWrite, canShare, canCreateTeam, onOpen, onRemove }:
       }}>
       <CardHeader className='min-w-0 grid-cols-[minmax(0,1fr)] gap-3'>
         <div className='flex min-w-0 items-start gap-3'>
-          <ItemMedia variant='icon' aria-hidden='true'><Icon /></ItemMedia>
+          <ItemMedia variant='icon' className='size-11' aria-hidden='true'><Icon className='size-5' /></ItemMedia>
           <div className='min-w-0 flex-1 space-y-1.5'>
             <CardTitle className='min-w-0 leading-snug'>
               {locked ? <span className='block truncate' title={row.name}>{row.name}</span> :
