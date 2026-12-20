@@ -40,6 +40,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { title: '智能体', url: '/agents', icon: Bot },
       { title: '专家团', url: '/teams', icon: Users },
+      { title: '进化中心', url: '/evolution', icon: Sparkles },
     ],
   },
   {
@@ -58,7 +59,6 @@ export const navGroups: NavGroup[] = [
       // { title: '工作流', url: '/workflow', icon: Workflow },
       // { title: '业务中心', url: '/business', icon: BriefcaseBusiness },
       // { title: '任务中心', url: '/tasks', icon: ListChecks },
-      { title: '进化中心', url: '/evolution', icon: Sparkles },
     ],
   },
   {
