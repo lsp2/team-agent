@@ -1,3 +1,4 @@
+from collections import Counter
 from typing import Annotated
 from uuid import uuid4
 
@@ -266,7 +267,16 @@ def bind_team_skills(session, row, owner_id, *, publish, request):
     return set(ids)
 
 
+def validate_agent_tags(tags, previous=()):
+    added = Counter(tags) - Counter(previous)
+    if len(tags) > 5 and added:
+        raise HTTPException(422, "最多选择 5 个标签")
+    if any(len(tag) > 16 for tag in added):
+        raise HTTPException(422, "单个标签最多 16 个字符")
+
+
 def _insert(session, principal, values, payload, *, request: Request, audit_action: str, direct=False):
+    validate_agent_tags(values.get("tags", []))
     values["profiles"] = {"agents": values["profiles"].get("agents", "")}
     row = AgentRecord(id=uuid4().hex, tenant_id=principal.tenant_id, owner_id=principal.user_id, **values)
     sharing_permissions = {
@@ -343,6 +353,8 @@ def edit_agent(agent_id: str, request: Request, payload: EditFields, principal: 
             raise _conflict()
         protect_pending_request(session, principal, "agent", row.id)
         values = _patch(row, _dump(payload, partial=True))
+        if "tags" in values:
+            validate_agent_tags(values["tags"], row.tags)
         validate_bindings(session, row.tenant_id, values.get("capabilities", row.capabilities))
         visibility = values.get("visibility", row.visibility)
         publishing_draft = row.visibility == "private" and row.status == "draft" and visibility == "team"

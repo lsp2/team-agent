@@ -28,6 +28,8 @@ const legacyDocumentToolset = 'documents.process'
 const browserConnectorId = 'local.browser'
 const knownToolsetIds = new Set([...TOOLSETS.map((toolset) => toolset.id), LEGACY_DELIVERY_ID, legacyBrowserToolset, legacyDocumentToolset])
 const emptyProfiles = { agents: '' }
+const agentMaxTags = 5
+const agentMaxTagLength = 16
 const editorSteps = [
   { id: 'general', title: '基本设置', icon: Settings2 },
   { id: 'model', title: '模型', icon: Server },
@@ -118,6 +120,11 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
       setInvalid('请输入名称')
       return
     }
+    if (newVisibility && (input.tags.length > agentMaxTags || input.tags.some((tag) => Array.from(tag).length > agentMaxTagLength))) {
+      setStep('general')
+      setInvalid('最多选择 ' + agentMaxTags + ' 个标签，单个标签最多 ' + agentMaxTagLength + ' 个字符')
+      return
+    }
     if (requireProvider && !input.model.provider_id) {
       setStep('model')
       setInvalid('请选择模型供应商')
@@ -177,6 +184,7 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
                   onChange={(event) => update('name', event.target.value)} />
               </Field>
               <AgentTagPicker id={formId + '-tags'} options={tagOptions} value={input.tags}
+                maxTags={agentMaxTags} maxTagLength={agentMaxTagLength}
                 onChange={(tags) => update('tags', tags)} disabled={!!readOnly || busy} />
               <Field className='min-w-0 gap-1.5 sm:col-span-2'>
                 <FieldLabel htmlFor={formId + '-description'}>描述</FieldLabel>

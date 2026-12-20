@@ -179,3 +179,29 @@ def test_toolset_configuration_persists_to_templates_and_preserves_unknown_refer
     })
     assert copy_response.status_code == 201, copy_response.text
     assert copy_response.json()["capabilities"] == updated
+
+
+def test_agent_tag_limits_and_legacy_edit_compatibility(client):
+    api, session = client
+    valid = ["标签", "中" * 16, "three", "four", "five"]
+    created = api.post(PREFIX, json={"name": "Tagged", "tags": valid})
+    assert created.status_code == 201, created.text
+    agent = created.json()
+    path = PREFIX + "/" + agent["id"]
+    assert api.post(PREFIX, json={"name": "Too many", "tags": valid + ["six"]}).status_code == 422
+    assert api.post(PREFIX, json={"name": "Too long", "tags": ["中" * 17]}).status_code == 422
+    assert api.put(path, json={"version": agent["version"], "tags": valid + ["six"]}).status_code == 422
+    assert api.put(path, json={"version": agent["version"], "tags": ["中" * 17]}).status_code == 422
+
+    legacy = ["中" * 17, *valid]
+    with session.begin() as db:
+        db.get(AgentRecord, agent["id"]).tags = legacy
+    unchanged = api.put(path, json={"version": agent["version"], "name": "Renamed", "tags": legacy})
+    assert unchanged.status_code == 200, unchanged.text
+    current = unchanged.json()
+    assert current["tags"] == legacy
+    assert api.put(path, json={"version": current["version"], "tags": legacy[:-1] + ["new"]}).status_code == 422
+    copied = api.post(path + "/save-template", json={"version": current["version"]})
+    assert copied.status_code == 422
+    reduced = api.put(path, json={"version": current["version"], "tags": valid})
+    assert reduced.status_code == 200 and reduced.json()["tags"] == valid
