@@ -1,7 +1,6 @@
 import { useQuery, type QueryClient } from '@tanstack/react-query'
 import { StatusBadge } from '@/components/status-badge'
 import { TableEmptyState } from '@/components/table-empty-state'
-import { TableRefresh } from '@/components/table-filter'
 import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -23,9 +22,6 @@ export function TenantDirectoryPage({ sessionClient }: { sessionClient: QueryCli
 
   return (
     <section className='flex min-w-0 flex-col gap-4' aria-label='租户列表'>
-      <div className='flex justify-end'>
-        <TableRefresh busy={directory.isFetching} refresh={() => void directory.refetch()} />
-      </div>
       {directory.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载租户…</p>}
       {directory.isError && <Alert variant='destructive'><AlertDescription>{directory.error.message}</AlertDescription></Alert>}
       {directory.isSuccess && (tenants.length ? (
