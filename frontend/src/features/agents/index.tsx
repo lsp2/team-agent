@@ -1,16 +1,20 @@
 import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { WithdrawApprovalConfirmation } from '@/features/approvals/withdraw-confirmation'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
-import { TableRowActions } from '@/components/table-row-actions'
+import { OverflowTags } from '@/components/overflow-tags'
 import { TableEmptyState } from '@/components/table-empty-state'
 import { formatTableDate } from '@/lib/table-date'
 import { StatusBadge } from '@/components/status-badge'
 import { UserDisplay } from '@/components/user-display'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus } from 'lucide-react'
-import { useId, useState } from 'react'
+import { Bot, Ellipsis, LayoutTemplate, Plus } from 'lucide-react'
+import { useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { ItemMedia } from '@/components/ui/item'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { cn } from '@/lib/utils'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
@@ -113,14 +117,11 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
       )}
       {list.isSuccess && (
         rows.length ? (
-          <Table aria-label={group === 'private' ? '个人智能体' : '团队智能体'}>
-            <TableHeader><TableRow>
-              <TableHead>名称</TableHead><TableHead>创建者</TableHead>
-              <TableHead>状态</TableHead>
-              <TableHead>创建日期</TableHead><TableHead>最后编辑日期</TableHead><TableHead className='text-right'>操作</TableHead>
-            </TableRow></TableHeader>
-            <TableBody>{rows.map((row) => <AgentRow key={row.id} row={row} canWrite={canWrite} canShare={canShare} canCreateTeam={canCreateTeam} onOpen={setMode} onRemove={setConfirming} />)}</TableBody>
-          </Table>
+          <div role='list' aria-label={group === 'private' ? '个人智能体' : '团队智能体'}
+            className='grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-4'>
+            {rows.map((row) => <AgentCard key={row.id} row={row} canWrite={canWrite} canShare={canShare}
+              canCreateTeam={canCreateTeam} onOpen={setMode} onRemove={setConfirming} />)}
+          </div>
         ) : <TableEmptyState />
       )}
       {confirming?.withdraw_approval_id && <WithdrawApprovalConfirmation id={confirming.withdraw_approval_id}
@@ -141,7 +142,7 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
 }
 
 
-function AgentRow({ row, canWrite, canShare, canCreateTeam, onOpen, onRemove }: {
+function AgentCard({ row, canWrite, canShare, canCreateTeam, onOpen, onRemove }: {
   row: AgentSummary
   canWrite: boolean
   canShare: boolean
@@ -171,25 +172,76 @@ function AgentRow({ row, canWrite, canShare, canCreateTeam, onOpen, onRemove }: 
   const status = row.pending_action === 'delete'
     ? <StatusBadge tone='warning'>待审核删除</StatusBadge>
     : <StatusBadge tone={publicationTones[publication]}>{publicationLabels[publication]}</StatusBadge>
+  const Icon = template ? LayoutTemplate : Bot
+  const configureTarget = useRef<HTMLButtonElement>(null)
+  const menuActions = locked ? [] : actions
+  const removable = Boolean(locked ? row.withdraw_approval_id : row.can_delete)
+
+  function configure() {
+    if (locked) return
+    configureTarget.current?.focus()
+    onOpen({ kind: 'view', id: row.id })
+  }
+
   return (
-    <TableRow>
-      <TableCell className='min-w-36 max-w-md'>
-        <div className='flex flex-wrap items-center gap-2'>
-          <span className='break-words font-medium'>{row.name}</span>
+    <Card role='listitem' className={cn('min-w-0', !locked && 'cursor-pointer')}
+      onClick={(event) => {
+        const target = event.target as HTMLElement
+        if (!event.currentTarget.contains(target) || target.closest('button, a, [role="menuitem"]')) return
+        configure()
+      }}>
+      <CardHeader className='min-w-0'>
+        <CardTitle className='min-w-0'>
+          {locked ? <span className='block truncate' title={row.name}>{row.name}</span> :
+            <button ref={configureTarget} type='button' title={row.name} aria-label={'配置 ' + row.name}
+              className='block w-full cursor-pointer truncate rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+              onClick={configure}>{row.name}</button>}
+        </CardTitle>
+        <div>{status}</div>
+        <CardAction className='flex items-start gap-2'>
+          <ItemMedia variant='icon' aria-hidden='true'><Icon /></ItemMedia>
+          <div onClick={(event) => event.stopPropagation()}>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type='button' size='icon-sm' variant='ghost' title='更多' aria-label={'更多操作 ' + row.name}
+                  disabled={!removable && !menuActions.length}>
+                  <Ellipsis aria-hidden='true' />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align='end'>
+                {menuActions.map(({ label, run }) => <DropdownMenuItem key={label} onSelect={run}>{label}</DropdownMenuItem>)}
+                {removable && menuActions.length > 0 && <DropdownMenuSeparator />}
+                {removable && <DropdownMenuItem variant='destructive' onSelect={() => onRemove(row)}>
+                  {locked ? '撤消申请' : '删除'}
+                </DropdownMenuItem>}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </CardAction>
+      </CardHeader>
+      <CardContent className='grid min-w-0 gap-3'>
+        <CardDescription className='line-clamp-2 h-10 break-words leading-5' title={row.description || undefined}>
+          {row.description?.trim() || '无描述'}
+        </CardDescription>
+        <div className='flex min-w-0 items-center gap-2 text-sm'>
+          <div className='min-w-0 flex-1 [&>button]:w-full'>
+            <UserDisplay user={row.creator} fallbackUsername={row.creator_username} />
+          </div>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <time dateTime={row.updated_at} tabIndex={0} className='shrink-0 whitespace-nowrap text-xs text-muted-foreground'>
+                {formatTableDate(row.updated_at)}
+              </time>
+            </TooltipTrigger>
+            <TooltipContent>
+              <p>创建日期 {formatTableDate(row.created_at)}</p>
+              <p>最后编辑 {formatTableDate(row.updated_at)}</p>
+            </TooltipContent>
+          </Tooltip>
         </div>
-        {row.description && <p className='truncate text-sm text-muted-foreground' title={row.description}>{row.description}</p>}
-        {row.tags.length > 0 && <p className='truncate text-xs text-muted-foreground'>{row.tags.join('、')}</p>}
-      </TableCell>
-      <TableCell><UserDisplay user={row.creator} fallbackUsername={row.creator_username} /></TableCell>
-      <TableCell className='whitespace-nowrap'>{status}</TableCell>
-      <TableCell className='whitespace-nowrap'><time dateTime={row.created_at}>{formatTableDate(row.created_at)}</time></TableCell>
-      <TableCell className='whitespace-nowrap'><time dateTime={row.updated_at}>{formatTableDate(row.updated_at)}</time></TableCell>
-      <TableCell>
-        <TableRowActions name={row.name} configure={() => onOpen({ kind: 'view', id: row.id })}
-          actions={actions} locked={locked}
-          remove={(locked ? row.withdraw_approval_id : row.can_delete) ? () => onRemove(row) : undefined} />
-      </TableCell>
-    </TableRow>
+        <OverflowTags tags={row.tags} />
+      </CardContent>
+    </Card>
   )
 }
 
