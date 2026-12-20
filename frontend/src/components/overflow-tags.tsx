@@ -1,7 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { cn } from '@/lib/utils'
 import { visibleTagCount } from './tag-overflow-layout'
+
+const tagStyle = 'rounded-md px-1.5 font-normal text-muted-foreground'
+const counterStyle = 'rounded-md px-1.5 text-muted-foreground'
 
 export function OverflowTags({ tags }: { tags: readonly string[] }) {
   const container = useRef<HTMLDivElement>(null)
@@ -41,7 +45,7 @@ export function OverflowTags({ tags }: { tags: readonly string[] }) {
     <div className='relative w-full min-w-0 max-w-full'>
       <div ref={container} className='flex w-full min-w-0 max-w-full items-center gap-1.5 overflow-hidden'>
         {tags.slice(0, visible).map((tag, index) => (
-          <Badge key={index + ':' + tag} variant='outline' className='min-w-0 max-w-full'>
+          <Badge key={index + ':' + tag} variant='secondary' className={cn(tagStyle, 'min-w-0 max-w-full')}>
             <span className='min-w-0 truncate'>{tag}</span>
           </Badge>
         ))}
@@ -49,7 +53,7 @@ export function OverflowTags({ tags }: { tags: readonly string[] }) {
           <Tooltip>
             <TooltipTrigger asChild>
               <Badge variant='outline' tabIndex={0} aria-label={'另有 ' + hidden + ' 个标签'}
-                className='min-w-0 max-w-full'><span className='truncate'>+{hidden}</span></Badge>
+                className={cn(counterStyle, 'min-w-0 max-w-full')}><span className='truncate'>+{hidden}</span></Badge>
             </TooltipTrigger>
             <TooltipContent className='max-w-sm break-words'>{tags.join(', ')}</TooltipContent>
           </Tooltip>
@@ -57,8 +61,8 @@ export function OverflowTags({ tags }: { tags: readonly string[] }) {
       </div>
       <div aria-hidden='true' className='pointer-events-none invisible absolute inset-0 overflow-hidden'>
         <div ref={probe} className='flex w-max gap-1.5'>
-          {tags.map((tag, index) => <Badge key={index + ':' + tag} variant='outline'>{tag}</Badge>)}
-          <Badge variant='outline'><span ref={counter}>+0</span></Badge>
+          {tags.map((tag, index) => <Badge key={index + ':' + tag} variant='secondary' className={tagStyle}>{tag}</Badge>)}
+          <Badge variant='outline' className={counterStyle}><span ref={counter}>+0</span></Badge>
         </div>
       </div>
     </div>

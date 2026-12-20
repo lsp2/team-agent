@@ -4,7 +4,7 @@ import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { OverflowTags } from '@/components/overflow-tags'
 import { TableEmptyState } from '@/components/table-empty-state'
 import { formatTableDate } from '@/lib/table-date'
-import { StatusBadge } from '@/components/status-badge'
+import { Badge } from '@/components/ui/badge'
 import { UserDisplay } from '@/components/user-display'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bot, Ellipsis, LayoutTemplate, Plus } from 'lucide-react'
@@ -23,7 +23,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { skillsApi, type HubConflict } from '@/features/skills/api'
-import { agentApi, isTemplate, publicationLabels, publicationTones, type AgentDetail, type AgentInput, type AgentSummary } from './api'
+import { agentApi, isTemplate, publicationLabels, type AgentDetail, type AgentInput, type AgentSummary } from './api'
 import { agentPublicationFilterOptions, visibilityGroup } from './list-filters'
 import { AgentEditor } from './editor'
 
@@ -168,10 +168,15 @@ function AgentCard({ row, canWrite, canShare, canCreateTeam, onOpen, onRemove }:
       run: () => onOpen({ kind: 'publish-template', id: row.id, direct: row.can_create_team_template }),
     }] : []),
   ]
-  const publication = row.status ?? 'draft'
-  const status = row.pending_action === 'delete'
-    ? <StatusBadge tone='warning'>待审核删除</StatusBadge>
-    : <StatusBadge tone={publicationTones[publication]}>{publicationLabels[publication]}</StatusBadge>
+  const publication = row.pending_action === 'delete' ? 'pending_delete' : row.status ?? 'draft'
+  const statusLabel = publication === 'pending_delete' ? '待审核删除' : publicationLabels[publication]
+  const statusDot = {
+    draft: 'bg-muted-foreground',
+    published: 'bg-emerald-500',
+    pending: 'bg-amber-500',
+    rejected: 'bg-destructive',
+    pending_delete: 'bg-amber-500',
+  }[publication]
   const Icon = template ? LayoutTemplate : Bot
   const configureTarget = useRef<HTMLButtonElement>(null)
   const menuActions = locked ? [] : actions
@@ -184,50 +189,51 @@ function AgentCard({ row, canWrite, canShare, canCreateTeam, onOpen, onRemove }:
   }
 
   return (
-    <Card role='listitem' className={cn('w-full min-w-0 max-w-full',
+    <Card role='listitem' className={cn('w-full min-w-0 max-w-full gap-4 py-5',
       !locked && 'cursor-pointer transition-[background-color,border-color,box-shadow] hover:border-ring/40 hover:bg-accent/20 hover:shadow-md')}
       onClick={(event) => {
         const target = event.target as HTMLElement
         if (!event.currentTarget.contains(target) || target.closest('button, a, [role="menuitem"]')) return
         configure()
       }}>
-      <CardHeader className='min-w-0 grid-cols-[minmax(0,1fr)] gap-3'>
-        <div className='flex min-w-0 items-start gap-3'>
-          <ItemMedia variant='icon' className='size-11' aria-hidden='true'><Icon className='size-5' /></ItemMedia>
-          <div className='min-w-0 flex-1 space-y-1.5'>
-            <CardTitle className='min-w-0 leading-snug'>
-              {locked ? <span className='block truncate' title={row.name}>{row.name}</span> :
-                <button ref={configureTarget} type='button' title={row.name} aria-label={'配置 ' + row.name}
-                  className='block w-full cursor-pointer truncate rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-                  onClick={configure}>{row.name}</button>}
-            </CardTitle>
-            <div>{status}</div>
-          </div>
-          <div className='shrink-0' onClick={(event) => event.stopPropagation()}>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button type='button' size='icon-sm' variant='ghost' title='更多' aria-label={'更多操作 ' + row.name}
-                  disabled={!removable && !menuActions.length}>
-                  <Ellipsis aria-hidden='true' />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align='end'>
-                {menuActions.map(({ label, run }) => <DropdownMenuItem key={label} onSelect={run}>{label}</DropdownMenuItem>)}
-                {removable && menuActions.length > 0 && <DropdownMenuSeparator />}
-                {removable && <DropdownMenuItem variant='destructive' onSelect={() => onRemove(row)}>
-                  {locked ? '撤消申请' : '删除'}
-                </DropdownMenuItem>}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
+      <CardHeader className='flex min-w-0 flex-row items-center gap-3 px-5'>
+        <ItemMedia variant='icon' className='size-11' aria-hidden='true'><Icon className='size-5' /></ItemMedia>
+        <div className='min-w-0 flex-1 space-y-1'>
+          <CardTitle className='min-w-0 leading-snug'>
+            {locked ? <span className='block truncate' title={row.name}>{row.name}</span> :
+              <button ref={configureTarget} type='button' title={row.name} aria-label={'配置 ' + row.name}
+                className='block w-full cursor-pointer truncate rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+                onClick={configure}>{row.name}</button>}
+          </CardTitle>
+          <Badge variant='ghost' className='gap-1.5 border-0 px-0 py-0 font-normal text-muted-foreground'>
+            <span aria-hidden='true' className={cn('size-1.5 shrink-0 rounded-full', statusDot)} />
+            {statusLabel}
+          </Badge>
         </div>
+        <div className='shrink-0 self-start' onClick={(event) => event.stopPropagation()}>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type='button' size='icon-sm' variant='ghost' title='更多' aria-label={'更多操作 ' + row.name}
+                disabled={!removable && !menuActions.length}>
+                <Ellipsis aria-hidden='true' />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align='end'>
+              {menuActions.map(({ label, run }) => <DropdownMenuItem key={label} onSelect={run}>{label}</DropdownMenuItem>)}
+              {removable && menuActions.length > 0 && <DropdownMenuSeparator />}
+              {removable && <DropdownMenuItem variant='destructive' onSelect={() => onRemove(row)}>
+                {locked ? '撤消申请' : '删除'}
+              </DropdownMenuItem>}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </CardHeader>
+      <CardContent className='flex w-full min-w-0 flex-1 flex-col gap-3 px-5'>
         <CardDescription className='line-clamp-2 h-10 min-w-0 break-words leading-5' title={row.description || undefined}>
           {row.description?.trim() || '无描述'}
         </CardDescription>
-      </CardHeader>
-      <CardContent className='flex w-full min-w-0 flex-1 flex-col gap-3'>
         {row.tags.length > 0 && <OverflowTags tags={row.tags} />}
-        <div className='mt-auto flex min-w-0 items-center gap-2 border-t pt-3 text-sm'>
+        <div className='mt-auto flex min-w-0 items-center gap-2 border-t pt-3 text-xs text-muted-foreground'>
           <div className='min-w-0 flex-1 [&>button]:w-full'>
             <UserDisplay user={row.creator} fallbackUsername={row.creator_username} />
           </div>
