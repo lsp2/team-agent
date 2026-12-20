@@ -55,7 +55,7 @@ def _record(session, principal: Principal, agent_id: str, *, lock: bool = False)
     query = select(AgentRecord).where(AgentRecord.id == agent_id, *_visible(principal))
     row = session.scalar(query.with_for_update().execution_options(populate_existing=True) if lock else query)
     if row is None:
-        raise HTTPException(404, "智能体或模板不存在")
+        raise HTTPException(404, "智能体或草稿不存在")
     return row
 
 
@@ -220,8 +220,18 @@ def list_agents(request: Request, principal: Reader, page: Annotated[Page, Depen
                 Approval.tenant_id == principal.tenant_id, Approval.target_id == AgentRecord.id,
                 Approval.kind == "agent", Approval.action == "delete", Approval.status == "pending",
             ).exists()
-            query = query.where(pending_delete if status == "pending_delete" else
-                                ((AgentRecord.status == status) & ~pending_delete))
+            draft = or_(
+                AgentRecord.status == "draft",
+                and_(template, AgentRecord.status == "published"),
+            )
+            if status == "pending_delete":
+                query = query.where(pending_delete)
+            elif status == "draft":
+                query = query.where(draft, ~pending_delete)
+            elif status == "published":
+                query = query.where(AgentRecord.status == status, ~template, ~pending_delete)
+            else:
+                query = query.where(AgentRecord.status == status, ~pending_delete)
         if term := q.strip():
             query = query.where(AgentRecord.name.icontains(term, autoescape=True) |
                                 AgentRecord.description.icontains(term, autoescape=True) |
@@ -337,7 +347,7 @@ def edit_agent(agent_id: str, request: Request, payload: EditFields, principal: 
         visibility = values.get("visibility", row.visibility)
         publishing_draft = row.visibility == "private" and row.status == "draft" and visibility == "team"
         if visibility != row.visibility and not publishing_draft:
-            raise HTTPException(409, "请使用发布共享、删除或存为模板操作")
+            raise HTTPException(409, "请使用发布共享、删除或存为草稿操作")
         status = values.get("status", row.status)
         action = None
         if visibility == "private_template":
@@ -439,7 +449,7 @@ def instantiate_template(agent_id: str, request: Request, payload: Instantiate, 
         lock_sharing(session, principal.tenant_id)
         source = _record(session, principal, agent_id, lock=True)
         if source.visibility not in TEMPLATE_VISIBILITIES or source.status in ("pending", "rejected"):
-            raise HTTPException(409, "请选择可用的模板")
+            raise HTTPException(409, "请选择可用的草稿")
         return _copy_agent(session, principal, source, payload, payload.visibility or "private",
                            request=request, audit_action="agent.instantiate", direct=payload.direct)
 
@@ -461,7 +471,7 @@ def publish_team_template(agent_id: str, request: Request, payload: PublishTempl
         lock_sharing(session, principal.tenant_id)
         source = _record(session, principal, agent_id, lock=True)
         if source.visibility != "private_template" or source.owner_id != principal.user_id:
-            raise HTTPException(409, "只能从自己的个人模板创建团队版")
+            raise HTTPException(409, "只能从自己的个人草稿创建团队版")
         return _copy_agent(session, principal, source, payload, "template", request=request,
                            audit_action="agent.publish_template", direct=payload.direct)
 

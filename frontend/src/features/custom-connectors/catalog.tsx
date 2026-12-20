@@ -75,7 +75,7 @@ export function ConnectorCatalog({ versions, children }: { versions: Record<stri
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>删除连接器</AlertDialogTitle>
-            <AlertDialogDescription>删除「{deleting?.name}」后，当前租户的所有智能体和模板将失去此连接器。</AlertDialogDescription>
+            <AlertDialogDescription>删除「{deleting?.name}」后，当前租户的所有智能体和草稿将失去此连接器。</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>取消</AlertDialogCancel>

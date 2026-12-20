@@ -37,7 +37,7 @@ export function AgentSkillGroups({ scope }: { scope: string }) {
     }),
   })
   const templates = group === 'templates'
-  const groupName = templates ? '模板' : '智能体'
+  const groupName = templates ? '草稿' : '智能体'
   const rows = groups.data?.items ?? []
   const target = groups.data?.items.find(row => row.id === selected?.id) ?? selected
 
@@ -45,7 +45,7 @@ export function AgentSkillGroups({ scope }: { scope: string }) {
     <Tabs value={group} onValueChange={setGroup}>
       <TabsList aria-label='技能绑定对象'>
         <TabsTrigger value='agents'>智能体</TabsTrigger>
-        <TabsTrigger value='templates'>模板</TabsTrigger>
+        <TabsTrigger value='templates'>草稿</TabsTrigger>
       </TabsList>
     </Tabs>
     <div className='flex flex-wrap items-center gap-2'>

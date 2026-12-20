@@ -11,6 +11,8 @@ export const publicationFilterOptions = {
   pending_delete: '待审核删除',
 }
 
+export const agentPublicationFilterOptions = { draft: '草稿', ...publicationFilterOptions }
+
 export function publicationFilterValue(status: string | null, action: string | null) {
   if (action === 'delete') return 'pending_delete'
   return status

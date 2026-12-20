@@ -226,7 +226,7 @@ export function ModelProviders({ scope, canWrite }: { scope: string; canWrite: b
                           <ItemFooter className='min-w-0 flex-col items-start gap-1'>
                             <div className='flex flex-wrap items-center gap-x-2 gap-y-1'>
                               <ScopeBadge scope={visibilityGroup(agent.visibility)} />
-                              {template && <Badge variant='outline'>模板</Badge>}
+                              {template && <Badge variant='outline'>草稿</Badge>}
                               {agent.status && <StatusBadge tone={publicationTones[agent.status]}>{publicationLabels[agent.status]}</StatusBadge>}
                               <ResourceCreator user={agent.creator} username={agent.creator_username} />
                             </div>

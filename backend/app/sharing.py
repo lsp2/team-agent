@@ -194,7 +194,7 @@ def read_approval(approval_id: str, request: Request,
             if target is not None and target.tenant_id == row.tenant_id:
                 result["description"] = target.description
                 result["details"] = {
-                    "可见范围": [{"team": "团队", "template": "团队模板", "private_template": "个人模板", "private": "个人"}[target.visibility]],
+                    "可见范围": [{"team": "团队", "template": "团队草稿", "private_template": "个人草稿", "private": "个人"}[target.visibility]],
                 }
                 if row.action == "publish" or permits(actor, REVIEW_PERMISSION):
                     provider_id = target.model.get("provider_id")

@@ -11,6 +11,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.agents_domain import AgentRecord, router
 from app.expert_teams import Team
+from app.evolution.models import Direction, Experience, LearningJob, Revision, Term, Usage
 from app.identity import Principal, get_principal
 from app.identity.models import Role, Tenant, User
 from app.skills_domain.models import SkillBinding, SkillRecord
@@ -33,6 +34,8 @@ def client(tmp_path, monkeypatch):
     SkillBinding.__table__.create(engine, checkfirst=True)
     Team.__table__.create(engine, checkfirst=True)
     Approval.__table__.create(engine, checkfirst=True)
+    for model in (Direction, LearningJob, Experience, Revision, Term, Usage):
+        model.__table__.create(engine, checkfirst=True)
     session = sessionmaker(engine, expire_on_commit=False)
     tenants = [uuid4().hex, uuid4().hex]
     actors = {name: uuid4().hex for name in ["a", "b", "c"]}

@@ -418,3 +418,40 @@ def test_direct_template_and_shared_library_deletion_keeps_resource_scope(client
     assert api.delete(path, params={"expected_mode": "direct"}).status_code == 204
     assert api.get("/libraries").json()["items"] == []
     assert api.get("/approvals?status=pending", headers=headers("admin")).json()["items"] == []
+
+
+def test_agent_source_tabs_filter_drafts_and_publication_states(client):
+    api, _ = client
+    private_agent = create_agent(api, "private")
+    private_draft = create_agent(api, "private_template")
+    team_agent = create_agent(api)
+    assert decide(api, latest(api, team_agent["id"])).status_code == 200
+    pending = api.post("/agents/" + private_draft["id"] + "/publish-template",
+                       json={"version": private_draft["version"]})
+    assert pending.status_code == 201, pending.text
+    team_draft = pending.json()
+
+    def filtered(source, status=None):
+        params = {"source": source, "limit": 12, "offset": 0}
+        if status:
+            params["status"] = status
+        response = api.get("/agents", params=params)
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert payload["total"] == len(payload["items"])
+        return {item["id"] for item in payload["items"]}
+
+    assert filtered("private") == {private_agent["id"], private_draft["id"]}
+    assert filtered("private", "draft") == {private_draft["id"]}
+    assert filtered("private", "published") == {private_agent["id"]}
+    assert filtered("team", "pending") == {team_draft["id"]}
+    assert filtered("team", "draft") == set()
+    assert decide(api, latest(api, team_draft["id"])).status_code == 200
+    assert filtered("team") == {team_agent["id"], team_draft["id"]}
+    assert filtered("team", "draft") == {team_draft["id"]}
+    assert filtered("team", "published") == {team_agent["id"]}
+    current = api.get("/agents/" + team_draft["id"]).json()
+    deleted = api.delete("/agents/" + team_draft["id"], params={"version": current["version"]})
+    assert deleted.status_code == 202, deleted.text
+    assert filtered("team", "draft") == set()
+    assert filtered("team", "pending_delete") == {team_draft["id"]}

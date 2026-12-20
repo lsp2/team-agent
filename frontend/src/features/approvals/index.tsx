@@ -19,7 +19,7 @@ import { platformRequest } from '@/features/platform/api'
 
 const statuses = { pending: '待审核', approved: '已通过', rejected: '已驳回', withdrawn: '已撤回' }
 const actions = { publish: '发布', delete: '删除', unshare: '取消共享' }
-const kinds = { agent: '智能体 / 模板', team: '专家团', knowledge: '知识库' }
+const kinds = { agent: '智能体 / 草稿', team: '专家团', knowledge: '知识库' }
 const statusTones = { pending: 'warning', approved: 'success', rejected: 'danger', withdrawn: 'neutral' } satisfies Record<keyof typeof statuses, StatusTone>
 
 const effects = {
