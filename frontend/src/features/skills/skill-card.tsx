@@ -84,7 +84,7 @@ export function SkillCard({ scope, skill, hub, showAdded, busy, canAdd, canShare
             </Tooltip>}
             {canDelete && <Tooltip>
               <TooltipTrigger asChild>
-                <Button size='xs' variant='ghost' className='rounded-full' aria-label={'删除 ' + skill.name}
+                <Button size='xs' variant='ghost' className='rounded-full text-destructive hover:text-destructive' aria-label={'删除 ' + skill.name}
                   disabled={busy} onClick={onRemove}><Trash2 /></Button>
               </TooltipTrigger>
               <TooltipContent>删除</TooltipContent>
