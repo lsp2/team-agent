@@ -223,7 +223,12 @@ def test_personal_template_and_team_template_copy_use_separate_permissions(clien
     personal = created.json()
     path = "/agents/" + personal["id"]
     assert api.get(path, headers=headers("peer")).status_code == 404
-    assert api.post(path + "/publish-template", headers=headers("owner"), json={"version": personal["version"]}).status_code == 403
+    assert api.post(path + "/publish-template", headers=headers("owner"),
+                    json={"version": personal["version"], "direct": True}).status_code == 403
+    application = api.post(path + "/publish-template", headers=headers("owner"),
+                           json={"version": personal["version"]})
+    assert application.status_code == 201
+    assert application.json()["status"] == "pending"
 
     agent = create_agent(api, "private")
     copy = api.post("/agents/" + agent["id"] + "/save-template", json={"version": agent["version"]})
@@ -376,7 +381,7 @@ def test_direct_deletion_is_independently_grantable_and_keeps_reference_protecti
         return replace(actor, permissions=actor.permissions | {"teams.delete_team_direct"})
 
     api.app.dependency_overrides[get_principal] = with_direct_team_delete
-    assert api.get(paths[0], headers=headers("owner")).json()["delete_mode"] is None
+    assert api.get(paths[0], headers=headers("owner")).json()["delete_mode"] == "approval"
     assert api.get(paths[1], headers=headers("owner")).json()["delete_mode"] == "direct"
     assert api.delete(paths[1], params={"version": versions[1], "expected_mode": "approval"},
                       headers=headers("owner")).status_code == 409

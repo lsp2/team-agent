@@ -82,7 +82,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
   const [route, folderId] = locationRoute.startsWith('personal-files/') ? locationRoute.split('/', 2) : [locationRoute]
   const queryClient = useQueryClient()
   const modules = useModules()
-  const overview = useOverview(scope, route === 'overview' && hasPermission(session, 'platform.read'))
+  const overview = useOverview(scope, route === 'overview')
   const { clientId: browserClientId } = useChatBrowser(scope, hasPermission(session, 'agents.read'))
   const { clientId: localFileClientId, status: localFileStatus } = useChatLocalFiles(scope, hasPermission(session, 'agents.read'))
   const { clientId: customClientId, versions: customVersions } = useCustomConnectorBridge(scope, hasPermission(session, 'agents.read'))
@@ -165,7 +165,6 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
       ? <RuntimesPage key={scope} scope={scope} />
       : <Alert><AlertDescription>当前角色无法查看运行时实例</AlertDescription></Alert>
     if (route === 'overview') {
-      if (!can('platform.read')) return <Alert><AlertDescription>当前角色无法查看平台概览</AlertDescription></Alert>
       if (overview.isPending) return <Skeleton className='h-56 w-full' aria-label='正在加载概览' />
       if (overview.isError && !overview.data) return <Alert variant='destructive'>
         <AlertTitle>无法加载概览</AlertTitle>

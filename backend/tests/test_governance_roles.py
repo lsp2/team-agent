@@ -256,7 +256,7 @@ def test_direct_delete_permissions_are_assignable_and_live(workspace):
     agent = admin.post("/api/v1/agents", json={"name": "Team agent", "visibility": "team",
                                               "status": "published", "direct": True}).json()
     path = "/api/v1/agents/" + agent["id"]
-    assert owner.get(path).json()["delete_mode"] is None
+    assert owner.get(path).json()["delete_mode"] == "approval"
 
     base = {"agents.read", "agents.write", "agents.delete_team"}
     updated = patch(admin, current["owner"], sorted(base | {"agents.delete_team_direct"}))

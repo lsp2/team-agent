@@ -21,7 +21,7 @@ from .pagination import Page
 from .sharing import Approval
 
 router = APIRouter(prefix="/overview", tags=["overview"])
-Reader = Annotated[Principal, Depends(require("platform.read"))]
+Reader = Annotated[Principal, Depends(require())]
 UsageRange = Literal["today", "yesterday", "7d", "30d", "month"]
 USAGE_FIELDS = ("requests", "input_tokens", "output_tokens", "total_tokens", "estimated_requests", "historical_samples")
 

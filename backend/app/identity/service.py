@@ -8,21 +8,32 @@ from uuid import uuid4
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.sharing_permissions import DIRECT_TEAM_PERMISSIONS, TEAM_PERMISSIONS
-
 from .models import BrowserPublishDefault, LoginSession, Role, RoleRevision, Tenant, User
 
 
 _LOGIN_SALT_BYTES = 16
 _DUMMY_PASSWORD_HASH = bytes(16 + 32).hex()
 
-READ_PERMISSIONS = {"agents.read", "documents.read", "knowledge.read", "platform.read", "uploads.read"}
-WRITE_PERMISSIONS = {"agents.write", "documents.write", "knowledge.write", "uploads.write"}
 DEFAULT_PERMISSIONS = {
-    "viewer": READ_PERMISSIONS,
-    "developer": READ_PERMISSIONS | WRITE_PERMISSIONS | {"connectors.browser.publish"} | (TEAM_PERMISSIONS.keys() - DIRECT_TEAM_PERMISSIONS),
+    "viewer": {
+        "agents.read", "documents.read", "knowledge.read", "platform.read", "uploads.read",
+    },
+    "developer": {
+        "agents.delete_team", "agents.delete_template", "agents.edit_team", "agents.edit_template",
+        "agents.read", "agents.request_team_template", "agents.share", "agents.write",
+        "connectors.browser.publish", "documents.read", "documents.write",
+        "knowledge.delete_team", "knowledge.edit_team", "knowledge.read", "knowledge.share",
+        "knowledge.unshare_team", "knowledge.write", "platform.read", "skills.share",
+        "teams.delete_team", "teams.edit_team", "teams.share", "uploads.read", "uploads.write",
+    },
     "admin": {"*"},
-    "owner": READ_PERMISSIONS | WRITE_PERMISSIONS,
+    "owner": {
+        "agents.delete_team", "agents.delete_template", "agents.read", "agents.request_team_template",
+        "agents.share", "agents.write", "documents.read", "documents.write",
+        "knowledge.delete_team", "knowledge.edit_team", "knowledge.read", "knowledge.share",
+        "knowledge.unshare_team", "knowledge.write", "skills.share", "teams.delete_team",
+        "teams.share", "uploads.read", "uploads.write",
+    },
 }
 
 

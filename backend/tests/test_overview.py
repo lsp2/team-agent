@@ -25,7 +25,7 @@ def test_overview_uses_platform_scope_and_reconciles_usage_with_user_details(dat
     app.state.config = SimpleNamespace(automation_timezone="Asia/Shanghai")
 
     def principal(request: Request):
-        permissions = frozenset() if request.headers.get("x-test-role") == "viewer" else frozenset({"platform.read"})
+        permissions = frozenset()
         return Principal("tenant", "me", permissions, "analyst", "Analyst", "test")
 
     app.dependency_overrides[get_principal] = principal
@@ -54,12 +54,14 @@ def test_overview_uses_platform_scope_and_reconciles_usage_with_user_details(dat
                               name="Task", description="", schedule={}, skill_ids=[], timezone="UTC"))
         db.flush()
         db.add(AutomationRun(id="run", task_id="task", trigger="manual", status="completed",
-                             scheduled_at=current, started_at=current, finished_at=current + timedelta(seconds=0.5)))
+                             scheduled_at=current - timedelta(seconds=1), started_at=current - timedelta(seconds=1),
+                             finished_at=current - timedelta(seconds=0.5)))
 
     with TestClient(app) as client:
         overview = client.get("/overview").json()
         assert overview["metrics"] == {"sessions": 2, "active_agents": 2, "agents": 2, "pending_approvals": 2}
-        recent = {run["id"]: run for run in overview["recent_runs"]}
+        work = client.get("/overview/work-records?range=today").json()["items"]
+        recent = {run["id"]: run for run in work}
         assert set(recent) == {"mine", "another", "run"}
         assert recent["mine"]["user"]["display_name"] == "操作者"
         assert recent["mine"]["agent_name"] == "mine"
@@ -68,7 +70,7 @@ def test_overview_uses_platform_scope_and_reconciles_usage_with_user_details(dat
         assert recent["another"]["duration_seconds"] is None
         assert recent["run"]["agent_name"] == "自动化助手"
         assert recent["run"]["duration_seconds"] == 0.5
-        assert all("title" not in run for run in overview["recent_runs"])
+        assert all("title" not in run for run in work)
         report = client.get("/overview/usage?range=today").json()
         assert set(point["label"] for point in report["series"]) == {f"{hour:02}:00" for hour in range(12)}
         assert report["totals"] == {"requests": 2, "input_tokens": 24, "output_tokens": 8, "total_tokens": 32,
@@ -81,7 +83,8 @@ def test_overview_uses_platform_scope_and_reconciles_usage_with_user_details(dat
         assert client.get("/overview/usage?range=yesterday").json()["totals"]["requests"] == 1
         assert client.get("/overview/usage?range=7d").json()["totals"]["requests"] == 3
         assert client.get("/overview/usage?range=unknown").status_code == 422
-        assert client.get("/overview/usage/users", headers={"x-test-role": "viewer"}).status_code == 403
+        assert client.get("/overview/usage/users").status_code == 200
+        assert client.get("/overview/local-files").status_code == 200
 
 
 def test_usage_ranges_align_to_local_calendar_boundaries():
