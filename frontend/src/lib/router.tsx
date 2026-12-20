@@ -1,7 +1,7 @@
 import { useEffect, useState, type AnchorHTMLAttributes, type MouseEvent } from 'react'
 
 export function currentRoute(): string {
-  return location.hash.slice(1) || 'overview'
+  return location.hash.slice(1) || 'chat'
 }
 
 export function useRoute(): string {

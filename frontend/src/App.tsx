@@ -4,14 +4,15 @@ import { AutomationPage } from '@/features/automation'
 import { EvolutionPage } from '@/features/evolution'
 import { ApprovalsPage } from '@/features/approvals'
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
-import { RefreshCw } from 'lucide-react'
+import { RefreshCw, ShieldAlert } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { AppSidebar } from '@/components/layout/app-sidebar'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { SearchDialog } from '@/components/search-dialog'
+import { routePermission } from '@/components/layout/data/sidebar-data'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -106,6 +107,22 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
   }
 
   function content() {
+    const permission = routePermission(route)
+    if (permission && !can(permission)) {
+      return (
+        <Empty className='min-h-[calc(100dvh-5rem)]'>
+          <EmptyHeader>
+            <EmptyMedia variant='icon'><ShieldAlert /></EmptyMedia>
+            <EmptyTitle>403 · 无权访问</EmptyTitle>
+            <EmptyDescription>当前角色没有访问此模块的权限。</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button asChild variant='outline'><Link to='/chat'>返回首页</Link></Button>
+          </EmptyContent>
+        </Empty>
+      )
+    }
+
     if (loading) {
       return (
         <div className='flex flex-col gap-4' role='status' aria-label='正在加载工作台'>
@@ -134,7 +151,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
         <div className='flex flex-col items-start gap-3'>
           <p className='text-muted-foreground'>模块不存在</p>
           <Button asChild>
-            <Link to='/overview'>返回概览</Link>
+            <Link to='/chat'>返回首页</Link>
           </Button>
         </div>
       )
@@ -223,9 +240,9 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
         <SidebarProvider>
           <AppSidebar session={session} sessionClient={sessionClient} />
           <SidebarInset>
-            <Header fixed>
+            <Header fixed className={route === 'chat' ? 'md:hidden' : undefined}>
               <div className='min-w-0'>
-                <h1 className='truncate text-base font-semibold'>{current?.title ?? '工作台'}</h1>
+                {route !== 'chat' && <h1 className='truncate text-base font-semibold'>{current?.title ?? '工作台'}</h1>}
                 {route === 'personal-files' &&
                   <p className='truncate text-xs text-muted-foreground' title='存放用户上传或智能体工作时产生的文件'>
                     存放用户上传或智能体工作时产生的文件
@@ -238,7 +255,6 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
                     {busy ? '刷新中' : '刷新'}
                   </Button>
                 )}
-                <SearchDialog modules={list} />
               </div>
             </Header>
             <Main>{content()}</Main>

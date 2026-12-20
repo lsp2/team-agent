@@ -8,7 +8,7 @@ import {
   useSidebar,
 } from '@/components/ui/sidebar'
 import { useLayout } from '@/context/layout-provider'
-import type { IdentitySession } from '@/features/identity'
+import { hasPermission, type IdentitySession } from '@/features/identity'
 import { AppTitle } from './app-title'
 import { navGroups } from './data/sidebar-data'
 import { NavGroup } from './nav-group'
@@ -24,7 +24,7 @@ export function AppSidebar({ session, sessionClient }: { session: IdentitySessio
         <AppTitle />
       </SidebarHeader>
       <SidebarContent>
-        {navGroups.map((group) => (
+        {navGroups.filter((group) => !group.requiredPermission || hasPermission(session, group.requiredPermission)).map((group) => (
           <NavGroup key={group.title} {...group} />
         ))}
       </SidebarContent>

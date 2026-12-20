@@ -31,6 +31,7 @@ type NavItem = NavCollapsible | NavLink
 
 type NavGroup = {
   title: string
+  requiredPermission?: string
   items: NavItem[]
 }
 

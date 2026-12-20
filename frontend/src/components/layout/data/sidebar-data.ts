@@ -8,10 +8,10 @@ import {
   ClipboardCheck,
   Columns3,
   Folder,
+  House,
   KeyRound,
   LayoutGrid,
   ListChecks,
-  MessageSquare,
   Network,
   Puzzle,
   ScrollText,
@@ -30,6 +30,7 @@ export const navGroups: NavGroup[] = [
   {
     title: '工作台',
     items: [
+      { title: '首页', url: '/chat', icon: House },
       { title: '概览', url: '/overview', icon: LayoutGrid },
       { title: '个人网盘', url: '/personal-files', icon: Folder },
     ],
@@ -39,7 +40,6 @@ export const navGroups: NavGroup[] = [
     items: [
       { title: '智能体', url: '/agents', icon: Bot },
       { title: '专家团', url: '/teams', icon: Users },
-      { title: '对话', url: '/chat', icon: MessageSquare },
     ],
   },
   {
@@ -63,6 +63,7 @@ export const navGroups: NavGroup[] = [
   },
   {
     title: '平台治理',
+    requiredPermission: 'platform.read',
     items: [
       { title: '平台配置', url: '/platform', icon: SlidersHorizontal },
       { title: '租户', url: '/tenants', icon: Building2 },
@@ -77,3 +78,7 @@ export const navGroups: NavGroup[] = [
     ],
   },
 ]
+
+export function routePermission(route: string) {
+  return navGroups.find((group) => group.items.some((item) => item.url === '/' + route))?.requiredPermission
+}

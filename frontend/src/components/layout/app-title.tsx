@@ -13,7 +13,7 @@ export function AppTitle() {
     <SidebarMenu>
       <SidebarMenuItem>
         <SidebarMenuButton size='lg' tooltip='智能体工作台' className='group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:!p-0' asChild>
-          <Link to='/overview' aria-label='智能体工作台首页' onClick={() => setOpenMobile(false)}>
+          <Link to='/chat' aria-label='智能体工作台首页' onClick={() => setOpenMobile(false)}>
             <span className='relative size-8 shrink-0 rounded-lg bg-primary' aria-hidden='true'>
               <span className='absolute inset-[6px] bg-white [clip-path:polygon(50%_0,98%_26%,76%_39%,50%_25%,24%_39%,2%_26%)]' />
               <span className='absolute inset-[6px] bg-white/80 [clip-path:polygon(2%_36%,45%_59%,45%_100%,2%_77%)]' />
