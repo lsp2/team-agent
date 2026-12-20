@@ -185,7 +185,7 @@ function AgentCard({ row, canWrite, canShare, canCreateTeam, onOpen, onRemove }:
 
   return (
     <Card role='listitem' className={cn('w-full min-w-0 max-w-full',
-      !locked && 'cursor-pointer transition-[background-color,border-color,box-shadow] hover:border-ring/40 hover:bg-accent/20 hover:shadow-md focus-within:border-ring/40')}
+      !locked && 'cursor-pointer transition-[background-color,border-color,box-shadow] hover:border-ring/40 hover:bg-accent/20 hover:shadow-md')}
       onClick={(event) => {
         const target = event.target as HTMLElement
         if (!event.currentTarget.contains(target) || target.closest('button, a, [role="menuitem"]')) return
