@@ -90,7 +90,7 @@ def test_storage_falls_back_without_configuration():
     with make_client() as client:
         assert client.get("/api/v1/storage/status").json() == {"database": False, "object_store": False}
         modules = {item["id"]: item for item in client.get("/api/v1/modules").json()}
-        assert len(modules) == 24 and modules["personal-files"]["title"] == "个人文件"
+        assert len(modules) == 24 and modules["personal-files"]["title"] == "个人网盘"
         created = client.post("/api/v1/documents", json={"name": "说明", "content": "正文"})
         assert created.status_code == 401
         assert client.get("/api/v1/documents").status_code == 401
