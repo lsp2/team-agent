@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Bot, CircleCheck, Plus, Puzzle, Share2, Trash2 } from 'lucide-react'
+import { Bot, Plus, Puzzle, Share2, Trash2 } from 'lucide-react'
 import { formatTableDate } from '@/lib/table-date'
 import { UserDisplay } from '@/components/user-display'
 import { Badge } from '@/components/ui/badge'
@@ -40,18 +40,13 @@ export function SkillCard({ scope, skill, hub, showAdded, busy, canAdd, canShare
         <ItemMedia variant='icon' className='size-11' aria-hidden='true'><Puzzle className='size-5' /></ItemMedia>
         <div className='min-w-0 flex-1 space-y-1'>
           <CardTitle className='flex min-w-0 items-center gap-1.5 leading-snug'>
-            {showAdded && skill.is_added && <Tooltip>
-              <TooltipTrigger asChild><span role='img' aria-label='已添加到个人库' tabIndex={0} className='shrink-0'>
-                <CircleCheck className='size-4 text-emerald-700 dark:text-emerald-300' aria-hidden='true' />
-              </span></TooltipTrigger>
-              <TooltipContent>已添加到个人库</TooltipContent>
-            </Tooltip>}
             <SkillDetailLink scope={scope} skill={skill} open={open} onOpenChange={setOpen} />
           </CardTitle>
-          {(skill.is_builtin || (!hub && skill.from_skillhub)) && (
+          {(skill.is_builtin || (!hub && skill.from_skillhub) || (showAdded && skill.is_added)) && (
             <div className='flex min-w-0 items-center gap-1.5'>
               {skill.is_builtin && <SkillSourceBadge isBuiltin />}
               {!hub && skill.from_skillhub && <Badge variant='secondary'>来自 SkillHub</Badge>}
+              {showAdded && skill.is_added && <Badge variant='secondary'>已在库中</Badge>}
             </div>
           )}
         </div>
@@ -73,7 +68,7 @@ export function SkillCard({ scope, skill, hub, showAdded, busy, canAdd, canShare
             <Bot className='size-4 shrink-0' aria-hidden='true' />
             <span className='truncate'>绑定智能体 {skill.bound_agents}</span>
           </span>
-          <div className='flex shrink-0 items-center gap-1'>
+          <div className='flex h-6 shrink-0 items-center gap-1'>
             {canAdd && <Button size='xs' variant='outline' disabled={busy} onClick={onAdd}><Plus />添加到个人库</Button>}
             {canShare && <Tooltip>
               <TooltipTrigger asChild>
