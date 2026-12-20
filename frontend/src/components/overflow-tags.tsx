@@ -39,7 +39,7 @@ export function OverflowTags({ tags }: { tags: readonly string[] }) {
   const hidden = Math.max(0, tags.length - visible)
   return (
     <div className='relative w-full min-w-0 max-w-full'>
-      <div ref={container} className='flex max-h-13 w-full min-w-0 max-w-full flex-wrap content-start items-start gap-1.5 overflow-hidden'>
+      <div ref={container} className='flex w-full min-w-0 max-w-full items-center gap-1.5 overflow-hidden'>
         {tags.slice(0, visible).map((tag, index) => (
           <Badge key={index + ':' + tag} variant='outline' className='min-w-0 max-w-full'>
             <span className='min-w-0 truncate'>{tag}</span>
