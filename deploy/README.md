@@ -13,7 +13,8 @@
 
 | 配置项 | 用途 |
 | --- | --- |
-| IMAGE_TAG | 必须与 images 归档中的镜像标签一致 |
+| IMAGE_TAG | 四种镜像的默认标签，与已部署镜像一致 |
+| API_IMAGE_TAG、WEB_IMAGE_TAG、POSTGRES_IMAGE_TAG、MINIO_IMAGE_TAG | 对应镜像的独立标签，留空使用 IMAGE_TAG |
 | WEB_BIND、WEB_PORT | Nginx 宿主机监听地址和端口，默认对内网开放 8180。仅供本机上级代理访问时设为 127.0.0.1 |
 | TENANT_ID、INITIAL_ADMIN_USERNAME、INITIAL_ADMIN_PASSWORD | 首次创建租户及管理员的登录信息，初始密码至少 8 个字符 |
 | DEFAULT_USER_PASSWORD | 用户管理中新建用户的初始密码，至少 8 个字符 |
@@ -34,7 +35,7 @@
 
     bash start.sh
 
-脚本按 .env 的 IMAGE_TAG 校验 SHA-256、导入镜像、检查架构并启动 Compose，等待服务健康。目标机只需要 Linux AMD64、Docker Engine 和 Compose v2，启动过程使用随包镜像。
+脚本按 .env 中各镜像的实际标签校验 SHA-256、导入单独的镜像包，兼容已有整包和本机已安装的镜像，并检查架构及启动 Compose，等待服务健康。目标机只需要 Linux AMD64、Docker Engine 和 Compose v2，启动过程使用随包镜像。
 
 打开 http://部署主机IP:8180，填写 .env 中的租户、初始管理员名和密码。也可用 curl 检查 /api/v1/health 和 /api/v1/storage/status。后者的 database 和 object_store 应均为 true。
 
@@ -42,15 +43,30 @@
 
 - 查看近期日志：docker compose logs --tail 80 web api chat-worker postgres minio
 - 停止并保留数据：docker compose down
-- 升级前备份 PostgreSQL、MinIO 和 .env，保留 Compose 项目名 team-agent。替换镜像与配置文件后沿用原 .env，再更新 IMAGE_TAG，执行 bash start.sh。
+- 升级前备份 PostgreSQL、MinIO 和 .env，保留 Compose 项目名 team-agent。同步有变化的部署文件，沿用原 .env，仅更新本次升级的镜像标签，执行 bash start.sh。
 - PostgreSQL 账号参数和平台初始账号只在相应数据首次初始化时生效。已有的数据库凭据应在 PostgreSQL 内更改，已有的管理员密码在平台内修改。
 - 模型供应商可在平台配置中设置。容器访问内网服务请使用对应的内网 IP 或域名。
 
 ## 4. 在开发机打包新镜像
 
-在开发机的 `deploy/.env` 中把 `IMAGE_TAG` 改为新的标签，例如 `2026.12.18-amd64`，然后运行：
+进入项目根目录，按需指定打包范围：
 
-    cd /home/ubuntu/team-agent
-    bash scripts/package-deploy.sh
+    bash scripts/package-deploy.sh app       # API 与 Web
+    bash scripts/package-deploy.sh api       # 仅 API（含对话 Worker）
+    bash scripts/package-deploy.sh web       # 仅 Web
+    bash scripts/package-deploy.sh postgres  # 仅 PostgreSQL
+    bash scripts/package-deploy.sh minio     # 仅 MinIO
+    bash scripts/package-deploy.sh all       # 首次部署的全部四个镜像
 
-脚本构建 Linux AMD64 的 Web 和 API/Worker 镜像，与本机已有的 PostgreSQL、MinIO 镜像一起写入 `deploy/images/team-agent-images-<IMAGE_TAG>.tar.gz`，并生成 `SHA256SUMS`。详见[打包与验收](../docs/ops.md#打包新镜像与-docker-部署验收)。
+每个镜像独立生成 `deploy/images/team-agent-<组件>-<标签>.tar.gz` 和对应的 `.tar.gz.sha256` 校验文件。打包脚本默认 AMD64。
+
+### 仅更新前后端
+
+在开发机 `deploy/.env` 增加或修改以下两项，原 IMAGE_TAG 保留为当前数据库与 MinIO 使用的标签。每次发布使用新标签，例如：
+
+    API_IMAGE_TAG=2026.12.20-amd64
+    WEB_IMAGE_TAG=2026.12.20-amd64
+
+运行 `bash scripts/package-deploy.sh app`，将生成的 API、Web 归档和两个校验文件复制到目标机的 deploy/images。如果目标机之前使用整包方式，需要同时同步新版 compose.yaml 和 start.sh（保留目标机原有 .env）；之后只在目标机 .env 添加或更新这两项标签，再执行 `bash start.sh`。已有 PostgreSQL 与 MinIO 镜像和数据卷继续使用原标签。必要的数据库迁移由新版后端启动时执行。
+
+首次部署时运行 `bash scripts/package-deploy.sh all`，复制完整 deploy 目录并配置 .env 后运行 `bash start.sh`。

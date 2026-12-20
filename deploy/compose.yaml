@@ -1,7 +1,7 @@
 name: team-agent
 services:
   api:
-    image: team-agent-api:${IMAGE_TAG:?set IMAGE_TAG in .env}
+    image: team-agent-api:${API_IMAGE_TAG:-${IMAGE_TAG:?set IMAGE_TAG in .env}}
     pull_policy: never
     restart: unless-stopped
     environment:
@@ -43,7 +43,7 @@ services:
       start_period: 10s
   chat-worker:
     scale: ${CHAT_WORKER_REPLICAS:-1}
-    image: team-agent-api:${IMAGE_TAG:?set IMAGE_TAG in .env}
+    image: team-agent-api:${API_IMAGE_TAG:-${IMAGE_TAG:?set IMAGE_TAG in .env}}
     pull_policy: never
     restart: unless-stopped
     init: true
@@ -58,7 +58,7 @@ services:
         condition: service_healthy
     healthcheck: *backend-health
   web:
-    image: team-agent-web:${IMAGE_TAG:?set IMAGE_TAG in .env}
+    image: team-agent-web:${WEB_IMAGE_TAG:-${IMAGE_TAG:?set IMAGE_TAG in .env}}
     pull_policy: never
     restart: unless-stopped
     ports:
@@ -74,7 +74,7 @@ services:
       timeout: 5s
       retries: 6
   postgres:
-    image: team-agent-postgres:${IMAGE_TAG:?set IMAGE_TAG in .env}
+    image: team-agent-postgres:${POSTGRES_IMAGE_TAG:-${IMAGE_TAG:?set IMAGE_TAG in .env}}
     pull_policy: never
     restart: unless-stopped
     environment:
@@ -89,7 +89,7 @@ services:
       timeout: 5s
       retries: 12
   minio:
-    image: team-agent-minio:${IMAGE_TAG:?set IMAGE_TAG in .env}
+    image: team-agent-minio:${MINIO_IMAGE_TAG:-${IMAGE_TAG:?set IMAGE_TAG in .env}}
     pull_policy: never
     restart: unless-stopped
     command: server /data --console-address ":9001"

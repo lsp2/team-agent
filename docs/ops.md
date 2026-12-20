@@ -38,14 +38,16 @@ pnpm --dir frontend install --frozen-lockfile
 
 ## 打包新镜像与 Docker 部署验收
 
-在开发机准备 Docker Buildx、PostgreSQL 16 和 MinIO 源镜像。先在 `deploy/.env` 中设置新的 `IMAGE_TAG`，再从项目根目录运行：
+在开发机准备 Docker Buildx。首次部署需要 PostgreSQL 16 与 MinIO 源镜像。单独更新 API 和 Web 时，在 `deploy/.env` 设置新的 `API_IMAGE_TAG`、`WEB_IMAGE_TAG`，保留原 `IMAGE_TAG`，从项目根目录运行：
 
 ```sh
 cd /home/ubuntu/team-agent
-bash scripts/package-deploy.sh
+bash scripts/package-deploy.sh app
 ```
 
-脚本构建 Linux x86_64 的 API 与 Web，检验交付镜像的架构，把全部镜像和 SHA-256 校验写入 deploy/images。默认使用 postgres:16-alpine 和 agent-dev-minio:local，可用 POSTGRES_SOURCE_IMAGE 和 MINIO_SOURCE_IMAGE 指定其他兼容的本地镜像。已有通过测试的同版本 API 和 Web 镜像时可使用 --skip-build。
+使用 `all` 打包全部四个镜像，使用 `api`、`web`、`postgres` 或 `minio` 单独打包一个镜像。脚本为每个 Linux AMD64 镜像生成独立归档与 SHA-256 校验文件。PostgreSQL 与 MinIO 的本地源镜像可用 `POSTGRES_SOURCE_IMAGE` 和 `MINIO_SOURCE_IMAGE` 指定。已有相应标签的 API 或 Web 镜像时可使用 `--skip-build`。
+
+升级时仅传输变更的镜像归档和对应校验文件。旧整包部署首次切换需要同步新版 Compose、启动脚本并保留原 .env，按组件更新镜像标签即可。详见 [离线部署说明](../deploy/README.md)。
 
 用单独的项目名、回环地址和空闲端口验收，首次启动应创建独立的 PostgreSQL 和 MinIO 数据卷。
 
