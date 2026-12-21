@@ -88,7 +88,7 @@ function DepartmentTreeNode({ item, depth, selected, nested, onSelect, children 
 }) {
   const [expanded, setExpanded] = useState(false)
   const row = <div role='treeitem' aria-selected={selected} aria-expanded={nested ? expanded : undefined}
-    className='mb-1 flex min-w-0 items-center gap-0.5' style={{ paddingInlineStart: depth * 16 }}>
+    className='flex min-w-0 items-center gap-0.5' style={{ paddingInlineStart: depth * 16 }}>
     {nested ? <CollapsibleTrigger asChild>
       <Button type='button' variant='ghost' size='icon-xs' aria-label={(expanded ? '收起' : '展开') + item.name}>
         {expanded ? <ChevronDown /> : <ChevronRight />}
@@ -102,7 +102,7 @@ function DepartmentTreeNode({ item, depth, selected, nested, onSelect, children 
   if (!nested) return row
   return <Collapsible open={expanded} onOpenChange={setExpanded}>
     {row}
-    <CollapsibleContent className='flex flex-col gap-1.5'>{children}</CollapsibleContent>
+    <CollapsibleContent className='flex flex-col gap-1'>{children}</CollapsibleContent>
   </Collapsible>
 }
 
