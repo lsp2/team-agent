@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from .models import LoginSession, Role, Tenant, User
+from .models import Department, LoginSession, Role, Tenant, User
 from .service import lock_user, normalize_username, now, replace_password, revoke_session, verify_password
 
 
@@ -40,7 +40,7 @@ class Principal:
 
 
 class LoginBody(BaseModel):
-    tenant_id: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    department_code: str = Field(min_length=1, max_length=64)
     username: str = Field(min_length=1, max_length=254)
     password: SecretStr = Field(min_length=1, max_length=256)
 
@@ -182,28 +182,31 @@ def require(permission: str | None = None):
 @router.post("/login", response_model=SessionView)
 def login(request: Request, response: Response, payload: LoginBody, db: DatabaseSession):
     check_origin(request)
+    department = db.scalar(select(Department).where(Department.code == payload.department_code))
     user = db.scalar(select(User).where(
-        User.tenant_id == payload.tenant_id,
+        User.tenant_id == department.tenant_id if department else False,
+        User.department_id == department.id if department else False,
         User.username == normalize_username(payload.username),
         User.deleted_at.is_(None),
     ))
     password_hash = user.password_hash if user else None
     valid = verify_password(payload.password.get_secret_value(), password_hash)
-    if not valid or user is None:
-        raise unauthorized("租户、用户名或密码无效")
+    if not valid or user is None or department is None:
+        raise unauthorized("部门编号、用户名或密码无效")
 
     # Serialize issuing new sessions with disabling the same user.
     user = db.scalar(
-        select(User).where(User.id == user.id, User.tenant_id == payload.tenant_id, User.deleted_at.is_(None))
+        select(User).where(User.id == user.id, User.tenant_id == user.tenant_id, User.deleted_at.is_(None))
         .with_for_update().execution_options(populate_existing=True)
     )
-    tenant = db.get(Tenant, payload.tenant_id)
+    tenant = db.get(Tenant, user.tenant_id) if user else None
     if (user is None or not user.enabled or tenant is None or not tenant.enabled
+            or user.department_id != department.id
             or user.username != normalize_username(payload.username) or user.password_hash != password_hash):
-        raise unauthorized("租户、用户名或密码无效")
+        raise unauthorized("部门编号、用户名或密码无效")
     role = db.get(Role, (user.tenant_id, user.role))
     if role is None:
-        raise unauthorized("租户、用户名或密码无效")
+        raise unauthorized("部门编号、用户名或密码无效")
 
     token = token_urlsafe(32)
     db.add(LoginSession(

@@ -31,7 +31,6 @@ import { PlatformSettingsPage } from '@/pages/platform-settings'
 import { RuntimesPage } from '@/pages/runtimes'
 import { ResourceListPage } from '@/pages/resource-list'
 import { RolePermissionsPage } from '@/pages/role-permissions'
-import { TenantDirectoryPage } from '@/pages/tenant-directory'
 import { UserDirectoryPage } from '@/pages/user-directory'
 import { DepartmentManagement } from '@/features/identity/departments'
 import { WorkflowPage } from '@/pages/workflow'
@@ -213,9 +212,6 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
         canUpload={can('uploads.write') && can('uploads.read')} />
     }
     if (route === 'connectors') return <ConnectorsPage localStatus={localFileStatus} customVersions={customVersions} />
-    if (route === 'tenants') return can('identity.manage')
-      ? <TenantDirectoryPage sessionClient={sessionClient} />
-      : <Alert><AlertDescription>当前角色无法查看租户</AlertDescription></Alert>
     if (route === 'users') {
       return can('identity.manage') ? <UserDirectoryPage session={session} sessionClient={sessionClient} />
         : <Alert><AlertDescription>当前角色无法访问用户管理</AlertDescription></Alert>

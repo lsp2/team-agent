@@ -19,7 +19,7 @@ router = APIRouter(prefix="/governance/departments", tags=["department-directory
 class DepartmentFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=128)
-    code: str | None = Field(default=None, max_length=64)
+    code: str = Field(min_length=1, max_length=64)
     manager_user_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     parent_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
 
@@ -27,7 +27,7 @@ class DepartmentFields(BaseModel):
 class DepartmentEdit(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str | None = Field(default=None, min_length=1, max_length=128)
-    code: str | None = Field(default=None, max_length=64)
+    code: str | None = Field(default=None, min_length=1, max_length=64)
     manager_user_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     parent_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
 
@@ -35,7 +35,7 @@ class DepartmentEdit(BaseModel):
 class DepartmentView(BaseModel):
     id: str
     name: str
-    code: str | None
+    code: str
     manager_user_id: str | None
     manager_name: str | None
     manager_username: str | None
@@ -139,12 +139,10 @@ def create_department(payload: DepartmentFields, request: Request,
         Department.name == name,
     )):
         raise HTTPException(409, "同一上级部门下已存在同名部门")
-    if payload.code and db.scalar(select(Department.id).where(
-        Department.tenant_id == actor.tenant_id, Department.code == payload.code.strip(),
-    )):
+    if db.scalar(select(Department.id).where(Department.code == payload.code.strip())):
         raise HTTPException(409, "部门编号已存在")
     row = Department(id=uuid4().hex, tenant_id=actor.tenant_id, name=name,
-                     code=payload.code.strip() if payload.code else None,
+                     code=payload.code.strip(),
                      manager_user_id=payload.manager_user_id, parent_id=payload.parent_id)
     db.add(row)
     try:
@@ -189,9 +187,9 @@ def update_department(department_id: str, payload: DepartmentEdit, request: Requ
         Department.name == name, Department.id != row.id,
     )):
         raise HTTPException(409, "同一上级部门下已存在同名部门")
-    code = payload.code.strip() if payload.code else None
-    if payload.code is not None and payload.code and db.scalar(select(Department.id).where(
-        Department.tenant_id == actor.tenant_id, Department.code == code, Department.id != row.id,
+    code = payload.code.strip() if payload.code is not None else row.code
+    if payload.code is not None and db.scalar(select(Department.id).where(
+        Department.code == code, Department.id != row.id,
     )):
         raise HTTPException(409, "部门编号已存在")
     if payload.name is not None: row.name = name

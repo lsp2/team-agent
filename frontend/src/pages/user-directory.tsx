@@ -148,7 +148,6 @@ export function UserDirectoryPage({ session, sessionClient }: {
       <div className='flex flex-wrap items-center justify-between gap-3 border-b pb-3'>
         <div>
           <h2 id='user-directory-title' className='text-sm font-semibold'>用户管理</h2>
-          <p className='mt-1 text-xs text-muted-foreground'>当前租户 {session.tenant_id}</p>
         </div>
         <div className='flex items-center gap-2'>
           <Button ref={createButton} size='sm' disabled={!ready || !assignableRoles.length} onClick={() => setEditor({ kind: 'create' })}>

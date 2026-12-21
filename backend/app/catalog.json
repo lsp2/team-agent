@@ -189,15 +189,6 @@
     "stage": "已接入"
   },
   {
-    "id": "tenants",
-    "title": "租户",
-    "group": "治理与安全",
-    "entries": [
-      "租户列表"
-    ],
-    "stage": "已接入"
-  },
-  {
     "id": "departments",
     "title": "部门管理",
     "group": "治理与安全",
@@ -288,4 +279,4 @@
     ],
     "stage": "已接入"
   }
-]
+]\n

@@ -9,16 +9,16 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { identitySessionKey, type IdentitySession, signIn, signOut, useIdentitySession } from './session'
 
-type RememberedAccount = { tenant_id: string; username: string }
+type RememberedAccount = { department_code: string; username: string }
 
 const rememberedAccountKey = 'identity.remembered-account'
 
 function readRememberedAccount(): RememberedAccount | null {
   try {
     const account = JSON.parse(localStorage.getItem(rememberedAccountKey) ?? 'null')
-    if (typeof account?.tenant_id === 'string' && account.tenant_id.length > 0 && account.tenant_id.length <= 64 &&
+    if (typeof account?.department_code === 'string' && account.department_code.length > 0 && account.department_code.length <= 64 &&
         typeof account.username === 'string' && account.username.length > 0 && account.username.length <= 254) {
-      return { tenant_id: account.tenant_id, username: account.username }
+      return { department_code: account.department_code, username: account.username }
     }
   } catch {
     // Missing browser storage or invalid saved data should not block login.
@@ -47,7 +47,7 @@ function LoginForm() {
     event.preventDefault()
     const fields = new FormData(event.currentTarget)
     const credentials = {
-      tenant_id: String(fields.get('tenant') ?? '').trim(),
+      department_code: String(fields.get('department_code') ?? '').trim(),
       username: String(fields.get('username') ?? '').trim(),
       password: String(fields.get('password') ?? ''),
     }
@@ -55,7 +55,7 @@ function LoginForm() {
     setError('')
     try {
       const session = await signIn(credentials)
-      saveRememberedAccount(rememberAccount ? { tenant_id: credentials.tenant_id, username: credentials.username } : null)
+      saveRememberedAccount(rememberAccount ? { department_code: credentials.department_code, username: credentials.username } : null)
       await queryClient.cancelQueries()
       queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== 'identity' })
       queryClient.setQueryData(identitySessionKey, session)
@@ -73,8 +73,8 @@ function LoginForm() {
         <form className="space-y-5" onSubmit={submit} aria-busy={pending}>
           <fieldset className="space-y-4" disabled={pending}>
             <div className="space-y-2">
-              <Label htmlFor={fieldsId + '-tenant'}>租户标识</Label>
-              <Input id={fieldsId + '-tenant'} name="tenant" defaultValue={rememberedAccount?.tenant_id} autoCapitalize="none" spellCheck={false} required maxLength={64} />
+              <Label htmlFor={fieldsId + '-department-code'}>部门编号</Label>
+              <Input id={fieldsId + '-department-code'} name="department_code" defaultValue={rememberedAccount?.department_code} autoCapitalize="none" spellCheck={false} required maxLength={64} />
             </div>
             <div className="space-y-2">
               <Label htmlFor={fieldsId + '-user'}>邮箱或用户名</Label>

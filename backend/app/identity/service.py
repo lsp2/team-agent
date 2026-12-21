@@ -75,7 +75,8 @@ def create_tenant(db: Session, tenant_id: str, name: str) -> Tenant:
         for slug, permissions in DEFAULT_PERMISSIONS.items()
     ])
     db.add(BrowserPublishDefault(tenant_id=tenant_id))
-    db.add(Department(id=uuid4().hex, tenant_id=tenant_id, name="总部"))
+    root_code = "HQ" if db.scalar(select(Department.id).where(Department.code == "HQ")) is None else f"HQ-{tenant_id[:60]}"
+    db.add(Department(id=uuid4().hex, tenant_id=tenant_id, name="总部", code=root_code))
     db.flush()
     return tenant
 

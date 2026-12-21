@@ -208,8 +208,8 @@ function DepartmentDialog({ item, items, managers, pending, close, save }: {
       <form id='department-form' className='flex min-h-0 flex-col gap-4' onSubmit={submit}>
         <Field className='gap-2'><FieldLabel htmlFor='department-name' className='gap-0'>部门名称<RequiredMark /></FieldLabel>
           <Input id='department-name' value={name} onChange={event => setName(event.target.value)} maxLength={128} required /></Field>
-        <Field className='gap-2'><FieldLabel htmlFor='department-code'>部门编号</FieldLabel>
-          <Input id='department-code' value={code} onChange={event => setCode(event.target.value)} maxLength={64} /></Field>
+        <Field className='gap-2'><FieldLabel htmlFor='department-code' className='gap-0'>部门编号<RequiredMark /></FieldLabel>
+          <Input id='department-code' value={code} required onChange={event => setCode(event.target.value)} maxLength={64} /></Field>
         <Field className='gap-2'><FieldLabel htmlFor='department-parent'>上级部门</FieldLabel>
           <DepartmentTreeSelect id='department-parent' items={parents} value={parentId}
             onValueChange={setParentId} rootLabel='请选择上级部门' showRoot={false}

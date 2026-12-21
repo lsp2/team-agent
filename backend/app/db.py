@@ -393,6 +393,30 @@ class Database:
         """)
         connection.exec_driver_sql("ALTER TABLE identity_users ALTER COLUMN department_id SET NOT NULL")
         connection.exec_driver_sql("""
+            UPDATE identity_departments
+            SET code = CASE
+                WHEN parent_id IS NULL AND name = '总部'
+                     AND NOT EXISTS (SELECT 1 FROM identity_departments WHERE code = 'HQ') THEN 'HQ'
+                WHEN parent_id IS NULL AND name = '总部' THEN 'HQ-' || substr(tenant_id, 1, 60)
+                ELSE 'D-' || id
+            END
+            WHERE code IS NULL OR btrim(code) = ''
+        """)
+        connection.exec_driver_sql("""
+            WITH ranked AS (
+                SELECT id, row_number() OVER (PARTITION BY code ORDER BY tenant_id, id) AS position
+                FROM identity_departments
+            )
+            UPDATE identity_departments d
+            SET code = 'D-' || d.id
+            FROM ranked r
+            WHERE d.id = r.id AND r.position > 1
+        """)
+        connection.exec_driver_sql("ALTER TABLE identity_departments ALTER COLUMN code SET NOT NULL")
+        connection.exec_driver_sql(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_identity_department_code ON identity_departments (code)"
+        )
+        connection.exec_driver_sql("""
             UPDATE identity_departments d
             SET manager_user_id = (
                 SELECT u.id FROM identity_users u

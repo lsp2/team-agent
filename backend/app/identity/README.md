@@ -1,16 +1,16 @@
-# 租户身份与授权
+# 身份与授权
 
 在后端 app.main 中导入 app.identity.router，并与现有路由一起用 `prefix="/api/v1"` 注册。导入会将身份表注册到共享 SQLAlchemy 元数据。现有 Database.connect() 负责首次建表。
 
-## 初始化租户
+## 初始化系统管理员
 
 在部署的 `.env` 中设置 `TENANT_ID` 和 `INITIAL_ADMIN_PASSWORD` 后，API 会在首次创建该租户时添加内置管理员 `admin`。密码须为 8 到 256 个字符，通过受保护的部署配置提供。已有租户由身份管理维护，重复启动会保留管理员现有的密码和状态。未配置初始密码时，可以用下方命令手动初始化。
 
-在宿主机的 backend 目录，通过已配置项目 DATABASE_URL 的终端运行以下命令。将命令参数替换为实际租户和账户信息。密码由终端交互输入。
+在宿主机的 backend 目录，通过已配置项目 DATABASE_URL 的终端运行以下命令。将命令参数替换为实际身份空间和账户信息。密码由终端交互输入。
 
 ```sh
 .venv/bin/python -m app.identity.bootstrap \
-  --tenant '<租户标识>' --tenant-name '<租户名称>' \
+  --tenant '<内部身份空间标识>' --tenant-name '<身份空间名称>' \
   --username '<邮箱或用户名>' --display-name '<显示名>'
 ```
 
