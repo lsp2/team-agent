@@ -158,14 +158,14 @@ export function UserDirectoryPage({ session, sessionClient }: {
       </div>
 
       <div className='flex flex-wrap items-center gap-2'>
-        <TableFilter label='用户角色' allLabel='全部角色' options={roleOptions} value={role}
-          onChange={value => { setRole(value); setCursors(['']) }} />
-        <TableFilter label='账号状态' allLabel='全部状态' options={{ enabled: '已启用', disabled: '已停用' }} value={enabled}
-          onChange={value => { setEnabled(value); setCursors(['']) }} />
         <div className='w-36'>
           <DepartmentTreeSelect items={departments.data?.items ?? []} value={department} rootLabel='全部部门' size='sm'
             rootValue='all' showRoot={false} onValueChange={value => { setDepartment(value); setCursors(['']) }} />
         </div>
+        <TableFilter label='用户角色' allLabel='全部角色' options={roleOptions} value={role}
+          onChange={value => { setRole(value); setCursors(['']) }} />
+        <TableFilter label='账号状态' allLabel='全部状态' options={{ enabled: '已启用', disabled: '已停用' }} value={enabled}
+          onChange={value => { setEnabled(value); setCursors(['']) }} />
         <TableRefresh busy={directory.isFetching || roles.isFetching || filterRoles.isFetching || departments.isFetching} refresh={refresh} />
       </div>
 
