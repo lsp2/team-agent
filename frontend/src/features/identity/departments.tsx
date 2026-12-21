@@ -74,7 +74,7 @@ export function DepartmentTreeSelect({ id, items, value, onValueChange, disabled
     </PopoverTrigger>
     <PopoverContent align='start' className='w-[var(--radix-popover-trigger-width)] min-w-64 p-1'>
       <ScrollArea viewportClassName='!h-auto max-h-72 p-1'>
-        <div role='tree' aria-label='部门层级' className='space-y-1'>
+        <div role='tree' aria-label='部门层级' className='flex flex-col gap-1.5'>
           <Button type='button' variant={value === rootValue ? 'secondary' : 'ghost'} size='sm'
             className='w-full justify-start font-normal' onClick={() => { onValueChange(rootValue); setOpen(false) }}>
             {rootLabel}
@@ -110,7 +110,7 @@ function DepartmentTreeNode({ item, depth, selected, nested, onSelect, children 
   if (!nested) return row
   return <Collapsible open={expanded} onOpenChange={setExpanded}>
     {row}
-    <CollapsibleContent className='space-y-1'>{children}</CollapsibleContent>
+    <CollapsibleContent className='flex flex-col gap-1.5'>{children}</CollapsibleContent>
   </Collapsible>
 }
 
