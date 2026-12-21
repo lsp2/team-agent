@@ -33,6 +33,7 @@ import { ResourceListPage } from '@/pages/resource-list'
 import { RolePermissionsPage } from '@/pages/role-permissions'
 import { TenantDirectoryPage } from '@/pages/tenant-directory'
 import { UserDirectoryPage } from '@/pages/user-directory'
+import { DepartmentManagement } from '@/features/identity/departments'
 import { WorkflowPage } from '@/pages/workflow'
 import { useModules, useOverview } from '@/state/queries'
 
@@ -218,6 +219,10 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     if (route === 'users') {
       return can('identity.manage') ? <UserDirectoryPage session={session} sessionClient={sessionClient} />
         : <Alert><AlertDescription>当前角色无法访问用户管理</AlertDescription></Alert>
+    }
+    if (route === 'departments') {
+      return can('identity.manage') ? <DepartmentManagement sessionClient={sessionClient} canEdit={can('identity.update_user_status')} />
+        : <Alert><AlertDescription>当前角色无法管理部门</AlertDescription></Alert>
     }
     if (route === 'roles') {
       return can('identity.manage') ? <RolePermissionsPage session={session} sessionClient={sessionClient} />

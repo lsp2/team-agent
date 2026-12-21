@@ -7,6 +7,7 @@ import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { RequiredMark } from '@/components/required-mark'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -85,7 +86,7 @@ export function DepartmentManagement({ sessionClient, canEdit }: { sessionClient
       items.length ? <Table aria-label='部门管理'>
         <TableHeader><TableRow><TableHead>部门</TableHead><TableHead>部门编号</TableHead><TableHead>负责人</TableHead><TableHead>上级部门</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
         <TableBody>{items.map(item => <TableRow key={item.id}>
-          <TableCell className='font-medium'><span className='inline-block' style={{ paddingInlineStart: item.depth * 20 }}>{item.depth ? '└ ' : ''}{item.name}</span></TableCell>
+          <TableCell className='font-medium'><span className='inline-block' style={{ paddingInlineStart: item.depth * 20 }}>{item.depth ? '└ ' : ''}{item.name}{item.parent_id === null && item.name === '总部' && <Badge variant='outline' className='ms-2'>root</Badge>}</span></TableCell>
           <TableCell>{item.code || '—'}</TableCell>
           <TableCell>{item.manager_name || '—'}</TableCell>
           <TableCell>{item.parent_name || '—'}</TableCell>
@@ -147,7 +148,7 @@ function DepartmentDialog({ item, items, managers, pending, close, save }: {
         <Field className='gap-2'><FieldLabel htmlFor='department-code'>部门编号</FieldLabel>
           <Input id='department-code' value={code} onChange={event => setCode(event.target.value)} maxLength={64} /></Field>
         <Field className='gap-2'><FieldLabel htmlFor='department-parent'>上级部门</FieldLabel>
-          <Select value={parentId} onValueChange={setParentId}><SelectTrigger id='department-parent' className='w-full'><SelectValue placeholder='无上级部门' /></SelectTrigger>
+          <Select value={parentId} onValueChange={setParentId} disabled={pending || (!!item && item.parent_id === null && item.name === '总部')}><SelectTrigger id='department-parent' className='w-full'><SelectValue placeholder='无上级部门' /></SelectTrigger>
             <SelectContent><SelectItem value='none'>无上级部门</SelectItem>{parents.map(dept => <SelectItem key={dept.id} value={dept.id}>
               <span style={{ paddingInlineStart: dept.depth * 16 }}>{dept.depth ? '└ ' : ''}{dept.name}</span>
             </SelectItem>)}</SelectContent>

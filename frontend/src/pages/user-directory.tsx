@@ -21,8 +21,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Switch } from '@/components/ui/switch'
 import { PasswordDialog } from '@/features/identity/password-dialog'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { DepartmentManagement, DepartmentTreeSelect, type DepartmentOption } from '@/features/identity/departments'
+import { DepartmentTreeSelect, type DepartmentOption } from '@/features/identity/departments'
 
 const path = '/api/v1/governance/users'
 const columns = ['用户', '邮箱或用户名', '部门', '角色', '启用', '操作']
@@ -142,9 +141,6 @@ export function UserDirectoryPage({ session, sessionClient }: {
   }
 
   return (
-    <Tabs defaultValue='users' className='flex min-w-0 flex-col gap-4'>
-      <TabsList><TabsTrigger value='users'>用户</TabsTrigger><TabsTrigger value='departments'>部门</TabsTrigger></TabsList>
-      <TabsContent value='users' className='mt-0'>
     <section className='flex min-w-0 flex-col gap-4' aria-labelledby='user-directory-title'>
       <div className='flex flex-wrap items-center justify-between gap-3 border-b pb-3'>
         <div>
@@ -228,9 +224,6 @@ export function UserDirectoryPage({ session, sessionClient }: {
         departments={departments.data?.items ?? []} ownId={session.user_id}
         close={() => setEditor(undefined)} save={save} />}
     </section>
-    </TabsContent>
-    <TabsContent value='departments' className='mt-0'><DepartmentManagement sessionClient={sessionClient} canEdit={mayUpdate} /></TabsContent>
-    </Tabs>
   )
 }
 
