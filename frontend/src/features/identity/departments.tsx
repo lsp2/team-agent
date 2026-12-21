@@ -88,7 +88,7 @@ export function DepartmentManagement({ sessionClient, canEdit }: { sessionClient
       items.length ? <Table aria-label='部门管理'>
         <TableHeader><TableRow><TableHead>部门</TableHead><TableHead>部门编号</TableHead><TableHead>负责人</TableHead><TableHead>上级部门</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
         <TableBody>{items.map(item => <TableRow key={item.id}>
-          <TableCell className='font-medium'><span className='inline-block' style={{ paddingInlineStart: item.depth * 20 }}>{item.depth ? '└ ' : ''}{item.name}{item.parent_id === null && item.name === '总部' && <Badge variant='outline' className='ms-2'>root</Badge>}</span></TableCell>
+          <TableCell className='font-medium'><span className='inline-block' style={{ paddingInlineStart: item.depth * 20 }}>{item.depth ? '└ ' : ''}{item.name}{item.parent_id === null && item.name === '总部' && <Badge variant='outline' className='ms-2'>默认</Badge>}</span></TableCell>
           <TableCell>{item.code || '—'}</TableCell>
           <TableCell>{item.manager_name ? <UserDisplay user={{
             display_name: item.manager_name, username: item.manager_username ?? '',
