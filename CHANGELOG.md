@@ -6,6 +6,10 @@
 
 ### 变更
 
+- 应用名称通过 APP_NAME 配置，启动时读取，登录页、侧栏与浏览器标题统一显示该名称，浏览器标签页增加与平台 Logo 一致的 favicon。
+
+### 变更
+
 - 开发及部署环境支持通过 INITIAL_DEPARTMENT_NAME 与 INITIAL_DEPARTMENT_CODE 配置默认根部门，保留既有根部门数据。
 
 ### 修复

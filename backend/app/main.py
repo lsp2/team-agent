@@ -58,6 +58,11 @@ def health():
     return {"status": "ok", "version": "0.1.0"}
 
 
+@core.get("/app-info")
+def app_info(request: Request):
+    return {"name": request.app.state.config.app_name}
+
+
 @core.get("/modules")
 def modules(request: Request):
     stored = request.app.state.db.list_modules()
@@ -123,7 +128,7 @@ def create_app(config=None, transport=None):
                 finally:
                     await shutdown_chat_tasks(app)
 
-    app = FastAPI(title="智能体工作台 API", version="0.1.0", lifespan=lifespan,
+    app = FastAPI(title=f"{config.app_name} API", version="0.1.0", lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url="/api/v1/openapi.json")
     app.state.config = config
     app.state.db = Database(config.database_url)

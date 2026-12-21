@@ -17,6 +17,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { LayoutProvider } from '@/context/layout-provider'
+import { AppNameProvider } from '@/context/app-name'
 import { AgentsPage } from '@/features/agents'
 import { SkillsPage } from '@/features/skills'
 import { ExpertTeamsPage } from '@/features/expert-teams'
@@ -42,13 +43,15 @@ const ChatPage = lazy(() => import('@/pages/chat').then((module) => ({ default: 
 export function App() {
   const sessionClient = useQueryClient()
   return (
-    <SessionGate>
-      {(session) => {
-        const scope = JSON.stringify([session.tenant_id, session.user_id])
-        const accessScope = JSON.stringify([scope, session.role, session.permissions])
-        return <ScopedWorkspace key={accessScope} scope={scope} session={session} sessionClient={sessionClient} />
-      }}
-    </SessionGate>
+    <AppNameProvider>
+      <SessionGate>
+        {(session) => {
+          const scope = JSON.stringify([session.tenant_id, session.user_id])
+          const accessScope = JSON.stringify([scope, session.role, session.permissions])
+          return <ScopedWorkspace key={accessScope} scope={scope} session={session} sessionClient={sessionClient} />
+        }}
+      </SessionGate>
+    </AppNameProvider>
   )
 }
 

@@ -34,6 +34,7 @@ class Settings:
     initial_admin_password: str = field(default="", repr=False)
     automation_timezone: str = "Asia/Shanghai"
     default_user_password: str = field(default=DEFAULT_USER_PASSWORD, repr=False)
+    app_name: str = "智能体工作台"
 
     def __post_init__(self):
         ZoneInfo(self.automation_timezone)
@@ -76,4 +77,5 @@ class Settings:
             initial_admin_password=os.getenv("INITIAL_ADMIN_PASSWORD", ""),
             automation_timezone=os.getenv("AUTOMATION_TIMEZONE", "Asia/Shanghai"),
             default_user_password=os.getenv("DEFAULT_USER_PASSWORD", DEFAULT_USER_PASSWORD),
+            app_name=os.getenv("APP_NAME", "").strip() or "智能体工作台",
         )

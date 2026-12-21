@@ -3,6 +3,7 @@ import { type FormEvent, type ReactNode, useId, useState } from 'react'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
+import { useAppName } from '@/context/app-name'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -37,6 +38,7 @@ function saveRememberedAccount(account: RememberedAccount | null) {
 
 function LoginForm() {
   const fieldsId = useId()
+  const appName = useAppName()
   const [rememberedAccount] = useState(readRememberedAccount)
   const [rememberAccount, setRememberAccount] = useState(rememberedAccount !== null)
   const queryClient = useQueryClient()
@@ -69,7 +71,7 @@ function LoginForm() {
   return (
     <main className="grid min-h-dvh place-items-center bg-background px-5 py-10 text-foreground">
       <section className="w-full max-w-sm rounded-xl border bg-card p-7" aria-labelledby={fieldsId + '-title'}>
-        <h1 id={fieldsId + '-title'} className="mb-7 text-xl font-semibold">登录智能体工作台</h1>
+        <h1 id={fieldsId + '-title'} className="mb-7 text-xl font-semibold">登录{appName}</h1>
         <form className="space-y-5" onSubmit={submit} aria-busy={pending}>
           <fieldset className="space-y-4" disabled={pending}>
             <div className="space-y-2">
