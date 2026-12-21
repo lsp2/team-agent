@@ -68,7 +68,7 @@ export function DepartmentTreeSelect({ id, items, value, onValueChange, disabled
       <SelectValue placeholder={rootLabel}>{selected?.full_name ?? rootLabel}</SelectValue>
     </SelectTrigger>
     <SelectContent position='popper'>
-      <div role='tree' aria-label='部门层级' className='flex flex-col gap-0.5 p-1'>
+      <div role='tree' aria-label='部门层级' className='flex flex-col gap-0.5'>
         {showRoot && <Button type='button' variant={value === rootValue ? 'secondary' : 'ghost'} size='sm'
           className='w-full justify-start font-normal' onClick={() => { onValueChange(rootValue); setOpen(false) }}>
           {rootLabel}
