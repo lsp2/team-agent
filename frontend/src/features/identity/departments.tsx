@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { Building2, ChevronDown, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { DeleteConfirmation } from '@/components/delete-confirmation'
@@ -8,6 +8,9 @@ import { RequiredMark } from '@/components/required-mark'
 import { UserDisplay } from '@/components/user-display'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, FieldLabel } from '@/components/ui/field'
@@ -42,16 +45,76 @@ export function DepartmentTreeSelect({ id, items, value, onValueChange, disabled
   rootValue?: string
   excludeIds?: string[]
 }) {
-  const available = items.filter(item => !excludeIds.includes(item.id))
-  return <Select value={value} onValueChange={onValueChange} disabled={disabled}>
-    <SelectTrigger id={id} className='w-full'><SelectValue placeholder={rootLabel} /></SelectTrigger>
-    <SelectContent>
-      <SelectItem value={rootValue}>{rootLabel}</SelectItem>
-      {available.map(item => <SelectItem key={item.id} value={item.id}>
-        <span style={{ paddingInlineStart: item.depth * 16 }}>{item.depth ? '└ ' : ''}{item.name}</span>
-      </SelectItem>)}
-    </SelectContent>
-  </Select>
+  const [open, setOpen] = useState(false)
+  const selected = items.find(item => item.id === value)
+  const filtered = items.filter(item => !excludeIds.includes(item.id))
+  const children = new Map<string | null, DepartmentOption[]>()
+  for (const item of filtered) {
+    const siblings = children.get(item.parent_id) ?? []
+    siblings.push(item)
+    children.set(item.parent_id, siblings)
+  }
+  function node(parentId: string | null, depth = 0): React.ReactNode {
+    return (children.get(parentId) ?? []).map(item => {
+      const nested = children.has(item.id)
+      return <DepartmentTreeNode key={item.id} item={item} depth={depth} selected={value === item.id}
+        nested={nested} onSelect={() => { onValueChange(item.id); setOpen(false) }}>
+        {nested ? node(item.id, depth + 1) : null}
+      </DepartmentTreeNode>
+    })
+  }
+  return <Popover open={open} onOpenChange={setOpen}>
+    <PopoverTrigger asChild>
+      <Button id={id} type='button' variant='outline' disabled={disabled}
+        className='h-9 w-full justify-between font-normal'>
+        <span className='flex min-w-0 items-center gap-2 truncate'>
+          <Building2 className='size-4 shrink-0 text-muted-foreground' />
+          <span className='truncate'>{selected?.full_name ?? rootLabel}</span>
+        </span>
+        <ChevronDown className='size-4 shrink-0 opacity-50' />
+      </Button>
+    </PopoverTrigger>
+    <PopoverContent align='start' className='w-[var(--radix-popover-trigger-width)] min-w-64 p-1'>
+      <ScrollArea viewportClassName='!h-auto max-h-72 p-1'>
+        <div role='tree' aria-label='部门层级' className='space-y-0.5'>
+          <Button type='button' variant={value === rootValue ? 'secondary' : 'ghost'} size='sm'
+            className='w-full justify-start font-normal' onClick={() => { onValueChange(rootValue); setOpen(false) }}>
+            <Building2 className='size-4 text-muted-foreground' />{rootLabel}
+          </Button>
+          {node(null)}
+        </div>
+      </ScrollArea>
+    </PopoverContent>
+  </Popover>
+}
+
+function DepartmentTreeNode({ item, depth, selected, nested, onSelect, children }: {
+  item: DepartmentOption
+  depth: number
+  selected: boolean
+  nested: boolean
+  onSelect: () => void
+  children?: React.ReactNode
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const row = <div role='treeitem' aria-selected={selected} aria-expanded={nested ? expanded : undefined}
+    className='flex min-w-0 items-center gap-0.5' style={{ paddingInlineStart: depth * 16 }}>
+    {nested ? <CollapsibleTrigger asChild>
+      <Button type='button' variant='ghost' size='icon-xs' aria-label={(expanded ? '收起' : '展开') + item.name}>
+        {expanded ? <ChevronDown /> : <ChevronRight />}
+      </Button>
+    </CollapsibleTrigger> : <span className='size-7 shrink-0' />}
+    <Button type='button' variant={selected ? 'secondary' : 'ghost'} size='sm'
+      className='min-w-0 flex-1 justify-start font-normal' onClick={onSelect}>
+      <Building2 className='size-4 shrink-0 text-muted-foreground' />
+      <span className='truncate'>{item.name}</span>
+    </Button>
+  </div>
+  if (!nested) return row
+  return <Collapsible open={expanded} onOpenChange={setExpanded}>
+    {row}
+    <CollapsibleContent>{children}</CollapsibleContent>
+  </Collapsible>
 }
 
 export function DepartmentManagement({ sessionClient, canEdit }: { sessionClient: QueryClient; canEdit: boolean }) {
