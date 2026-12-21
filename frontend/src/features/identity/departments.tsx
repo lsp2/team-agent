@@ -1,11 +1,14 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { Building2, ChevronDown, Pencil, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { RequiredMark } from '@/components/required-mark'
 import { UserDisplay } from '@/components/user-display'
+import { FileTree, FileTreeFile, FileTreeFolder } from '@/components/ai-elements/file-tree'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -32,21 +35,53 @@ export type DepartmentOption = {
 type DepartmentResponse = { items: DepartmentOption[] }
 type ManagerOption = { id: string; display_name: string; username: string }
 
-export function DepartmentTreeSelect({ id, items, value, onValueChange, disabled = false }: {
+export function DepartmentTreeSelect({ id, items, value, onValueChange, disabled = false, rootLabel = '无上级部门', rootValue = 'none', excludeIds = [] }: {
   id?: string
   items: DepartmentOption[]
   value: string
   onValueChange: (value: string) => void
   disabled?: boolean
+  rootLabel?: string
+  rootValue?: string
+  excludeIds?: string[]
 }) {
-  return <Select value={value} onValueChange={onValueChange} disabled={disabled}>
-    <SelectTrigger id={id} className='w-full'><SelectValue placeholder='请选择部门' /></SelectTrigger>
-    <SelectContent>
-      {items.map(item => <SelectItem key={item.id} value={item.id}>
-        <span style={{ paddingInlineStart: item.depth * 16 }}>{item.depth ? '└ ' : ''}{item.name}</span>
-      </SelectItem>)}
-    </SelectContent>
-  </Select>
+  const selected = items.find(item => item.id === value)
+  const [open, setOpen] = useState(false)
+  const byParent = new Map<string | null, DepartmentOption[]>()
+  for (const item of items) {
+    const siblings = byParent.get(item.parent_id) ?? []
+    siblings.push(item)
+    byParent.set(item.parent_id, siblings)
+  }
+  function render(parentId: string | null): React.ReactNode {
+    return (byParent.get(parentId) ?? []).filter(item => !excludeIds.includes(item.id)).map(item => {
+      const nested = render(item.id)
+      return nested
+        ? <FileTreeFolder key={item.id} path={item.id} name={item.name}>{nested}</FileTreeFolder>
+        : <FileTreeFile key={item.id} path={item.id} name={item.name} icon={<Building2 className='size-4 text-muted-foreground' />} />
+    })
+  }
+  return <Popover open={open} onOpenChange={setOpen}>
+    <PopoverTrigger asChild>
+      <Button id={id} type='button' variant='outline' disabled={disabled} aria-label={rootLabel}
+        className='w-full justify-between font-normal'>
+        <span className='flex min-w-0 items-center gap-2 truncate'>
+          <Building2 className='size-4 shrink-0 text-muted-foreground' />
+          <span className='truncate'>{selected?.full_name ?? rootLabel}</span>
+        </span>
+        <ChevronDown className='size-4 shrink-0 opacity-50' />
+      </Button>
+    </PopoverTrigger>
+    <PopoverContent align='start' className='w-[var(--radix-popover-trigger-width)] min-w-64 p-1'>
+      <ScrollArea viewportClassName='!h-auto max-h-72 p-1'>
+        <FileTree aria-label='部门层级' className='rounded-md border-0 bg-transparent p-0 font-sans'
+          selectedPath={value} onSelect={path => { onValueChange(path); setOpen(false) }}>
+          <FileTreeFile path={rootValue} name={rootLabel} icon={<Building2 className='size-4' />} />
+          {render(null)}
+        </FileTree>
+      </ScrollArea>
+    </PopoverContent>
+  </Popover>
 }
 
 export function DepartmentManagement({ sessionClient, canEdit }: { sessionClient: QueryClient; canEdit: boolean }) {
@@ -152,11 +187,8 @@ function DepartmentDialog({ item, items, managers, pending, close, save }: {
         <Field className='gap-2'><FieldLabel htmlFor='department-code'>部门编号</FieldLabel>
           <Input id='department-code' value={code} onChange={event => setCode(event.target.value)} maxLength={64} /></Field>
         <Field className='gap-2'><FieldLabel htmlFor='department-parent'>上级部门</FieldLabel>
-          <Select value={parentId} onValueChange={setParentId} disabled={pending || (!!item && item.parent_id === null && item.name === '总部')}><SelectTrigger id='department-parent' className='w-full'><SelectValue placeholder='无上级部门' /></SelectTrigger>
-            <SelectContent><SelectItem value='none'>无上级部门</SelectItem>{parents.map(dept => <SelectItem key={dept.id} value={dept.id}>
-              <span style={{ paddingInlineStart: dept.depth * 16 }}>{dept.depth ? '└ ' : ''}{dept.name}</span>
-            </SelectItem>)}</SelectContent>
-          </Select></Field>
+          <DepartmentTreeSelect id='department-parent' items={parents} value={parentId}
+            onValueChange={setParentId} rootLabel='无上级部门' disabled={pending || (!!item && item.parent_id === null && item.name === '总部')} /></Field>
         <Field className='gap-2'><FieldLabel htmlFor='department-manager'>部门负责人</FieldLabel>
           <Select value={managerId} onValueChange={setManagerId}><SelectTrigger id='department-manager' className='w-full'><SelectValue placeholder='不指定负责人' /></SelectTrigger>
             <SelectContent><SelectItem value='none'>不指定负责人</SelectItem>{managers.map(manager => <SelectItem key={manager.id} value={manager.id}>{manager.display_name} · {manager.username}</SelectItem>)}</SelectContent>
