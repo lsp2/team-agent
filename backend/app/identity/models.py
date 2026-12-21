@@ -39,6 +39,23 @@ class RoleRevision(Base):
     version: Mapped[str] = mapped_column(String(32))
 
 
+class Department(Base):
+    __tablename__ = "identity_departments"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("code", name="uq_identity_department_code"),
+        Index("ix_identity_departments_tenant_parent", "tenant_id", "parent_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey(Tenant.id))
+    name: Mapped[str] = mapped_column(String(128))
+    code: Mapped[str] = mapped_column(String(64), nullable=False)
+    manager_user_id: Mapped[str | None] = mapped_column(String(32))
+    parent_id: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"))
+
+
 class User(Base):
     __tablename__ = "identity_users"
     __table_args__ = (
@@ -54,6 +71,7 @@ class User(Base):
     display_name: Mapped[str] = mapped_column(String(128))
     password_hash: Mapped[str] = mapped_column(String(256))
     role: Mapped[str | None] = mapped_column(String(64))
+    department_id: Mapped[str] = mapped_column(String(32), nullable=False)
     archived_role: Mapped[str | None] = mapped_column(String(64))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)

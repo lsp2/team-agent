@@ -28,6 +28,7 @@ from .expert_teams import Team as _ExpertTeam, router as expert_teams  # Registe
 from .identity import router as identity
 from .identity.audit import router as audit_events
 from .identity.directory import router as user_directory
+from .identity.departments import router as department_directory
 from .identity.roles import router as role_directory
 from .identity.tenants import router as tenant_directory
 from .evolution.routes import router as evolution
@@ -55,6 +56,11 @@ core = APIRouter()
 @core.get("/health")
 def health():
     return {"status": "ok", "version": "0.1.0"}
+
+
+@core.get("/app-info")
+def app_info(request: Request):
+    return {"name": request.app.state.config.app_name}
 
 
 @core.get("/modules")
@@ -103,6 +109,8 @@ def create_app(config=None, transport=None):
             app.state.db.connect(
                 initial_admin_tenant=config.tenant,
                 initial_admin_username=config.initial_admin_username,
+                initial_department_name=config.initial_department_name,
+                initial_department_code=config.initial_department_code,
                 initial_admin_password=config.initial_admin_password,
             )
             app.state.db.seed_modules(MODULES)
@@ -120,7 +128,7 @@ def create_app(config=None, transport=None):
                 finally:
                     await shutdown_chat_tasks(app)
 
-    app = FastAPI(title="智能体工作台 API", version="0.1.0", lifespan=lifespan,
+    app = FastAPI(title=f"{config.app_name} API", version="0.1.0", lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url="/api/v1/openapi.json")
     app.state.config = config
     app.state.db = Database(config.database_url)
@@ -146,7 +154,7 @@ def create_app(config=None, transport=None):
     async def invalid(request, exc):
         return JSONResponse({"detail": "请求参数无效", "request_id": request.state.request_id}, status_code=422)
 
-    for router in (core, integrations, identity, tenant_directory, user_directory, role_directory, audit_events, document_routes, uploads, agents, expert_teams, skills, knowledge, platform, chat, approvals, browser_releases, browser_jobs, data_releases, automation, collaboration, personal_files, evolution, overview, runtimes, local_file_package, custom_connectors):
+    for router in (core, integrations, identity, tenant_directory, user_directory, department_directory, role_directory, audit_events, document_routes, uploads, agents, expert_teams, skills, knowledge, platform, chat, approvals, browser_releases, browser_jobs, data_releases, automation, collaboration, personal_files, evolution, overview, runtimes, local_file_package, custom_connectors):
         app.include_router(router, prefix="/api/v1")
     app.include_router(agent_knowledge, prefix="/api/v1")
     return app

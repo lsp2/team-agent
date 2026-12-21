@@ -10,7 +10,7 @@ export interface IdentitySession {
 }
 
 export interface LoginCredentials {
-  tenant_id: string
+  department_code: string
   username: string
   password: string
 }
@@ -54,7 +54,7 @@ export async function signIn(credentials: LoginCredentials): Promise<IdentitySes
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(credentials),
   })
-  if (response.status === 401) throw new Error('请检查租户标识、用户名和密码')
+  if (response.status === 401) throw new Error('请检查部门编号、用户名和密码')
   if (!response.ok) throw new Error('登录失败，请稍后重试')
   return (await response.json()) as IdentitySession
 }

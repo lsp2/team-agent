@@ -51,6 +51,7 @@ class Database:
     def connect(
         self, *, initial_admin_tenant: str = "", initial_admin_password: str = "",
         initial_admin_username: str = "admin",
+        initial_department_name: str = "总部", initial_department_code: str = "default",
     ) -> bool:
         if not self.url:
             return False
@@ -71,7 +72,9 @@ class Database:
                 if inspect(connection).has_table("modules"):
                     connection.execute(update(Module).where(Module.id.in_(("skills", "evolution"))).values(stage="已接入"))
                 if engine.dialect.name == "postgresql" and inspect(connection).has_table("identity_users"):
-                    self._migrate_identity_users(connection)
+                    self._migrate_identity_users(
+                        connection, initial_admin_tenant, initial_department_name, initial_department_code,
+                    )
                 if engine.dialect.name == "postgresql":
                     self._migrate_knowledge(connection)
                     self._migrate_sharing_roles(connection)
@@ -151,7 +154,10 @@ class Database:
                     from app.identity.service import seed_initial_admin
 
                     with Session(bind=connection) as session:
-                        seed_initial_admin(session, initial_admin_tenant, initial_admin_password, initial_admin_username)
+                        seed_initial_admin(
+                            session, initial_admin_tenant, initial_admin_password, initial_admin_username,
+                            department_name=initial_department_name, department_code=initial_department_code,
+                        )
             self._factory = sessionmaker(engine, expire_on_commit=False)
             self.available = True
         except Exception as error:  # 网络、认证或权限问题都退化为不可用
@@ -355,9 +361,14 @@ class Database:
             connection.exec_driver_sql("ALTER TABLE knowledge_libraries DROP COLUMN sync_destination")
 
     @staticmethod
-    def _migrate_identity_users(connection: Connection) -> None:
+    def _migrate_identity_users(
+        connection: Connection, initial_tenant: str = "",
+        initial_department_name: str = "总部", initial_department_code: str = "default",
+    ) -> None:
         identity = inspect(connection)
         columns = {column["name"]: column for column in identity.get_columns("identity_users")}
+        if "department_id" not in columns:
+            connection.exec_driver_sql("ALTER TABLE identity_users ADD COLUMN department_id VARCHAR(32)")
         if "deleted_at" not in columns:
             connection.exec_driver_sql("ALTER TABLE identity_users ADD COLUMN deleted_at TIMESTAMPTZ")
         if "archived_role" not in columns:
@@ -374,6 +385,83 @@ class Database:
             if constraint["column_names"] == ["tenant_id", "username"]:
                 name = connection.dialect.identifier_preparer.quote(constraint["name"])
                 connection.exec_driver_sql(f"ALTER TABLE identity_users DROP CONSTRAINT {name}")
+        from uuid import uuid4
+        from app.identity.models import Department, Tenant
+
+        departments = Department.__table__
+        existing = connection.execute(
+            select(departments.c.id, departments.c.tenant_id, departments.c.code,
+                   departments.c.parent_id).order_by(departments.c.tenant_id, departments.c.id)
+        ).all()
+        reserved = {row.code for row in existing if row.code and row.code.strip()}
+        seen = set()
+
+        def available_code(identifier: str, preferred: str) -> str:
+            code = preferred
+            if code in reserved:
+                code = f"D-{identifier}"
+            while code in reserved:
+                code = f"D-{uuid4().hex}"
+            reserved.add(code)
+            return code
+
+        # Keep existing valid codes and repair missing or duplicate codes before
+        # introducing the global uniqueness constraint.
+        for row in existing:
+            if row.code and row.code.strip() and row.code not in seen:
+                seen.add(row.code)
+                continue
+            preferred = f"D-{row.id}"
+            if row.parent_id is None:
+                preferred = initial_department_code if row.tenant_id == initial_tenant else "HQ"
+            code = available_code(row.id, preferred)
+            connection.execute(departments.update().where(departments.c.id == row.id).values(code=code))
+
+        # On upgrades from versions before departments existed, create_all()
+        # has already created the new table with a NOT NULL code column.
+        roots = {row.tenant_id for row in existing if row.parent_id is None}
+        tenant_ids = connection.execute(select(Tenant.id).order_by(Tenant.id)).scalars().all()
+        for tenant_id in sorted(tenant_ids, key=lambda value: value != initial_tenant):
+            if tenant_id in roots:
+                continue
+            identifier = uuid4().hex
+            name = initial_department_name if tenant_id == initial_tenant else "总部"
+            preferred = initial_department_code if tenant_id == initial_tenant else "HQ"
+            connection.execute(departments.insert().values(
+                id=identifier, tenant_id=tenant_id, name=name,
+                code=available_code(identifier, preferred), parent_id=None, manager_user_id=None,
+            ))
+
+        connection.exec_driver_sql("""
+            UPDATE identity_users u SET department_id = (
+                SELECT d.id FROM identity_departments d
+                WHERE d.tenant_id = u.tenant_id AND d.parent_id IS NULL
+                ORDER BY (d.name = '总部') DESC, d.created_at, d.id
+                LIMIT 1
+            )
+            WHERE u.department_id IS NULL
+        """)
+        connection.exec_driver_sql("ALTER TABLE identity_users ALTER COLUMN department_id SET NOT NULL")
+        connection.exec_driver_sql("ALTER TABLE identity_departments ALTER COLUMN code SET NOT NULL")
+        connection.exec_driver_sql(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_identity_department_code ON identity_departments (code)"
+        )
+        connection.exec_driver_sql("""
+            UPDATE identity_departments d
+            SET manager_user_id = (
+                SELECT u.id FROM identity_users u
+                WHERE u.tenant_id = d.tenant_id AND u.role = 'admin'
+                  AND u.enabled = true AND u.deleted_at IS NULL
+                ORDER BY (u.username = 'admin') DESC, u.username
+                LIMIT 1
+            )
+            WHERE d.parent_id IS NULL AND d.manager_user_id IS NULL
+              AND EXISTS (
+                SELECT 1 FROM identity_users u
+                WHERE u.tenant_id = d.tenant_id AND u.role = 'admin'
+                  AND u.enabled = true AND u.deleted_at IS NULL
+              )
+        """)
 
     @contextmanager
     def session(self) -> Iterator[Session]:
@@ -390,7 +478,7 @@ class Database:
                 existing = session.scalar(select(func.count()).select_from(Module))
                 if existing:
                     for item in catalog:
-                        if item["id"] not in ("overview", "chat", "agents", "platform", "approvals", "users", "automation", "collaboration", "personal-files", "knowledge", "skills"):
+                        if item["id"] not in ("overview", "chat", "agents", "platform", "approvals", "departments", "users", "automation", "collaboration", "personal-files", "knowledge", "skills"):
                             continue
                         entries = json.dumps(item["entries"], ensure_ascii=False)
                         if session.get(Module, item["id"]) is None:

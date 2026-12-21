@@ -8,7 +8,7 @@ from uuid import uuid4
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from .models import BrowserPublishDefault, LoginSession, Role, RoleRevision, Tenant, User
+from .models import BrowserPublishDefault, Department, LoginSession, Role, RoleRevision, Tenant, User
 
 
 _LOGIN_SALT_BYTES = 16
@@ -62,7 +62,10 @@ def verify_password(password: str, encoded: str | None) -> bool:
     return encoded is not None and match
 
 
-def create_tenant(db: Session, tenant_id: str, name: str) -> Tenant:
+def create_tenant(
+    db: Session, tenant_id: str, name: str, *,
+    department_name: str = "总部", department_code: str = "default",
+) -> Tenant:
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", tenant_id):
         raise ValueError("租户标识必须由小写字母、数字、下划线或连字符组成")
     if not name.strip() or len(name) > 128:
@@ -75,29 +78,53 @@ def create_tenant(db: Session, tenant_id: str, name: str) -> Tenant:
         for slug, permissions in DEFAULT_PERMISSIONS.items()
     ])
     db.add(BrowserPublishDefault(tenant_id=tenant_id))
+    department_id = uuid4().hex
+    root_code = department_code
+    if db.scalar(select(Department.id).where(Department.code == root_code)) is not None:
+        root_code = f"D-{department_id}"
+        while db.scalar(select(Department.id).where(Department.code == root_code)) is not None:
+            root_code = f"D-{uuid4().hex}"
+    db.add(Department(id=department_id, tenant_id=tenant_id, name=department_name, code=root_code))
     db.flush()
     return tenant
 
 
-def create_user(db: Session, tenant_id: str, username: str, display_name: str, password: str, role: str) -> User:
+def create_user(db: Session, tenant_id: str, username: str, display_name: str, password: str, role: str, department_id: str | None = None) -> User:
     username = normalize_username(username)
     if not username or len(username) > 254 or not display_name.strip() or len(display_name) > 128:
         raise ValueError("用户名或显示名长度无效")
     if db.get(Role, (tenant_id, role)) is None:
         raise LookupError("租户角色不存在")
+    if department_id is None:
+        department_id = db.scalar(select(Department.id).where(
+            Department.tenant_id == tenant_id, Department.parent_id.is_(None),
+        ))
+    if department_id is None or db.scalar(select(Department.id).where(
+        Department.tenant_id == tenant_id, Department.id == department_id,
+    )) is None:
+        raise LookupError("用户所属部门不存在")
     user = User(
         id=uuid4().hex, tenant_id=tenant_id, username=username, display_name=display_name.strip(),
-        password_hash=hash_password(password), role=role,
+        password_hash=hash_password(password), role=role, department_id=department_id,
     )
     db.add(user)
     db.flush()
     return user
 
 
-def seed_initial_admin(db: Session, tenant_id: str, password: str, username: str = "admin") -> None:
+def seed_initial_admin(
+    db: Session, tenant_id: str, password: str, username: str = "admin", *,
+    department_name: str = "总部", department_code: str = "default",
+) -> None:
     if db.get(Tenant, tenant_id) is None:
-        create_tenant(db, tenant_id, "内部工作台")
-        create_user(db, tenant_id, username, "管理员", password, "admin")
+        create_tenant(db, tenant_id, "内部工作台",
+                      department_name=department_name, department_code=department_code)
+        admin = create_user(db, tenant_id, username, "管理员", password, "admin")
+        root = db.scalar(select(Department).where(
+            Department.tenant_id == tenant_id, Department.parent_id.is_(None),
+        ))
+        if root is not None:
+            root.manager_user_id = admin.id
 
 
 def update_role(db: Session, tenant_id: str, slug: str, permissions: set[str]) -> None:

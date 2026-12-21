@@ -1,9 +1,9 @@
 import { TablePagination, TABLE_PAGE_SIZE } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
-import { UsernameAvatar } from '@/components/username-avatar'
+import { UserDisplay } from '@/components/user-display'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { KeyRound, Pencil, Plus, Trash2 } from 'lucide-react'
-import { useId, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -21,15 +21,18 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Switch } from '@/components/ui/switch'
 import { PasswordDialog } from '@/features/identity/password-dialog'
+import { DepartmentTreeSelect, type DepartmentOption } from '@/features/identity/departments'
 
 const path = '/api/v1/governance/users'
-const columns = ['显示名', '邮箱或用户名', '角色', '启用', '操作']
+const columns = ['用户', '邮箱或用户名', '部门', '角色', '启用', '操作']
 
 type DirectoryUser = {
   id: string
   username: string
   display_name: string
   role: string
+  department_id: string
+  department_name: string
   enabled: boolean
   can_edit: boolean
   can_delete: boolean
@@ -46,6 +49,7 @@ export function UserDirectoryPage({ session, sessionClient }: {
   const queryClient = useQueryClient()
   const [role, setRole] = useState('all')
   const [enabled, setEnabled] = useState('all')
+  const [department, setDepartment] = useState('all')
   const [pageSize, setPageSize] = useState<number>(TABLE_PAGE_SIZE)
   const [cursors, setCursors] = useState([''])
   const cursor = cursors[cursors.length - 1]
@@ -56,14 +60,19 @@ export function UserDirectoryPage({ session, sessionClient }: {
   const mayUpdate = hasPermission(session, 'identity.update_user_status')
   const [editor, setEditor] = useState<Editor>()
   const directory = useQuery({
-    queryKey: [...usersKey, cursor, role, enabled, pageSize],
+    queryKey: [...usersKey, cursor, role, enabled, department, pageSize],
     queryFn: ({ signal }) => {
       const params = new URLSearchParams({ limit: String(pageSize) })
       if (cursor) params.set('after', cursor)
       if (role !== 'all') params.set('role', role.slice('role:'.length))
       if (enabled !== 'all') params.set('enabled', String(enabled === 'enabled'))
+      if (department !== 'all') params.set('department_id', department)
       return request<DirectoryPage>(sessionClient, path + '?' + params, { signal })
     },
+  })
+  const departments = useQuery({
+    queryKey: ['identity-departments'],
+    queryFn: ({ signal }) => request<{ items: DepartmentOption[] }>(sessionClient, '/api/v1/governance/departments', { signal }),
   })
   const roles = useQuery({
     queryKey: roleKey,
@@ -76,8 +85,8 @@ export function UserDirectoryPage({ session, sessionClient }: {
   const roleOptions = Object.fromEntries((filterRoles.data?.items ?? []).map(slug => ['role:' + slug, roleLabel(slug)]))
   const users = directory.data?.items ?? []
   const assignableRoles = roles.data?.items ?? []
-  const failure = directory.error ?? roles.error ?? filterRoles.error
-  const ready = !directory.isPending && !roles.isPending && !failure
+  const failure = directory.error ?? roles.error ?? filterRoles.error ?? departments.error
+  const ready = !directory.isPending && !roles.isPending && !departments.isPending && !failure
 
   async function save(payload: object, user?: DirectoryUser) {
     const updated = await request<DirectoryUser>(sessionClient, user ? path + '/' + user.id : path, {
@@ -131,6 +140,7 @@ export function UserDirectoryPage({ session, sessionClient }: {
     void directory.refetch()
     void roles.refetch()
     void filterRoles.refetch()
+    void departments.refetch()
   }
 
   return (
@@ -138,7 +148,6 @@ export function UserDirectoryPage({ session, sessionClient }: {
       <div className='flex flex-wrap items-center justify-between gap-3 border-b pb-3'>
         <div>
           <h2 id='user-directory-title' className='text-sm font-semibold'>用户管理</h2>
-          <p className='mt-1 text-xs text-muted-foreground'>当前租户 {session.tenant_id}</p>
         </div>
         <div className='flex items-center gap-2'>
           <Button ref={createButton} size='sm' disabled={!ready || !assignableRoles.length} onClick={() => setEditor({ kind: 'create' })}>
@@ -148,11 +157,15 @@ export function UserDirectoryPage({ session, sessionClient }: {
       </div>
 
       <div className='flex flex-wrap items-center gap-2'>
+        <div className='w-36'>
+          <DepartmentTreeSelect items={departments.data?.items ?? []} value={department} rootLabel='全部部门' size='sm'
+            rootValue='all' showRoot={false} onValueChange={value => { setDepartment(value); setCursors(['']) }} />
+        </div>
         <TableFilter label='用户角色' allLabel='全部角色' options={roleOptions} value={role}
           onChange={value => { setRole(value); setCursors(['']) }} />
         <TableFilter label='账号状态' allLabel='全部状态' options={{ enabled: '已启用', disabled: '已停用' }} value={enabled}
           onChange={value => { setEnabled(value); setCursors(['']) }} />
-        <TableRefresh busy={directory.isFetching || roles.isFetching || filterRoles.isFetching} refresh={refresh} />
+        <TableRefresh busy={directory.isFetching || roles.isFetching || filterRoles.isFetching || departments.isFetching} refresh={refresh} />
       </div>
 
       {failure && <Alert variant='destructive'><AlertDescription>{failure.message}</AlertDescription></Alert>}
@@ -167,11 +180,12 @@ export function UserDirectoryPage({ session, sessionClient }: {
               <TableRow key={user.id}>
                 <TableCell className='min-w-28 font-medium'>
                   <div className='flex items-center gap-2'>
-                    <UsernameAvatar username={user.username} />
-                    <span className='min-w-0 break-words'>{user.display_name}</span>
+                    <UserDisplay user={{ username: user.username, display_name: user.display_name,
+                      role: user.role, department_name: user.department_name }} showHoverCard={false} />
                   </div>
                 </TableCell>
                 <TableCell className='min-w-32 break-all'>{user.username}</TableCell>
+                <TableCell className='max-w-48 break-all'>{user.department_name}</TableCell>
                 <TableCell className='max-w-40 break-all'>{roleLabel(user.role)}</TableCell>
                 <TableCell>
                   <Switch checked={user.enabled} aria-label={'启用账号 ' + user.username}
@@ -212,15 +226,17 @@ export function UserDirectoryPage({ session, sessionClient }: {
       {resetting && mayUpdate && <PasswordDialog mode='reset' username={resetting.username}
         close={() => setResetting(undefined)} restoreFocus={restoreRowFocus}
         save={(password) => resetPassword(resetting, password)} />}
-      {editor && (editor.kind === 'create' || mayUpdate) && <UserDialog editor={editor} roles={assignableRoles} ownId={session.user_id}
+      {editor && (editor.kind === 'create' || mayUpdate) && <UserDialog editor={editor} roles={assignableRoles}
+        departments={departments.data?.items ?? []} ownId={session.user_id}
         close={() => setEditor(undefined)} save={save} />}
     </section>
   )
 }
 
-function UserDialog({ editor, roles, ownId, close, save }: {
+function UserDialog({ editor, roles, departments, ownId, close, save }: {
   editor: Editor
   roles: string[]
+  departments: DepartmentOption[]
   ownId: string
   close: () => void
   save: (payload: object, user?: DirectoryUser) => Promise<void>
@@ -230,6 +246,9 @@ function UserDialog({ editor, roles, ownId, close, save }: {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const user = editor.kind === 'create' ? undefined : editor.user
+  const defaultDepartment = departments.find(department => department.parent_id === null)?.id ?? departments[0]?.id ?? ''
+  const [departmentId, setDepartmentId] = useState(user?.department_id ?? defaultDepartment)
+  useEffect(() => { if (!departmentId && defaultDepartment) setDepartmentId(defaultDepartment) }, [departmentId, defaultDepartment])
   const title = user ? '编辑用户' : '新建用户'
   const ownAccount = user?.id === ownId
 
@@ -239,10 +258,15 @@ function UserDialog({ editor, roles, ownId, close, save }: {
     const username = String(data.get('username') ?? '').trim()
     const displayName = String(data.get('display_name') ?? '').trim()
     const role = data.get('role')
+    if (!departmentId) {
+      setError('请选择部门')
+      return
+    }
     const payload = {
       ...(!user || user.username !== username ? { username } : {}),
       ...(!user || user.display_name !== displayName ? { display_name: displayName } : {}),
       ...(!ownAccount && (!user || user.role !== role) ? { role } : {}),
+      ...(!user || user.department_id !== departmentId ? { department_id: departmentId } : {}),
     }
     setPending(true)
     setError('')
@@ -277,6 +301,10 @@ function UserDialog({ editor, roles, ownId, close, save }: {
             <Field className='gap-2'>
               <FieldLabel htmlFor={fields + '-display'} className='gap-0'>显示名<RequiredMark /></FieldLabel>
               <Input id={fields + '-display'} name='display_name' defaultValue={user?.display_name} maxLength={128} pattern='.*\S.*' required />
+            </Field>
+            <Field className='gap-2'>
+              <FieldLabel htmlFor={fields + '-department'} className='gap-0'>部门<RequiredMark /></FieldLabel>
+              <DepartmentTreeSelect id={fields + '-department'} items={departments} value={departmentId} onValueChange={setDepartmentId} disabled={pending} />
             </Field>
             <Field className='gap-2'>
               <FieldLabel htmlFor={fields + '-role'} className='gap-0'>角色{!ownAccount && <RequiredMark />}</FieldLabel>

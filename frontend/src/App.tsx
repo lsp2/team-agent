@@ -17,6 +17,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { LayoutProvider } from '@/context/layout-provider'
+import { AppNameProvider } from '@/context/app-name'
 import { AgentsPage } from '@/features/agents'
 import { SkillsPage } from '@/features/skills'
 import { ExpertTeamsPage } from '@/features/expert-teams'
@@ -31,8 +32,8 @@ import { PlatformSettingsPage } from '@/pages/platform-settings'
 import { RuntimesPage } from '@/pages/runtimes'
 import { ResourceListPage } from '@/pages/resource-list'
 import { RolePermissionsPage } from '@/pages/role-permissions'
-import { TenantDirectoryPage } from '@/pages/tenant-directory'
 import { UserDirectoryPage } from '@/pages/user-directory'
+import { DepartmentManagement } from '@/features/identity/departments'
 import { WorkflowPage } from '@/pages/workflow'
 import { useModules, useOverview } from '@/state/queries'
 
@@ -42,13 +43,15 @@ const ChatPage = lazy(() => import('@/pages/chat').then((module) => ({ default: 
 export function App() {
   const sessionClient = useQueryClient()
   return (
-    <SessionGate>
-      {(session) => {
-        const scope = JSON.stringify([session.tenant_id, session.user_id])
-        const accessScope = JSON.stringify([scope, session.role, session.permissions])
-        return <ScopedWorkspace key={accessScope} scope={scope} session={session} sessionClient={sessionClient} />
-      }}
-    </SessionGate>
+    <AppNameProvider>
+      <SessionGate>
+        {(session) => {
+          const scope = JSON.stringify([session.tenant_id, session.user_id])
+          const accessScope = JSON.stringify([scope, session.role, session.permissions])
+          return <ScopedWorkspace key={accessScope} scope={scope} session={session} sessionClient={sessionClient} />
+        }}
+      </SessionGate>
+    </AppNameProvider>
   )
 }
 
@@ -212,12 +215,13 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
         canUpload={can('uploads.write') && can('uploads.read')} />
     }
     if (route === 'connectors') return <ConnectorsPage localStatus={localFileStatus} customVersions={customVersions} />
-    if (route === 'tenants') return can('identity.manage')
-      ? <TenantDirectoryPage sessionClient={sessionClient} />
-      : <Alert><AlertDescription>当前角色无法查看租户</AlertDescription></Alert>
     if (route === 'users') {
       return can('identity.manage') ? <UserDirectoryPage session={session} sessionClient={sessionClient} />
         : <Alert><AlertDescription>当前角色无法访问用户管理</AlertDescription></Alert>
+    }
+    if (route === 'departments') {
+      return can('identity.manage') ? <DepartmentManagement sessionClient={sessionClient} canEdit={can('identity.update_user_status')} />
+        : <Alert><AlertDescription>当前角色无法管理部门</AlertDescription></Alert>
     }
     if (route === 'roles') {
       return can('identity.manage') ? <RolePermissionsPage session={session} sessionClient={sessionClient} />

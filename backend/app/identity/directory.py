@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from .audit import record
 from .governance import ensure_manager, manages_identity
 from .http import DatabaseSession, NewPassword, Principal, principal_in_session, require
-from .models import Role, Tenant, User
+from .models import Department, Role, Tenant, User
 from .service import create_user, lock_user, normalize_username, now, replace_password, update_user
 
 
@@ -23,6 +23,7 @@ class UserFields(BaseModel):
     username: str = Field(min_length=1, max_length=254)
     display_name: str = Field(min_length=1, max_length=128)
     role: str = Field(min_length=1, max_length=64)
+    department_id: str = Field(min_length=32, max_length=32, pattern=r"^[0-9a-f]{32}$")
 
 
 class UserEdit(BaseModel):
@@ -32,6 +33,7 @@ class UserEdit(BaseModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=128)
     role: str | None = Field(default=None, min_length=1, max_length=64)
     enabled: bool | None = None
+    department_id: str | None = Field(default=None, min_length=32, max_length=32, pattern=r"^[0-9a-f]{32}$")
 
 
 class UserView(UserFields):
@@ -39,6 +41,8 @@ class UserView(UserFields):
     enabled: bool
     can_edit: bool
     can_delete: bool
+    department_id: str
+    department_name: str
 
 
 class UserDirectory(BaseModel):
@@ -54,12 +58,37 @@ def can_delegate(actor: Principal, role: Role) -> bool:
     return all(actor.allows(permission) for permission in role.permissions)
 
 
-def view(user: User, role: Role, actor: Principal) -> UserView:
+def department_names(db: DatabaseSession, tenant_id: str) -> dict[str, str]:
+    rows = db.scalars(select(Department).where(Department.tenant_id == tenant_id)).all()
+    by_id = {row.id: row for row in rows}
+    result: dict[str, str] = {}
+    def name_for(department_id: str) -> str:
+        if department_id in result:
+            return result[department_id]
+        row = by_id.get(department_id)
+        if row is None:
+            return "未分配"
+        parts = [row.name]
+        parent = by_id.get(row.parent_id) if row.parent_id else None
+        seen = {row.id}
+        while parent and parent.id not in seen:
+            seen.add(parent.id)
+            parts.append(parent.name)
+            parent = by_id.get(parent.parent_id) if parent.parent_id else None
+        result[department_id] = "-".join(reversed(parts))
+        return result[department_id]
+    for row in rows:
+        name_for(row.id)
+    return result
+
+
+def view(user: User, role: Role, actor: Principal, names: dict[str, str]) -> UserView:
     can_edit = actor.allows(UPDATE_USER_STATUS) and can_delegate(actor, role)
     return UserView(
         id=user.id, username=user.username, display_name=user.display_name,
         role=role.slug, enabled=user.enabled, can_edit=can_edit,
         can_delete=user.id != actor.user_id and can_edit,
+        department_id=user.department_id, department_name=names.get(user.department_id, "未分配"),
     )
 
 
@@ -96,7 +125,9 @@ def users(
     after: Annotated[str | None, Query(pattern=r"^[0-9a-f]{32}$")] = None,
     role: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
     enabled: bool | None = None,
+    department_id: Annotated[str | None, Query(pattern=r'^[0-9a-f]{32}$')] = None,
 ):
+    names = department_names(db, actor.tenant_id)
     query = (
         select(User, Role)
         .join(Role, (Role.tenant_id == User.tenant_id) & (Role.slug == User.role))
@@ -107,6 +138,8 @@ def users(
         query = query.where(User.role == role)
     if enabled is not None:
         query = query.where(User.enabled.is_(enabled))
+    if department_id is not None:
+        query = query.where(User.department_id == department_id)
     if after is not None:
         cursor_username = select(User.username).where(
             User.tenant_id == actor.tenant_id, User.id == after,
@@ -114,7 +147,7 @@ def users(
         query = query.where(User.username > cursor_username)
     records = db.execute(query).all()
     return UserDirectory(
-        items=[view(user, role, actor) for user, role in records[:limit]],
+        items=[view(user, role, actor, names) for user, role in records[:limit]],
         next_cursor=records[limit - 1][0].id if len(records) > limit else None,
     )
 
@@ -128,17 +161,21 @@ def role_options(actor: DirectoryPrincipal, db: DatabaseSession, assignable: boo
 @router.post("", response_model=UserView, status_code=201)
 def add_user(payload: UserFields, request: Request, actor: MutationPrincipal, db: DatabaseSession):
     role = assignable_role(db, actor, payload.role)
+    if db.scalar(select(Department.id).where(
+        Department.tenant_id == actor.tenant_id, Department.id == payload.department_id,
+    )) is None:
+        raise HTTPException(422, "请选择有效部门")
     password = request.app.state.config.default_user_password
     if not 8 <= len(password) <= 256:
         raise HTTPException(503, "默认用户密码未正确配置")
     try:
         user = create_user(
             db, actor.tenant_id, payload.username, payload.display_name,
-            password, role.slug,
+            password, role.slug, payload.department_id,
         )
         record(db, request, action="user.create", kind="新增", target_type="user", target_id=user.id,
                target_name=user.username, changes={"role": role.slug})
-        result = view(user, role, actor)
+        result = view(user, role, actor, department_names(db, actor.tenant_id))
         db.commit()
         return result
     except ValueError as error:
@@ -162,6 +199,10 @@ def edit_user(user_id: str, payload: UserEdit, request: Request, actor: UserStat
     user = existing_user(db, actor, user_id)
     current_role = assignable_role(db, actor, user.role)
     role = current_role if payload.role is None else assignable_role(db, actor, payload.role)
+    if payload.department_id is not None and db.scalar(select(Department.id).where(
+        Department.tenant_id == actor.tenant_id, Department.id == payload.department_id,
+    )) is None:
+        raise HTTPException(422, "请选择有效部门")
     if user.id == actor.user_id and (role.slug != user.role or payload.enabled is False):
         raise HTTPException(409, "不能修改自己的角色或停用自己的账号")
 
@@ -170,7 +211,7 @@ def edit_user(user_id: str, payload: UserEdit, request: Request, actor: UserStat
     ):
         ensure_manager(db, actor.tenant_id, exempt_user=user.id)
 
-    previous_role, previous_status = user.role, user.enabled
+    previous_role, previous_status, previous_department = user.role, user.enabled, user.department_id
     if payload.username is not None:
         username = normalize_username(payload.username)
         if not username or len(username) > 254:
@@ -185,13 +226,18 @@ def edit_user(user_id: str, payload: UserEdit, request: Request, actor: UserStat
     try:
         # Holding the account row during session revocation serializes it with login.
         update_user(db, actor.tenant_id, user.id, role=role.slug, enabled=payload.enabled)
+        if payload.department_id is not None:
+            user.department_id = payload.department_id
         if previous_role != role.slug:
             record(db, request, action="user.role", kind="变更", target_type="user", target_id=user.id,
                    target_name=user.username, changes={"from": previous_role, "to": role.slug})
         if payload.enabled is not None and payload.enabled != previous_status:
             record(db, request, action="user.status", kind="变更", target_type="user", target_id=user.id,
                    target_name=user.username, changes={"enabled": payload.enabled})
-        result = view(user, role, actor)
+        if previous_department != user.department_id:
+            record(db, request, action="user.department", kind="变更", target_type="user", target_id=user.id,
+                   target_name=user.username, changes={"from": previous_department, "to": user.department_id})
+        result = view(user, role, actor, department_names(db, actor.tenant_id))
         db.commit()
         return result
     except IntegrityError:
