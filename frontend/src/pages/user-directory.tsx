@@ -164,7 +164,7 @@ export function UserDirectoryPage({ session, sessionClient }: {
           onChange={value => { setEnabled(value); setCursors(['']) }} />
         <div className='w-36'>
           <DepartmentTreeSelect items={departments.data?.items ?? []} value={department} rootLabel='全部部门' size='sm'
-            rootValue='all' onValueChange={value => { setDepartment(value); setCursors(['']) }} />
+            rootValue='all' showRoot={false} onValueChange={value => { setDepartment(value); setCursors(['']) }} />
         </div>
         <TableRefresh busy={directory.isFetching || roles.isFetching || filterRoles.isFetching || departments.isFetching} refresh={refresh} />
       </div>

@@ -33,7 +33,7 @@ export type DepartmentOption = {
 type DepartmentResponse = { items: DepartmentOption[] }
 type ManagerOption = { id: string; display_name: string; username: string }
 
-export function DepartmentTreeSelect({ id, items, value, onValueChange, disabled = false, rootLabel = '无上级部门', rootValue = 'none', excludeIds = [], size = 'default' }: {
+export function DepartmentTreeSelect({ id, items, value, onValueChange, disabled = false, rootLabel = '无上级部门', rootValue = 'none', excludeIds = [], size = 'default', showRoot = true }: {
   id?: string
   items: DepartmentOption[]
   value: string
@@ -43,6 +43,7 @@ export function DepartmentTreeSelect({ id, items, value, onValueChange, disabled
   rootValue?: string
   excludeIds?: string[]
   size?: 'sm' | 'default'
+  showRoot?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const selected = items.find(item => item.id === value)
@@ -68,10 +69,10 @@ export function DepartmentTreeSelect({ id, items, value, onValueChange, disabled
     </SelectTrigger>
     <SelectContent position='popper'>
       <div role='tree' aria-label='部门层级' className='flex flex-col gap-0.5 p-1'>
-        <Button type='button' variant={value === rootValue ? 'secondary' : 'ghost'} size='sm'
+        {showRoot && <Button type='button' variant={value === rootValue ? 'secondary' : 'ghost'} size='sm'
           className='w-full justify-start font-normal' onClick={() => { onValueChange(rootValue); setOpen(false) }}>
           {rootLabel}
-        </Button>
+        </Button>}
         {node(null)}
       </div>
     </SelectContent>
@@ -145,7 +146,7 @@ export function DepartmentManagement({ sessionClient, canEdit }: { sessionClient
       items.length ? <Table aria-label='部门管理'>
         <TableHeader><TableRow><TableHead>部门</TableHead><TableHead>部门编号</TableHead><TableHead>负责人</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
         <TableBody>{items.map(item => <TableRow key={item.id}>
-          <TableCell className='font-medium'><span className='inline-block' style={{ paddingInlineStart: item.depth * 20 }}>{item.depth ? '└ ' : ''}{item.name}{item.parent_id === null && item.name === '总部' && <Badge variant='outline' className='ms-2'>默认</Badge>}</span></TableCell>
+          <TableCell className='font-medium'><span className='inline-block' style={{ paddingInlineStart: item.depth * 20 }}>{item.depth ? '└ ' : ''}{item.name}{item.parent_id === null && <Badge variant='outline' className='ms-2'>默认</Badge>}</span></TableCell>
           <TableCell>{item.code || '—'}</TableCell>
           <TableCell>{item.manager_name ? <UserDisplay user={{
             display_name: item.manager_name, username: item.manager_username ?? '',
@@ -155,7 +156,7 @@ export function DepartmentManagement({ sessionClient, canEdit }: { sessionClient
             <Button type='button' variant='outline' size='icon-sm' title='编辑部门' aria-label={'编辑部门 ' + item.name}
               disabled={!canEdit} onClick={() => setEditing(item)}><Pencil /></Button>
             <Button type='button' variant='destructive' size='icon-sm' title='删除部门' aria-label={'删除部门 ' + item.name}
-              disabled={!canEdit || (item.depth === 0 && item.name === '总部')} onClick={() => setRemoving(item)}><Trash2 /></Button>
+              disabled={!canEdit || (item.parent_id === null)} onClick={() => setRemoving(item)}><Trash2 /></Button>
           </div></TableCell>
         </TableRow>)}</TableBody>
       </Table> : <p className='text-sm text-muted-foreground'>暂无结果</p>}
@@ -178,7 +179,8 @@ function DepartmentDialog({ item, items, managers, pending, close, save }: {
 }) {
   const [name, setName] = useState(item?.name ?? '')
   const [code, setCode] = useState(item?.code ?? '')
-  const [parentId, setParentId] = useState(item?.parent_id ?? 'none')
+  const defaultParentId = items.find(dept => dept.parent_id === null)?.id ?? ''
+  const [parentId, setParentId] = useState(item?.parent_id ?? defaultParentId)
   const [managerId, setManagerId] = useState(item?.manager_user_id ?? 'none')
   const allowedParentIds = new Set<string>()
   if (item) {
@@ -196,7 +198,7 @@ function DepartmentDialog({ item, items, managers, pending, close, save }: {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     save({ name: name.trim(), code: code.trim() || null,
-      parent_id: parentId === 'none' ? null : parentId,
+      parent_id: parentId || null,
       manager_user_id: managerId === 'none' ? null : managerId })
   }
   return <Dialog open onOpenChange={open => { if (!open && !pending) close() }}>
@@ -210,14 +212,15 @@ function DepartmentDialog({ item, items, managers, pending, close, save }: {
           <Input id='department-code' value={code} onChange={event => setCode(event.target.value)} maxLength={64} /></Field>
         <Field className='gap-2'><FieldLabel htmlFor='department-parent'>上级部门</FieldLabel>
           <DepartmentTreeSelect id='department-parent' items={parents} value={parentId}
-            onValueChange={setParentId} rootLabel='无上级部门' disabled={pending || (!!item && item.parent_id === null && item.name === '总部')} /></Field>
+            onValueChange={setParentId} rootLabel='请选择上级部门' showRoot={false}
+            disabled={pending || (!!item && item.parent_id === null)} /></Field>
         <Field className='gap-2'><FieldLabel htmlFor='department-manager'>部门负责人</FieldLabel>
           <Select value={managerId} onValueChange={setManagerId}><SelectTrigger id='department-manager' className='w-full'><SelectValue placeholder='不指定负责人' /></SelectTrigger>
             <SelectContent><SelectItem value='none'>不指定负责人</SelectItem>{managers.map(manager => <SelectItem key={manager.id} value={manager.id}>{manager.display_name} · {manager.username}</SelectItem>)}</SelectContent>
           </Select></Field>
       </form>
       <DialogFooter><Button type='button' variant='outline' disabled={pending} onClick={close}>取消</Button>
-        <Button type='submit' form='department-form' disabled={pending || !name.trim()}>{pending ? '正在保存…' : '保存'}</Button></DialogFooter>
+        <Button type='submit' form='department-form' disabled={pending || !name.trim() || !parentId}>{pending ? '正在保存…' : '保存'}</Button></DialogFooter>
     </DialogContent>
   </Dialog>
 }

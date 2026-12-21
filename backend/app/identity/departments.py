@@ -170,6 +170,8 @@ def update_department(department_id: str, payload: DepartmentEdit, request: Requ
         raise HTTPException(404, "部门不存在")
     old = {"name": row.name, "code": row.code, "parent_id": row.parent_id, "manager_user_id": row.manager_user_id}
     parent_id = payload.parent_id if "parent_id" in payload.model_fields_set else row.parent_id
+    if parent_id is None and row.parent_id is not None:
+        raise HTTPException(422, "新部门必须选择上级部门")
     manager_id = payload.manager_user_id if payload.manager_user_id is not None else row.manager_user_id
     validate_refs(db, actor, parent_id, manager_id)
     if parent_id == row.id:
