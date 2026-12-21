@@ -180,7 +180,7 @@ function DepartmentDialog({ item, items, managers, pending, close, save }: {
   const [name, setName] = useState(item?.name ?? '')
   const [code, setCode] = useState(item?.code ?? '')
   const defaultParentId = items.find(dept => dept.parent_id === null)?.id ?? ''
-  const [parentId, setParentId] = useState(item?.parent_id ?? defaultParentId)
+  const [parentId, setParentId] = useState(item ? (item.parent_id ?? 'none') : defaultParentId)
   const [managerId, setManagerId] = useState(item?.manager_user_id ?? 'none')
   const allowedParentIds = new Set<string>()
   if (item) {
@@ -198,7 +198,7 @@ function DepartmentDialog({ item, items, managers, pending, close, save }: {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     save({ name: name.trim(), code: code.trim() || null,
-      parent_id: parentId || null,
+      parent_id: parentId === 'none' ? null : parentId,
       manager_user_id: managerId === 'none' ? null : managerId })
   }
   return <Dialog open onOpenChange={open => { if (!open && !pending) close() }}>
