@@ -64,7 +64,7 @@ def verify_password(password: str, encoded: str | None) -> bool:
 
 def create_tenant(
     db: Session, tenant_id: str, name: str, *,
-    department_name: str = "总部", department_code: str = "HQ",
+    department_name: str = "总部", department_code: str = "default",
 ) -> Tenant:
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", tenant_id):
         raise ValueError("租户标识必须由小写字母、数字、下划线或连字符组成")
@@ -114,7 +114,7 @@ def create_user(db: Session, tenant_id: str, username: str, display_name: str, p
 
 def seed_initial_admin(
     db: Session, tenant_id: str, password: str, username: str = "admin", *,
-    department_name: str = "总部", department_code: str = "HQ",
+    department_name: str = "总部", department_code: str = "default",
 ) -> None:
     if db.get(Tenant, tenant_id) is None:
         create_tenant(db, tenant_id, "内部工作台",

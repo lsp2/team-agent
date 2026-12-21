@@ -30,7 +30,7 @@ class Settings:
     local_mcp_connectors: tuple[LocalMcpConnector, ...] = field(default=(), repr=False)
     initial_admin_username: str = "admin"
     initial_department_name: str = "总部"
-    initial_department_code: str = "HQ"
+    initial_department_code: str = "default"
     initial_admin_password: str = field(default="", repr=False)
     automation_timezone: str = "Asia/Shanghai"
     default_user_password: str = field(default=DEFAULT_USER_PASSWORD, repr=False)
@@ -73,7 +73,7 @@ class Settings:
             local_mcp_connectors=parse_connectors(os.getenv("LOCAL_MCP_CONNECTORS", "")),
             initial_admin_username=os.getenv("INITIAL_ADMIN_USERNAME", "admin"),
             initial_department_name=os.getenv("INITIAL_DEPARTMENT_NAME", "总部").strip(),
-            initial_department_code=os.getenv("INITIAL_DEPARTMENT_CODE", "HQ").strip(),
+            initial_department_code=os.getenv("INITIAL_DEPARTMENT_CODE", "default").strip(),
             initial_admin_password=os.getenv("INITIAL_ADMIN_PASSWORD", ""),
             automation_timezone=os.getenv("AUTOMATION_TIMEZONE", "Asia/Shanghai"),
             default_user_password=os.getenv("DEFAULT_USER_PASSWORD", DEFAULT_USER_PASSWORD),

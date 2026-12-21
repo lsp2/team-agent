@@ -51,7 +51,7 @@ class Database:
     def connect(
         self, *, initial_admin_tenant: str = "", initial_admin_password: str = "",
         initial_admin_username: str = "admin",
-        initial_department_name: str = "总部", initial_department_code: str = "HQ",
+        initial_department_name: str = "总部", initial_department_code: str = "default",
     ) -> bool:
         if not self.url:
             return False
@@ -363,7 +363,7 @@ class Database:
     @staticmethod
     def _migrate_identity_users(
         connection: Connection, initial_tenant: str = "",
-        initial_department_name: str = "总部", initial_department_code: str = "HQ",
+        initial_department_name: str = "总部", initial_department_code: str = "default",
     ) -> None:
         identity = inspect(connection)
         columns = {column["name"]: column for column in identity.get_columns("identity_users")}
