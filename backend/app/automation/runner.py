@@ -24,6 +24,8 @@ from app.personal_files.entries import attach_upload, lock_tree, source_folder
 from app.personal_files.sources import automation_origin
 from app.personal_files.tools import FILE_TOOLSETS
 from app.identity.http import principal_for_account
+from app.skills_domain.package import attachment_manifest
+from app.skills_domain.execution import RUN_SKILL_NAME, TERMINAL_TOOLSET, execute_script, prepare_skill_operation, sandbox_configured, script_io_slots
 from app.uploads.service import AUTOMATION_FILE_PREFIX, Upload
 from .schedule import allowed_day, next_run, utc
 from .tasks import AutomationRun, AutomationTask, READ, WRITE, schedule_adapter, selected_skills
@@ -133,13 +135,16 @@ def prepare_run(state, job):
         memory = recall(db, principal, agent, f"{job.name}\n{job.description}", "automation", job.run_id, job.task_id) if memory_on else ""
         use_browser = browser_connector_enabled(agent.capabilities)
         soul = runtime_soul(context.soul, memory_enabled=memory_on, browser=use_browser)
-        instructions = system_prompt(agent, skills, soul=soul, user=context.user, memory=memory)
+        skill_packages = attachment_manifest(db, [skill.id for skill in skills])
+        instructions = system_prompt(agent, skills, soul=soul, user=context.user, memory=memory, skill_files=skill_packages)
         instructions += "\n这是后台定时任务。请根据任务描述完成工作，并在最终答复中给出结果。"
         tools = set(agent.capabilities.get("tools", ()))
         use_knowledge = ("knowledge.search" in tools and principal.allows("knowledge.read")
                          and bool(agent.capabilities.get("knowledge_bases")))
         files_allowed = principal.allows("uploads.read") and principal.allows("uploads.write")
-        return service, model, instructions, use_knowledge, files_allowed and not FILE_TOOLSETS.isdisjoint(tools), files_allowed and OFFICE_TOOLSET in tools, use_browser
+        return (service, model, instructions, use_knowledge, files_allowed and not FILE_TOOLSETS.isdisjoint(tools),
+                files_allowed and OFFICE_TOOLSET in tools, use_browser, skill_packages,
+                bool(skill_packages and TERMINAL_TOOLSET in tools and sandbox_configured()))
 
 
 def job_knowledge(database, job, question, library_id):
@@ -197,11 +202,33 @@ def save_run_artifact(state, job, args, *, tool=None, data=None):
     return publish_generated_file(state.db, state.store, authorize, prefix, job.run_id, args.name, content_type, data, publish)
 
 
+def authorize_run_skill(database, job, name, args):
+    with database.session() as db:
+        principal, agent, skills = authorize_job(db, job)
+        task = db.get(AutomationTask, job.task_id)
+        if task is None or task.active_run_id != job.run_id or task.lease_until is None or utc(task.lease_until) <= now():
+            raise HTTPException(409, "任务运行已结束")
+        skill = next((item for item in skills if item.id == args.skill_id), None)
+        if skill is None:
+            raise HTTPException(403, "技能未在当前任务中启用")
+        return prepare_skill_operation(db, skill, name, args, agent.capabilities.get("tools", ()))
+
+
 async def execute_run(state, job):
     from app.chat_runtime import run_agent
 
     async def browser(command):
         return await execute_scheduled_browser(state.db, job, command)
+
+    async def skill_operation(name, args):
+        try:
+            if name == RUN_SKILL_NAME:
+                async with script_io_slots:
+                    result = await anyio.to_thread.run_sync(authorize_run_skill, state.db, job, name, args)
+                    return await execute_script(result)
+            return await anyio.to_thread.run_sync(authorize_run_skill, state.db, job, name, args)
+        except HTTPException as exc:
+            return {"error": str(exc.detail)}
 
     async def knowledge(query=None, library_id=None):
         try:
@@ -244,7 +271,7 @@ async def execute_run(state, job):
     try:
         loop = asyncio.get_running_loop()
         async with asyncio.timeout(RUN_SECONDS) as deadline:
-            service, model, instructions, use_knowledge, use_files, use_office, use_browser = await anyio.to_thread.run_sync(prepare_run, state, job)
+            service, model, instructions, use_knowledge, use_files, use_office, use_browser, skill_packages, run_skill_enabled = await anyio.to_thread.run_sync(prepare_run, state, job)
             messages = [{"role": "system", "content": instructions},
                         {"role": "user", "content": f"{job.name}\n\n{job.description}"}]
             async with aclosing(run_agent(
@@ -252,6 +279,7 @@ async def execute_run(state, job):
                 remaining=lambda: deadline.when() - loop.time(), knowledge=knowledge if use_knowledge else None,
                 save_file=save_file if use_files else None, write_office=write_office if use_office else None,
                 browser=browser if use_browser else None, browser_tool=SCHEDULED_BROWSER_TOOL,
+                skill_operation=skill_operation if skill_packages else None, run_skill_enabled=run_skill_enabled,
             )) as updates:
                 async for kind, value in updates:
                     if kind == "failure":

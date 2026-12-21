@@ -14,6 +14,7 @@ services:
         KB_API_KEY: ${KB_API_KEY:-}
         LOCAL_MCP_CONNECTORS: "${LOCAL_MCP_CONNECTORS:-[]}"
         INTEGRATION_TOKEN: ${INTEGRATION_TOKEN:-}
+        SKILL_SANDBOX_URL: http://skill-sandbox:8010
         AGENT_SECRET_KEY: ${AGENT_SECRET_KEY:-}
         TENANT_ID: ${TENANT_ID:-workspace}
         INITIAL_DEPARTMENT_NAME: ${INITIAL_DEPARTMENT_NAME:-总部}
@@ -30,6 +31,7 @@ services:
         S3_SECRET_KEY: ${S3_SECRET_KEY:-agent-secret}
         S3_BUCKET: ${S3_BUCKET:-agent-dev}
       CHAT_PROCESS_ROLE: api
+    networks: [default, skill-sandbox]
     depends_on: &backend-dependencies
       postgres:
         condition: service_healthy
@@ -51,10 +53,30 @@ services:
       <<: *backend-env
       CHAT_PROCESS_ROLE: worker
       CHAT_WORKER_SLOTS: ${CHAT_WORKER_SLOTS:-4}
+    networks: [default, skill-sandbox]
     depends_on:
       <<: *backend-dependencies
       api:
         condition: service_healthy
+  skill-sandbox:
+    image: agent-dev-api:0.1.0
+    restart: unless-stopped
+    pull_policy: never
+    user: "0:0"
+    command: ["/app/.venv/bin/uvicorn", "app.skill_sandbox:app", "--host", "0.0.0.0", "--port", "8010"]
+    networks: [skill-sandbox]
+    environment:
+      AGENT_SECRET_KEY: ${AGENT_SECRET_KEY:-}
+      SKILL_SANDBOX_SLOTS: ${SKILL_SANDBOX_SLOTS:-4}
+      SKILL_SANDBOX_IMAGE: agent-dev-api:0.1.0
+      SKILL_SANDBOX_PYTHON: /app/.venv/bin/python
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
   web:
     image: agent-dev-web:0.2.0
     build: ./frontend
@@ -104,6 +126,10 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+networks:
+  skill-sandbox:
+    internal: true
+
 volumes:
   pgdata:
   miniodata:

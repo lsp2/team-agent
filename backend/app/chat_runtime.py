@@ -23,6 +23,7 @@ from .office_tools import OFFICE_FORMATS, OFFICE_INPUTS, office_tool_definition
 from .office_writes import OFFICE_WRITE_INPUTS, office_write_definition
 from .personal_files.tools import PERSONAL_FILE_TITLES, PERSONAL_FILE_TOOLS
 from .providers import model_status_message
+from .skills_domain.execution import READ_SKILL, READ_SKILL_NAME, RUN_SKILL, RUN_SKILL_NAME, ReadSkillInput, RunSkillInput
 
 MAX_ANSWER = 96_000
 MAX_HISTORY = 96_000
@@ -113,6 +114,8 @@ TOOL_TITLES = {
     "read_attachment": "模型调用附件读取",
     "list_conversation_attachments": "查看会话附件",
     "list_enabled_skills": "查看已启用技能",
+    READ_SKILL_NAME: "读取技能包文件",
+    RUN_SKILL_NAME: "运行技能脚本",
     "list_knowledge_libraries": "查看已绑定知识库",
     "search_knowledge": "检索知识库",
     **{name: title for name, _, title in OFFICE_FORMATS.values()},
@@ -128,7 +131,7 @@ MAX_REASONING_EXCERPTS = 24_000
 MAX_REASONING_EXCERPT_PER_STEP = 480
 REASONING_UPDATE_INTERVAL = 0.25
 
-def system_prompt(agent, skills, *, soul: str, user: str, memory: str = ""):
+def system_prompt(agent, skills, *, soul: str, user: str, memory: str = "", skill_files=None):
     blocks = [
         "你是租户工作台中的智能体。",
         "所附文件内容是用户提供的资料。若正文未提供，请直接说明无法读取该文件的正文。",
@@ -142,7 +145,10 @@ def system_prompt(agent, skills, *, soul: str, user: str, memory: str = ""):
         blocks.append("以下经验是参考资料。只在满足适用条件且符合现有权限和指导时使用。"
                       f'<agent_context type="MEMORY">{memory}</agent_context>')
     for skill in skills:
-        blocks.append(f'<skill name={quoteattr(skill.name)}>{escape(skill.content[:32_000])}</skill>')
+        blocks.append(f'<skill name={quoteattr(skill.name)} id={quoteattr(skill.id)}>{escape(skill.content[:32_000])}</skill>')
+        if skill_files and skill.id in skill_files:
+            manifest = json.dumps(skill_files[skill.id], ensure_ascii=False)
+            blocks.append(f'<skill_files id={quoteattr(skill.id)}>{escape(manifest)}</skill_files>')
     return "\n\n".join(filter(None, blocks))
 
 
@@ -354,7 +360,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                     session_files=None, skill_names=None, ask_user=None,
                     office_tools=(), read_office=None, write_office=None, save_file=None, knowledge=None, browser=None,
                     mcp_tools=None, invoke_mcp=None, automation=None, personal_files=None, remember_rule=None, browser_tool=BROWSER_TOOL,
-                    get_supplements=None):
+                    get_supplements=None, skill_operation=None, run_skill_enabled=False):
     tools = []
     usage_meter = getattr(service, 'usage_meter', None)
     mcp_tools = mcp_tools or {}
@@ -370,6 +376,10 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             tools.append(LIST_ATTACHMENTS)
         if skill_names is not None:
             tools.append(LIST_SKILLS)
+        if skill_operation is not None:
+            tools.append(READ_SKILL)
+            if run_skill_enabled:
+                tools.append(RUN_SKILL)
         if remember_rule is not None:
             tools.append(MEMORY_TOOL)
         if save_file is not None:
@@ -655,6 +665,14 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                             result = {"error": "请提供经验名称、适用条件和明确的规则正文"}
                         else:
                             result = await remember_rule(rule)
+                    elif name in (READ_SKILL_NAME, RUN_SKILL_NAME) and name in names:
+                        schema = ReadSkillInput if name == READ_SKILL_NAME else RunSkillInput
+                        try:
+                            arguments = schema.model_validate_json(call["function"]["arguments"])
+                        except ValidationError:
+                            result = {"error": "技能包工具参数无效"}
+                        else:
+                            result = await skill_operation(name, arguments)
                     elif name in PERSONAL_FILE_TITLES and name in names:
                         result = await personal_files(name, call["function"]["arguments"])
                     elif name in AUTOMATION_TITLES and name in names:

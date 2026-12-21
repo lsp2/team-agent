@@ -1,3 +1,5 @@
+FROM docker:27-cli AS docker-cli
+
 FROM node:20-slim AS extension
 WORKDIR /app/frontend
 RUN corepack enable
@@ -19,6 +21,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 libxcb1 tzdata \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app/.venv /app/.venv
+COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY backend/app ./app
 COPY --from=extension /app/backend/app/data_extension/dist ./app/data_extension/dist
 USER 65534:65534

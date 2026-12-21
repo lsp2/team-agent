@@ -54,6 +54,8 @@ from .platform_domain import PlatformRecord, _model_service, agent_memory_enable
 from .skills_domain.builtins import CONNECTOR_SKILL_DESCRIPTION, CONNECTOR_SKILL_NAME, connector_skill, connector_skill_id
 from .schemas import Chat
 from .skills_domain.models import SkillBinding, SkillRecord
+from .skills_domain.package import attachment_manifest
+from .skills_domain.execution import RUN_SKILL_NAME, TERMINAL_TOOLSET, execute_script, prepare_skill_operation, sandbox_configured, script_io_slots
 from .uploads.service import AUTOMATION_FILE_PREFIX, CHAT_FILE_PREFIX, Upload
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
@@ -1125,6 +1127,8 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
             turn.started_at = now()
         context = context_defaults(db, principal)
         toolsets = set(agent.capabilities.get("tools", ()))
+        skill_packages = attachment_manifest(db, [skill.id for skill in skill_rows])
+        run_skill_enabled = bool(skill_packages and TERMINAL_TOOLSET in toolsets and sandbox_configured())
         tools_enabled = bool(FILE_TOOLSETS & toolsets)
         session_files = recent_attachment_metadata(db, principal, session_id, files) if tools_enabled and principal.allows("uploads.read") else None
         office_enabled = OFFICE_TOOLSET in toolsets and principal.allows("uploads.read")
@@ -1145,7 +1149,7 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
         if local_file_connector_enabled:
             data_tools.update(LOCAL_FILE_TOOLS)
         automation_zone = request.app.state.config.automation_timezone if AUTOMATION_TOOLSET in toolsets else None
-        needs_identity = can_personal_file or automation_zone or office_files or can_write_office or libraries or payload.file_references or payload.personal_file_ids or can_save_file or knowledge_enabled or browser_enabled or mcp_connectors or data_tools
+        needs_identity = can_personal_file or automation_zone or office_files or can_write_office or libraries or payload.file_references or payload.personal_file_ids or can_save_file or knowledge_enabled or browser_enabled or mcp_connectors or data_tools or skill_packages
         wants_memory = continuation is None and requests_rule(payload.text)
         memory_on = agent_memory_enabled(db, agent)
         memory_denial = None
@@ -1177,7 +1181,7 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
             context.soul, memory_enabled=memory_on, browser=tools_available and browser_enabled,
             data=tools_available and data_connector_enabled, local_files=tools_available and local_file_connector_enabled,
         )
-        instructions = system_prompt(agent, skill_rows, soul=soul, user=context.user, memory=memory)
+        instructions = system_prompt(agent, skill_rows, soul=soul, user=context.user, memory=memory, skill_files=skill_packages)
         if can_personal_file:
             instructions += ("\n\nThe conversation has a workspace in the personal drive. "
                              "Use list_personal_files to inspect it. "
@@ -1199,7 +1203,7 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
         supplement_base = len((continuation.supplements or {}).get("messages", [])) if continuation else 0
         return payload, (service, model, files, [{"role": "system", "content": instructions}, *history], view,
                 selected.get("context_window"), bool(selected.get("multimodal")), tools_enabled, session_files, skill_names,
-                office_files, office_enabled, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone, can_personal_file, memory_denial, supplement_base, data_tools)
+                office_files, office_enabled, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone, can_personal_file, memory_denial, supplement_base, data_tools, skill_packages, run_skill_enabled)
 
 
 def first_turn_title_candidate(database, turn_id):
@@ -1474,12 +1478,31 @@ def verify_mcp_access(database, digest, session_id, connector_id):
             raise HTTPException(403, "当前智能体已停用此连接器")
 
 
+def authorize_skill_operation(database, digest, session_id, turn_id, name, args):
+    with database.session() as db:
+        principal = principal_for_digest(db, digest)
+        if not principal.allows("agents.read"):
+            raise HTTPException(403, "当前账号无权使用技能包")
+        session = owned_session(db, principal, session_id)
+        agent = get_agent(db, principal, session.agent_id)
+        turn = db.scalar(select(ChatTurn).where(ChatTurn.id == turn_id, ChatTurn.conversation_id == session_id))
+        if turn is None or turn.status != "running" or turn.stop_requested:
+            raise HTTPException(409, "当前回复已结束")
+        if args.skill_id not in {skill["id"] for skill in turn.skills}:
+            raise HTTPException(403, "技能未在本轮会话中启用")
+        skill = db.scalar(bound_skills(db, agent, principal).where(SkillRecord.id == args.skill_id))
+        if skill is None:
+            raise HTTPException(403, "技能已解绑或当前用户无权访问")
+        return prepare_skill_operation(db, skill, name, args, agent.capabilities.get("tools", ()))
+
+
+
 _file_write_slots = anyio.CapacityLimiter(8)
 
 
 async def generate_turn(database, store, payload, reservation, feed, *, managed_lease=False):
     (service, model, files, messages, view, model_window, vision, tools_enabled, session_files, skill_names,
-     office_files, office_enabled, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone, can_personal_file, memory_denial, supplement_base, data_tools) = reservation
+     office_files, office_enabled, reference_digest, session_id, can_save_file, knowledge_enabled, browser_enabled, mcp_connectors, can_write_office, automation_zone, can_personal_file, memory_denial, supplement_base, data_tools, skill_packages, run_skill_enabled) = reservation
     turn_id = view["id"]
     previous_answer = view["answer"] if payload.continuation_of else ""
     if previous_answer:
@@ -1525,6 +1548,20 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
             elif requested_memory and memory_denial:
                 memory_error = memory_denial
                 messages[0]["content"] += "\n\n" + memory_error + "。请如实告知用户。"
+
+            async def skill_operation(name, args):
+                try:
+                    if name == RUN_SKILL_NAME:
+                        async with script_io_slots:
+                            result = await anyio.to_thread.run_sync(
+                                authorize_skill_operation, database, reference_digest, session_id, turn_id, name, args,
+                            )
+                            return await execute_script(result)
+                    return await anyio.to_thread.run_sync(
+                        authorize_skill_operation, database, reference_digest, session_id, turn_id, name, args,
+                    )
+                except HTTPException as exc:
+                    return {"error": str(exc.detail)}
 
             async def ask_user(question):
                 return await wait_for_choice(database, turn_id, feed, deadline, question, managed_lease)
@@ -1753,6 +1790,7 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
                 difficulty=payload.difficulty, remaining=lambda: deadline.when() - asyncio.get_running_loop().time(),
                 track_context=True, get_supplements=supplements,
                 session_files=session_files, skill_names=skill_names, ask_user=ask_user,
+                skill_operation=skill_operation if skill_packages else None, run_skill_enabled=run_skill_enabled,
                 office_tools=office_tools, read_office=model_read_office,
                 write_office=model_write_office if can_write_office else None,
                 save_file=save_file if can_save_file else None, knowledge=knowledge if knowledge_enabled else None,

@@ -43,8 +43,14 @@ class SkillSummary(Payload):
     created_at: datetime
 
 
+class SkillPackageFile(Payload):
+    path: str
+    size: int
+
+
 class SkillView(SkillSummary):
     content: str
+    files: list[SkillPackageFile] = Field(default_factory=list)
 
 
 class SkillList(Payload):

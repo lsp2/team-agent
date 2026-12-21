@@ -13,6 +13,7 @@ services:
         INITIAL_ADMIN_USERNAME: ${INITIAL_ADMIN_USERNAME:?set INITIAL_ADMIN_USERNAME in .env}
         INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:?set INITIAL_ADMIN_PASSWORD in .env}
         DEFAULT_USER_PASSWORD: ${DEFAULT_USER_PASSWORD:?set DEFAULT_USER_PASSWORD in .env}
+        SKILL_SANDBOX_URL: http://skill-sandbox:8010
         AGENT_SECRET_KEY: ${AGENT_SECRET_KEY:?set AGENT_SECRET_KEY in .env}
         POSTGRES_HOST: postgres
         POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
@@ -33,6 +34,7 @@ services:
         SKILLS_HUB_URL: ${SKILLS_HUB_URL:-}
         SKILLS_URL_ALLOWLIST: ${SKILLS_URL_ALLOWLIST:-}
       CHAT_PROCESS_ROLE: api
+    networks: [default, skill-sandbox]
     depends_on: &storage-ready
       postgres:
         condition: service_healthy
@@ -55,11 +57,31 @@ services:
       <<: *backend-env
       CHAT_PROCESS_ROLE: worker
       CHAT_WORKER_SLOTS: ${CHAT_WORKER_SLOTS:-4}
+    networks: [default, skill-sandbox]
     depends_on:
       <<: *storage-ready
       api:
         condition: service_healthy
     healthcheck: *backend-health
+  skill-sandbox:
+    image: team-agent-api:${API_IMAGE_TAG:-${IMAGE_TAG:?set IMAGE_TAG in .env}}
+    restart: unless-stopped
+    pull_policy: never
+    user: "0:0"
+    command: ["/app/.venv/bin/uvicorn", "app.skill_sandbox:app", "--host", "0.0.0.0", "--port", "8010"]
+    networks: [skill-sandbox]
+    environment:
+      AGENT_SECRET_KEY: ${AGENT_SECRET_KEY:?set AGENT_SECRET_KEY in .env}
+      SKILL_SANDBOX_SLOTS: ${SKILL_SANDBOX_SLOTS:-4}
+      SKILL_SANDBOX_IMAGE: team-agent-api:${API_IMAGE_TAG:-${IMAGE_TAG:?set IMAGE_TAG in .env}}
+      SKILL_SANDBOX_PYTHON: /app/.venv/bin/python
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
   web:
     image: team-agent-web:${WEB_IMAGE_TAG:-${IMAGE_TAG:?set IMAGE_TAG in .env}}
     pull_policy: never
@@ -106,6 +128,10 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
+networks:
+  skill-sandbox:
+    internal: true
+
 volumes:
   pgdata:
   miniodata:

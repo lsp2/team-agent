@@ -34,12 +34,12 @@ if (!existing) process.exit(0)
 const currentArgs = [].concat(existing.args || []).join(" ")
 const currentEnv = existing.env || {}
 if (currentArgs !== desired.args ||
-    ["CHAT_WORKER_REPLICAS", "CHAT_WORKER_SLOTS"].some(key => currentEnv[key] !== desired.env[key])) {
+    ["CHAT_WORKER_REPLICAS", "CHAT_WORKER_SLOTS", "SKILL_SANDBOX_URL"].some(key => currentEnv[key] !== desired.env[key])) {
   require("node:child_process").execFileSync("sh", ["scripts/pm2.sh", "delete", name], { stdio: ["ignore", "inherit", "inherit"] })
 }
 '
 
-for app in agent-dev-api agent-dev-chat-worker agent-dev-web; do
+for app in agent-dev-skill-sandbox agent-dev-api agent-dev-chat-worker agent-dev-web; do
   pid=$(sh scripts/pm2.sh pid "$app")
   if [ "$pid" = 0 ] || ! kill -0 "$pid" 2>/dev/null; then
     sh scripts/pm2.sh start ecosystem.config.cjs --only "$app"
@@ -48,7 +48,8 @@ done
 
 deadline=$(($(date +%s) + 60))
 while [ "$(date +%s)" -lt "$deadline" ]; do
-  if worker_status=$(curl --noproxy '*' -fs --max-time 2 http://127.0.0.1:8001/api/v1/storage/status) &&
+  if curl --noproxy "*" -fs --max-time 2 http://127.0.0.1:8010/health >/dev/null &&
+     worker_status=$(curl --noproxy '*' -fs --max-time 2 http://127.0.0.1:8001/api/v1/storage/status) &&
      printf '%s' "$worker_status" | python3 -c 'import json, sys; status = json.load(sys.stdin); sys.exit(not (status.get("database") and status.get("object_store")))' 2>/dev/null &&
      status=$(curl --noproxy '*' -fs --max-time 2 http://127.0.0.1:5173/api/v1/storage/status) &&
      printf '%s' "$status" | python3 -c 'import json, sys; status = json.load(sys.stdin); sys.exit(not (status.get("database") and status.get("object_store")))' 2>/dev/null; then
