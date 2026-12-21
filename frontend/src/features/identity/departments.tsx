@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { Building2, ChevronDown, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { DeleteConfirmation } from '@/components/delete-confirmation'
@@ -35,7 +35,7 @@ export type DepartmentOption = {
 type DepartmentResponse = { items: DepartmentOption[] }
 type ManagerOption = { id: string; display_name: string; username: string }
 
-export function DepartmentTreeSelect({ id, items, value, onValueChange, disabled = false, rootLabel = '无上级部门', rootValue = 'none', excludeIds = [] }: {
+export function DepartmentTreeSelect({ id, items, value, onValueChange, disabled = false, rootLabel = '无上级部门', rootValue = 'none', excludeIds = [], size = 'default' }: {
   id?: string
   items: DepartmentOption[]
   value: string
@@ -44,6 +44,7 @@ export function DepartmentTreeSelect({ id, items, value, onValueChange, disabled
   rootLabel?: string
   rootValue?: string
   excludeIds?: string[]
+  size?: 'sm' | 'default'
 }) {
   const [open, setOpen] = useState(false)
   const selected = items.find(item => item.id === value)
@@ -65,12 +66,9 @@ export function DepartmentTreeSelect({ id, items, value, onValueChange, disabled
   }
   return <Popover open={open} onOpenChange={setOpen}>
     <PopoverTrigger asChild>
-      <Button id={id} type='button' variant='outline' disabled={disabled}
-        className='h-9 w-full justify-between font-normal'>
-        <span className='flex min-w-0 items-center gap-2 truncate'>
-          <Building2 className='size-4 shrink-0 text-muted-foreground' />
-          <span className='truncate'>{selected?.full_name ?? rootLabel}</span>
-        </span>
+      <Button id={id} type='button' variant='outline' size={size} disabled={disabled}
+        className='w-full justify-between font-normal'>
+        <span className='min-w-0 truncate'>{selected?.full_name ?? rootLabel}</span>
         <ChevronDown className='size-4 shrink-0 opacity-50' />
       </Button>
     </PopoverTrigger>
@@ -79,7 +77,7 @@ export function DepartmentTreeSelect({ id, items, value, onValueChange, disabled
         <div role='tree' aria-label='部门层级' className='space-y-0.5'>
           <Button type='button' variant={value === rootValue ? 'secondary' : 'ghost'} size='sm'
             className='w-full justify-start font-normal' onClick={() => { onValueChange(rootValue); setOpen(false) }}>
-            <Building2 className='size-4 text-muted-foreground' />{rootLabel}
+            {rootLabel}
           </Button>
           {node(null)}
         </div>
@@ -106,7 +104,6 @@ function DepartmentTreeNode({ item, depth, selected, nested, onSelect, children 
     </CollapsibleTrigger> : <span className='size-7 shrink-0' />}
     <Button type='button' variant={selected ? 'secondary' : 'ghost'} size='sm'
       className='min-w-0 flex-1 justify-start font-normal' onClick={onSelect}>
-      <Building2 className='size-4 shrink-0 text-muted-foreground' />
       <span className='truncate'>{item.name}</span>
     </Button>
   </div>
