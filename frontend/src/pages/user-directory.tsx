@@ -175,7 +175,7 @@ export function UserDirectoryPage({ session, sessionClient }: {
                 <TableCell className='min-w-28 font-medium'>
                   <div className='flex items-center gap-2'>
                     <UserDisplay user={{ username: user.username, display_name: user.display_name,
-                      role: user.role, department_name: user.department_name }} />
+                      role: user.role, department_name: user.department_name }} showHoverCard={false} />
                   </div>
                 </TableCell>
                 <TableCell className='min-w-32 break-all'>{user.username}</TableCell>

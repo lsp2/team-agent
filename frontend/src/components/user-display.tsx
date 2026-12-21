@@ -11,15 +11,21 @@ export type UserIdentity = {
   department_name?: string | null
 }
 
-export function UserDisplay({ user, fallbackUsername, roleTitle = '角色' }: {
+export function UserDisplay({ user, fallbackUsername, roleTitle = '角色', showHoverCard = true }: {
   user?: UserIdentity | null
   fallbackUsername?: string | null
   roleTitle?: string
+  showHoverCard?: boolean
 }) {
   const username = user?.username || fallbackUsername
   const displayName = user?.display_name?.trim() || username
 
   if (!displayName) return <span className='text-sm text-muted-foreground'>未记录</span>
+
+  if (!showHoverCard) return <span className='flex min-w-0 items-center gap-2 text-start'>
+    <UsernameAvatar username={displayName} />
+    <span className='max-w-36 truncate font-medium'>{displayName}</span>
+  </span>
 
   return <HoverCard openDelay={200} closeDelay={100}>
     <HoverCardTrigger asChild>
