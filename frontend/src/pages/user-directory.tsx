@@ -49,6 +49,7 @@ export function UserDirectoryPage({ session, sessionClient }: {
   const queryClient = useQueryClient()
   const [role, setRole] = useState('all')
   const [enabled, setEnabled] = useState('all')
+  const [department, setDepartment] = useState('all')
   const [pageSize, setPageSize] = useState<number>(TABLE_PAGE_SIZE)
   const [cursors, setCursors] = useState([''])
   const cursor = cursors[cursors.length - 1]
@@ -59,12 +60,13 @@ export function UserDirectoryPage({ session, sessionClient }: {
   const mayUpdate = hasPermission(session, 'identity.update_user_status')
   const [editor, setEditor] = useState<Editor>()
   const directory = useQuery({
-    queryKey: [...usersKey, cursor, role, enabled, pageSize],
+    queryKey: [...usersKey, cursor, role, enabled, department, pageSize],
     queryFn: ({ signal }) => {
       const params = new URLSearchParams({ limit: String(pageSize) })
       if (cursor) params.set('after', cursor)
       if (role !== 'all') params.set('role', role.slice('role:'.length))
       if (enabled !== 'all') params.set('enabled', String(enabled === 'enabled'))
+      if (department !== 'all') params.set('department_id', department)
       return request<DirectoryPage>(sessionClient, path + '?' + params, { signal })
     },
   })
@@ -138,6 +140,7 @@ export function UserDirectoryPage({ session, sessionClient }: {
     void directory.refetch()
     void roles.refetch()
     void filterRoles.refetch()
+    void departments.refetch()
   }
 
   return (
@@ -159,7 +162,10 @@ export function UserDirectoryPage({ session, sessionClient }: {
           onChange={value => { setRole(value); setCursors(['']) }} />
         <TableFilter label='账号状态' allLabel='全部状态' options={{ enabled: '已启用', disabled: '已停用' }} value={enabled}
           onChange={value => { setEnabled(value); setCursors(['']) }} />
-        <TableRefresh busy={directory.isFetching || roles.isFetching || filterRoles.isFetching} refresh={refresh} />
+        <TableFilter label='所属部门' allLabel='全部部门'
+          options={Object.fromEntries((departments.data?.items ?? []).map(item => [item.id, item.full_name]))}
+          value={department} onChange={value => { setDepartment(value); setCursors(['']) }} />
+        <TableRefresh busy={directory.isFetching || roles.isFetching || filterRoles.isFetching || departments.isFetching} refresh={refresh} />
       </div>
 
       {failure && <Alert variant='destructive'><AlertDescription>{failure.message}</AlertDescription></Alert>}

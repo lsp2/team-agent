@@ -125,6 +125,7 @@ def users(
     after: Annotated[str | None, Query(pattern=r"^[0-9a-f]{32}$")] = None,
     role: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
     enabled: bool | None = None,
+    department_id: Annotated[str | None, Query(pattern=r'^[0-9a-f]{32}$')] = None,
 ):
     names = department_names(db, actor.tenant_id)
     query = (
@@ -137,6 +138,8 @@ def users(
         query = query.where(User.role == role)
     if enabled is not None:
         query = query.where(User.enabled.is_(enabled))
+    if department_id is not None:
+        query = query.where(User.department_id == department_id)
     if after is not None:
         cursor_username = select(User.username).where(
             User.tenant_id == actor.tenant_id, User.id == after,
