@@ -23,6 +23,7 @@ export type DepartmentOption = {
   code: string | null
   manager_user_id: string | null
   manager_name: string | null
+  manager_username: string | null
   parent_id: string | null
   parent_name: string | null
   full_name: string
@@ -107,7 +108,7 @@ export function DepartmentManagement({ sessionClient, canEdit }: { sessionClient
       save={payload => save.mutate(payload)} />}
     {removing && <DeleteConfirmation title='删除部门' name={removing.full_name}
       consequence='部门下存在成员或下级部门时，需要先调整其归属。'
-      close={() => setRemoving(null)} remove={() => remove.mutate(removing)} />}
+      close={() => setRemoving(null)} remove={() => remove.mutateAsync(removing)} />}
   </section>
 }
 

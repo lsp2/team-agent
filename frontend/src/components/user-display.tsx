@@ -8,6 +8,7 @@ export type UserIdentity = {
   username: string
   display_name: string
   role: string | null
+  department_name?: string | null
 }
 
 export function UserDisplay({ user, fallbackUsername, roleTitle = '角色' }: {
