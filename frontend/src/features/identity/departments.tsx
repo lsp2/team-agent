@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { RequiredMark } from '@/components/required-mark'
+import { UserDisplay } from '@/components/user-display'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -88,7 +89,10 @@ export function DepartmentManagement({ sessionClient, canEdit }: { sessionClient
         <TableBody>{items.map(item => <TableRow key={item.id}>
           <TableCell className='font-medium'><span className='inline-block' style={{ paddingInlineStart: item.depth * 20 }}>{item.depth ? '└ ' : ''}{item.name}{item.parent_id === null && item.name === '总部' && <Badge variant='outline' className='ms-2'>root</Badge>}</span></TableCell>
           <TableCell>{item.code || '—'}</TableCell>
-          <TableCell>{item.manager_name || '—'}</TableCell>
+          <TableCell>{item.manager_name ? <UserDisplay user={{
+            display_name: item.manager_name, username: item.manager_username ?? '',
+            role: null,
+          }} /> : '—'}</TableCell>
           <TableCell>{item.parent_name || '—'}</TableCell>
           <TableCell><div className='flex justify-end gap-1'>
             <Button type='button' variant='outline' size='icon-sm' title='编辑部门' aria-label={'编辑部门 ' + item.name}

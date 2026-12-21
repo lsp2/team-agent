@@ -38,6 +38,7 @@ class DepartmentView(BaseModel):
     code: str | None
     manager_user_id: str | None
     manager_name: str | None
+    manager_username: str | None
     parent_id: str | None
     parent_name: str | None
     full_name: str
@@ -81,7 +82,8 @@ def make_views(db: DatabaseSession, rows: list[Department], tenant_id: str) -> l
         manager = users.get(row.manager_user_id)
         views.append(DepartmentView(
             id=row.id, name=row.name, code=row.code, manager_user_id=row.manager_user_id,
-            manager_name=manager.display_name if manager else None, parent_id=row.parent_id,
+            manager_name=manager.display_name if manager else None,
+            manager_username=manager.username if manager else None, parent_id=row.parent_id,
             parent_name=parent_row.name if parent_row else None,
             full_name="-".join(reversed(parts)), depth=max(0, len(parts) - 1),
         ))
