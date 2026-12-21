@@ -51,6 +51,7 @@ class Database:
     def connect(
         self, *, initial_admin_tenant: str = "", initial_admin_password: str = "",
         initial_admin_username: str = "admin",
+        initial_department_name: str = "总部", initial_department_code: str = "HQ",
     ) -> bool:
         if not self.url:
             return False
@@ -71,7 +72,9 @@ class Database:
                 if inspect(connection).has_table("modules"):
                     connection.execute(update(Module).where(Module.id.in_(("skills", "evolution"))).values(stage="已接入"))
                 if engine.dialect.name == "postgresql" and inspect(connection).has_table("identity_users"):
-                    self._migrate_identity_users(connection)
+                    self._migrate_identity_users(
+                        connection, initial_admin_tenant, initial_department_name, initial_department_code,
+                    )
                 if engine.dialect.name == "postgresql":
                     self._migrate_knowledge(connection)
                     self._migrate_sharing_roles(connection)
@@ -151,7 +154,10 @@ class Database:
                     from app.identity.service import seed_initial_admin
 
                     with Session(bind=connection) as session:
-                        seed_initial_admin(session, initial_admin_tenant, initial_admin_password, initial_admin_username)
+                        seed_initial_admin(
+                            session, initial_admin_tenant, initial_admin_password, initial_admin_username,
+                            department_name=initial_department_name, department_code=initial_department_code,
+                        )
             self._factory = sessionmaker(engine, expire_on_commit=False)
             self.available = True
         except Exception as error:  # 网络、认证或权限问题都退化为不可用
@@ -355,7 +361,10 @@ class Database:
             connection.exec_driver_sql("ALTER TABLE knowledge_libraries DROP COLUMN sync_destination")
 
     @staticmethod
-    def _migrate_identity_users(connection: Connection) -> None:
+    def _migrate_identity_users(
+        connection: Connection, initial_tenant: str = "",
+        initial_department_name: str = "总部", initial_department_code: str = "HQ",
+    ) -> None:
         identity = inspect(connection)
         columns = {column["name"]: column for column in identity.get_columns("identity_users")}
         if "department_id" not in columns:
@@ -402,20 +411,25 @@ class Database:
             if row.code and row.code.strip() and row.code not in seen:
                 seen.add(row.code)
                 continue
-            preferred = "HQ" if row.parent_id is None else f"D-{row.id}"
+            preferred = f"D-{row.id}"
+            if row.parent_id is None:
+                preferred = initial_department_code if row.tenant_id == initial_tenant else "HQ"
             code = available_code(row.id, preferred)
             connection.execute(departments.update().where(departments.c.id == row.id).values(code=code))
 
         # On upgrades from versions before departments existed, create_all()
         # has already created the new table with a NOT NULL code column.
         roots = {row.tenant_id for row in existing if row.parent_id is None}
-        for tenant_id in connection.execute(select(Tenant.id).order_by(Tenant.id)).scalars():
+        tenant_ids = connection.execute(select(Tenant.id).order_by(Tenant.id)).scalars().all()
+        for tenant_id in sorted(tenant_ids, key=lambda value: value != initial_tenant):
             if tenant_id in roots:
                 continue
             identifier = uuid4().hex
+            name = initial_department_name if tenant_id == initial_tenant else "总部"
+            preferred = initial_department_code if tenant_id == initial_tenant else "HQ"
             connection.execute(departments.insert().values(
-                id=identifier, tenant_id=tenant_id, name="总部",
-                code=available_code(identifier, "HQ"), parent_id=None, manager_user_id=None,
+                id=identifier, tenant_id=tenant_id, name=name,
+                code=available_code(identifier, preferred), parent_id=None, manager_user_id=None,
             ))
 
         connection.exec_driver_sql("""

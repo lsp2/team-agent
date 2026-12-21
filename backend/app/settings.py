@@ -29,12 +29,18 @@ class Settings:
     skills_url_allowlist: str = ""
     local_mcp_connectors: tuple[LocalMcpConnector, ...] = field(default=(), repr=False)
     initial_admin_username: str = "admin"
+    initial_department_name: str = "总部"
+    initial_department_code: str = "HQ"
     initial_admin_password: str = field(default="", repr=False)
     automation_timezone: str = "Asia/Shanghai"
     default_user_password: str = field(default=DEFAULT_USER_PASSWORD, repr=False)
 
     def __post_init__(self):
         ZoneInfo(self.automation_timezone)
+        if not 1 <= len(self.initial_department_name.strip()) <= 128:
+            raise ValueError("INITIAL_DEPARTMENT_NAME 长度必须为 1 到 128 个字符")
+        if not 1 <= len(self.initial_department_code.strip()) <= 64:
+            raise ValueError("INITIAL_DEPARTMENT_CODE 长度必须为 1 到 64 个字符")
 
     @classmethod
     def from_env(cls):
@@ -65,6 +71,8 @@ class Settings:
             skills_url_allowlist=os.getenv("SKILLS_URL_ALLOWLIST", ""),
             local_mcp_connectors=parse_connectors(os.getenv("LOCAL_MCP_CONNECTORS", "")),
             initial_admin_username=os.getenv("INITIAL_ADMIN_USERNAME", "admin"),
+            initial_department_name=os.getenv("INITIAL_DEPARTMENT_NAME", "总部").strip(),
+            initial_department_code=os.getenv("INITIAL_DEPARTMENT_CODE", "HQ").strip(),
             initial_admin_password=os.getenv("INITIAL_ADMIN_PASSWORD", ""),
             automation_timezone=os.getenv("AUTOMATION_TIMEZONE", "Asia/Shanghai"),
             default_user_password=os.getenv("DEFAULT_USER_PASSWORD", DEFAULT_USER_PASSWORD),

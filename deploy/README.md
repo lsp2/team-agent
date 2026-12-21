@@ -13,6 +13,7 @@
 
 | 配置项 | 用途 |
 | --- | --- |
+| INITIAL_DEPARTMENT_NAME、INITIAL_DEPARTMENT_CODE | 初始根部门名称和编号，默认总部、HQ，仅初始化或旧库缺少根部门时生效 |
 | IMAGE_TAG | 四种镜像的默认标签，与已部署镜像一致 |
 | API_IMAGE_TAG、WEB_IMAGE_TAG、POSTGRES_IMAGE_TAG、MINIO_IMAGE_TAG | 对应镜像的独立标签，留空使用 IMAGE_TAG |
 | WEB_BIND、WEB_PORT | Nginx 宿主机监听地址和端口，默认对内网开放 8180。仅供本机上级代理访问时设为 127.0.0.1 |

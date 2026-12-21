@@ -246,7 +246,7 @@ function UserDialog({ editor, roles, departments, ownId, close, save }: {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const user = editor.kind === 'create' ? undefined : editor.user
-  const defaultDepartment = departments.find(department => department.full_name === '总部')?.id ?? departments[0]?.id ?? ''
+  const defaultDepartment = departments.find(department => department.parent_id === null)?.id ?? departments[0]?.id ?? ''
   const [departmentId, setDepartmentId] = useState(user?.department_id ?? defaultDepartment)
   useEffect(() => { if (!departmentId && defaultDepartment) setDepartmentId(defaultDepartment) }, [departmentId, defaultDepartment])
   const title = user ? '编辑用户' : '新建用户'

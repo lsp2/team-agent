@@ -62,7 +62,10 @@ def verify_password(password: str, encoded: str | None) -> bool:
     return encoded is not None and match
 
 
-def create_tenant(db: Session, tenant_id: str, name: str) -> Tenant:
+def create_tenant(
+    db: Session, tenant_id: str, name: str, *,
+    department_name: str = "总部", department_code: str = "HQ",
+) -> Tenant:
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", tenant_id):
         raise ValueError("租户标识必须由小写字母、数字、下划线或连字符组成")
     if not name.strip() or len(name) > 128:
@@ -75,8 +78,13 @@ def create_tenant(db: Session, tenant_id: str, name: str) -> Tenant:
         for slug, permissions in DEFAULT_PERMISSIONS.items()
     ])
     db.add(BrowserPublishDefault(tenant_id=tenant_id))
-    root_code = "HQ" if db.scalar(select(Department.id).where(Department.code == "HQ")) is None else f"HQ-{tenant_id[:60]}"
-    db.add(Department(id=uuid4().hex, tenant_id=tenant_id, name="总部", code=root_code))
+    department_id = uuid4().hex
+    root_code = department_code
+    if db.scalar(select(Department.id).where(Department.code == root_code)) is not None:
+        root_code = f"D-{department_id}"
+        while db.scalar(select(Department.id).where(Department.code == root_code)) is not None:
+            root_code = f"D-{uuid4().hex}"
+    db.add(Department(id=department_id, tenant_id=tenant_id, name=department_name, code=root_code))
     db.flush()
     return tenant
 
@@ -104,9 +112,13 @@ def create_user(db: Session, tenant_id: str, username: str, display_name: str, p
     return user
 
 
-def seed_initial_admin(db: Session, tenant_id: str, password: str, username: str = "admin") -> None:
+def seed_initial_admin(
+    db: Session, tenant_id: str, password: str, username: str = "admin", *,
+    department_name: str = "总部", department_code: str = "HQ",
+) -> None:
     if db.get(Tenant, tenant_id) is None:
-        create_tenant(db, tenant_id, "内部工作台")
+        create_tenant(db, tenant_id, "内部工作台",
+                      department_name=department_name, department_code=department_code)
         admin = create_user(db, tenant_id, username, "管理员", password, "admin")
         root = db.scalar(select(Department).where(
             Department.tenant_id == tenant_id, Department.parent_id.is_(None),

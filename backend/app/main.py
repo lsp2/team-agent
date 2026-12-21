@@ -104,6 +104,8 @@ def create_app(config=None, transport=None):
             app.state.db.connect(
                 initial_admin_tenant=config.tenant,
                 initial_admin_username=config.initial_admin_username,
+                initial_department_name=config.initial_department_name,
+                initial_department_code=config.initial_department_code,
                 initial_admin_password=config.initial_admin_password,
             )
             app.state.db.seed_modules(MODULES)
