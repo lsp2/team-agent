@@ -376,42 +376,58 @@ class Database:
             if constraint["column_names"] == ["tenant_id", "username"]:
                 name = connection.dialect.identifier_preparer.quote(constraint["name"])
                 connection.exec_driver_sql(f"ALTER TABLE identity_users DROP CONSTRAINT {name}")
+        from uuid import uuid4
+        from app.identity.models import Department, Tenant
+
+        departments = Department.__table__
+        existing = connection.execute(
+            select(departments.c.id, departments.c.tenant_id, departments.c.code,
+                   departments.c.parent_id).order_by(departments.c.tenant_id, departments.c.id)
+        ).all()
+        reserved = {row.code for row in existing if row.code and row.code.strip()}
+        seen = set()
+
+        def available_code(identifier: str, preferred: str) -> str:
+            code = preferred
+            if code in reserved:
+                code = f"D-{identifier}"
+            while code in reserved:
+                code = f"D-{uuid4().hex}"
+            reserved.add(code)
+            return code
+
+        # Keep existing valid codes and repair missing or duplicate codes before
+        # introducing the global uniqueness constraint.
+        for row in existing:
+            if row.code and row.code.strip() and row.code not in seen:
+                seen.add(row.code)
+                continue
+            preferred = "HQ" if row.parent_id is None else f"D-{row.id}"
+            code = available_code(row.id, preferred)
+            connection.execute(departments.update().where(departments.c.id == row.id).values(code=code))
+
+        # On upgrades from versions before departments existed, create_all()
+        # has already created the new table with a NOT NULL code column.
+        roots = {row.tenant_id for row in existing if row.parent_id is None}
+        for tenant_id in connection.execute(select(Tenant.id).order_by(Tenant.id)).scalars():
+            if tenant_id in roots:
+                continue
+            identifier = uuid4().hex
+            connection.execute(departments.insert().values(
+                id=identifier, tenant_id=tenant_id, name="总部",
+                code=available_code(identifier, "HQ"), parent_id=None, manager_user_id=None,
+            ))
+
         connection.exec_driver_sql("""
-            INSERT INTO identity_departments (id, tenant_id, name, code, manager_user_id, parent_id)
-            SELECT md5(random()::text || clock_timestamp()::text), t.id, '总部', NULL, NULL, NULL
-            FROM identity_tenants t
-            WHERE NOT EXISTS (
-                SELECT 1 FROM identity_departments d
-                WHERE d.tenant_id = t.id AND d.parent_id IS NULL AND d.name = '总部'
+            UPDATE identity_users u SET department_id = (
+                SELECT d.id FROM identity_departments d
+                WHERE d.tenant_id = u.tenant_id AND d.parent_id IS NULL
+                ORDER BY (d.name = '总部') DESC, d.created_at, d.id
+                LIMIT 1
             )
-        """)
-        connection.exec_driver_sql("""
-            UPDATE identity_users u SET department_id = d.id
-            FROM identity_departments d
-            WHERE u.department_id IS NULL AND d.tenant_id = u.tenant_id
-              AND d.parent_id IS NULL AND d.name = '总部'
+            WHERE u.department_id IS NULL
         """)
         connection.exec_driver_sql("ALTER TABLE identity_users ALTER COLUMN department_id SET NOT NULL")
-        connection.exec_driver_sql("""
-            UPDATE identity_departments
-            SET code = CASE
-                WHEN parent_id IS NULL AND name = '总部'
-                     AND NOT EXISTS (SELECT 1 FROM identity_departments WHERE code = 'HQ') THEN 'HQ'
-                WHEN parent_id IS NULL AND name = '总部' THEN 'HQ-' || substr(tenant_id, 1, 60)
-                ELSE 'D-' || id
-            END
-            WHERE code IS NULL OR btrim(code) = ''
-        """)
-        connection.exec_driver_sql("""
-            WITH ranked AS (
-                SELECT id, row_number() OVER (PARTITION BY code ORDER BY tenant_id, id) AS position
-                FROM identity_departments
-            )
-            UPDATE identity_departments d
-            SET code = 'D-' || d.id
-            FROM ranked r
-            WHERE d.id = r.id AND r.position > 1
-        """)
         connection.exec_driver_sql("ALTER TABLE identity_departments ALTER COLUMN code SET NOT NULL")
         connection.exec_driver_sql(
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_identity_department_code ON identity_departments (code)"
@@ -425,7 +441,7 @@ class Database:
                 ORDER BY (u.username = 'admin') DESC, u.username
                 LIMIT 1
             )
-            WHERE d.parent_id IS NULL AND d.name = '总部' AND d.manager_user_id IS NULL
+            WHERE d.parent_id IS NULL AND d.manager_user_id IS NULL
               AND EXISTS (
                 SELECT 1 FROM identity_users u
                 WHERE u.tenant_id = d.tenant_id AND u.role = 'admin'

@@ -89,7 +89,7 @@ def create_user(db: Session, tenant_id: str, username: str, display_name: str, p
         raise LookupError("租户角色不存在")
     if department_id is None:
         department_id = db.scalar(select(Department.id).where(
-            Department.tenant_id == tenant_id, Department.name == "总部", Department.parent_id.is_(None),
+            Department.tenant_id == tenant_id, Department.parent_id.is_(None),
         ))
     if department_id is None or db.scalar(select(Department.id).where(
         Department.tenant_id == tenant_id, Department.id == department_id,
@@ -109,7 +109,7 @@ def seed_initial_admin(db: Session, tenant_id: str, password: str, username: str
         create_tenant(db, tenant_id, "内部工作台")
         admin = create_user(db, tenant_id, username, "管理员", password, "admin")
         root = db.scalar(select(Department).where(
-            Department.tenant_id == tenant_id, Department.parent_id.is_(None), Department.name == "总部",
+            Department.tenant_id == tenant_id, Department.parent_id.is_(None),
         ))
         if root is not None:
             root.manager_user_id = admin.id

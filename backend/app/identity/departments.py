@@ -133,6 +133,8 @@ def manager_options(actor: DirectoryPrincipal, db: DatabaseSession,
 def create_department(payload: DepartmentFields, request: Request,
                       actor: MutationPrincipal, db: DatabaseSession):
     name = normalized_name(payload.name)
+    if payload.parent_id is None:
+        raise HTTPException(422, "新部门必须选择上级部门")
     validate_refs(db, actor, payload.parent_id, payload.manager_user_id)
     if db.scalar(select(Department.id).where(
         Department.tenant_id == actor.tenant_id, Department.parent_id == payload.parent_id,
@@ -168,6 +170,8 @@ def update_department(department_id: str, payload: DepartmentEdit, request: Requ
         raise HTTPException(404, "部门不存在")
     old = {"name": row.name, "code": row.code, "parent_id": row.parent_id, "manager_user_id": row.manager_user_id}
     parent_id = payload.parent_id if "parent_id" in payload.model_fields_set else row.parent_id
+    if row.parent_id is None and parent_id is not None:
+        raise HTTPException(422, "默认部门不能修改上级部门")
     if parent_id is None and row.parent_id is not None:
         raise HTTPException(422, "新部门必须选择上级部门")
     manager_id = payload.manager_user_id if payload.manager_user_id is not None else row.manager_user_id
@@ -212,8 +216,8 @@ def delete_department(department_id: str, request: Request, actor: UserStatusPri
     ))
     if row is None:
         raise HTTPException(404, "部门不存在")
-    if row.parent_id is None and row.name == "总部":
-        raise HTTPException(409, "默认部门总部不能删除")
+    if row.parent_id is None:
+        raise HTTPException(409, "默认部门不能删除")
     if db.scalar(select(Department.id).where(
         Department.tenant_id == actor.tenant_id, Department.parent_id == row.id,
     ).limit(1)):
