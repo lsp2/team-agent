@@ -392,6 +392,22 @@ class Database:
               AND d.parent_id IS NULL AND d.name = '总部'
         """)
         connection.exec_driver_sql("ALTER TABLE identity_users ALTER COLUMN department_id SET NOT NULL")
+        connection.exec_driver_sql("""
+            UPDATE identity_departments d
+            SET manager_user_id = (
+                SELECT u.id FROM identity_users u
+                WHERE u.tenant_id = d.tenant_id AND u.role = 'admin'
+                  AND u.enabled = true AND u.deleted_at IS NULL
+                ORDER BY (u.username = 'admin') DESC, u.username
+                LIMIT 1
+            )
+            WHERE d.parent_id IS NULL AND d.name = '总部' AND d.manager_user_id IS NULL
+              AND EXISTS (
+                SELECT 1 FROM identity_users u
+                WHERE u.tenant_id = d.tenant_id AND u.role = 'admin'
+                  AND u.enabled = true AND u.deleted_at IS NULL
+              )
+        """)
 
     @contextmanager
     def session(self) -> Iterator[Session]:
