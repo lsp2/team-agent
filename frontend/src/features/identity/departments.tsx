@@ -9,8 +9,6 @@ import { UserDisplay } from '@/components/user-display'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { ScrollArea } from '@/components/ui/scroll-area'
 import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, FieldLabel } from '@/components/ui/field'
@@ -64,26 +62,20 @@ export function DepartmentTreeSelect({ id, items, value, onValueChange, disabled
       </DepartmentTreeNode>
     })
   }
-  return <Popover open={open} onOpenChange={setOpen}>
-    <PopoverTrigger asChild>
-      <Button id={id} type='button' variant='outline' size={size} disabled={disabled}
-        className='w-full justify-between font-normal'>
-        <span className='min-w-0 truncate'>{selected?.full_name ?? rootLabel}</span>
-        <ChevronDown className='size-4 shrink-0 opacity-50' />
-      </Button>
-    </PopoverTrigger>
-    <PopoverContent align='start' className='w-[var(--radix-popover-trigger-width)] min-w-64 p-1'>
-      <ScrollArea viewportClassName='!h-auto max-h-72 p-1'>
-        <div role='tree' aria-label='部门层级' className='flex flex-col gap-1.5'>
-          <Button type='button' variant={value === rootValue ? 'secondary' : 'ghost'} size='sm'
-            className='w-full justify-start font-normal' onClick={() => { onValueChange(rootValue); setOpen(false) }}>
-            {rootLabel}
-          </Button>
-          {node(null)}
-        </div>
-      </ScrollArea>
-    </PopoverContent>
-  </Popover>
+  return <Select value={value} onValueChange={onValueChange} open={open} onOpenChange={setOpen} disabled={disabled}>
+    <SelectTrigger id={id} size={size} className='w-full'>
+      <SelectValue placeholder={rootLabel}>{selected?.full_name ?? rootLabel}</SelectValue>
+    </SelectTrigger>
+    <SelectContent position='popper'>
+      <div role='tree' aria-label='部门层级' className='flex flex-col gap-1 p-1'>
+        <Button type='button' variant={value === rootValue ? 'secondary' : 'ghost'} size='sm'
+          className='w-full justify-start font-normal' onClick={() => { onValueChange(rootValue); setOpen(false) }}>
+          {rootLabel}
+        </Button>
+        {node(null)}
+      </div>
+    </SelectContent>
+  </Select>
 }
 
 function DepartmentTreeNode({ item, depth, selected, nested, onSelect, children }: {
@@ -96,7 +88,7 @@ function DepartmentTreeNode({ item, depth, selected, nested, onSelect, children 
 }) {
   const [expanded, setExpanded] = useState(false)
   const row = <div role='treeitem' aria-selected={selected} aria-expanded={nested ? expanded : undefined}
-    className='flex min-w-0 items-center gap-0.5' style={{ paddingInlineStart: depth * 16 }}>
+    className='mb-1 flex min-w-0 items-center gap-0.5' style={{ paddingInlineStart: depth * 16 }}>
     {nested ? <CollapsibleTrigger asChild>
       <Button type='button' variant='ghost' size='icon-xs' aria-label={(expanded ? '收起' : '展开') + item.name}>
         {expanded ? <ChevronDown /> : <ChevronRight />}
