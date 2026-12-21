@@ -86,7 +86,7 @@ export function DepartmentManagement({ sessionClient, canEdit }: { sessionClient
     {departments.error && <Alert variant='destructive'><AlertDescription>{departments.error.message}</AlertDescription></Alert>}
     {departments.isPending ? <p role='status' className='text-sm text-muted-foreground'>正在加载部门…</p> :
       items.length ? <Table aria-label='部门管理'>
-        <TableHeader><TableRow><TableHead>部门</TableHead><TableHead>部门编号</TableHead><TableHead>负责人</TableHead><TableHead>上级部门</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
+        <TableHeader><TableRow><TableHead>部门</TableHead><TableHead>部门编号</TableHead><TableHead>负责人</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
         <TableBody>{items.map(item => <TableRow key={item.id}>
           <TableCell className='font-medium'><span className='inline-block' style={{ paddingInlineStart: item.depth * 20 }}>{item.depth ? '└ ' : ''}{item.name}{item.parent_id === null && item.name === '总部' && <Badge variant='outline' className='ms-2'>默认</Badge>}</span></TableCell>
           <TableCell>{item.code || '—'}</TableCell>
@@ -94,7 +94,6 @@ export function DepartmentManagement({ sessionClient, canEdit }: { sessionClient
             display_name: item.manager_name, username: item.manager_username ?? '',
             role: null,
           }} /> : '—'}</TableCell>
-          <TableCell>{item.parent_name || '—'}</TableCell>
           <TableCell><div className='flex justify-end gap-1'>
             <Button type='button' variant='outline' size='icon-sm' title='编辑部门' aria-label={'编辑部门 ' + item.name}
               disabled={!canEdit} onClick={() => setEditing(item)}><Pencil /></Button>
