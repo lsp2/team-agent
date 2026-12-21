@@ -1,0 +1,164 @@
+import { useState, type FormEvent } from 'react'
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { toast } from 'sonner'
+
+import { DeleteConfirmation } from '@/components/delete-confirmation'
+import { RequiredMark } from '@/components/required-mark'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Field, FieldLabel } from '@/components/ui/field'
+import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { governanceRequest as request } from '@/features/identity/governance'
+
+const endpoint = '/api/v1/governance/departments'
+export type DepartmentOption = {
+  id: string
+  name: string
+  code: string | null
+  manager_user_id: string | null
+  manager_name: string | null
+  parent_id: string | null
+  parent_name: string | null
+  full_name: string
+  depth: number
+}
+type DepartmentResponse = { items: DepartmentOption[] }
+type ManagerOption = { id: string; display_name: string; username: string }
+
+export function DepartmentTreeSelect({ id, items, value, onValueChange, disabled = false }: {
+  id?: string
+  items: DepartmentOption[]
+  value: string
+  onValueChange: (value: string) => void
+  disabled?: boolean
+}) {
+  return <Select value={value} onValueChange={onValueChange} disabled={disabled}>
+    <SelectTrigger id={id} className='w-full'><SelectValue placeholder='请选择部门' /></SelectTrigger>
+    <SelectContent>
+      {items.map(item => <SelectItem key={item.id} value={item.id}>
+        <span style={{ paddingInlineStart: item.depth * 16 }}>{item.depth ? '└ ' : ''}{item.name}</span>
+      </SelectItem>)}
+    </SelectContent>
+  </Select>
+}
+
+export function DepartmentManagement({ sessionClient, canEdit }: { sessionClient: QueryClient; canEdit: boolean }) {
+  const client = useQueryClient()
+  const departments = useQuery({
+    queryKey: ['identity-departments'],
+    queryFn: ({ signal }) => request<DepartmentResponse>(sessionClient, endpoint, { signal }),
+  })
+  const managers = useQuery({
+    queryKey: ['identity-department-managers'],
+    queryFn: ({ signal }) => request<{ items: ManagerOption[] }>(sessionClient, endpoint + '/manager-options', { signal }),
+    enabled: canEdit,
+  })
+  const [editing, setEditing] = useState<DepartmentOption | 'new' | null>(null)
+  const [removing, setRemoving] = useState<DepartmentOption | null>(null)
+  const items = departments.data?.items ?? []
+  const refresh = () => client.invalidateQueries({ queryKey: ['identity-departments'] })
+  const save = useMutation({
+    mutationFn: async (payload: object) => request<DepartmentOption>(sessionClient,
+      editing === 'new' ? endpoint : endpoint + '/' + editing?.id, {
+        method: editing === 'new' ? 'POST' : 'PATCH',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+      }),
+    onSuccess: () => { setEditing(null); void refresh(); toast.success('部门已保存') },
+    onError: error => toast.error('保存部门失败', { description: error.message }),
+  })
+  const remove = useMutation({
+    mutationFn: (department: DepartmentOption) => request<void>(sessionClient, endpoint + '/' + department.id, { method: 'DELETE' }),
+    onSuccess: () => { setRemoving(null); void refresh(); toast.success('部门已删除') },
+    onError: error => toast.error('删除部门失败', { description: error.message }),
+  })
+  return <section className='flex min-w-0 flex-col gap-4'>
+    <div className='flex items-center justify-between gap-3'>
+      <p className='text-sm text-muted-foreground'>按层级管理部门，用户和负责人均从当前租户中选择。</p>
+      {canEdit && <Button size='sm' onClick={() => setEditing('new')}><Plus /> 新建部门</Button>}
+    </div>
+    {departments.error && <Alert variant='destructive'><AlertDescription>{departments.error.message}</AlertDescription></Alert>}
+    {departments.isPending ? <p role='status' className='text-sm text-muted-foreground'>正在加载部门…</p> :
+      items.length ? <Table aria-label='部门管理'>
+        <TableHeader><TableRow><TableHead>部门</TableHead><TableHead>部门编号</TableHead><TableHead>负责人</TableHead><TableHead>上级部门</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
+        <TableBody>{items.map(item => <TableRow key={item.id}>
+          <TableCell className='font-medium'><span className='inline-block' style={{ paddingInlineStart: item.depth * 20 }}>{item.depth ? '└ ' : ''}{item.name}</span></TableCell>
+          <TableCell>{item.code || '—'}</TableCell>
+          <TableCell>{item.manager_name || '—'}</TableCell>
+          <TableCell>{item.parent_name || '—'}</TableCell>
+          <TableCell><div className='flex justify-end gap-1'>
+            <Button type='button' variant='outline' size='icon-sm' title='编辑部门' aria-label={'编辑部门 ' + item.name}
+              disabled={!canEdit} onClick={() => setEditing(item)}><Pencil /></Button>
+            <Button type='button' variant='destructive' size='icon-sm' title='删除部门' aria-label={'删除部门 ' + item.name}
+              disabled={!canEdit || (item.depth === 0 && item.name === '总部')} onClick={() => setRemoving(item)}><Trash2 /></Button>
+          </div></TableCell>
+        </TableRow>)}</TableBody>
+      </Table> : <p className='text-sm text-muted-foreground'>暂无结果</p>}
+    {editing && <DepartmentDialog item={editing === 'new' ? undefined : editing} items={items}
+      managers={managers.data?.items ?? []} pending={save.isPending} close={() => setEditing(null)}
+      save={payload => save.mutate(payload)} />}
+    {removing && <DeleteConfirmation title='删除部门' name={removing.full_name}
+      consequence='部门下存在成员或下级部门时，需要先调整其归属。'
+      close={() => setRemoving(null)} remove={() => remove.mutate(removing)} />}
+  </section>
+}
+
+function DepartmentDialog({ item, items, managers, pending, close, save }: {
+  item?: DepartmentOption
+  items: DepartmentOption[]
+  managers: ManagerOption[]
+  pending: boolean
+  close: () => void
+  save: (payload: object) => void
+}) {
+  const [name, setName] = useState(item?.name ?? '')
+  const [code, setCode] = useState(item?.code ?? '')
+  const [parentId, setParentId] = useState(item?.parent_id ?? 'none')
+  const [managerId, setManagerId] = useState(item?.manager_user_id ?? 'none')
+  const allowedParentIds = new Set<string>()
+  if (item) {
+    const descendants = new Set([item.id])
+    let changed = true
+    while (changed) {
+      changed = false
+      for (const dept of items) if (dept.parent_id && descendants.has(dept.parent_id) && !descendants.has(dept.id)) {
+        descendants.add(dept.id); changed = true
+      }
+    }
+    descendants.forEach(id => allowedParentIds.add(id))
+  }
+  const parents = items.filter(dept => !allowedParentIds.has(dept.id))
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    save({ name: name.trim(), code: code.trim() || null,
+      parent_id: parentId === 'none' ? null : parentId,
+      manager_user_id: managerId === 'none' ? null : managerId })
+  }
+  return <Dialog open onOpenChange={open => { if (!open && !pending) close() }}>
+    <DialogContent className='flex max-h-[calc(100dvh-2rem)] flex-col'>
+      <DialogHeader><DialogTitle>{item ? '编辑部门' : '新建部门'}</DialogTitle>
+        <DialogDescription>部门负责人和上级部门均可留空。</DialogDescription></DialogHeader>
+      <form id='department-form' className='flex min-h-0 flex-col gap-4' onSubmit={submit}>
+        <Field className='gap-2'><FieldLabel htmlFor='department-name' className='gap-0'>部门名称<RequiredMark /></FieldLabel>
+          <Input id='department-name' value={name} onChange={event => setName(event.target.value)} maxLength={128} required /></Field>
+        <Field className='gap-2'><FieldLabel htmlFor='department-code'>部门编号</FieldLabel>
+          <Input id='department-code' value={code} onChange={event => setCode(event.target.value)} maxLength={64} /></Field>
+        <Field className='gap-2'><FieldLabel htmlFor='department-parent'>上级部门</FieldLabel>
+          <Select value={parentId} onValueChange={setParentId}><SelectTrigger id='department-parent' className='w-full'><SelectValue placeholder='无上级部门' /></SelectTrigger>
+            <SelectContent><SelectItem value='none'>无上级部门</SelectItem>{parents.map(dept => <SelectItem key={dept.id} value={dept.id}>
+              <span style={{ paddingInlineStart: dept.depth * 16 }}>{dept.depth ? '└ ' : ''}{dept.name}</span>
+            </SelectItem>)}</SelectContent>
+          </Select></Field>
+        <Field className='gap-2'><FieldLabel htmlFor='department-manager'>部门负责人</FieldLabel>
+          <Select value={managerId} onValueChange={setManagerId}><SelectTrigger id='department-manager' className='w-full'><SelectValue placeholder='不指定负责人' /></SelectTrigger>
+            <SelectContent><SelectItem value='none'>不指定负责人</SelectItem>{managers.map(manager => <SelectItem key={manager.id} value={manager.id}>{manager.display_name} · {manager.username}</SelectItem>)}</SelectContent>
+          </Select></Field>
+      </form>
+      <DialogFooter><Button type='button' variant='outline' disabled={pending} onClick={close}>取消</Button>
+        <Button type='submit' form='department-form' disabled={pending || !name.trim()}>{pending ? '正在保存…' : '保存'}</Button></DialogFooter>
+    </DialogContent>
+  </Dialog>
+}

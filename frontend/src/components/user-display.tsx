@@ -41,6 +41,13 @@ export function UserDisplay({ user, fallbackUsername, roleTitle = '角色' }: {
           </dt>
           <dd className='whitespace-nowrap'>{username}</dd>
         </>}
+        {user?.department_name && <>
+          <dt className='flex text-muted-foreground' title='部门'>
+            <UserRound className='size-4' aria-hidden='true' />
+            <span className='sr-only'>部门</span>
+          </dt>
+          <dd className='whitespace-nowrap'>{user.department_name}</dd>
+        </>}
         {user?.role && <>
           <dt className='flex text-muted-foreground' title={roleTitle}>
             <ShieldCheck className='size-4' aria-hidden='true' />

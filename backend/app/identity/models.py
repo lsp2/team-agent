@@ -39,6 +39,22 @@ class RoleRevision(Base):
     version: Mapped[str] = mapped_column(String(32))
 
 
+class Department(Base):
+    __tablename__ = "identity_departments"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        Index("ix_identity_departments_tenant_parent", "tenant_id", "parent_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey(Tenant.id))
+    name: Mapped[str] = mapped_column(String(128))
+    code: Mapped[str | None] = mapped_column(String(64))
+    manager_user_id: Mapped[str | None] = mapped_column(String(32))
+    parent_id: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"))
+
+
 class User(Base):
     __tablename__ = "identity_users"
     __table_args__ = (

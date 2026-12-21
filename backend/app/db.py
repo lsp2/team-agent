@@ -358,6 +358,8 @@ class Database:
     def _migrate_identity_users(connection: Connection) -> None:
         identity = inspect(connection)
         columns = {column["name"]: column for column in identity.get_columns("identity_users")}
+        if "department_id" not in columns:
+            connection.exec_driver_sql("ALTER TABLE identity_users ADD COLUMN department_id VARCHAR(32)")
         if "deleted_at" not in columns:
             connection.exec_driver_sql("ALTER TABLE identity_users ADD COLUMN deleted_at TIMESTAMPTZ")
         if "archived_role" not in columns:
@@ -374,6 +376,22 @@ class Database:
             if constraint["column_names"] == ["tenant_id", "username"]:
                 name = connection.dialect.identifier_preparer.quote(constraint["name"])
                 connection.exec_driver_sql(f"ALTER TABLE identity_users DROP CONSTRAINT {name}")
+        connection.exec_driver_sql("""
+            INSERT INTO identity_departments (id, tenant_id, name, code, manager_user_id, parent_id)
+            SELECT md5(random()::text || clock_timestamp()::text), t.id, '总部', NULL, NULL, NULL
+            FROM identity_tenants t
+            WHERE NOT EXISTS (
+                SELECT 1 FROM identity_departments d
+                WHERE d.tenant_id = t.id AND d.parent_id IS NULL AND d.name = '总部'
+            )
+        """)
+        connection.exec_driver_sql("""
+            UPDATE identity_users u SET department_id = d.id
+            FROM identity_departments d
+            WHERE u.department_id IS NULL AND d.tenant_id = u.tenant_id
+              AND d.parent_id IS NULL AND d.name = '总部'
+        """)
+        connection.exec_driver_sql("ALTER TABLE identity_users ALTER COLUMN department_id SET NOT NULL")
 
     @contextmanager
     def session(self) -> Iterator[Session]:

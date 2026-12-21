@@ -8,7 +8,7 @@ from uuid import uuid4
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from .models import BrowserPublishDefault, LoginSession, Role, RoleRevision, Tenant, User
+from .models import BrowserPublishDefault, Department, LoginSession, Role, RoleRevision, Tenant, User
 
 
 _LOGIN_SALT_BYTES = 16
@@ -75,19 +75,28 @@ def create_tenant(db: Session, tenant_id: str, name: str) -> Tenant:
         for slug, permissions in DEFAULT_PERMISSIONS.items()
     ])
     db.add(BrowserPublishDefault(tenant_id=tenant_id))
+    db.add(Department(id=uuid4().hex, tenant_id=tenant_id, name="总部"))
     db.flush()
     return tenant
 
 
-def create_user(db: Session, tenant_id: str, username: str, display_name: str, password: str, role: str) -> User:
+def create_user(db: Session, tenant_id: str, username: str, display_name: str, password: str, role: str, department_id: str | None = None) -> User:
     username = normalize_username(username)
     if not username or len(username) > 254 or not display_name.strip() or len(display_name) > 128:
         raise ValueError("用户名或显示名长度无效")
     if db.get(Role, (tenant_id, role)) is None:
         raise LookupError("租户角色不存在")
+    if department_id is None:
+        department_id = db.scalar(select(Department.id).where(
+            Department.tenant_id == tenant_id, Department.name == "总部", Department.parent_id.is_(None),
+        ))
+    if department_id is None or db.scalar(select(Department.id).where(
+        Department.tenant_id == tenant_id, Department.id == department_id,
+    )) is None:
+        raise LookupError("用户所属部门不存在")
     user = User(
         id=uuid4().hex, tenant_id=tenant_id, username=username, display_name=display_name.strip(),
-        password_hash=hash_password(password), role=role,
+        password_hash=hash_password(password), role=role, department_id=department_id,
     )
     db.add(user)
     db.flush()
