@@ -261,13 +261,13 @@ function TeamForm({ team, experts, tagOptions, loadingExperts, expertsError, ret
           <FieldLabel htmlFor={formId + '-auto-dispatch'}>自动调度协作</FieldLabel>
         </Field>
         <FieldSet className='min-w-0 gap-2 sm:col-span-2' aria-busy={loadingExperts}>
-          <FieldLegend variant='label' className='mb-0'>成员专家<RequiredMark /></FieldLegend>
+          <FieldLegend variant='label' className='mb-2'>成员专家<RequiredMark /></FieldLegend>
           {expertsError && <Alert variant='destructive'><AlertDescription className='flex flex-wrap items-center gap-2'>
             无法加载成员专家。<Button type='button' size='sm' variant='outline' onClick={retryExperts}>重试</Button>
           </AlertDescription></Alert>}
           <div className={readOnly ? 'min-w-0 rounded-lg border' :
             'grid min-w-0 overflow-hidden rounded-lg border divide-y md:grid-cols-2 md:divide-x md:divide-y-0'}>
-            <div className='flex h-72 min-w-0 flex-col md:h-80'>
+            <div className='flex h-96 min-w-0 flex-col md:h-[30rem]'>
               <div className='flex h-10 shrink-0 items-center justify-between gap-2 border-b bg-muted/50 px-3'>
                 <h3 className='text-sm font-medium'>已添加</h3>
                 <span className='text-xs tabular-nums text-muted-foreground'>{input.members.length} 位</span>
@@ -282,7 +282,7 @@ function TeamForm({ team, experts, tagOptions, loadingExperts, expertsError, ret
                 </ItemGroup> : <MemberEmpty />}
               </ScrollArea>
             </div>
-            {!readOnly && <div className='flex h-72 min-w-0 flex-col md:h-80'>
+            {!readOnly && <div className='flex h-96 min-w-0 flex-col md:h-[30rem]'>
               <div className='flex h-10 shrink-0 items-center justify-between gap-2 border-b bg-muted/50 px-3'>
                 <h3 className='text-sm font-medium'>待添加</h3>
               </div>
