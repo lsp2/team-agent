@@ -56,6 +56,12 @@ def test_save_file_is_durable_idempotent_and_scoped(tmp_path):
     sdk = MemoryObjects()
     store = SimpleNamespace(available=True, _client=sdk, bucket="test")
     args = SaveFileInput(name="计划.md", content="# 团队计划")
+    checked = save_session_file(database, store, authorize, session_id, turn_id,
+                                SaveFileInput(name="test.md", content="trial", validate_only=True))
+    assert checked["validated"] and not checked["saved"] and "id" not in checked
+    assert sdk.writes == 0
+    with database.session() as db:
+        assert not db.get(ChatTurn, turn_id).attachments
     created = save_session_file(database, store, authorize, session_id, turn_id, args)
     repeated = save_session_file(database, store, authorize, session_id, turn_id, args)
     assert created == repeated and sdk.writes == 1

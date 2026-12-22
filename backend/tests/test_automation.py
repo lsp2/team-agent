@@ -61,11 +61,11 @@ def test_automation_api_executes_with_bound_skills_and_revokes_access(tmp_path):
     from app.automation.routes import router
     from app.automation.tasks import AutomationRun, AutomationTask
     from app.identity import get_principal
-    from app.identity.models import Role, Tenant, User
+    from app.identity.models import Department, Role, Tenant, User
     from app.personal_files.routes import router as files_router
     from app.settings import Settings
     from app.uploads.service import Upload
-    from app.skills_domain.models import SkillBinding, SkillRecord
+    from app.skills_domain.models import SkillBinding, SkillFile, SkillRecord
     from test_chat_files import MemoryObjects
     from test_platform_providers import make_client
 
@@ -73,7 +73,7 @@ def test_automation_api_executes_with_bound_skills_and_revokes_access(tmp_path):
     app.state.config = Settings()
     app.include_router(router, prefix="/api/v1")
     app.include_router(files_router, prefix="/api/v1")
-    for table in (AutomationTask.__table__, AutomationRun.__table__, Upload.__table__):
+    for table in (Department.__table__, SkillFile.__table__, AutomationTask.__table__, AutomationRun.__table__, Upload.__table__):
         table.create(engine)
     normal_principal = app.dependency_overrides[get_principal]
 
@@ -107,8 +107,9 @@ def test_automation_api_executes_with_bound_skills_and_revokes_access(tmp_path):
         with app.state.db.session() as db, db.begin():
             db.add(Tenant(id="tenant-a", name="A"))
             db.add(Role(tenant_id="tenant-a", slug="owner", permissions=["agents.read", "agents.write", "uploads.read", "uploads.write"]))
+            db.add(Department(id="root", tenant_id="tenant-a", name="Root", code="root", manager_user_id="owner"))
             db.add(User(id="owner", tenant_id="tenant-a", username="owner", password_hash="unused",
-                        display_name="Owner", role="owner"))
+                        display_name="Owner", role="owner", department_id="root"))
             db.add_all([SkillRecord(id=id_, tenant_id="tenant-a", owner_id="owner", name=id_, content="技能测试文本")
                         for id_ in (skill_id, unbound_skill_id)])
         with TestClient(app) as api:
@@ -139,6 +140,10 @@ def test_automation_api_executes_with_bound_skills_and_revokes_access(tmp_path):
             assert api.post(resource + "/operation", json={"action": "run"}).json()["queued"]
             job = runner.claim_run(app.state.db)
             assert job is not None and job.task_id == task["id"]
+            from app.chat_files import SaveFileInput
+            validated = runner.save_run_artifact(app.state, job, SaveFileInput(name="trial.md", content="draft", validate_only=True))
+            assert validated["validated"] and not validated["saved"]
+            assert app.state.store._client.writes == 0
             assert runner.claim_run(app.state.db) is None
             assert api.post(resource + "/operation", json={"action": "delete"}).status_code == 409
             asyncio.run(runner.execute_run(app.state, job))

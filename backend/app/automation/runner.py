@@ -17,7 +17,7 @@ from app.agents_domain.models import now
 from app.browser_extension.jobs import SCHEDULED_BROWSER_TOOL, execute_scheduled_browser
 from app.local_connectors import browser_connector_enabled
 from app.model_usage import ModelUsageMeter
-from app.chat_files import CONTENT_TYPES, SAVE_FILE_TOOLSET, file_content, publish_generated_file
+from app.chat_files import CONTENT_TYPES, SAVE_FILE_TOOLSET, connector_archive, file_content, publish_generated_file, validated_file_view
 from app.office_writes import OFFICE_WRITE_INPUTS, build_office_file
 from app.office_tools import OFFICE_TOOLSET
 from app.personal_files.entries import attach_upload, lock_tree, source_folder
@@ -196,9 +196,18 @@ def save_run_artifact(state, job, args, *, tool=None, data=None):
         saved = attach_upload(db, principal, folder.id, upload, f"{origin}/{upload.id}")
         upload.name = entry["name"] = saved.name
 
-    content_type = OFFICE_WRITE_INPUTS[tool][1] if tool else CONTENT_TYPES[PurePath(args.name).suffix.lower()]
+    if tool:
+        content_type = OFFICE_WRITE_INPUTS[tool][1]
+    elif args.entries is not None:
+        content_type, data = "application/zip", connector_archive(args.entries)
+    else:
+        content_type = CONTENT_TYPES[PurePath(args.name).suffix.lower()]
     if data is None:
         data = file_content(state.db, state.store, authorize, prefix, args, content_type)
+    if args.validate_only:
+        with state.db.session() as db:
+            authorize(db)
+        return validated_file_view(args.name, content_type, data)
     return publish_generated_file(state.db, state.store, authorize, prefix, job.run_id, args.name, content_type, data, publish)
 
 

@@ -415,6 +415,19 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             "若内容明确，先调用 submit_memory_rule；若不明确，只询问缺失的信息。"
             "提交后按工具返回的状态回复。已提交待审核时无须重复调用，也不要声称已经生效。"
         )
+    if write_office is not None or save_file is not None:
+        availability += (
+            " 文件创作：先确定用户需要的最终交付物和文件名，直接完成正式成果。不要为验证工具能力、样式或参数生成额外的用户文件。"
+            "确实需要试写时使用 validate_only，成功只表示临时文件通过验证，不能作为已交付成果。"
+            "修正当前轮中已生成的 Office 文件时传入原文件 ID，重复编辑同一个成果；除非用户要求多个版本，否则不要另外保存。"
+        )
+    if write_office is not None:
+        availability += (
+            " Word 页码：普通数字页码使用 page_number=page，省略 page_number_text，不擅自添加文字、前缀、后缀或页脚文本。"
+            "只有用户明确指定文字格式，或要求复现模板实际页码样式时，才设置自定义页码文字。"
+            "Word 标题：按照用户或模板实际格式设置字体、字号、颜色、对齐及大纲级别。新标题直接设置格式，"
+            "不要自行指定 Word 预设标题样式或额外添加编号、项目符号。模板中已有格式按需原位复用。"
+        )
     if tools:
         availability += (
             " 已完成用户目标时直接给出最终答复。仅在工具操作仍能推进任务时继续，避免重复执行同一操作。"
@@ -753,7 +766,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                 final_reason = TIME_TO_FINALIZE
                 result = {"error": "已为最终答复保留时间，工具操作未能确认完成"}
             error = result.get("error")
-            detail = error or result.get("selection") or result.get("name")
+            detail = error or ("临时文件验证通过" if result.get("validated") and not result.get("saved") else result.get("selection") or result.get("name"))
             if detail is None:
                 for key, label in (("skills", "项技能"), ("attachments", "个附件"),
                                    ("items", "条片段"), ("libraries", "个知识库"), ("tabs", "个网页")):

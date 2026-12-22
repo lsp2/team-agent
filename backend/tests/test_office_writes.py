@@ -30,7 +30,8 @@ def test_office_creates_and_edits_actual_files_through_mcp(kind):
         if kind == "word":
             from docx import Document
             original = Document(BytesIO(first))
-            assert str(original.paragraphs[1].style.font.color.rgb) == "000000"
+            assert original.paragraphs[1].style.name == "Normal"
+            assert str(original.paragraphs[1].runs[0].font.color.rgb) == "000000"
             paragraph = original.paragraphs[0]
             paragraph.runs[0].text = "原"
             paragraph.add_run("计划").bold = True

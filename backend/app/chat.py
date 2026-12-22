@@ -30,7 +30,7 @@ from .data_extension.config import CONNECTOR as DATA_CONNECTOR
 from .custom_connectors import CustomTool, call_tool as call_custom_tool, configured_tools as custom_tools
 from .data_extension.jobs import DataTool, PrivateDataCatalog, call_data_tool, configured_data_tools
 from .chat_attachments import AttachmentContent, MAX_ATTACHMENT_TEXT, MAX_IMAGE_BYTES, attachment_text, open_attachment, prepare_attachment
-from .chat_files import SAVE_FILE_TOOLSET, publish_session_file, replace_current_session_file, save_session_file, saved_file_view
+from .chat_files import SAVE_FILE_TOOLSET, publish_session_file, replace_current_session_file, save_session_file, saved_file_view, validated_file_view
 from .chat_runtime import MAX_ANSWER, MAX_HISTORY, RUN_BUDGETS, RunDifficulty, initial_rounds, run_agent, system_prompt
 from .chat_tool_markup import BLOCKED_TOOL_NOTE, strip_tool_markup
 from .db import Base
@@ -1611,7 +1611,8 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
                         )
                 except HTTPException as exc:
                     return {"error": exc.detail}
-                feed.publish("file", file=file)
+                if file.get("id"):
+                    feed.publish("file", file=file)
                 return file
 
             async def read_office(tool, args, *, limit=MAX_OFFICE_TEXT, preview=False):
@@ -1654,6 +1655,9 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
                     content_type = OFFICE_WRITE_INPUTS[tool][1]
                     async with _file_write_slots:
                         data = await build_office_file(store, source, args)
+                        if args.validate_only:
+                            await anyio.to_thread.run_sync(verify)
+                            return validated_file_view(args.name, content_type, data)
                         current_prefix = f"{CHAT_FILE_PREFIX}{session_id}/{turn_id}/"
                         if (source and source["key"].startswith(current_prefix) and not args.save_as_copy):
                             file = await anyio.to_thread.run_sync(
