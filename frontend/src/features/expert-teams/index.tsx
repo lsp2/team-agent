@@ -167,7 +167,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
       ) : <TableEmptyState />)}
       {selected && (
         <Sheet open onOpenChange={(open) => { if (!open) close() }}>
-          <SheetContent side='right' className='w-full gap-0 overflow-hidden sm:max-w-2xl' showCloseButton={!mutation.isPending}>
+          <SheetContent side='right' className='w-full gap-0 overflow-hidden sm:max-w-3xl' showCloseButton={!mutation.isPending}>
             <SheetHeader className='shrink-0 border-b pe-12'>
               <SheetTitle>{sharing ? '发布团队专家团' : selected === 'create' ? '新建专家团' : selected.can_edit && canWrite ? '编辑专家团' : '查看专家团'}</SheetTitle>
               <SheetDescription>{sharing ? '为团队副本配置专家成员及协作方式。' : '配置已发布的专家成员及协作方式。'}</SheetDescription>
@@ -263,37 +263,39 @@ function TeamForm({ team, experts, tagOptions, loadingExperts, expertsError, ret
           {expertsError && <Alert variant='destructive'><AlertDescription className='flex flex-wrap items-center gap-2'>
             无法加载成员专家。<Button type='button' size='sm' variant='outline' onClick={retryExperts}>重试</Button>
           </AlertDescription></Alert>}
-          <div className='space-y-2'>
-            <h3 className='text-sm font-medium'>已选择的成员专家（{input.members.length}）</h3>
-            {input.members.length ? <ItemGroup aria-label='已选择的成员专家' className='gap-2'>
-              {input.members.map((id) => (
-                <ExpertItem key={id} expert={expertsById.get(id)} unavailable={!loadingExperts && !eligibleIds.has(id)}
-                  selected disabled={readOnly || busy} loading={loadingExperts}
-                  onAction={() => update('members', input.members.filter((member) => member !== id))} />
-              ))}
-            </ItemGroup> : <TableEmptyState />}
-          </div>
-          {!readOnly && <div className='space-y-2 border-t pt-4'>
-            <Field className='min-w-0 gap-1.5'>
-              <FieldLabel htmlFor={formId + '-expert-search'}>添加成员专家</FieldLabel>
-              <InputGroup>
-                <InputGroupInput id={formId + '-expert-search'} type='search' maxLength={128} placeholder='搜索专家名称、描述或标签'
-                  value={search} onChange={(event) => setSearch(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) event.preventDefault()
-                  }} />
-                <InputGroupAddon><Search aria-hidden='true' /></InputGroupAddon>
-              </InputGroup>
-            </Field>
-            {loadingExperts && term ? <p role='status' className='text-sm text-muted-foreground'>正在搜索专家…</p>
-              : candidates.length ? <ItemGroup aria-label='成员专家搜索结果' className='gap-2'>
-                {candidates.map((expert) => <ExpertItem key={expert.id} expert={expert} disabled={busy || input.members.length >= 100}
-                  onAction={() => {
-                    setInput((current) => current.members.includes(expert.id) || current.members.length >= 100
-                      ? current : { ...current, members: [...current.members, expert.id] })
-                  }} />)}
+          <div className={readOnly ? "min-w-0" : "grid min-w-0 items-start gap-4 md:grid-cols-2"}>
+            <div className='min-w-0 space-y-2'>
+              <h3 className='text-sm font-medium'>已添加（{input.members.length}）</h3>
+              {input.members.length ? <ItemGroup aria-label='已选择的成员专家' className='gap-2'>
+                {input.members.map((id) => (
+                  <ExpertItem key={id} expert={expertsById.get(id)} unavailable={!loadingExperts && !eligibleIds.has(id)}
+                    selected disabled={readOnly || busy} loading={loadingExperts}
+                    onAction={() => update('members', input.members.filter((member) => member !== id))} />
+                ))}
               </ItemGroup> : <TableEmptyState />}
-          </div>}
+            </div>
+            {!readOnly && <div className='min-w-0 space-y-2 border-t pt-4 md:border-l md:border-t-0 md:pl-4 md:pt-0'>
+              <Field className='min-w-0 gap-1.5'>
+                <FieldLabel htmlFor={formId + '-expert-search'}>待添加</FieldLabel>
+                <InputGroup>
+                  <InputGroupInput id={formId + '-expert-search'} type='search' maxLength={128} placeholder='搜索专家名称、描述或标签'
+                    value={search} onChange={(event) => setSearch(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) event.preventDefault()
+                    }} />
+                  <InputGroupAddon><Search aria-hidden='true' /></InputGroupAddon>
+                </InputGroup>
+              </Field>
+              {loadingExperts && term ? <p role='status' className='text-sm text-muted-foreground'>正在搜索专家…</p>
+                : candidates.length ? <ItemGroup aria-label='成员专家搜索结果' className='gap-2'>
+                  {candidates.map((expert) => <ExpertItem key={expert.id} expert={expert} disabled={busy || input.members.length >= 100}
+                    onAction={() => {
+                      setInput((current) => current.members.includes(expert.id) || current.members.length >= 100
+                        ? current : { ...current, members: [...current.members, expert.id] })
+                    }} />)}
+                </ItemGroup> : <TableEmptyState />}
+            </div>}
+          </div>
           {unavailable.length > 0 && !loadingExperts && !readOnly && <p className='text-sm text-destructive'>请移除不符合可见性要求的专家。</p>}
         </section>
       </fieldset>
@@ -317,7 +319,7 @@ function ExpertItem({ expert, selected = false, unavailable = false, disabled = 
   onAction: () => void
 }) {
   return (
-    <Item role='listitem' size='sm' variant='outline' className='min-w-0 flex-nowrap'>
+    <Item role='listitem' size='sm' variant='outline' className='min-w-0 flex-nowrap items-start gap-2 px-3 py-2.5'>
       <ItemMedia variant='icon' aria-hidden='true'><Bot /></ItemMedia>
       <ItemContent className='min-w-0'>
         <ItemTitle className='max-w-full flex-wrap break-words'>
@@ -333,9 +335,9 @@ function ExpertItem({ expert, selected = false, unavailable = false, disabled = 
         {expert && <ResourceCreator user={expert.creator} username={expert.creator_username} />}
       </ItemContent>
       <ItemActions>
-        <Button type='button' variant={selected ? 'ghost' : 'outline'} size='sm' disabled={disabled}
-          onClick={onAction} aria-label={(selected ? '移除 ' : '添加 ') + (expert?.name ?? '专家')}>
-          {selected ? <X /> : <Plus />}{selected ? '移除' : '添加'}
+        <Button type='button' variant={selected ? 'ghost' : 'outline'} size='icon-sm' disabled={disabled}
+          onClick={onAction} title={selected ? '移除' : '添加'} aria-label={(selected ? '移除 ' : '添加 ') + (expert?.name ?? '专家')}>
+          {selected ? <X /> : <Plus />}
         </Button>
       </ItemActions>
     </Item>
