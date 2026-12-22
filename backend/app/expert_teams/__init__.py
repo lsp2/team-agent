@@ -2,7 +2,7 @@ from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import Field
+from pydantic import Field, model_validator
 from sqlalchemy import JSON, Integer, String, and_, func, or_, select
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -34,14 +34,19 @@ class Team(Base):
 class TeamInput(Payload):
     name: Name
     description: str = Field(default="", max_length=4096)
-    category: str = Field(default="", max_length=128)
-    badge: str = Field(default="", max_length=48)
     tags: list[Reference] = Field(default_factory=list, max_length=100)
     visibility: Literal["private", "tenant"] = "private"
     concurrency: int = Field(default=1, ge=1, le=100)
     auto_dispatch: bool = False
     members: list[Reference] = Field(min_length=1, max_length=100)
     status: Literal["draft", "published"] = "published"
+
+    @model_validator(mode="before")
+    @classmethod
+    def drop_legacy_fields(cls, value):
+        if isinstance(value, dict):
+            return {key: item for key, item in value.items() if key not in ("category", "badge")}
+        return value
 
 
 class TeamCreate(TeamInput):
@@ -73,7 +78,6 @@ class TeamView(TeamInput):
 
 class TeamList(Payload):
     total: int | None = None
-    categories: list[str] = Field(default_factory=list)
     items: list[TeamView]
 
 
@@ -192,12 +196,11 @@ def _insert(session, principal, payload, *, request: Request, audit_action: str,
 
 @router.get("", response_model=TeamList, response_model_exclude_unset=True)
 def list_teams(request: Request, principal: Reader, page: Annotated[Page, Depends()],
-               source: str | None = None, status: str | None = None, category: str | None = None, dispatch: str | None = None):
+               source: str | None = None, status: str | None = None, dispatch: str | None = None):
     from app.sharing import Approval
 
     with _db(request).session() as session:
         query = select(Team).where(*_accessible(principal))
-        category_name = Team.definition["category"].as_string()
         if source:
             private = Team.definition["visibility"].as_string() == "private"
             query = query.where(private if source == "private" else ~private)
@@ -208,17 +211,13 @@ def list_teams(request: Request, principal: Reader, page: Annotated[Page, Depend
             ).exists()
             query = query.where(pending_delete if status == "pending_delete" else
                                 ((func.coalesce(Team.definition["status"].as_string(), "published") == status) & ~pending_delete))
-        if category:
-            query = query.where(category_name == category)
         if dispatch:
             query = query.where(func.coalesce(Team.definition["auto_dispatch"].as_boolean(), False) == (dispatch == "auto"))
         query, total = page.apply(session, query.order_by(Team.id))
         rows = session.scalars(query).all()
         metadata = {}
         if total is not None:
-            metadata = {"total": total, "categories": list(session.scalars(
-                select(category_name).where(*_accessible(principal), category_name != "").distinct().order_by(category_name)
-            ))}
+            metadata = {"total": total}
         actions = pending_requests(session, principal.tenant_id, "team", [row.id for row in rows])
         creators = identities_by_id(session, principal.tenant_id, (row.owner_id for row in rows))
         return TeamList(items=[_view(row, principal, actions.get(row.id), creators.get(row.owner_id)) for row in rows], **metadata)

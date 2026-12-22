@@ -8,7 +8,7 @@ import { TableRowActions } from '@/components/table-row-actions'
 import { TableEmptyState } from '@/components/table-empty-state'
 import { StatusBadge } from '@/components/status-badge'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, Check, Plus } from 'lucide-react'
+import { Bot, Plus, X } from 'lucide-react'
 import { useId, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -18,6 +18,10 @@ import { Button } from '@/components/ui/button'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { Textarea } from '@/components/ui/textarea'
 import { Input } from '@/components/ui/input'
+import { NumberInput } from '@/components/ui/number-input'
+import { Field, FieldLabel } from '@/components/ui/field'
+import { RequiredMark } from '@/components/required-mark'
+import { AgentTagPicker } from '@/features/agents/tag-picker'
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
@@ -29,8 +33,6 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 type TeamInput = {
   name: string
   description: string
-  category: string
-  badge: string
   tags: string[]
   visibility: 'private' | 'tenant'
   concurrency: number
@@ -48,32 +50,28 @@ type Team = Omit<TeamInput, 'status'> & {
 const path = '/expert-teams'
 const visibilityLabels = { private: '个人', tenant: '团队' }
 const blank: TeamInput = {
-  name: '', description: '', category: '', badge: '', tags: [], visibility: 'private', status: 'published',
+  name: '', description: '', tags: [], visibility: 'private', status: 'published',
   concurrency: 1, auto_dispatch: false, members: [],
 }
-const field = 'flex min-w-0 flex-col gap-1.5 text-sm font-medium'
 
 export function ExpertTeamsPage({ scope, canWrite }: {
   scope: string; canWrite: boolean
 }) {
   const client = useQueryClient()
   const key = ['expert-teams', scope]
-  const agents = useQuery({ queryKey: ['agents', scope], queryFn: agentApi.list })
   const [visibility, setVisibility] = useState('all')
   const [status, setStatus] = useState('all')
-  const [category, setCategory] = useState('all')
   const [dispatch, setDispatch] = useState('all')
-  const paging = useServerTablePage([visibility, status, category, dispatch].join(':'))
+  const paging = useServerTablePage([visibility, status, dispatch].join(':'))
   const params = new URLSearchParams({ offset: String(paging.offset), limit: String(paging.pageSize) })
   if (visibility !== 'all') params.set('source', visibility)
   if (status !== 'all') params.set('status', status)
-  if (category !== 'all') params.set('category', category.slice('category:'.length))
   if (dispatch !== 'all') params.set('dispatch', dispatch)
   const teams = useQuery({ queryKey: [...key, params.toString()],
-    queryFn: () => platformRequest<{ items: Team[]; total: number; categories: string[] }>(path + '?' + params) })
-  const categories = Object.fromEntries((teams.data?.categories ?? []).map(name => ['category:' + name, name]))
+    queryFn: () => platformRequest<{ items: Team[]; total: number }>(path + '?' + params) })
   const rows = teams.data?.items ?? []
   const [selected, setSelected] = useState<Team | 'create' | null>(null)
+  const agents = useQuery({ queryKey: ['agents', scope], queryFn: agentApi.list, enabled: selected !== null })
   const formId = useId()
   const [teamCreation, setTeamCreation] = useState<'personal' | 'request' | 'direct'>('personal')
   const sharing = teamCreation !== 'personal'
@@ -109,13 +107,12 @@ export function ExpertTeamsPage({ scope, canWrite }: {
     setTeamCreation('personal')
     mutation.reset()
   }
-  const experts = (agents.data?.items ?? []).filter((agent) => agent.status === 'published' && !isTemplate(agent.visibility) && !agent.pending_action)
+  const experts = agents.data?.items ?? []
   return (
     <section className='flex min-w-0 flex-col gap-4'>
       <div className='flex flex-wrap items-center gap-2'>
         <TableFilter label='专家团可见性' allLabel='全部可见性' options={visibilityLabels} value={visibility} onChange={setVisibility} />
         <TableFilter label='专家团状态' allLabel='全部状态' options={publicationFilterOptions} value={status} onChange={setStatus} />
-        <TableFilter label='专家团分类' allLabel='全部分类' options={{ ...categories, 'category:': '未分类' }} value={category} onChange={setCategory} />
         <TableFilter label='专家团调度方式' allLabel='全部调度方式' options={{ auto: '自动调度', manual: '手动调度' }} value={dispatch} onChange={setDispatch} />
         <TableRefresh busy={teams.isFetching} refresh={() => void teams.refetch()} />
         {canWrite && (
@@ -131,7 +128,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
       {teams.isSuccess && (rows.length ? (
         <Table aria-label='专家团列表'>
           <TableHeader><TableRow>
-            <TableHead>名称</TableHead><TableHead>创建者</TableHead><TableHead>分类</TableHead><TableHead>可见性</TableHead><TableHead>状态</TableHead>
+            <TableHead>名称</TableHead><TableHead>创建者</TableHead><TableHead>可见性</TableHead><TableHead>状态</TableHead>
             <TableHead>标签</TableHead><TableHead>成员专家</TableHead><TableHead>协作配置</TableHead><TableHead className='text-right'>操作</TableHead>
           </TableRow></TableHeader>
           <TableBody>
@@ -142,7 +139,6 @@ export function ExpertTeamsPage({ scope, canWrite }: {
                   {team.description && <div className='mt-1 max-w-sm truncate text-xs text-muted-foreground'>{team.description}</div>}
                 </TableCell>
                 <TableCell><UserDisplay user={team.creator} fallbackUsername={team.creator_username} /></TableCell>
-                <TableCell>{team.category || <span className='text-muted-foreground'>未分类</span>}</TableCell>
                 <TableCell><ScopeBadge scope={team.visibility === 'tenant' ? 'team' : 'private'} /></TableCell>
                 <TableCell>{team.pending_action === 'delete'
                   ? <StatusBadge tone='warning'>待审核删除</StatusBadge>
@@ -151,7 +147,6 @@ export function ExpertTeamsPage({ scope, canWrite }: {
                 <TableCell>{team.members.length} 位专家</TableCell>
                 <TableCell className='text-sm text-muted-foreground'>
                   并发 {team.concurrency} · {team.auto_dispatch ? '自动调度' : '手动调度'}
-                  {team.badge && <Badge variant='outline' className='ms-2'>{team.badge}</Badge>}
                 </TableCell>
                 <TableCell className='text-right'>
                   <TableRowActions name={team.name} configure={() => setSelected(team)}
@@ -176,7 +171,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
               <SheetTitle>{sharing ? '发布团队专家团' : selected === 'create' ? '新建专家团' : selected.can_edit && canWrite ? '编辑专家团' : '查看专家团'}</SheetTitle>
               <SheetDescription>{sharing ? '为团队副本配置专家成员及协作方式。' : '配置已发布的专家成员及协作方式。'}</SheetDescription>
             </SheetHeader>
-            <TeamForm key={selected === 'create' ? 'create' : selected.id} team={selected === 'create' ? undefined : selected} experts={experts}
+            <TeamForm key={selected === 'create' ? 'create' : selected.id} team={selected === 'create' ? undefined : selected} experts={experts} tagOptions={rows.flatMap((row) => row.tags)}
               loadingExperts={agents.isPending} expertsError={agents.error} retryExperts={() => void agents.refetch()}
               readOnly={!canWrite || (selected !== 'create' && !selected.can_edit)} sharing={sharing}
               busy={mutation.isPending} error={mutation.error} onClose={close} formId={formId}
@@ -195,9 +190,10 @@ export function ExpertTeamsPage({ scope, canWrite }: {
   )
 }
 
-function TeamForm({ team, experts, loadingExperts, expertsError, retryExperts, readOnly, sharing, busy, error, onSave, onClose, formId }: {
+function TeamForm({ team, experts, tagOptions, loadingExperts, expertsError, retryExperts, readOnly, sharing, busy, error, onSave, onClose, formId }: {
   team?: Team
   experts: AgentSummary[]
+  tagOptions: string[]
   loadingExperts: boolean
   expertsError: Error | null
   retryExperts: () => void
@@ -210,15 +206,21 @@ function TeamForm({ team, experts, loadingExperts, expertsError, retryExperts, r
   formId: string
 }) {
   const [input, setInput] = useState<TeamInput>(() => team ? {
-    name: team.name, description: team.description, category: team.category, badge: team.badge,
+    name: team.name, description: team.description,
     tags: team.tags, visibility: sharing ? 'tenant' : team.visibility, concurrency: team.concurrency,
     status: 'published',
     auto_dispatch: team.auto_dispatch, members: team.members,
   } : blank)
-  const [tags, setTags] = useState(input.tags.join('，'))
+  const [search, setSearch] = useState('')
   const expertsById = new Map(experts.map((agent) => [agent.id, agent]))
-  const eligible = experts.filter((agent) => input.visibility === 'private' || agent.visibility === 'team')
-  const unavailable = input.members.filter((id) => !eligible.some((agent) => agent.id === id))
+  const eligible = experts.filter((agent) => agent.status === 'published' && !isTemplate(agent.visibility) && !agent.pending_action &&
+    (input.visibility === 'private' || agent.visibility === 'team'))
+  const eligibleIds = new Set(eligible.map((agent) => agent.id))
+  const unavailable = input.members.filter((id) => !eligibleIds.has(id))
+  const term = search.trim().toLocaleLowerCase()
+  const candidates = term ? eligible.filter((expert) => !input.members.includes(expert.id) &&
+    [expert.name, expert.description, ...expert.tags].some((value) => value.toLocaleLowerCase().includes(term))) : []
+  const validConcurrency = Number.isInteger(input.concurrency) && input.concurrency >= 1 && input.concurrency <= 100
 
   function update<K extends keyof TeamInput>(key: K, value: TeamInput[K]) {
     setInput((current) => ({ ...current, [key]: value }))
@@ -226,7 +228,7 @@ function TeamForm({ team, experts, loadingExperts, expertsError, retryExperts, r
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    onSave({ ...input, tags: [...new Set(tags.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean))] })
+    if (validConcurrency && input.members.length && !unavailable.length && !loadingExperts && !readOnly && !busy) onSave(input)
   }
 
   return (
@@ -234,66 +236,103 @@ function TeamForm({ team, experts, loadingExperts, expertsError, retryExperts, r
     <ScrollArea className='min-h-0 flex-1 px-4 py-4 pr-5' viewportClassName='p-1.5'>
     <form id={formId} className='flex flex-col gap-4' onSubmit={submit}>
       <fieldset disabled={busy || readOnly} className='grid min-w-0 gap-4 sm:grid-cols-2'>
-        <label className={field}>名称<Input required maxLength={128} value={input.name} onChange={(event) => update('name', event.target.value)} /></label>
-        <label className={field}>分类<Input maxLength={128} value={input.category} onChange={(event) => update('category', event.target.value)} /></label>
-        <label className={field + ' sm:col-span-2'}>描述<Textarea rows={3} maxLength={4096} value={input.description} onChange={(event) => update('description', event.target.value)} /></label>
-        <label className={field}>徽标文字<Input maxLength={48} value={input.badge} onChange={(event) => update('badge', event.target.value)} /></label>
-        <label className={field}>标签<Input value={tags} placeholder='用逗号分隔' onChange={(event) => setTags(event.target.value)} /></label>
-        <label className={field}>最大并发成员数<Input type='number' required min={1} max={100} value={input.concurrency || ''} onChange={(event) => update('concurrency', Number(event.target.value))} /></label>
-        <label className='flex items-center gap-2 text-sm sm:col-span-2'>
-          <Switch checked={input.auto_dispatch} disabled={readOnly || busy} onCheckedChange={(checked) => update('auto_dispatch', checked)} />自动调度协作
-        </label>
-        <fieldset className='min-w-0 rounded-lg border px-3 pb-3 sm:col-span-2' aria-busy={loadingExperts}>
-          <legend className='px-1 text-sm font-medium'>成员专家</legend>
-          {loadingExperts && <p className='text-sm text-muted-foreground'>正在加载专家…</p>}
-          {expertsError && <div className='flex flex-wrap items-center gap-2 text-sm text-destructive' role='alert'><span>{expertsError.message}</span><Button type='button' size='sm' variant='outline' onClick={retryExperts}>重新加载专家</Button></div>}
-          {!eligible.length && !loadingExperts && !expertsError && <p className='text-sm text-muted-foreground'>暂无符合可见性要求的已发布专家。</p>}
-          <ItemGroup aria-label='成员专家候选' className='gap-2'>
-            {[...eligible.map((agent) => agent.id), ...unavailable].map((id) => {
-              const expert = expertsById.get(id)
-              const checked = input.members.includes(id)
-              const ineligible = unavailable.includes(id)
-              return (
-                <div key={id} role='listitem'>
-                  <Item asChild size='sm' variant='outline' className='w-full flex-nowrap gap-2 px-2 py-2 text-left hover:bg-accent/50 data-[selected=true]:border-primary data-[selected=true]:bg-accent disabled:cursor-default disabled:hover:bg-transparent'>
-                    <button type='button' aria-pressed={checked} data-selected={checked} disabled={readOnly || busy}
-                      onClick={() => update('members', checked ? input.members.filter((member) => member !== id) : [...input.members, id])}>
-                      <ItemMedia variant='icon' aria-hidden='true'><Bot className='size-4' /></ItemMedia>
-                      <ItemContent className='min-w-0'>
-                        <ItemTitle className='max-w-full flex-wrap break-words'>
-                          {expert?.name ?? '当前不可见的专家'}
-                          {ineligible && <Badge variant='outline'>需移除</Badge>}
-                          {expert && <ScopeBadge scope={expert.visibility === 'team' ? 'team' : 'private'} />}
-                        </ItemTitle>
-                        {expert?.description && <ItemDescription className='break-words text-xs'>{expert.description}</ItemDescription>}
-                        {expert && expert.tags.length > 0 && <div className='flex flex-wrap items-center gap-1 text-xs text-muted-foreground'>
-                          {expert.tags.slice(0, 3).map((tag) => <Badge key={tag} variant='outline' className='max-w-full truncate'>{tag}</Badge>)}
-                          {expert.tags.length > 3 && <span title={expert.tags.slice(3).join('、')}>+{expert.tags.length - 3}</span>}
-                        </div>}
-                        {expert && <>
-                          <span className='sr-only'>创建者</span>
-                          <ResourceCreator user={expert.creator} username={expert.creator_username} />
-                        </>}
-                      </ItemContent>
-                      <ItemActions className='w-4 shrink-0'>
-                        {checked && <Check className='size-4 text-primary' aria-hidden='true' />}
-                      </ItemActions>
-                    </button>
-                  </Item>
-                </div>
-              )
-            })}
-          </ItemGroup>
-          {unavailable.length > 0 && !loadingExperts && !readOnly && <p className='mt-2 text-sm text-destructive'>请取消选择不符合可见性要求的专家。</p>}
-        </fieldset>
+        <Field className='min-w-0 gap-1.5'>
+          <FieldLabel htmlFor={formId + '-name'} className='gap-0'>名称<RequiredMark /></FieldLabel>
+          <Input id={formId + '-name'} required maxLength={128} value={input.name} onChange={(event) => update('name', event.target.value)} />
+        </Field>
+        <AgentTagPicker id={formId + '-tags'} options={tagOptions} value={input.tags}
+          onChange={(tags) => update('tags', tags)} disabled={readOnly || busy} />
+        <Field className='min-w-0 gap-1.5 sm:col-span-2'>
+          <FieldLabel htmlFor={formId + '-description'}>描述</FieldLabel>
+          <Textarea id={formId + '-description'} rows={3} maxLength={4096} value={input.description} onChange={(event) => update('description', event.target.value)} />
+        </Field>
+        <Field className='min-w-0 gap-1.5'>
+          <FieldLabel htmlFor={formId + '-concurrency'} className='gap-0'>最大并发成员数<RequiredMark /></FieldLabel>
+          <NumberInput id={formId + '-concurrency'} name='concurrency' min={1} max={100} step={1} smallStep={1}
+            snapOnStep format={{ maximumFractionDigits: 0 }} required value={input.concurrency || null}
+            disabled={readOnly || busy} onValueChange={(value) => update('concurrency', value ?? 0)} />
+        </Field>
+        <Field orientation='horizontal' className='self-end py-2'>
+          <Switch id={formId + '-auto-dispatch'} checked={input.auto_dispatch} disabled={readOnly || busy}
+            onCheckedChange={(checked) => update('auto_dispatch', checked)} />
+          <FieldLabel htmlFor={formId + '-auto-dispatch'}>自动调度协作</FieldLabel>
+        </Field>
+        <section className='min-w-0 space-y-4 sm:col-span-2' aria-busy={loadingExperts} aria-label='成员专家'>
+          {expertsError && <Alert variant='destructive'><AlertDescription className='flex flex-wrap items-center gap-2'>
+            无法加载成员专家。<Button type='button' size='sm' variant='outline' onClick={retryExperts}>重试</Button>
+          </AlertDescription></Alert>}
+          <div className='space-y-2'>
+            <h3 className='text-sm font-medium'>已选择的成员专家（{input.members.length}）</h3>
+            {input.members.length ? <ItemGroup aria-label='已选择的成员专家' className='gap-2'>
+              {input.members.map((id) => (
+                <ExpertItem key={id} expert={expertsById.get(id)} unavailable={!loadingExperts && !eligibleIds.has(id)}
+                  selected disabled={readOnly || busy} loading={loadingExperts}
+                  onAction={() => update('members', input.members.filter((member) => member !== id))} />
+              ))}
+            </ItemGroup> : <TableEmptyState />}
+          </div>
+          {!readOnly && <div className='space-y-2 border-t pt-4'>
+            <Field className='min-w-0 gap-1.5'>
+              <FieldLabel htmlFor={formId + '-expert-search'}>添加成员专家</FieldLabel>
+              <Input id={formId + '-expert-search'} type='search' maxLength={128} placeholder='搜索专家名称、描述或标签'
+                value={search} onChange={(event) => setSearch(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) event.preventDefault()
+                }} />
+            </Field>
+            {loadingExperts && term ? <p role='status' className='text-sm text-muted-foreground'>正在搜索专家…</p>
+              : candidates.length ? <ItemGroup aria-label='成员专家搜索结果' className='gap-2'>
+                {candidates.map((expert) => <ExpertItem key={expert.id} expert={expert} disabled={busy || input.members.length >= 100}
+                  onAction={() => {
+                    setInput((current) => current.members.includes(expert.id) || current.members.length >= 100
+                      ? current : { ...current, members: [...current.members, expert.id] })
+                  }} />)}
+              </ItemGroup> : <TableEmptyState />}
+          </div>}
+          {unavailable.length > 0 && !loadingExperts && !readOnly && <p className='text-sm text-destructive'>请移除不符合可见性要求的专家。</p>}
+        </section>
       </fieldset>
       {error && <Alert variant='destructive'><AlertDescription>{error.message}</AlertDescription></Alert>}
     </form>
     </ScrollArea>
     <SheetFooter className='shrink-0 flex-row flex-wrap justify-end border-t'>
       <Button type='button' variant='outline' disabled={busy} onClick={onClose}>{readOnly ? '关闭' : '取消'}</Button>
-      {!readOnly && <Button type='submit' form={formId} disabled={busy || unavailable.length > 0 || loadingExperts || input.members.length === 0}>{busy ? '正在保存…' : sharing ? '发布团队版' : team?.status === 'draft' ? '发布个人版' : '保存'}</Button>}
+      {!readOnly && <Button type='submit' form={formId} disabled={busy || unavailable.length > 0 || loadingExperts || input.members.length === 0 || !validConcurrency}>{busy ? '正在保存…' : sharing ? '发布团队版' : team?.status === 'draft' ? '发布个人版' : '保存'}</Button>}
     </SheetFooter>
     </>
+  )
+}
+
+function ExpertItem({ expert, selected = false, unavailable = false, disabled = false, loading = false, onAction }: {
+  expert?: AgentSummary
+  selected?: boolean
+  unavailable?: boolean
+  disabled?: boolean
+  loading?: boolean
+  onAction: () => void
+}) {
+  return (
+    <Item role='listitem' size='sm' variant='outline' className='min-w-0 flex-nowrap'>
+      <ItemMedia variant='icon' aria-hidden='true'><Bot /></ItemMedia>
+      <ItemContent className='min-w-0'>
+        <ItemTitle className='max-w-full flex-wrap break-words'>
+          {expert?.name ?? (loading ? '正在加载专家…' : '当前不可见的专家')}
+          {unavailable && <Badge variant='outline'>需移除</Badge>}
+          {expert && <ScopeBadge scope={expert.visibility === 'team' ? 'team' : 'private'} />}
+        </ItemTitle>
+        {expert?.description && <ItemDescription className='break-words text-xs'>{expert.description}</ItemDescription>}
+        {expert && expert.tags.length > 0 && <div className='flex flex-wrap items-center gap-1 text-xs text-muted-foreground'>
+          {expert.tags.slice(0, 3).map((tag) => <Badge key={tag} variant='outline' className='max-w-full truncate'>{tag}</Badge>)}
+          {expert.tags.length > 3 && <span title={expert.tags.slice(3).join('、')}>+{expert.tags.length - 3}</span>}
+        </div>}
+        {expert && <ResourceCreator user={expert.creator} username={expert.creator_username} />}
+      </ItemContent>
+      <ItemActions>
+        <Button type='button' variant={selected ? 'ghost' : 'outline'} size='sm' disabled={disabled}
+          onClick={onAction} aria-label={(selected ? '移除 ' : '添加 ') + (expert?.name ?? '专家')}>
+          {selected ? <X /> : <Plus />}{selected ? '移除' : '添加'}
+        </Button>
+      </ItemActions>
+    </Item>
   )
 }

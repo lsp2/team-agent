@@ -4,12 +4,13 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
 from app.agents_domain import router as agents
-from app.expert_teams import router as teams
+from app.expert_teams import Team, router as teams
 from app.identity import Principal, get_principal
-from app.identity.models import User
+from app.identity.models import Department, User
 from app.identity.service import DEFAULT_PERMISSIONS, create_tenant
 from app.knowledge import router as knowledge
 from app.platform_domain import PlatformRecord
@@ -30,8 +31,9 @@ def client(database):
     factory = sessionmaker(database.engine, expire_on_commit=False)
     with factory.begin() as db:
         create_tenant(db, "tenant", "Sharing test")
+        department_id = db.scalar(select(Department.id).where(Department.tenant_id == "tenant"))
         db.add(User(id="peer", tenant_id="tenant", role="developer", username="peer", display_name="Peer",
-                    password_hash="fixture-only"))
+                    password_hash="fixture-only", department_id=department_id))
     app.state.db = SimpleNamespace(available=True, session=factory)
     for router in (agents, teams, knowledge, approvals, skills):
         app.include_router(router)
@@ -255,12 +257,20 @@ def test_personal_template_and_team_template_copy_use_separate_permissions(clien
 
 
 def test_expert_team_share_creates_a_new_pending_record(client):
-    api, _ = client
+    api, factory = client
     expert = create_agent(api)
     assert decide(api, latest(api, expert["id"])).status_code == 200
     definition = {"name": "Expert group", "members": [expert["id"]], "visibility": "private"}
-    original = api.post("/expert-teams", json=definition).json()
+    original = api.post("/expert-teams", json={**definition, "category": "legacy", "badge": "legacy"}).json()
+    assert "category" not in original and "badge" not in original
+    with factory.begin() as db:
+        legacy = db.get(Team, original["id"])
+        legacy.definition = {**legacy.definition, "category": "legacy", "badge": "legacy"}
     path = "/expert-teams/" + original["id"]
+    detail = api.get(path).json()
+    assert "category" not in detail and "badge" not in detail
+    listed = api.get("/expert-teams?limit=12").json()
+    assert "categories" not in listed and listed["total"] == 1
     response = api.post(path + "/share", json={**definition, "version": original["version"]})
     assert response.status_code == 201, response.text
     shared = response.json()
