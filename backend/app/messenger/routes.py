@@ -16,7 +16,7 @@ from app.agents_domain.routes import _db
 from app.identity import Principal, require
 from app.identity.models import Department, User
 from app.identity.http import principal_for_digest, token_digest, token_from_request
-from .access import (active_users, department_path, departments, direct_id, get_user, group_access,
+from .access import (active_users, ancestors, department_path, departments, direct_id, get_user, group_access,
                      group_members, require_conversation, user_view)
 from .events import publish
 from .models import ConversationRead, DepartmentGuest, DirectConversation, Message, ShareSave
@@ -131,8 +131,10 @@ async def events(request: Request, actor: Actor):
 def conversations(request: Request, actor: Actor):
     with _db(request).session() as db:
         rows = departments(db, actor.tenant_id)
-        groups = [{"id": "group:" + id_, "kind": "group", "name": department_path(rows, id_),
-                   "manager_id": rows[id_].manager_user_id} for id_ in group_access(db, actor, rows)]
+        group_ids = sorted(group_access(db, actor, rows),
+                           key=lambda id_: (len(ancestors(rows, id_)), department_path(rows, id_), id_))
+        groups = [{"id": "group:" + id_, "kind": "group", "name": rows[id_].name,
+                   "manager_id": rows[id_].manager_user_id} for id_ in group_ids]
         directs = db.scalars(select(DirectConversation).where(DirectConversation.tenant_id == actor.tenant_id,
             or_(DirectConversation.user_a == actor.user_id, DirectConversation.user_b == actor.user_id))).all()
         peers = {row.user_b if row.user_a == actor.user_id else row.user_a for row in directs}
@@ -146,7 +148,6 @@ def conversations(request: Request, actor: Actor):
         metrics = conversation_metrics(db, actor, [row["id"] for row in [*groups, *private]])
         for row in [*groups, *private]:
             row.update(metrics.get(row["id"], {"unread": 0, "last": None, "last_id": 0}))
-        groups.sort(key=lambda row: (row["name"].count("-"), row["name"]))
         private.sort(key=lambda row: (-row["last_id"], row["name"]))
         return {"items": groups + private, "unread": sum(row["unread"] for row in groups + private)}
 
