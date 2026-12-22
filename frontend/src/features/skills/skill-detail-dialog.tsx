@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { formatTableDate } from '@/lib/table-date'
 import { skillsApi, type SkillSummary, type SkillPackageFile } from './api'
-import { SkillSourceBadge, systemSkillCreator } from './skill-source-badge'
+import { Badge } from '@/components/ui/badge'
 
 export function SkillDetailDialog({ scope, skill, open, onOpenChange, restoreFocus }: {
   scope: string
@@ -21,9 +21,8 @@ export function SkillDetailDialog({ scope, skill, open, onOpenChange, restoreFoc
       <DialogHeader className='pe-6'>
         <div className='flex items-center gap-2'>
           <DialogTitle className='break-words'>{skill.name}</DialogTitle>
-          {skill.is_builtin && <SkillSourceBadge isBuiltin />}
+          {skill.is_builtin && <Badge variant='secondary'>内置</Badge>}
         </div>
-        {skill.is_builtin && <p className='text-xs text-muted-foreground'>创建者 {systemSkillCreator}</p>}
         <p className='text-xs text-muted-foreground'>创建时间 <time dateTime={skill.created_at}>{formatTableDate(skill.created_at)}</time></p>
       </DialogHeader>
       <ScrollArea type='auto' className='min-h-0 min-w-0' viewportClassName='p-1.5 [&>div]:!block'>

@@ -154,14 +154,19 @@ class Database:
                         if "lease_until" not in turn_columns:
                             connection.exec_driver_sql("ALTER TABLE chat_turns ADD COLUMN lease_until TIMESTAMPTZ")
                     self._backfill_skill_bindings(connection)
-                if initial_admin_password:
-                    from app.identity.service import seed_initial_admin
+                from app.identity.service import seed_initial_admin
+                from app.skills_domain.builtins import sync_builtin_skills
 
-                    with Session(bind=connection) as session:
+                with Session(bind=connection) as session:
+                    if initial_admin_password:
                         seed_initial_admin(
                             session, initial_admin_tenant, initial_admin_password, initial_admin_username,
                             department_name=initial_department_name, department_code=initial_department_code,
                         )
+                        session.flush()
+                    if inspect(connection).has_table("skills") and inspect(connection).has_table("identity_tenants"):
+                        sync_builtin_skills(session)
+                        session.flush()
             self._factory = sessionmaker(engine, expire_on_commit=False)
             self.available = True
         except Exception as error:  # 网络、认证或权限问题都退化为不可用

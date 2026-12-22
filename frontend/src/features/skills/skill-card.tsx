@@ -9,7 +9,6 @@ import { ItemMedia } from '@/components/ui/item'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { SkillSummary } from './api'
 import { SkillDetailDialog } from './skill-detail-dialog'
-import { SkillSourceBadge, systemSkillCreator } from './skill-source-badge'
 
 type SkillCardProps = {
   scope: string
@@ -48,9 +47,9 @@ export function SkillCard({ scope, skill, hub, showAdded, busy, canAdd, canShare
           <CardTitle className='flex min-w-0 items-center gap-1.5 leading-snug'>
             <span className='min-w-0 truncate' title={skill.name}>{skill.name}</span>
           </CardTitle>
-          {(skill.is_builtin || (!hub && (skill.from_skillhub || skill.from_share)) || (showAdded && skill.is_added)) && (
+          {((!hub && (skill.is_builtin || skill.from_skillhub || skill.from_share)) || (showAdded && skill.is_added)) && (
             <div className='flex min-w-0 items-center gap-1.5'>
-              {skill.is_builtin && <SkillSourceBadge isBuiltin />}
+              {!hub && skill.is_builtin && <Badge variant='secondary'>内置</Badge>}
               {!hub && skill.from_skillhub && <Badge variant='secondary'>来自 SkillHub</Badge>}
               {!hub && skill.from_share && <Badge variant='secondary'>来自分享</Badge>}
               {showAdded && skill.is_added && <Badge variant='secondary'>已在库中</Badge>}
@@ -63,9 +62,8 @@ export function SkillCard({ scope, skill, hub, showAdded, busy, canAdd, canShare
           {skill.description?.trim() || '无描述'}
         </CardDescription>
         <div className='flex min-w-0 items-center gap-2 text-xs text-muted-foreground'>
-          <div className='min-w-0 flex-1 [&>button]:w-full'>
-            {skill.is_builtin ? <span>{systemSkillCreator}</span>
-              : <UserDisplay user={skill.creator} fallbackUsername={skill.creator_username} />}
+          <div className='min-h-7 min-w-0 flex-1 [&>button]:w-full'>
+            {!skill.is_builtin && <UserDisplay user={skill.creator} fallbackUsername={skill.creator_username} />}
           </div>
           <time dateTime={skill.created_at} className='shrink-0 whitespace-nowrap'>{formatTableDate(skill.created_at)}</time>
         </div>

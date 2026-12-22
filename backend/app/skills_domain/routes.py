@@ -62,12 +62,14 @@ def _session(db):
     return db.session()
 
 
-def _principal_visible(principal: Principal):
-    return (
+def _principal_visible(principal: Principal, *, include_builtin_connector: bool = False):
+    conditions = [
         SkillRecord.tenant_id == principal.tenant_id,
-        SkillRecord.id != connector_skill_id(principal.tenant_id),
         (SkillRecord.owner_id == principal.user_id) | (SkillRecord.visibility == "team") | (SkillRecord.source == "builtin"),
-    )
+    ]
+    if not include_builtin_connector:
+        conditions.append(SkillRecord.id != connector_skill_id(principal.tenant_id))
+    return conditions
 
 
 def _agent_visible(principal: Principal):
@@ -83,8 +85,9 @@ def _owned_agent(session: Session, principal: Principal, agent_id: str):
 
 
 def _visible_skill(session: Session, principal: Principal, skill_id: str, *, write: bool = False,
-                   lock: bool = False):
-    query = select(SkillRecord).where(SkillRecord.id == skill_id, *_principal_visible(principal))
+                   lock: bool = False, include_builtin_connector: bool = False):
+    query = select(SkillRecord).where(SkillRecord.id == skill_id,
+                                     *_principal_visible(principal, include_builtin_connector=include_builtin_connector))
     row = session.scalar(query.with_for_update() if lock else query)
     if row is None:
         raise HTTPException(404, "技能不存在")
@@ -224,7 +227,7 @@ def list_skills(request: Request, principal: Principal = Reader,
                 publisher: str | None = Query(default=None, pattern="^(mine|others)$"),
                 page: Page = Depends()):
     with _session(_db(request)) as session:
-        query = select(SkillRecord).where(*_principal_visible(principal))
+        query = select(SkillRecord).where(*_principal_visible(principal, include_builtin_connector=library == "personal"))
         if library == "personal":
             query = query.where((SkillRecord.source == "builtin") |
                                 ((SkillRecord.visibility == "private") & (SkillRecord.owner_id == principal.user_id)))
@@ -627,7 +630,7 @@ def set_binding(agent_id: str, skill_id: str, payload: BindingUpdate, request: R
 @router.get("/{skill_id}", response_model=SkillView)
 def skill_detail(skill_id: str, request: Request, principal: Principal = Reader):
     with _session(_db(request)) as session:
-        row = _visible_skill(session, principal, skill_id)
+        row = _visible_skill(session, principal, skill_id, include_builtin_connector=True)
         bound_agents = session.scalar(select(func.count()).select_from(SkillBinding).where(
             SkillBinding.tenant_id == principal.tenant_id, SkillBinding.skill_id == row.id)) or 0
         creators = identities_by_id(session, principal.tenant_id, [row.owner_id])
