@@ -75,7 +75,6 @@ export function LibraryList({ scope, onOpen, canWrite, canShare }: { scope: stri
   return <div className='space-y-5'>
     <header className='flex flex-wrap items-end justify-between gap-3'>
       <p className='text-sm text-muted-foreground'>个人知识库仅创建者可见，共享知识库按授权开放。</p>
-      {canWrite && <Button onClick={() => setCreateOpen(true)}><Plus className='mr-2 size-4' />创建知识库</Button>}
     </header>
 
     <section aria-labelledby='global-search-heading' className='space-y-3 rounded-lg border p-4'>
@@ -96,6 +95,7 @@ export function LibraryList({ scope, onOpen, canWrite, canShare }: { scope: stri
         <TableFilter label='知识库可见性' allLabel='全部可见性' options={labels} value={filter} onChange={setFilter} />
         <TableFilter label='知识库权限' allLabel='全部权限' options={libraryPermissionLabels} value={permission} onChange={setPermission} />
         <TableRefresh busy={loading} refresh={() => void refresh()} />
+        {canWrite && <Button size='sm' className='ms-auto' onClick={() => setCreateOpen(true)}><Plus />创建知识库</Button>}
       </div>
       {loading ? <p role='status' className='text-sm text-muted-foreground'>正在加载知识库…</p> : loadFailed ? <div className='flex items-center gap-2 text-sm text-muted-foreground'><span>无法加载知识库。</span><Button variant='outline' size='sm' onClick={() => void refresh()}><RotateCw className='mr-2 size-4' />重试</Button></div> : items.length ? (
         <Table>
