@@ -8,7 +8,7 @@ import { TableRowActions } from '@/components/table-row-actions'
 import { TableEmptyState } from '@/components/table-empty-state'
 import { StatusBadge } from '@/components/status-badge'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, Plus, X } from 'lucide-react'
+import { Bot, Plus, Search, X } from 'lucide-react'
 import { useId, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { Textarea } from '@/components/ui/textarea'
 import { Input } from '@/components/ui/input'
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { NumberInput } from '@/components/ui/number-input'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { RequiredMark } from '@/components/required-mark'
@@ -220,6 +221,7 @@ function TeamForm({ team, experts, tagOptions, loadingExperts, expertsError, ret
   const term = search.trim().toLocaleLowerCase()
   const candidates = term ? eligible.filter((expert) => !input.members.includes(expert.id) &&
     [expert.name, expert.description, ...expert.tags].some((value) => value.toLocaleLowerCase().includes(term))) : []
+  const validName = Boolean(input.name.trim())
   const validConcurrency = Number.isInteger(input.concurrency) && input.concurrency >= 1 && input.concurrency <= 100
 
   function update<K extends keyof TeamInput>(key: K, value: TeamInput[K]) {
@@ -228,7 +230,7 @@ function TeamForm({ team, experts, tagOptions, loadingExperts, expertsError, ret
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (validConcurrency && input.members.length && !unavailable.length && !loadingExperts && !readOnly && !busy) onSave(input)
+    if (validName && validConcurrency && input.members.length && !unavailable.length && !loadingExperts && !readOnly && !busy) onSave({ ...input, name: input.name.trim() })
   }
 
   return (
@@ -274,11 +276,14 @@ function TeamForm({ team, experts, tagOptions, loadingExperts, expertsError, ret
           {!readOnly && <div className='space-y-2 border-t pt-4'>
             <Field className='min-w-0 gap-1.5'>
               <FieldLabel htmlFor={formId + '-expert-search'}>添加成员专家</FieldLabel>
-              <Input id={formId + '-expert-search'} type='search' maxLength={128} placeholder='搜索专家名称、描述或标签'
-                value={search} onChange={(event) => setSearch(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) event.preventDefault()
-                }} />
+              <InputGroup>
+                <InputGroupInput id={formId + '-expert-search'} type='search' maxLength={128} placeholder='搜索专家名称、描述或标签'
+                  value={search} onChange={(event) => setSearch(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) event.preventDefault()
+                  }} />
+                <InputGroupAddon><Search aria-hidden='true' /></InputGroupAddon>
+              </InputGroup>
             </Field>
             {loadingExperts && term ? <p role='status' className='text-sm text-muted-foreground'>正在搜索专家…</p>
               : candidates.length ? <ItemGroup aria-label='成员专家搜索结果' className='gap-2'>
@@ -297,7 +302,7 @@ function TeamForm({ team, experts, tagOptions, loadingExperts, expertsError, ret
     </ScrollArea>
     <SheetFooter className='shrink-0 flex-row flex-wrap justify-end border-t'>
       <Button type='button' variant='outline' disabled={busy} onClick={onClose}>{readOnly ? '关闭' : '取消'}</Button>
-      {!readOnly && <Button type='submit' form={formId} disabled={busy || unavailable.length > 0 || loadingExperts || input.members.length === 0 || !validConcurrency}>{busy ? '正在保存…' : sharing ? '发布团队版' : team?.status === 'draft' ? '发布个人版' : '保存'}</Button>}
+      {!readOnly && <Button type='submit' form={formId} disabled={busy || unavailable.length > 0 || loadingExperts || input.members.length === 0 || !validName || !validConcurrency}>{busy ? '正在保存…' : sharing ? '发布团队版' : team?.status === 'draft' ? '发布个人版' : '保存'}</Button>}
     </SheetFooter>
     </>
   )
