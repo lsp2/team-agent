@@ -9,7 +9,7 @@ import { TableEmptyState } from '@/components/table-empty-state'
 import { StatusBadge } from '@/components/status-badge'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bot, Plus, Search, X } from 'lucide-react'
-import { useId, useState, type FormEvent } from 'react'
+import { Fragment, useId, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { ScopeBadge } from '@/components/scope-badge'
@@ -24,7 +24,7 @@ import { Field, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { RequiredMark } from '@/components/required-mark'
 import { AgentTagPicker } from '@/features/agents/tag-picker'
-import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from '@/components/ui/item'
+import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemSeparator, ItemTitle } from '@/components/ui/item'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -273,11 +273,14 @@ function TeamForm({ team, experts, tagOptions, loadingExperts, expertsError, ret
                 <span className='text-xs tabular-nums text-muted-foreground'>{input.members.length} 位</span>
               </div>
               <ScrollArea className='min-h-0 flex-1' viewportClassName='p-2 [&>div]:!block'>
-                {input.members.length ? <ItemGroup aria-label='已添加的成员专家' className='divide-y'>
-                  {input.members.map((id) => (
-                    <ExpertItem key={id} expert={expertsById.get(id)} unavailable={!loadingExperts && !eligibleIds.has(id)}
-                      selected disabled={readOnly || busy} loading={loadingExperts}
-                      onAction={() => update('members', input.members.filter((member) => member !== id))} />
+                {input.members.length ? <ItemGroup aria-label='已添加的成员专家'>
+                  {input.members.map((id, index) => (
+                    <Fragment key={id}>
+                      {index > 0 && <ItemSeparator />}
+                      <ExpertItem expert={expertsById.get(id)} unavailable={!loadingExperts && !eligibleIds.has(id)}
+                        selected disabled={readOnly || busy} loading={loadingExperts}
+                        onAction={() => update('members', input.members.filter((member) => member !== id))} />
+                    </Fragment>
                   ))}
                 </ItemGroup> : <MemberEmpty />}
               </ScrollArea>
@@ -299,12 +302,17 @@ function TeamForm({ team, experts, tagOptions, loadingExperts, expertsError, ret
               </div>
               <ScrollArea className='min-h-0 flex-1' viewportClassName='p-2 [&>div]:!block'>
                 {loadingExperts && term ? <MemberEmpty text='正在搜索专家…' />
-                  : candidates.length ? <ItemGroup aria-label='成员专家搜索结果' className='divide-y'>
-                    {candidates.map((expert) => <ExpertItem key={expert.id} expert={expert} disabled={busy || input.members.length >= 100}
-                      onAction={() => {
-                        setInput((current) => current.members.includes(expert.id) || current.members.length >= 100
-                          ? current : { ...current, members: [...current.members, expert.id] })
-                      }} />)}
+                  : candidates.length ? <ItemGroup aria-label='成员专家搜索结果'>
+                    {candidates.map((expert, index) => (
+                      <Fragment key={expert.id}>
+                        {index > 0 && <ItemSeparator />}
+                        <ExpertItem expert={expert} disabled={busy || input.members.length >= 100}
+                          onAction={() => {
+                            setInput((current) => current.members.includes(expert.id) || current.members.length >= 100
+                              ? current : { ...current, members: [...current.members, expert.id] })
+                          }} />
+                      </Fragment>
+                    ))}
                   </ItemGroup> : <MemberEmpty />}
               </ScrollArea>
             </div>}
