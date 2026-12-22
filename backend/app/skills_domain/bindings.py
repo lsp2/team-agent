@@ -28,8 +28,8 @@ def hub_conflict(session, skill, owner_id):
 
 
 def check_hub_publish(session, skill, owner_id):
-    if skill.from_skillhub:
-        raise HTTPException(422, "从 SkillHub 添加的技能不能再次共享")
+    if skill.from_skillhub or skill.shared_from:
+        raise HTTPException(422, "来自 SkillHub 或分享的技能不能再次共享")
     if skill.source == "builtin" or skill.visibility != "private":
         raise HTTPException(422, "仅可共享个人库中的非内置技能")
     return hub_conflict(session, skill, owner_id)

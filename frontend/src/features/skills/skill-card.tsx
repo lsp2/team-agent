@@ -48,10 +48,11 @@ export function SkillCard({ scope, skill, hub, showAdded, busy, canAdd, canShare
           <CardTitle className='flex min-w-0 items-center gap-1.5 leading-snug'>
             <span className='min-w-0 truncate' title={skill.name}>{skill.name}</span>
           </CardTitle>
-          {(skill.is_builtin || (!hub && skill.from_skillhub) || (showAdded && skill.is_added)) && (
+          {(skill.is_builtin || (!hub && (skill.from_skillhub || skill.from_share)) || (showAdded && skill.is_added)) && (
             <div className='flex min-w-0 items-center gap-1.5'>
               {skill.is_builtin && <SkillSourceBadge isBuiltin />}
               {!hub && skill.from_skillhub && <Badge variant='secondary'>来自 SkillHub</Badge>}
+              {!hub && skill.from_share && <Badge variant='secondary'>来自分享</Badge>}
               {showAdded && skill.is_added && <Badge variant='secondary'>已在库中</Badge>}
             </div>
           )}

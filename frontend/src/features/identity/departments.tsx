@@ -181,7 +181,7 @@ function DepartmentDialog({ item, items, managers, pending, close, save }: {
   const [code, setCode] = useState(item?.code ?? '')
   const defaultParentId = items.find(dept => dept.parent_id === null)?.id ?? ''
   const [parentId, setParentId] = useState(item ? (item.parent_id ?? 'none') : defaultParentId)
-  const [managerId, setManagerId] = useState(item?.manager_user_id ?? 'none')
+  const [managerId, setManagerId] = useState(item?.manager_user_id ?? '')
   const allowedParentIds = new Set<string>()
   if (item) {
     const descendants = new Set([item.id])
@@ -199,12 +199,12 @@ function DepartmentDialog({ item, items, managers, pending, close, save }: {
     event.preventDefault()
     save({ name: name.trim(), code: code.trim() || null,
       parent_id: parentId === 'none' ? null : parentId,
-      manager_user_id: managerId === 'none' ? null : managerId })
+      manager_user_id: managerId })
   }
   return <Dialog open onOpenChange={open => { if (!open && !pending) close() }}>
     <DialogContent className='flex max-h-[calc(100dvh-2rem)] flex-col'>
       <DialogHeader><DialogTitle>{item ? '编辑部门' : '新建部门'}</DialogTitle>
-        <DialogDescription>部门负责人和上级部门均可留空。</DialogDescription></DialogHeader>
+        <DialogDescription>部门负责人将成为该部门群的群主。</DialogDescription></DialogHeader>
       <form id='department-form' className='flex min-h-0 flex-col gap-4' onSubmit={submit}>
         <Field className='gap-2'><FieldLabel htmlFor='department-name' className='gap-0'>部门名称<RequiredMark /></FieldLabel>
           <Input id='department-name' value={name} onChange={event => setName(event.target.value)} maxLength={128} required /></Field>
@@ -214,13 +214,13 @@ function DepartmentDialog({ item, items, managers, pending, close, save }: {
           <DepartmentTreeSelect id='department-parent' items={parents} value={parentId}
             onValueChange={setParentId} rootLabel='请选择上级部门' showRoot={false}
             disabled={pending || (!!item && item.parent_id === null)} /></Field>
-        <Field className='gap-2'><FieldLabel htmlFor='department-manager'>部门负责人</FieldLabel>
-          <Select value={managerId} onValueChange={setManagerId}><SelectTrigger id='department-manager' className='w-full'><SelectValue placeholder='不指定负责人' /></SelectTrigger>
-            <SelectContent><SelectItem value='none'>不指定负责人</SelectItem>{managers.map(manager => <SelectItem key={manager.id} value={manager.id}>{manager.display_name} · {manager.username}</SelectItem>)}</SelectContent>
+        <Field className='gap-2'><FieldLabel htmlFor='department-manager' className='gap-0'>部门负责人<RequiredMark /></FieldLabel>
+          <Select value={managerId} onValueChange={setManagerId} required><SelectTrigger id='department-manager' className='w-full'><SelectValue placeholder='请选择负责人' /></SelectTrigger>
+            <SelectContent>{managers.map(manager => <SelectItem key={manager.id} value={manager.id}>{manager.display_name} · {manager.username}</SelectItem>)}</SelectContent>
           </Select></Field>
       </form>
       <DialogFooter><Button type='button' variant='outline' disabled={pending} onClick={close}>取消</Button>
-        <Button type='submit' form='department-form' disabled={pending || !name.trim() || !parentId}>{pending ? '正在保存…' : '保存'}</Button></DialogFooter>
+        <Button type='submit' form='department-form' disabled={pending || !name.trim() || !code.trim() || !parentId || !managerId}>{pending ? '正在保存…' : '保存'}</Button></DialogFooter>
     </DialogContent>
   </Dialog>
 }

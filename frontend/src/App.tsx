@@ -7,6 +7,7 @@ import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/reac
 import { RefreshCw, ShieldAlert } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { AppSidebar } from '@/components/layout/app-sidebar'
+import { Messenger } from '@/features/messenger'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { routePermission } from '@/components/layout/data/sidebar-data'
@@ -262,6 +263,8 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
             </Header>
             <Main>{content()}</Main>
           </SidebarInset>
+          <Messenger scope={scope} userId={session.user_id} canReadAgents={can("agents.read")} canWriteAgents={can("agents.write")}
+            canReadFiles={can("uploads.read")} canWriteFiles={can("uploads.write")} />
         </SidebarProvider>
       </TooltipProvider>
     </LayoutProvider>

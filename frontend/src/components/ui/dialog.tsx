@@ -51,15 +51,25 @@ function DialogContent({
   children,
   showCloseButton = true,
   expandable = false,
+  expanded: controlledExpanded,
+  onExpandedChange,
   overlayClassName,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
   expandable?: boolean
+  expanded?: boolean
+  onExpandedChange?: (expanded: boolean) => void
   overlayClassName?: string
 }) {
-  const [expanded, setExpanded] = React.useState(false)
+  const [internalExpanded, setInternalExpanded] = React.useState(false)
+  const expanded = controlledExpanded ?? internalExpanded
   const fullscreen = expandable && expanded
+  function toggleExpanded() {
+    const next = !expanded
+    if (controlledExpanded === undefined) setInternalExpanded(next)
+    onExpandedChange?.(next)
+  }
 
   return (
     <DialogPortal data-slot='dialog-portal'>
@@ -77,7 +87,7 @@ function DialogContent({
         {expandable && <Button type='button' variant='ghost' size='icon-xs'
           className={cn('absolute top-3', showCloseButton ? 'end-10' : 'end-3')}
           aria-label={fullscreen ? '退出全屏' : '全屏'} title={fullscreen ? '退出全屏' : '全屏'}
-          onClick={() => setExpanded((value) => !value)}>
+          onClick={toggleExpanded}>
           {fullscreen ? <Minimize2 aria-hidden='true' /> : <Maximize2 aria-hidden='true' />}
         </Button>}
         {showCloseButton && (

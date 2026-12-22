@@ -65,7 +65,7 @@ module.exports = {
       name: 'agent-dev-api',
       cwd: path.join(__dirname, 'backend'),
       script: uv || 'uv',
-      args: 'run --frozen --offline uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload',
+      args: 'run --frozen --offline uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload --timeout-graceful-shutdown 5',
       interpreter: 'none',
       env: { UV_PYTHON_INSTALL_DIR: path.join(toolRoot, 'python'), ...env, SKILL_SANDBOX_URL: sandboxUrl, CHAT_PROCESS_ROLE: 'api' },
     },

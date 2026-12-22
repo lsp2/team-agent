@@ -69,6 +69,10 @@ class Database:
                     column["name"] == "copied_from" for column in inspect(connection).get_columns("skills")
                 ):
                     connection.exec_driver_sql("ALTER TABLE skills ADD COLUMN copied_from VARCHAR(32)")
+                if inspect(connection).has_table("skills") and not any(
+                    column["name"] == "shared_from" for column in inspect(connection).get_columns("skills")
+                ):
+                    connection.exec_driver_sql("ALTER TABLE skills ADD COLUMN shared_from VARCHAR(32)")
                 if inspect(connection).has_table("modules"):
                     connection.execute(update(Module).where(Module.id.in_(("skills", "evolution"))).values(stage="已接入"))
                 if engine.dialect.name == "postgresql" and inspect(connection).has_table("identity_users"):
@@ -450,17 +454,16 @@ class Database:
             UPDATE identity_departments d
             SET manager_user_id = (
                 SELECT u.id FROM identity_users u
-                WHERE u.tenant_id = d.tenant_id AND u.role = 'admin'
-                  AND u.enabled = true AND u.deleted_at IS NULL
-                ORDER BY (u.username = 'admin') DESC, u.username
+                WHERE u.tenant_id = d.tenant_id AND u.enabled = true AND u.deleted_at IS NULL
+                ORDER BY (u.role = 'admin') DESC, (u.department_id = d.id) DESC,
+                         (u.username = 'admin') DESC, u.username
                 LIMIT 1
             )
-            WHERE d.parent_id IS NULL AND d.manager_user_id IS NULL
-              AND EXISTS (
+            WHERE d.manager_user_id IS NULL OR NOT EXISTS (
                 SELECT 1 FROM identity_users u
-                WHERE u.tenant_id = d.tenant_id AND u.role = 'admin'
+                WHERE u.id = d.manager_user_id AND u.tenant_id = d.tenant_id
                   AND u.enabled = true AND u.deleted_at IS NULL
-              )
+            )
         """)
 
     @contextmanager

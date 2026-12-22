@@ -38,6 +38,8 @@ from .knowledge import agent_router as agent_knowledge, router as knowledge
 from .knowledge.bm25 import maintain_index
 from .overview import router as overview
 from .local_file_extension.package import router as local_file_package
+from .messenger.routes import router as messenger
+from .messenger.events import maintain_messenger_events
 from .providers import KnowledgeProvider, ModelProvider
 from .runtime_monitor import router as runtimes
 from .personal_files.routes import router as personal_files
@@ -121,7 +123,7 @@ def create_app(config=None, transport=None):
                 async with maintain_chat_queue(app), maintain_collaboration(app):
                     yield
                 return
-            async with (maintain_chat_queue(app), sweep_expired_uploads(app.state.db, app.state.store),
+            async with (maintain_messenger_events(app), maintain_chat_queue(app), sweep_expired_uploads(app.state.db, app.state.store),
                         maintain_index(app.state.db, app.state.store), maintain_automation(app), maintain_collaboration(app), maintain_learning(app)):
                 try:
                     yield
@@ -154,7 +156,7 @@ def create_app(config=None, transport=None):
     async def invalid(request, exc):
         return JSONResponse({"detail": "请求参数无效", "request_id": request.state.request_id}, status_code=422)
 
-    for router in (core, integrations, identity, tenant_directory, user_directory, department_directory, role_directory, audit_events, document_routes, uploads, agents, expert_teams, skills, knowledge, platform, chat, approvals, browser_releases, browser_jobs, data_releases, automation, collaboration, personal_files, evolution, overview, runtimes, local_file_package, custom_connectors):
+    for router in (core, integrations, identity, tenant_directory, user_directory, department_directory, role_directory, audit_events, document_routes, uploads, agents, expert_teams, skills, knowledge, platform, chat, approvals, browser_releases, browser_jobs, data_releases, automation, collaboration, personal_files, evolution, overview, runtimes, local_file_package, custom_connectors, messenger):
         app.include_router(router, prefix="/api/v1")
     app.include_router(agent_knowledge, prefix="/api/v1")
     return app

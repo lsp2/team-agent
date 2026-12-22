@@ -1,0 +1,321 @@
+"""Tenant-scoped department groups, private chats and resource shares."""
+import asyncio
+import json
+from typing import Annotated, Literal
+from uuid import UUID
+
+import anyio
+from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+from app.agents_domain.routes import _db
+from app.identity import Principal, require
+from app.identity.models import Department, User
+from app.identity.http import principal_for_digest, token_digest, token_from_request
+from .access import (active_users, department_path, departments, direct_id, get_user, group_access,
+                     group_members, require_conversation, user_view)
+from .events import publish
+from .models import ConversationRead, DepartmentGuest, DirectConversation, Message, ShareSave
+from .shares import options, prepare_share, save_resource
+
+router = APIRouter(prefix="/messenger", tags=["messenger"])
+Actor = Annotated[Principal, Depends(require())]
+ResourceKind = Literal["agent", "skill", "file"]
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class UserInput(Input):
+    user_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+class ShareInput(Input):
+    kind: ResourceKind
+    resource_id: str = Field(min_length=1, max_length=64)
+    confirm_knowledge: bool = False
+
+
+class SendInput(Input):
+    client_id: UUID
+    text: str = Field(default="", max_length=12000)
+    share: ShareInput | None = None
+
+
+class ReadInput(Input):
+    message_id: int = Field(ge=0)
+
+
+class SaveInput(Input):
+    request_id: UUID | None = None
+    folder_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    new_folder: str | None = Field(default=None, min_length=1, max_length=255)
+
+
+def lock_account(db, actor):
+    if db.scalar(select(User.id).where(User.id == actor.user_id, *active_users(actor.tenant_id)).with_for_update()) is None:
+        raise HTTPException(403, "当前账号已停用或不可用")
+
+
+def message_view(row, saved=False):
+    share = None
+    if row.share_kind:
+        share = {"kind": row.share_kind, "name": row.share_name, "description": row.share_description,
+                 "size": row.share_size, "content_type": row.share_content_type, "saved": saved}
+    return {"id": row.id, "sender_id": row.sender_id, "sender_name": row.sender_name,
+            "text": row.text, "created_at": row.created_at, "share": share}
+
+
+def conversation_metrics(db, actor, ids):
+    if not ids:
+        return {}
+    last_read = func.coalesce(ConversationRead.last_read, 0)
+    query = select(Message.conversation_id, func.max(Message.id),
+                   func.sum(case((and_(Message.id > last_read, Message.sender_id != actor.user_id), 1), else_=0))
+        ).outerjoin(ConversationRead, and_(
+            ConversationRead.tenant_id == actor.tenant_id, ConversationRead.user_id == actor.user_id,
+            ConversationRead.conversation_id == Message.conversation_id,
+        )).where(Message.tenant_id == actor.tenant_id, Message.conversation_id.in_(ids)).group_by(Message.conversation_id)
+    results = {conv: (latest, unread) for conv, latest, unread in db.execute(query)}
+    latest_rows = {row.id: row for row in db.scalars(select(Message).where(
+        Message.tenant_id == actor.tenant_id, Message.id.in_([id_ for id_, _ in results.values()])))}
+    return {conv: {"unread": int(unread or 0), "last": message_view(latest_rows[id_]), "last_id": id_}
+            for conv, (id_, unread) in results.items()}
+
+
+def check_event_session(database, digest):
+    with database.session() as db:
+        principal_for_digest(db, digest)
+
+
+@router.get("/events")
+async def events(request: Request, actor: Actor):
+    hub = getattr(request.app.state, "messenger_events", None)
+    if hub is None:
+        raise HTTPException(503, "消息推送服务暂时不可用")
+    database = _db(request)
+    digest = token_digest(token_from_request(request))
+
+    async def stream():
+        async with hub.subscribe(actor.tenant_id, actor.user_id) as queue:
+            yield "data: " + json.dumps({"kind": "ready" if hub.ready else "disconnected"}) + "\n\n"
+            loop = asyncio.get_running_loop()
+            next_check = loop.time() + 20
+            while True:
+                event = None
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=max(0, next_check - loop.time()))
+                except TimeoutError:
+                    pass
+                if loop.time() >= next_check:
+                    try:
+                        await anyio.to_thread.run_sync(check_event_session, database, digest)
+                    except HTTPException:
+                        return
+                    next_check = loop.time() + 20
+                if event is None:
+                    yield ": keepalive\n\n"
+                else:
+                    yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+@router.get("/conversations")
+def conversations(request: Request, actor: Actor):
+    with _db(request).session() as db:
+        rows = departments(db, actor.tenant_id)
+        groups = [{"id": "group:" + id_, "kind": "group", "name": department_path(rows, id_),
+                   "manager_id": rows[id_].manager_user_id} for id_ in group_access(db, actor, rows)]
+        directs = db.scalars(select(DirectConversation).where(DirectConversation.tenant_id == actor.tenant_id,
+            or_(DirectConversation.user_a == actor.user_id, DirectConversation.user_b == actor.user_id))).all()
+        peers = {row.user_b if row.user_a == actor.user_id else row.user_a for row in directs}
+        users = {user.id: user for user in db.scalars(select(User).where(User.tenant_id == actor.tenant_id, User.id.in_(peers)))}
+        private = []
+        for row in directs:
+            peer = users.get(row.user_b if row.user_a == actor.user_id else row.user_a)
+            if peer is not None:
+                private.append({"id": "direct:" + row.id, "kind": "direct", "name": peer.display_name,
+                                "peer_id": peer.id, "active": peer.enabled and peer.deleted_at is None})
+        metrics = conversation_metrics(db, actor, [row["id"] for row in [*groups, *private]])
+        for row in [*groups, *private]:
+            row.update(metrics.get(row["id"], {"unread": 0, "last": None, "last_id": 0}))
+        groups.sort(key=lambda row: (row["name"].count("-"), row["name"]))
+        private.sort(key=lambda row: (-row["last_id"], row["name"]))
+        return {"items": groups + private, "unread": sum(row["unread"] for row in groups + private)}
+
+
+@router.get("/users")
+def users(request: Request, actor: Actor, q: Annotated[str, Query(max_length=128)] = ""):
+    with _db(request).session() as db:
+        query = select(User).where(*active_users(actor.tenant_id), User.id != actor.user_id)
+        if term := q.strip():
+            query = query.where(or_(User.display_name.icontains(term, autoescape=True), User.username.icontains(term, autoescape=True)))
+        rows = departments(db, actor.tenant_id)
+        return {"items": [user_view(user, rows) for user in db.scalars(query.order_by(User.display_name, User.id).limit(50))]}
+
+
+@router.post("/direct")
+def start_direct(payload: UserInput, request: Request, actor: Actor):
+    if payload.user_id == actor.user_id:
+        raise HTTPException(422, "不能与自己建立私聊")
+    with _db(request).session() as db, db.begin():
+        peer = get_user(db, actor, payload.user_id)
+        id_ = direct_id(actor.tenant_id, actor.user_id, peer.id)
+        first, second = sorted((actor.user_id, peer.id))
+        insert = pg_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
+        result = db.execute(insert(DirectConversation).values(id=id_, tenant_id=actor.tenant_id, user_a=first, user_b=second)
+                            .on_conflict_do_nothing(index_elements=["id"]))
+        if result.rowcount:
+            publish(db, actor.tenant_id, "conversations", users=(first, second))
+        return {"id": "direct:" + id_}
+
+
+@router.get("/conversations/{conversation_id}/members")
+def members(conversation_id: str, request: Request, actor: Actor):
+    with _db(request).session() as db:
+        group = require_conversation(db, actor, conversation_id)
+        if not isinstance(group, Department):
+            raise HTTPException(422, "仅部门群支持群成员管理")
+        rows = departments(db, actor.tenant_id)
+        items = [{**user_view(user, rows), "temporary": guest, "owner": user.id == group.manager_user_id}
+                 for user, guest in group_members(db, actor, group)]
+        items.sort(key=lambda user: (not user["owner"], user["display_name"]))
+        return {"items": items, "can_manage": actor.user_id == group.manager_user_id}
+
+
+@router.post("/conversations/{conversation_id}/members", status_code=204)
+def add_member(conversation_id: str, payload: UserInput, request: Request, actor: Actor):
+    with _db(request).session() as db, db.begin():
+        group = require_conversation(db, actor, conversation_id, lock=True)
+        if not isinstance(group, Department) or group.manager_user_id != actor.user_id:
+            raise HTTPException(403, "只有群主可添加临时成员")
+        user = get_user(db, actor, payload.user_id)
+        if any(member.id == user.id for member, _ in group_members(db, actor, group)):
+            return
+        db.add(DepartmentGuest(department_id=group.id, user_id=user.id, tenant_id=actor.tenant_id))
+        publish(db, actor.tenant_id, "membership", conversation_id=conversation_id, users=(user.id,))
+
+
+@router.delete("/conversations/{conversation_id}/members/{user_id}", status_code=204)
+def remove_member(conversation_id: str, user_id: str, request: Request, actor: Actor):
+    with _db(request).session() as db, db.begin():
+        group = require_conversation(db, actor, conversation_id, lock=True)
+        if not isinstance(group, Department) or group.manager_user_id != actor.user_id:
+            raise HTTPException(403, "只有群主可移除临时成员")
+        guest = db.get(DepartmentGuest, (group.id, user_id))
+        if guest is None or guest.tenant_id != actor.tenant_id:
+            raise HTTPException(422, "只能移除临时成员")
+        db.delete(guest)
+        publish(db, actor.tenant_id, "membership", conversation_id=conversation_id, users=(user_id,))
+
+
+@router.get("/conversations/{conversation_id}/messages")
+def messages(conversation_id: str, request: Request, actor: Actor, before: int | None = Query(default=None, ge=1),
+             limit: int = Query(default=50, ge=1, le=100)):
+    with _db(request).session() as db:
+        require_conversation(db, actor, conversation_id)
+        stmt = select(Message).where(Message.tenant_id == actor.tenant_id, Message.conversation_id == conversation_id)
+        if before is not None:
+            stmt = stmt.where(Message.id < before)
+        rows = db.scalars(stmt.order_by(Message.id.desc()).limit(limit + 1)).all()
+        items = rows[:limit]
+        saved = set(db.scalars(select(ShareSave.message_id).where(ShareSave.user_id == actor.user_id,
+                                                                  ShareSave.message_id.in_([row.id for row in items]))))
+        return {"items": [message_view(row, row.id in saved) for row in reversed(items)],
+                "before": items[-1].id if len(rows) > limit else None}
+
+
+def cleanup_object(request, key):
+    if key:
+        try:
+            store = request.app.state.store
+            store._client.remove_object(store.bucket, key)
+        except Exception:
+            # Retain the original database or storage failure.
+            pass
+
+
+@router.post("/conversations/{conversation_id}/messages", status_code=201)
+def send_message(conversation_id: str, payload: SendInput, request: Request, actor: Actor):
+    text = payload.text.strip()
+    if not text and payload.share is None:
+        raise HTTPException(422, "请输入消息或选择分享资源")
+    key = None
+    try:
+        with _db(request).session() as db, db.begin():
+            lock_account(db, actor)
+            conversation = require_conversation(db, actor, conversation_id)
+            if isinstance(conversation, DirectConversation):
+                get_user(db, actor, conversation.user_b if conversation.user_a == actor.user_id else conversation.user_a)
+            existing = db.scalar(select(Message).where(Message.tenant_id == actor.tenant_id,
+                Message.sender_id == actor.user_id, Message.client_id == str(payload.client_id)))
+            if existing is not None:
+                if existing.conversation_id != conversation_id:
+                    raise HTTPException(409, "消息请求标识已使用")
+                return message_view(existing)
+            row = Message(tenant_id=actor.tenant_id, conversation_id=conversation_id, sender_id=actor.user_id,
+                          sender_name=actor.display_name, client_id=str(payload.client_id), text=text)
+            db.add(row)
+            db.flush()
+            if payload.share:
+                key = prepare_share(db, request, actor, row, payload.share)
+            # Do not hold the group lock during a large object copy; recheck membership before commit.
+            require_conversation(db, actor, conversation_id, lock=True)
+            publish(db, actor.tenant_id, "message", conversation_id=conversation_id)
+            return message_view(row)
+    except Exception:
+        cleanup_object(request, key)
+        raise
+
+
+@router.post("/conversations/{conversation_id}/read", status_code=204)
+def mark_read(conversation_id: str, payload: ReadInput, request: Request, actor: Actor):
+    with _db(request).session() as db, db.begin():
+        lock_account(db, actor)
+        require_conversation(db, actor, conversation_id)
+        last = db.scalar(select(func.max(Message.id)).where(Message.tenant_id == actor.tenant_id,
+                                                             Message.conversation_id == conversation_id)) or 0
+        id_ = min(last, payload.message_id)
+        row = db.get(ConversationRead, (actor.tenant_id, actor.user_id, conversation_id))
+        if row is None:
+            db.add(ConversationRead(tenant_id=actor.tenant_id, user_id=actor.user_id, conversation_id=conversation_id, last_read=id_))
+            publish(db, actor.tenant_id, "read", users=(actor.user_id,))
+        elif id_ > row.last_read:
+            row.last_read = id_
+            publish(db, actor.tenant_id, "read", users=(actor.user_id,))
+
+
+@router.get("/share-options")
+def share_options(request: Request, actor: Actor, kind: ResourceKind, q: Annotated[str, Query(max_length=255)] = ""):
+    if not q.strip():
+        return {"items": []}
+    with _db(request).session() as db:
+        return {"items": options(db, actor, kind, q.strip())}
+
+
+@router.post("/messages/{message_id}/save")
+def save_message_share(message_id: int, payload: SaveInput, request: Request, actor: Actor):
+    key = None
+    try:
+        with _db(request).session() as db, db.begin():
+            lock_account(db, actor)
+            row = db.scalar(select(Message).where(Message.id == message_id, Message.tenant_id == actor.tenant_id))
+            if row is None or row.share_kind is None:
+                raise HTTPException(404, "分享资源不存在")
+            require_conversation(db, actor, row.conversation_id)
+            if row.sender_id == actor.user_id:
+                raise HTTPException(422, "此资源由你分享")
+            result, key = save_resource(db, request, actor, row, payload.folder_id, payload.new_folder,
+                                        str(payload.request_id) if payload.request_id else None)
+            require_conversation(db, actor, row.conversation_id, lock=True)
+            return result
+    except Exception:
+        cleanup_object(request, key)
+        raise

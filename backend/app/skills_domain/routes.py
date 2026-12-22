@@ -189,7 +189,7 @@ def _skill_summary(row: SkillRecord, principal: Principal, bound_agents: int, cr
         creator = identity_from_principal(principal)
     return SkillSummary(id=row.id, name=row.name, description=row.description,
                         source="team" if row.visibility == "team" else "personal",
-                        is_builtin=row.source == "builtin", from_skillhub=row.from_skillhub, is_added=added,
+                        is_builtin=row.source == "builtin", from_skillhub=row.from_skillhub, from_share=bool(row.shared_from), is_added=added,
                         can_delete=_can_delete(row, principal), owner_id=row.owner_id, used=bound_agents > 0,
                         bound_agents=bound_agents,
                         creator=creator, creator_username=(creator.username or None) if creator else None,

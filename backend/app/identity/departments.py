@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from .audit import record
+from app.messenger.events import publish as publish_messenger
 from .governance import manages_identity
 from .http import DatabaseSession, Principal, require
 from .models import Department, User
@@ -20,7 +21,7 @@ class DepartmentFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=128)
     code: str = Field(min_length=1, max_length=64)
-    manager_user_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    manager_user_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     parent_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
 
 
@@ -95,10 +96,10 @@ def validate_refs(db: DatabaseSession, actor: Principal, parent_id: str | None, 
         Department.tenant_id == actor.tenant_id, Department.id == parent_id,
     )) is None:
         raise HTTPException(422, "上级部门不存在")
-    if manager_id and db.scalar(select(User.id).where(
+    if not manager_id or db.scalar(select(User.id).where(
         User.tenant_id == actor.tenant_id, User.id == manager_id,
         User.deleted_at.is_(None), User.enabled.is_(True),
-    )) is None:
+    ).with_for_update()) is None:
         raise HTTPException(422, "部门负责人不存在或已停用")
 
 
@@ -153,6 +154,7 @@ def create_department(payload: DepartmentFields, request: Request,
                target_id=row.id, target_name=name,
                changes={"parent_id": row.parent_id, "code": row.code, "manager_user_id": row.manager_user_id})
         result = next(item for item in make_views(db, rows_for(db, actor.tenant_id), actor.tenant_id) if item.id == row.id)
+        publish_messenger(db, actor.tenant_id, "membership")
         db.commit()
         return result
     except IntegrityError:
@@ -174,7 +176,7 @@ def update_department(department_id: str, payload: DepartmentEdit, request: Requ
         raise HTTPException(422, "默认部门不能修改上级部门")
     if parent_id is None and row.parent_id is not None:
         raise HTTPException(422, "新部门必须选择上级部门")
-    manager_id = payload.manager_user_id if payload.manager_user_id is not None else row.manager_user_id
+    manager_id = payload.manager_user_id if "manager_user_id" in payload.model_fields_set else row.manager_user_id
     validate_refs(db, actor, parent_id, manager_id)
     if parent_id == row.id:
         raise HTTPException(422, "部门不能设为自己的上级")
@@ -199,11 +201,12 @@ def update_department(department_id: str, payload: DepartmentEdit, request: Requ
     if payload.name is not None: row.name = name
     if payload.code is not None: row.code = code
     if payload.parent_id is not None: row.parent_id = payload.parent_id
-    if payload.manager_user_id is not None: row.manager_user_id = payload.manager_user_id
+    row.manager_user_id = manager_id
     record(db, request, action="department.update", kind="变更", target_type="department",
            target_id=row.id, target_name=row.name, changes={"from": old, "to": {
                "name": row.name, "code": row.code, "parent_id": row.parent_id, "manager_user_id": row.manager_user_id}})
     result = next(item for item in make_views(db, rows_for(db, actor.tenant_id), actor.tenant_id) if item.id == row.id)
+    publish_messenger(db, actor.tenant_id, "membership")
     db.commit()
     return result
 
@@ -229,4 +232,5 @@ def delete_department(department_id: str, request: Request, actor: UserStatusPri
     record(db, request, action="department.delete", kind="删除", target_type="department",
            target_id=row.id, target_name=row.name, changes={"parent_id": row.parent_id, "code": row.code})
     db.delete(row)
+    publish_messenger(db, actor.tenant_id, "membership")
     db.commit()

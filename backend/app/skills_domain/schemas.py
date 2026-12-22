@@ -34,6 +34,7 @@ class SkillSummary(Payload):
     source: Literal["personal", "team"]
     is_builtin: bool
     from_skillhub: bool = False
+    from_share: bool = False
     is_added: bool = False
     can_delete: bool = False
     owner_id: str
