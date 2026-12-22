@@ -1,5 +1,5 @@
 import { Fragment, useState } from 'react'
-import { Bot, Plus, Search, X } from 'lucide-react'
+import { Plus, Search, X } from 'lucide-react'
 import { ResourceCreator } from '@/components/username-avatar'
 import { RequiredMark } from '@/components/required-mark'
 import { ScopeBadge } from '@/components/scope-badge'
@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { FieldLegend, FieldSet } from '@/components/ui/field'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
-import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemSeparator, ItemTitle } from '@/components/ui/item'
+import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemSeparator, ItemTitle } from '@/components/ui/item'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import type { UserIdentity } from '@/components/user-display'
 
@@ -124,7 +124,6 @@ function ExpertItem({ expert, fallbackName, selected = false, unavailable = fals
 }) {
   return (
     <Item role='listitem' size='sm' className='min-w-0 flex-nowrap items-start gap-2 rounded-none px-2 py-2.5'>
-      <ItemMedia variant='icon' aria-hidden='true'><Bot /></ItemMedia>
       <ItemContent className='min-w-0'>
         <ItemTitle className='max-w-full flex-wrap break-words'>
           {expert?.name ?? fallbackName ?? (loading ? '正在加载成员…' : '当前不可见的成员')}
