@@ -384,7 +384,7 @@ export function PersonalFilesPage({ selectedFolder, writable, canAddToKnowledge 
           </div>}
         </div>
         <ScrollArea className='min-h-0 flex-1' viewportClassName='p-1.5 [&>div]:!block'>
-          <div className='p-2'>
+          <div className='space-y-3 p-2'>
             <Table aria-label='当前目录内容' aria-busy={listing.isFetching}>
               <TableHeader><TableRow>
                 <TableHead className='w-10'>
