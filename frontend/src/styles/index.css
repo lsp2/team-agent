@@ -62,3 +62,41 @@
 .workspace-grid .handsontable .htCore {
   border: 0 !important;
 }
+
+/* Login artwork uses only lightweight CSS gradients and geometry. */
+.login-backdrop {
+  background-color: #f7f9fc;
+  background-image:
+    radial-gradient(ellipse at 8% 12%, #e6efff 0%, transparent 46%),
+    radial-gradient(ellipse at 94% 88%, #e2f1ef 0%, transparent 45%),
+    linear-gradient(145deg, #f9fbff 10%, #ffffff 52%, #f5f8fc 100%);
+}
+
+.login-backdrop::before,
+.login-backdrop::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: 50%;
+  aspect-ratio: 1;
+  border: 1px solid rgba(63, 93, 161, 0.1);
+}
+
+.login-backdrop::before {
+  width: clamp(24rem, 55vw, 58rem);
+  left: -18%;
+  top: -32%;
+  box-shadow:
+    0 0 0 3.5rem rgba(255, 255, 255, 0.24),
+    0 0 0 7rem rgba(255, 255, 255, 0.19);
+}
+
+.login-backdrop::after {
+  width: clamp(22rem, 48vw, 52rem);
+  right: -17%;
+  bottom: -34%;
+  box-shadow:
+    0 0 0 3rem rgba(255, 255, 255, 0.29),
+    0 0 0 6rem rgba(255, 255, 255, 0.19);
+}
