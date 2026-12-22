@@ -133,10 +133,9 @@ export function DepartmentManagement({ sessionClient, canEdit }: { sessionClient
     onError: error => toast.error('删除部门失败', { description: error.message }),
   })
   return <section className='flex min-w-0 flex-col gap-4'>
-    <div className='flex items-center justify-between gap-3'>
-      <p className='text-sm text-muted-foreground'>按层级管理部门，用户和负责人均从当前租户中选择。</p>
-      {canEdit && <Button size='sm' onClick={() => setEditing('new')}><Plus /> 新建部门</Button>}
-    </div>
+    {canEdit && <div className='flex items-center justify-end gap-2'>
+      <Button size='sm' onClick={() => setEditing('new')}><Plus /> 新建部门</Button>
+    </div>}
     {departments.error && <Alert variant='destructive'><AlertDescription>{departments.error.message}</AlertDescription></Alert>}
     {departments.isPending ? <p role='status' className='text-sm text-muted-foreground'>正在加载部门…</p> :
       items.length ? <Table aria-label='部门管理'>

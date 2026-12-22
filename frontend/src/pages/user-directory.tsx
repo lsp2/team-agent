@@ -144,18 +144,7 @@ export function UserDirectoryPage({ session, sessionClient }: {
   }
 
   return (
-    <section className='flex min-w-0 flex-col gap-4' aria-labelledby='user-directory-title'>
-      <div className='flex flex-wrap items-center justify-between gap-3 border-b pb-3'>
-        <div>
-          <h2 id='user-directory-title' className='text-sm font-semibold'>用户管理</h2>
-        </div>
-        <div className='flex items-center gap-2'>
-          <Button ref={createButton} size='sm' disabled={!ready || !assignableRoles.length} onClick={() => setEditor({ kind: 'create' })}>
-            <Plus /> 新建用户
-          </Button>
-        </div>
-      </div>
-
+    <section className='flex min-w-0 flex-col gap-4' aria-label='用户管理'>
       <div className='flex flex-wrap items-center gap-2'>
         <div className='w-36'>
           <DepartmentTreeSelect items={departments.data?.items ?? []} value={department} rootLabel='全部部门' size='sm'
@@ -166,6 +155,9 @@ export function UserDirectoryPage({ session, sessionClient }: {
         <TableFilter label='账号状态' allLabel='全部状态' options={{ enabled: '已启用', disabled: '已停用' }} value={enabled}
           onChange={value => { setEnabled(value); setCursors(['']) }} />
         <TableRefresh busy={directory.isFetching || roles.isFetching || filterRoles.isFetching || departments.isFetching} refresh={refresh} />
+        <Button ref={createButton} size='sm' className='ml-auto' disabled={!ready || !assignableRoles.length} onClick={() => setEditor({ kind: 'create' })}>
+          <Plus /> 新建用户
+        </Button>
       </div>
 
       {failure && <Alert variant='destructive'><AlertDescription>{failure.message}</AlertDescription></Alert>}
