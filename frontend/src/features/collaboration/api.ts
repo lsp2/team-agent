@@ -1,4 +1,5 @@
 import type { UserIdentity } from '@/components/user-display'
+import type { AgentMemberCandidate } from '@/features/agents/member-picker'
 import { platformRequest } from '@/features/platform/api'
 
 export type Definition = {
@@ -46,7 +47,7 @@ export type Board = {
 export type BoardLane = 'triage' | 'queued' | 'running' | 'completed'
 
 export type Options = {
-  agents: { id: string; name: string; description: string }[]
+  agents: AgentMemberCandidate[]
   teams: { id: string; name: string; members: string[] }[]
   max_parallel: number
 }

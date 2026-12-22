@@ -15,7 +15,7 @@ from .chat import agent_access
 from .db import Base
 from .expert_teams import Team, _accessible, _status
 from .identity.audit import record
-from .identity.creator_names import identity_from_principal
+from .identity.creator_names import identities_by_id, identity_from_principal
 from .sharing import pending_requests
 
 router = APIRouter(prefix="/collaboration", tags=["collaboration"])
@@ -202,8 +202,13 @@ def options(request: Request, actor: Reader):
     with _db(request).session() as db:
         agents = candidates(db, actor)
         teams = published_teams(db, actor)
+        creators = identities_by_id(db, actor.tenant_id, (agent.owner_id for agent in agents.values()))
         return {
-            "agents": [{"id": agent.id, "name": agent.name, "description": agent.description} for agent in agents.values()],
+            "agents": [{"id": agent.id, "name": agent.name, "description": agent.description,
+                        "visibility": agent.visibility, "tags": agent.tags or [],
+                        "creator": creators[agent.owner_id].model_dump() if agent.owner_id in creators else None,
+                        "creator_username": creators[agent.owner_id].username if agent.owner_id in creators else None}
+                       for agent in agents.values()],
             "teams": [{"id": team.id, "name": team.definition["name"], "members": team.definition["members"]}
                       for team in teams.values() if team.definition.get("members") and
                       all(id_ in agents for id_ in team.definition["members"])],

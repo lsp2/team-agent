@@ -13,7 +13,7 @@ from app.collaboration import Board, router, step
 from app.collaboration_worker import claim, execute, parse_plan, save_step_result
 from app.expert_teams import Team, router as teams
 from app.identity import get_principal
-from app.identity.models import Role, Tenant, User
+from app.identity.models import Department, Role, Tenant, User
 from test_platform_providers import make_client
 
 PATH = "/api/v1/collaboration"
@@ -21,6 +21,7 @@ PATH = "/api/v1/collaboration"
 
 def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path):
     app, _, engine = make_client(tmp_path)
+    Department.__table__.create(engine)
     Board.__table__.create(engine)
     Team.__table__.create(engine)
     app.include_router(router, prefix="/api/v1")
@@ -37,8 +38,9 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
     with app.state.db.session() as db:
         db.add(Tenant(id="tenant-a", name="测试"))
         db.add(Role(tenant_id="tenant-a", slug="owner", permissions=["agents.read", "agents.write"]))
+        db.add(Department(id="department-a", tenant_id="tenant-a", name="测试部门", code="test"))
         db.add(User(id="owner", tenant_id="tenant-a", username="owner", display_name="测试",
-                    password_hash="fixture", role="owner"))
+                    password_hash="fixture", role="owner", department_id="department-a"))
         db.commit()
 
     calls = []
@@ -94,7 +96,12 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
             team_response = api.post("/api/v1/expert-teams", json={"name": "测试专家团", "concurrency": 2, "members": list(agents.values())})
             assert team_response.status_code == 201, team_response.text
             team = team_response.json()["id"]
-            assert api.get(PATH + "/options").json()["teams"][0]["id"] == team
+            options = api.get(PATH + "/options").json()
+            assert options["teams"][0]["id"] == team
+            candidate = next(item for item in options["agents"] if item["id"] == agents["specialist"])
+            assert candidate["tags"] == []
+            assert candidate["visibility"] == "private"
+            assert candidate["creator"]["display_name"] == "测试"
             assert api.get(PATH + "/options", headers={"x-test-user": "reader"}).json()["teams"] == []
 
             payload = dict(name="协作任务", max_parallel=2, team_id=team, agent_ids=[], coordinator_id=agents["coordinator"],

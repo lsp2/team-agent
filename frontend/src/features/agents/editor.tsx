@@ -5,6 +5,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { RequiredMark } from '@/components/required-mark'
+import { ConfigurationStepper } from '@/components/configuration-stepper'
 import { CapabilityCard } from './capability-card'
 import { Input } from '@/components/ui/input'
 import { Field, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
@@ -17,7 +18,6 @@ import { AgentTagPicker } from './tag-picker'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { cn } from '@/lib/utils'
 import { LEGACY_DELIVERY_ID, TOOLSETS } from './toolsets'
 import { agentApi, AgentRequestError, isTemplate, type AgentDetail, type AgentInput, type Visibility } from './api'
 
@@ -77,7 +77,6 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
 }) {
   const [input, setInput] = useState(() => initialInput(detail, newVisibility, copying))
   const [step, setStep] = useState<EditorStep>('general')
-  const stepIndex = editorSteps.findIndex((item) => item.id === step)
   const providers = useQuery({
     queryKey: ['agent-model-providers'], queryFn: agentApi.modelProviders, enabled: step === 'model', staleTime: 0,
   })
@@ -149,30 +148,7 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
   return (
     <>
     <form id={formId} noValidate className='flex min-h-0 flex-1 flex-col' onSubmit={(event: FormEvent) => { event.preventDefault(); save() }}>
-      <nav aria-label='智能体配置步骤' className='shrink-0 px-4 pt-4 pb-2'>
-        <ol className='grid grid-cols-4 gap-2'>
-          {editorSteps.map((item, index) => {
-            const active = step === item.id
-            const labelId = formId + '-step-' + item.id
-            return (
-              <li key={item.id} className='relative flex min-w-0 flex-col items-center gap-2 text-center'>
-                <Button type='button' variant={index <= stepIndex ? 'default' : 'outline'} size='icon'
-                  className={cn('relative z-10 rounded-full', active && 'ring-2 ring-ring ring-offset-2 ring-offset-background')}
-                  aria-current={active ? 'step' : undefined} aria-labelledby={labelId} onClick={() => setStep(item.id)}>
-                  <item.icon aria-hidden='true' />
-                </Button>
-                {index < editorSteps.length - 1 && (
-                  <Separator className={cn('absolute left-[calc(50%+1.25rem)] right-[calc(-50%+0.75rem)] top-[1.0625rem] rounded-full data-[orientation=horizontal]:h-0.5 data-[orientation=horizontal]:w-auto',
-                    index < stepIndex ? 'bg-primary' : 'bg-muted')} />
-                )}
-                <span id={labelId} className={cn('text-sm font-semibold', !active && 'text-muted-foreground')}>
-                  {item.title}
-                </span>
-              </li>
-            )
-          })}
-        </ol>
-      </nav>
+      <ConfigurationStepper id={formId} label='智能体配置步骤' steps={editorSteps} step={step} onChange={setStep} />
 
       <section className='flex min-h-0 flex-1' aria-labelledby={formId + '-step-' + step}>
         {step === 'general' && (
