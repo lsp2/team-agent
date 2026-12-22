@@ -1,4 +1,4 @@
-import { CircleAlert, CircleStop, FileText, GitFork, Loader2, MessageCircleDashed, RefreshCcw } from 'lucide-react'
+import { CircleAlert, CircleStop, FileText, GitFork, MessageCircleDashed, RefreshCcw } from 'lucide-react'
 import { Fragment, useState } from 'react'
 import { Streamdown } from 'streamdown'
 import { code } from '@streamdown/code'
@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Bubble, BubbleContent } from '@/components/ui/bubble'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { Message, MessageContent, MessageFooter } from '@/components/ui/message'
 import {
@@ -46,8 +47,13 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
   return (
     <div className='min-h-0 flex-1'>
       {loading ? (
-        <div role='status' aria-label='正在加载会话' className='grid h-full place-content-center'>
-          <Loader2 className='size-5 animate-spin text-muted-foreground' />
+        <div role='status' aria-label='正在加载会话' className='mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-6'>
+          <Message align='end'><MessageContent><Bubble align='end' variant='muted'><BubbleContent>
+            <Skeleton className='h-4 w-40 max-w-full' />
+          </BubbleContent></Bubble></MessageContent></Message>
+          <Message><MessageContent><div className='space-y-2'>
+            <Skeleton className='h-4 w-3/4' /><Skeleton className='h-4 w-2/3' /><Skeleton className='h-4 w-1/2' />
+          </div></MessageContent></Message>
         </div>
       ) : !turns.length ? (
         <Empty className='h-full border-0'>

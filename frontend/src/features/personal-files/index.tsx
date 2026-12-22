@@ -311,19 +311,22 @@ export function PersonalFilesPage({ selectedFolder, writable, canAddToKnowledge 
         preview ? 'lg:h-[calc(100dvh-5rem)]' : 'md:h-[calc(100dvh-5rem)]')}>
       <aside className='flex min-h-0 min-w-0 flex-col border-b md:border-b-0 md:border-r' aria-label='目录'>
         <h2 className='shrink-0 border-b px-4 py-3 text-sm font-semibold'>文件夹</h2>
-        {folders.isPending ? <Skeleton className='m-3 h-12' /> :
-          <ScrollArea className='min-h-0 flex-1' viewportClassName='p-1.5 [&>div]:!block'>
-            <SidebarMenu aria-label='文件夹目录树'>
-              <SidebarMenuItem {...dropProps(null)}>
-                <SidebarMenuButton type='button' isActive={!parent || dropTarget === ROOT}
-                  aria-current={!parent ? 'location' : undefined} onClick={() => openFolder(null)}>
-                  <Home />
-                  <span>根目录</span>
-                </SidebarMenuButton>
+        <ScrollArea className='min-h-0 flex-1' viewportClassName='p-1.5 [&>div]:!block'>
+          <SidebarMenu aria-label='文件夹目录树'>
+            <SidebarMenuItem {...dropProps(null)}>
+              <SidebarMenuButton type='button' isActive={!parent || dropTarget === ROOT}
+                aria-current={!parent ? 'location' : undefined} onClick={() => openFolder(null)}>
+                <Home />
+                <span>根目录</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+            {folders.isPending ? Array.from({ length: 3 }, (_, index) => (
+              <SidebarMenuItem key={index} className='flex h-8 items-center gap-2 px-2'>
+                <Skeleton className='size-4' /><Skeleton className='h-4 w-24' />
               </SidebarMenuItem>
-              {renderTree(ROOT)}
-            </SidebarMenu>
-          </ScrollArea>}
+            )) : renderTree(ROOT)}
+          </SidebarMenu>
+        </ScrollArea>
       </aside>
       <div className={cn('grid min-h-0 min-w-0 grid-cols-1', preview && 'lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]')}>
       <section className={cn('flex min-h-0 min-w-0 flex-col', dropTarget === (parent ?? ROOT) && 'bg-accent/30')}
@@ -382,63 +385,69 @@ export function PersonalFilesPage({ selectedFolder, writable, canAddToKnowledge 
         </div>
         <ScrollArea className='min-h-0 flex-1' viewportClassName='p-1.5 [&>div]:!block'>
           <div className='p-2'>
-            {listing.isPending ? <Skeleton className='h-24' />
-              : listing.isError && !items.length ? <Button variant='outline' onClick={refresh}>重新加载目录</Button>
-                : !items.length ? <TableEmptyState /> :
-                  <Table aria-label='当前目录内容'>
-                    <TableHeader><TableRow>
-                      <TableHead className='w-10'>
-                        <Checkbox aria-label='全选已加载项目' title={'全选已加载项目（最多 ' + MAX_SELECTION + ' 项）'}
-                          checked={allChecked || (selectedRows > 0 ? 'indeterminate' : false)}
-                          disabled={busy || (selection.length >= MAX_SELECTION && selectedRows === 0)}
-                          onCheckedChange={toggleAllRows} />
-                      </TableHead>
-                      <TableHead>名称</TableHead><TableHead>修改时间</TableHead><TableHead>大小</TableHead><TableHead className='w-12 text-right'>操作</TableHead>
-                    </TableRow></TableHeader>
-                    <TableBody>{items.map((item) => {
-                      const checked = selectedIds.has(item.id)
-                      const isFolder = item.kind === 'folder'
-                      const location = query && item.parent_id !== parent
-                        ? folderChain(byId, item.parent_id).slice(path.length).map((folder) => folder.name).join(' / ')
-                        : ''
-                      return (
-                        <ContextMenu key={item.id}>
-                          <ContextMenuTrigger asChild>
-                            <TableRow className={cn('cursor-default', checked && 'bg-muted',
-                              isFolder && dropTarget === item.id && 'bg-accent')}
-                              {...(isFolder ? dropProps(item.id) : {})}
-                              draggable={writable && !busy} onDragStart={(event) => dragStart(event, item)} onDragEnd={dragEnd}>
-                              <TableCell>
-                                <Checkbox aria-label={'选择 ' + item.name} checked={checked}
-                                  disabled={!checked && selection.length >= MAX_SELECTION}
-                                  onCheckedChange={() => toggleSelection(item.id)} />
-                              </TableCell>
-                              <TableCell className='w-full min-w-36'>
-                                <a href={isFolder ? '#' + folderPath(item.id).slice(1) : personalFiles.download(item.id)}
-                                  title={item.name} className='inline-flex max-w-full items-center gap-2 hover:underline'
-                                  draggable={false} onClick={isFolder ? undefined : (event) => {
-                                    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
-                                    event.preventDefault()
-                                    setPreviewed(item)
-                                  }}>
-                                  {isFolder ? <Folder className='size-4 shrink-0 text-blue-500' /> : <FileTypeIcon file={item} />}
-                                  <span className='min-w-0 break-all'>{item.name}</span>
-                                </a>
-                                {location && <div className='break-words text-xs text-muted-foreground' title={location}>{location}</div>}
-                              </TableCell>
-                              <TableCell className='whitespace-nowrap tabular-nums'>{formatTableDate(item.updated_at)}</TableCell>
-                              <TableCell className='whitespace-nowrap text-muted-foreground'>{fileSize(item.size)}</TableCell>
-                              <TableCell onClick={(event) => event.stopPropagation()}><EntryMenu item={item} writable={writable} onEdit={setOperation} onAddToKnowledge={openKnowledgeDialog} /></TableCell>
-                            </TableRow>
-                          </ContextMenuTrigger>
-                          <ContextMenuContent>
-                            <EntryMenuItems item={item} writable={writable} onEdit={setOperation}
-                              onAddToKnowledge={openKnowledgeDialog} MenuItem={ContextMenuItem} />
-                          </ContextMenuContent>
-                        </ContextMenu>
-                      )
-                    })}</TableBody>
-                  </Table>}
+            <Table aria-label='当前目录内容' aria-busy={listing.isFetching}>
+              <TableHeader><TableRow>
+                <TableHead className='w-10'>
+                  <Checkbox aria-label='全选已加载项目' title={'全选已加载项目（最多 ' + MAX_SELECTION + ' 项）'}
+                    checked={allChecked || (selectedRows > 0 ? 'indeterminate' : false)}
+                    disabled={listing.isPending || !items.length || busy || (selection.length >= MAX_SELECTION && selectedRows === 0)}
+                    onCheckedChange={toggleAllRows} />
+                </TableHead>
+                <TableHead>名称</TableHead><TableHead>修改时间</TableHead><TableHead>大小</TableHead><TableHead className='w-12 text-right'>操作</TableHead>
+              </TableRow></TableHeader>
+              <TableBody>{listing.isPending ? Array.from({ length: 4 }, (_, index) => (
+                <TableRow key={index}>
+                  <TableCell><Skeleton className='size-4' /></TableCell>
+                  <TableCell className='w-full min-w-36'><div className='flex items-center gap-2'><Skeleton className='size-4' /><Skeleton className='h-4 w-32' /></div></TableCell>
+                  <TableCell><Skeleton className='h-4 w-28' /></TableCell>
+                  <TableCell><Skeleton className='h-4 w-12' /></TableCell>
+                  <TableCell><Skeleton className='size-7' /></TableCell>
+                </TableRow>
+              )) : listing.isError && !items.length ? <TableRow><TableCell colSpan={5}><Button variant='outline' onClick={refresh}>重新加载目录</Button></TableCell></TableRow>
+                : !items.length ? <TableRow><TableCell colSpan={5}><TableEmptyState /></TableCell></TableRow> : items.map((item) => {
+                const checked = selectedIds.has(item.id)
+                const isFolder = item.kind === 'folder'
+                const location = query && item.parent_id !== parent
+                  ? folderChain(byId, item.parent_id).slice(path.length).map((folder) => folder.name).join(' / ')
+                  : ''
+                return (
+                  <ContextMenu key={item.id}>
+                    <ContextMenuTrigger asChild>
+                      <TableRow className={cn('cursor-default', checked && 'bg-muted',
+                        isFolder && dropTarget === item.id && 'bg-accent')}
+                        {...(isFolder ? dropProps(item.id) : {})}
+                        draggable={writable && !busy} onDragStart={(event) => dragStart(event, item)} onDragEnd={dragEnd}>
+                        <TableCell>
+                          <Checkbox aria-label={'选择 ' + item.name} checked={checked}
+                            disabled={!checked && selection.length >= MAX_SELECTION}
+                            onCheckedChange={() => toggleSelection(item.id)} />
+                        </TableCell>
+                        <TableCell className='w-full min-w-36'>
+                          <a href={isFolder ? '#' + folderPath(item.id).slice(1) : personalFiles.download(item.id)}
+                            title={item.name} className='inline-flex max-w-full items-center gap-2 hover:underline'
+                            draggable={false} onClick={isFolder ? undefined : (event) => {
+                              if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+                              event.preventDefault()
+                              setPreviewed(item)
+                            }}>
+                            {isFolder ? <Folder className='size-4 shrink-0 text-blue-500' /> : <FileTypeIcon file={item} />}
+                            <span className='min-w-0 break-all'>{item.name}</span>
+                          </a>
+                          {location && <div className='break-words text-xs text-muted-foreground' title={location}>{location}</div>}
+                        </TableCell>
+                        <TableCell className='whitespace-nowrap tabular-nums'>{formatTableDate(item.updated_at)}</TableCell>
+                        <TableCell className='whitespace-nowrap text-muted-foreground'>{fileSize(item.size)}</TableCell>
+                        <TableCell onClick={(event) => event.stopPropagation()}><EntryMenu item={item} writable={writable} onEdit={setOperation} onAddToKnowledge={openKnowledgeDialog} /></TableCell>
+                      </TableRow>
+                    </ContextMenuTrigger>
+                    <ContextMenuContent>
+                      <EntryMenuItems item={item} writable={writable} onEdit={setOperation}
+                        onAddToKnowledge={openKnowledgeDialog} MenuItem={ContextMenuItem} />
+                    </ContextMenuContent>
+                  </ContextMenu>
+                )
+              })}</TableBody>
+            </Table>
             <TablePagination {...paging} hasNext={listing.data?.next_offset != null} pending={listing.isFetching} />
           </div>
         </ScrollArea>

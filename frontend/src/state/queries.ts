@@ -71,6 +71,7 @@ export function useOverviewWorkRecords(scope: string, range: UsageRange, offset:
   const params = new URLSearchParams({ range, offset: String(offset), limit: String(limit) })
   return useQuery({
     queryKey: ['overview', scope, 'work-records', range, offset, limit],
+    placeholderData: keepPreviousData,
     staleTime: 0,
     queryFn: ({ signal }) => getJson<{ items: OverviewWorkRecord[]; total: number }>('/overview/work-records?' + params, signal),
   })
@@ -80,6 +81,7 @@ export function useOverviewLocalFiles(scope: string, range: UsageRange, offset: 
   const params = new URLSearchParams({ range, offset: String(offset), limit: String(limit) })
   return useQuery({
     queryKey: ['overview', scope, 'local-files', range, offset, limit],
+    placeholderData: keepPreviousData,
     staleTime: 0,
     queryFn: ({ signal }) => getJson<{ items: LocalFileProcessingRecord[]; total: number }>('/overview/local-files?' + params, signal),
   })
@@ -89,6 +91,7 @@ export function useOverviewUsers(scope: string, range: UsageRange, offset: numbe
   const params = new URLSearchParams({ range, offset: String(offset), limit: String(limit) })
   return useQuery({
     queryKey: ['overview', scope, 'usage-users', range, offset, limit],
+    placeholderData: keepPreviousData,
     queryFn: ({ signal }) => getJson<{ items: UsageUser[]; total: number }>('/overview/usage/users?' + params, signal),
   })
 }

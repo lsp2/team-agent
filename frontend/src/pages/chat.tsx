@@ -4,6 +4,7 @@ import { PanelLeft, PanelRight, Plus, Search } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { ChatAgentPicker } from '@/features/chat/agent-picker'
@@ -634,6 +635,9 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
           </div>
           <ScrollArea className='min-h-0 min-w-0 flex-1' viewportClassName='[&>div]:!block [&>div]:min-w-0'>
             <div className='space-y-1 px-2 pb-2'>
+              {sessions.isPending && !rows.length && Array.from({ length: 5 }, (_, index) => (
+                <div key={index} className='flex h-8 items-center gap-2 px-2'><Skeleton className='h-4 w-3/5' /><Skeleton className='ml-auto h-3 w-12' /></div>
+              ))}
               <ConversationList sessions={rows} selectedId={sessionId} runningIds={runningIds}
                 disabled={creating} onSelect={changeSession} onUpdate={updateConversation} onDelete={deleteConversation}
                 onReturnFocus={() => conversationSearch.current?.focus()} />
