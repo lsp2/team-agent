@@ -13,7 +13,7 @@ import {
   MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem,
   MessageScrollerProvider, MessageScrollerViewport,
 } from '@/components/ui/message-scroller'
-import { type ChatFile, type Feedback, type FeedbackRating, type QuestionAnswer, type Turn } from './api'
+import { type ChatFile, type Feedback, type FeedbackRating, type QuestionnaireAnswers, type Turn } from './api'
 import { Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceLine, TraceTitle } from '@/components/ui/trace'
 import { RunTrace } from './run-trace'
 import { ChatQuestionnaire } from './questionnaire'
@@ -39,7 +39,7 @@ type Props = {
   onContinue: (turn: Turn) => void
   onFeedback?: (turnId: string, rating: FeedbackRating, reason: string) => Promise<Feedback>
   onPreview: (turnId: string, file: ChatFile) => void
-  onAnswer: (turnId: string, questionId: string, answer: QuestionAnswer) => Promise<void>
+  onAnswer: (turnId: string, batchId: string, answers: QuestionnaireAnswers) => Promise<void>
 }
 
 export function ChatTranscript({ turns, agentName, description, loading, loadingOlder, canLoadOlder, retryDisabled, branchDisabled, onBranch, onLoadOlder, onRetry, onContinue, onFeedback, onPreview, onAnswer }: Props) {
@@ -149,7 +149,7 @@ function TurnStatusAlert({ turn }: { turn: Turn }) {
 
 type Marker =
   | { type: 'trace'; offset: number; at: number; step: Turn['trace'][number] }
-  | { type: 'question'; offset: number; at: number; question: Turn['questions'][number] }
+  | { type: 'question'; offset: number; at: number; batchId: string; questions: Turn['questions'] }
   | { type: 'user'; offset: number; at: number; item: NonNullable<Turn['supplements']>[number] }
 
 function ProcessHistory({ steps, running }: { steps: Turn['trace']; running: boolean }) {
@@ -172,10 +172,17 @@ function ProcessHistory({ steps, running }: { steps: Turn['trace']; running: boo
 
 function TurnTimeline({ turn, onAnswer }: { turn: Turn; onAnswer: Props['onAnswer'] }) {
   const running = turn.status === 'running'
+  const batches = new Map<string, Turn['questions']>()
+  for (const question of turn.questions ?? []) {
+    const batchId = question.batch_id ?? question.id
+    const group = batches.get(batchId) ?? []
+    group.push(question)
+    batches.set(batchId, group)
+  }
   const markers: Marker[] = [
     ...(turn.trace ?? []).map((step): Marker => ({ type: 'trace', step, offset: step.answer_offset ?? 0, at: step.started_ms ?? 0 })),
-    ...(turn.questions ?? []).map((question): Marker => ({ type: 'question', question,
-      offset: question.answer_offset ?? turn.answer.length, at: question.sent_ms ?? 0 })),
+    ...Array.from(batches, ([batchId, questions]): Marker => ({ type: 'question', batchId, questions,
+      offset: questions[0].answer_offset ?? turn.answer.length, at: questions[0].sent_ms ?? 0 })),
     ...(turn.supplements ?? []).map((item): Marker => ({ type: 'user', item, offset: item.answer_offset ?? 0, at: item.sent_ms ?? 0 })),
   ]
   markers.sort((a, b) => a.offset - b.offset || a.at - b.at)
@@ -209,9 +216,9 @@ function TurnTimeline({ turn, onAnswer }: { turn: Turn; onAnswer: Props['onAnswe
     }
     flush(false)
     if (marker.type === 'question') {
-      nodes.push(<MessageScrollerItem key={marker.question.id} messageId={marker.question.id}>
-        <Message><MessageContent><ChatQuestionnaire question={marker.question} active={running}
-          onAnswer={(answer) => onAnswer(turn.id, marker.question.id, answer)} /></MessageContent></Message>
+      nodes.push(<MessageScrollerItem key={marker.batchId} messageId={marker.batchId}>
+        <Message><MessageContent><ChatQuestionnaire questions={marker.questions} active={running}
+          onAnswer={(answers) => onAnswer(turn.id, marker.batchId, answers)} /></MessageContent></Message>
       </MessageScrollerItem>)
     } else {
       nodes.push(<MessageScrollerItem key={marker.item.id} messageId={marker.item.id} scrollAnchor>

@@ -72,12 +72,25 @@ class QuestionInput(BaseModel):
         return self
 
 
+class QuestionnaireInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    questions: list[QuestionInput] = Field(min_length=1, max_length=6, description="All independent questions that can be asked together. The user answers the entire questionnaire before work resumes.")
+
+
+def parse_questionnaire(arguments):
+    try:
+        return QuestionnaireInput.model_validate_json(arguments).questions, False
+    except ValidationError:
+        # Accept the former single-question payload from older model clients.
+        return [QuestionInput.model_validate_json(arguments)], True
+
+
 ASK_USER = {
     "type": "function",
     "function": {
         "name": "ask_user",
-        "description": "Pause for one required user answer. The default is single choice. Set multiple for multiple selections and allow_text for a custom answer. For a text-only question set allow_text and omit options.",
-        "parameters": QuestionInput.model_json_schema(),
+        "description": "Pause for required user answers. Put all independent questions into one questions array. Show them as questionnaire steps and wait for every answer before continuing. Set multiple or allow_text per question as needed. For text-only questions set allow_text and omit options.",
+        "parameters": QuestionnaireInput.model_json_schema(),
     },
 }
 
@@ -406,7 +419,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
     )
     if "ask_user" in names:
         availability += (
-            "需要用户作出决定或补充信息才能继续时，调用 ask_user 等待回答。可设置 multiple 允许多选，设置 allow_text 允许自填。"
+            "需要用户作出决定或补充信息才能继续时，调用 ask_user 等待回答。一次可独立回答的多个问题应放在同一个 questions 数组中，全部回答后再推进工作。可设置 multiple 允许多选，设置 allow_text 允许自填。"
             "用户要求可点击的选项时也必须调用它。不要在普通回复里列出同样的待答选项。"
         )
     if MEMORY_TOOL_NAME in names:
@@ -655,6 +668,15 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                 trace["batch"] = step
                 yield "trace", {**trace, "status": "pending"}
             trace_steps.append(trace)
+        question_calls = {}
+        question_results = {}
+        if ask_user is not None:
+            for call in ordered:
+                if call["function"]["name"] == "ask_user":
+                    try:
+                        question_calls[call["id"]] = parse_questionnaire(call["function"]["arguments"])
+                    except ValidationError:
+                        question_results[call["id"]] = {"error": "请提供 questions 数组，每个问题包含不同的选项或允许自填"}
         for call, trace in zip(ordered, trace_steps):
             started_at = monotonic()
             yield "trace", {**trace, "status": "running"}
@@ -665,12 +687,15 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                 timeout = None if name == "ask_user" else budget_timeout(remaining, FINAL_RESPONSE_RESERVE)
                 async with asyncio.timeout(timeout):
                     if call["function"]["name"] == "ask_user" and "ask_user" in names:
-                        try:
-                            question = QuestionInput.model_validate_json(call["function"]["arguments"])
-                        except ValidationError:
-                            result = {"error": "请提供问题和 2 至 6 个不同的选项，或启用 allow_text 允许自填"}
-                        else:
-                            result = await ask_user(question)
+                        if call["id"] not in question_results:
+                            definitions = [question for group, _ in question_calls.values() for question in group]
+                            answers = iter(await ask_user(definitions))
+                            for call_id, (group, legacy) in question_calls.items():
+                                responses = [next(answers) for _ in group]
+                                question_results[call_id] = responses[0] if legacy else {
+                                    "answers": [{"prompt": question.prompt, **response}
+                                                for question, response in zip(group, responses)]}
+                        result = question_results[call["id"]]
                     elif name == MEMORY_TOOL_NAME and name in names:
                         try:
                             rule = RuleInput.model_validate_json(call["function"]["arguments"])

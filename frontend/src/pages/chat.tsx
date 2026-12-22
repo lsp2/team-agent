@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { ChatAgentPicker } from '@/features/chat/agent-picker'
-import { chatApi, ChatRequestError, type ChatFile, type ChatSession, type History, type FeedbackRating, type QuestionAnswer, type RetryInput, type SendInput, type SessionChanges, type Turn } from '@/features/chat/api'
+import { chatApi, ChatRequestError, type ChatFile, type ChatSession, type History, type FeedbackRating, type QuestionnaireAnswers, type RetryInput, type SendInput, type SessionChanges, type Turn } from '@/features/chat/api'
 import { ChatComposer } from '@/features/chat/composer'
 import { ChatContext } from '@/features/chat/chat-context'
 import { useChatDrafts } from '@/features/chat/chat-drafts'
@@ -497,11 +497,11 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
             query.queryKey.includes(chatApi.fileUrl(id, streamedTurn?.id ?? '', event.file.id)),
           })
           void client.invalidateQueries({ queryKey: ['personal-files', 'conversation', id] }, { cancelRefetch: false })
-        } else if (event.type === 'question') {
+        } else if (event.type === 'question' || event.type === 'questions') {
           updateLive(id, (turn) => {
             if (!turn) return turn
             const questions = new Map((turn.questions ?? []).map((item) => [item.id, item]))
-            questions.set(event.question.id, event.question)
+            for (const question of event.type === 'question' ? [event.question] : event.questions) questions.set(question.id, question)
             return { ...turn, questions: [...questions.values()] }
           })
         } else if (event.type === 'error') {
@@ -596,9 +596,9 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
     return feedback
   }
 
-  async function answer(turnId: string, questionId: string, response: QuestionAnswer) {
+  async function answer(turnId: string, batchId: string, response: QuestionnaireAnswers) {
     if (!sessionId) throw new Error('会话不可用')
-    await chatApi.answerQuestion(sessionId, turnId, questionId, response)
+    await chatApi.answerQuestionnaire(sessionId, turnId, batchId, response)
     void client.invalidateQueries({ queryKey: ['chat', scope, 'turn', sessionId, turnId] })
   }
 

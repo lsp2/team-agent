@@ -88,8 +88,8 @@ Token 统计从进程启动后累计，包含多步工具调用之间的模型�
 
 会话归发起账号所有。左侧列表支持搜索、按日期分组、置顶、重命名及删除。删除会停止当前回复并删除消息，会话生成文件进入对象存储清理队列，用户上传的原件继续按上传和业务引用管理。
 
-运行时为可调用 `ask_user` 的对话展示 shadcn Questionnaire Card。默认题型为单选，可通过 `multiple` 启用多选、通过 `allow_text` 启用自填。允许纯自填，也允许多选并补充文字。最多 6 个不同选项，自填限 2,000 字符。
+运行时为可调用 ask_user 的对话展示 shadcn Questionnaire Card。工具接受 questions 数组，单次可提出 1–6 个问题；同一次模型响应中的多个 ask_user 调用也会合并为一个问卷，支持上一题、下一题和最终提交。默认题型为单选，可通过 multiple 启用多选、通过 allow_text 启用自填。允许纯自填，也允许多选并补充文字。每题最多 6 个不同选项，自填限 2,000 字符。
 
-回答接口为 `POST /api/v1/conversations/{session_id}/turns/{turn_id}/questions/{question_id}/answer`。请求可包含从零开始的 `choices` 与 `text`，旧单选调用仍可使用 `choice`。服务端校验会话归属及题型，重复提交同一答案可安全重试。回答作为本轮工具结果传回模型。单题最多等待 15 分钟，期间暂停模型执行计时。
+批量回答接口为 POST /api/v1/conversations/{session_id}/turns/{turn_id}/questionnaires/{batch_id}/answer，请求包含以问题 ID 为键的 answers，每个答案可包含从零开始的 choices 与 text。服务端锁定轮次，在同一事务中校验并保存所有答案；只答部分题无法继续执行。旧单题接口仍支持 choice 和 choices，重复提交同一答案可安全重试。问卷最多等待 15 分钟，期间暂停模型执行计时。
 
 问卷的位置、选项和答案随对话轮次保存。前端可在刷新后恢复等待状态和正文顺序。对话 Worker 退出时，在途执行可能中断。

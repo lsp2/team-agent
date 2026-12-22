@@ -304,7 +304,7 @@ def test_refresh_disconnect_preserves_checkpoint_and_explicit_stop(tmp_path):
     app.include_router(router, prefix="/api/v1")
     Upload.__table__.create(engine)
     app.state.store = None
-    gates = [asyncio.Event() for _ in range(9)]
+    gates = [asyncio.Event() for _ in range(11)]
     calls = []
 
     class SlowReply(httpx.AsyncByteStream):
@@ -330,8 +330,15 @@ def test_refresh_disconnect_preserves_checkpoint_and_explicit_stop(tmp_path):
                 "choice-1": {"selection": "详细报告", "choice": 1},
                 "choice-many": {"selections": ["简报", "详细报告"], "choices": [0, 1], "text": "附摘要"},
                 "choice-text": {"selections": [], "choices": [], "text": "自定义报告"},
+                "choice-parallel": {"selection": "详细报告", "choice": 1},
             }
             assert selected == expected[messages[-1]["tool_call_id"]]
+            if messages[-1]["tool_call_id"] == "choice-parallel":
+                assert messages[-2]["tool_call_id"] == "choice-batch"
+                assert json.loads(messages[-2]["content"]) == {"answers": [
+                    {"prompt": "选择报告格式", "selection": "简报", "choice": 0},
+                    {"prompt": "补充说明", "choices": [], "selections": [], "text": "正文"},
+                ]}
             delta = {"content": "继续生成详细报告"}
         elif messages[-1]["content"].startswith("test questionnaire"):
             mode = messages[-1]["content"].split()[-1]
@@ -344,6 +351,13 @@ def test_refresh_disconnect_preserves_checkpoint_and_explicit_stop(tmp_path):
             assert "ask_user" in [tool["function"]["name"] for tool in json.loads(request.content)["tools"]]
             delta = {"content": "先确认格式 😀。\n\n", "tool_calls": [{"index": 0, "id": tool_id, "type": "function",
                                      "function": {"name": "ask_user", "arguments": json.dumps(question, ensure_ascii=False)}}]}
+            if mode == "batch":
+                delta["tool_calls"] = [
+                    {"index": 0, "id": "choice-batch", "type": "function", "function": {"name": "ask_user",
+                        "arguments": json.dumps({"questions": [question, {"prompt": "补充说明", "allow_text": True}]})}},
+                    {"index": 1, "id": "choice-parallel", "type": "function", "function": {"name": "ask_user",
+                        "arguments": json.dumps(question)}},
+                ]
         else:
             return httpx.Response(200, headers=headers, stream=SlowReply(gates[len(calls) - 1]))
         event = {"choices": [{"delta": delta, "finish_reason": "tool_calls" if "tool_calls" in delta else "stop"}]}
@@ -473,6 +487,27 @@ def test_refresh_disconnect_preserves_checkpoint_and_explicit_stop(tmp_path):
                 assert saved == ({"choices": [0, 1], "text": "附摘要"} if mode == "many" else
                                  {"choices": [], "text": "自定义报告"})
 
+            batch_turn = api.portal.call(post_then_disconnect, "test questionnaire batch")
+            batch_path = f"{endpoint}/turns/{batch_turn}"
+            pending = wait_for(api, batch_path + "/state", lambda turn: len(turn.get("questions", ())) == 3)
+            questions = pending["questions"]
+            assert len({q["batch_id"] for q in questions}) == 1
+            batch_url = f"{batch_path}/questionnaires/{questions[0]['batch_id']}/answer"
+            answers = {questions[0]["id"]: {"choices": [0]}, questions[1]["id"]: {"text": "正文"},
+                       questions[2]["id"]: {"choices": [1]}}
+            assert api.post(batch_url, json={"answers": {questions[0]["id"]: {"choices": [0]}}}).status_code == 422
+            assert api.post(f"{batch_path}/questions/{questions[0]['id']}/answer", json={"choice": 0}).status_code == 404
+            invalid = {**answers, questions[2]["id"]: {"choices": [5]}}
+            assert api.post(batch_url, json={"answers": invalid}).status_code == 422
+            assert not any(item.get("answer") for item in api.get(batch_path + "/state").json()["questions"])
+            assert api.get(batch_path + "/state").json()["status"] == "running"
+            assert len(calls) == 9
+            assert api.post(batch_url, json={"answers": answers}).status_code == 204
+            assert api.post(batch_url, json={"answers": answers}).status_code == 204
+            resumed = wait_for(api, batch_path + "/state", lambda turn: turn.get("status") == "completed")
+            assert all(item.get("answer") for item in resumed["questions"])
+            assert len(calls) == 10
+
             fourth = api.portal.call(post_then_disconnect)
             wait_for(api, f"{endpoint}/turns/{fourth}/state", lambda turn: turn.get("answer") == "partial")
             assert api.delete(endpoint).status_code == 204
@@ -484,7 +519,7 @@ def test_refresh_disconnect_preserves_checkpoint_and_explicit_stop(tmp_path):
                         await asyncio.sleep(0.05)
 
             api.portal.call(wait_for_cancellation)
-            assert not gates[8].is_set()
+            assert not gates[10].is_set()
             api.portal.call(app.state.platform_http.aclose)
     finally:
         engine.dispose()
