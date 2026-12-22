@@ -317,7 +317,7 @@ export function PersonalFilesPage({ selectedFolder, writable, canAddToKnowledge 
               <SidebarMenuButton type='button' isActive={!parent || dropTarget === ROOT}
                 aria-current={!parent ? 'location' : undefined} onClick={() => openFolder(null)}>
                 <Home />
-                <span>根目录</span>
+                <span>家目录</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
             {folders.isPending ? Array.from({ length: 3 }, (_, index) => (
@@ -335,7 +335,7 @@ export function PersonalFilesPage({ selectedFolder, writable, canAddToKnowledge 
           <Breadcrumb aria-label='当前目录'>
             <BreadcrumbList>
               <BreadcrumbItem>
-                {parent ? <BreadcrumbLink href='#personal-files'>根目录</BreadcrumbLink> : <BreadcrumbPage>根目录</BreadcrumbPage>}
+                {parent ? <BreadcrumbLink href='#personal-files'>家目录</BreadcrumbLink> : <BreadcrumbPage>家目录</BreadcrumbPage>}
               </BreadcrumbItem>
               {path.map((item) => (
                 <Fragment key={item.id}>
@@ -384,7 +384,7 @@ export function PersonalFilesPage({ selectedFolder, writable, canAddToKnowledge 
           </div>}
         </div>
         <ScrollArea className='min-h-0 flex-1' viewportClassName='p-1.5 [&>div]:!block'>
-          <div className='p-2'>
+          <div className='space-y-3 p-2'>
             <Table aria-label='当前目录内容' aria-busy={listing.isFetching}>
               <TableHeader><TableRow>
                 <TableHead className='w-10'>

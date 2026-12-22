@@ -240,10 +240,6 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
             <Header fixed className={route === 'chat' ? 'md:hidden' : undefined}>
               <div className='min-w-0'>
                 {route !== 'chat' && <h1 className='truncate text-base font-semibold'>{current?.title ?? (route === 'overview' ? '概览' : route === 'personal-files' ? '个人网盘' : '工作台')}</h1>}
-                {route === 'personal-files' &&
-                  <p className='truncate text-xs text-muted-foreground' title='存放用户上传或智能体工作时产生的文件'>
-                    存放用户上传或智能体工作时产生的文件
-                  </p>}
               </div>
               <div className='ms-auto flex shrink-0 items-center gap-2'>
                 {route === 'overview' && (
