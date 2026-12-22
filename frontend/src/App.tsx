@@ -110,15 +110,20 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     return hasPermission(session, permission)
   }
 
+  const permission = routePermission(route)
+  const forbidden = Boolean(permission && !can(permission))
+  const showPageTitle = !forbidden && route !== 'chat' && Boolean(
+    current || route === 'overview' || route === 'personal-files',
+  )
+
   function content() {
-    const permission = routePermission(route)
-    if (permission && !can(permission)) {
+    if (forbidden) {
       return (
         <Empty className='min-h-[calc(100dvh-5rem)]'>
           <EmptyHeader>
             <EmptyMedia variant='icon'><ShieldAlert /></EmptyMedia>
             <EmptyTitle>403 · 无权访问</EmptyTitle>
-            <EmptyDescription>当前角色没有访问此模块的权限。</EmptyDescription>
+            <EmptyDescription>当前账号没有访问此页面的权限。</EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
             <Button asChild variant='outline'><Link to='/chat'>返回首页</Link></Button>
@@ -166,8 +171,8 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
         <Empty className='min-h-[calc(100dvh-5rem)]'>
           <EmptyHeader>
             <EmptyMedia variant='icon'><FileQuestion /></EmptyMedia>
-            <EmptyTitle>404 · 模块不存在</EmptyTitle>
-            <EmptyDescription>无法找到你访问的模块。</EmptyDescription>
+            <EmptyTitle>404 · 页面不存在</EmptyTitle>
+            <EmptyDescription>请检查访问地址，或返回首页。</EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
             <Button asChild variant='outline'><Link to='/chat'>返回首页</Link></Button>
@@ -239,7 +244,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
           <SidebarInset>
             <Header fixed className={route === 'chat' ? 'md:hidden' : undefined}>
               <div className='min-w-0'>
-                {route !== 'chat' && <h1 className='truncate text-base font-semibold'>{current?.title ?? (route === 'overview' ? '概览' : route === 'personal-files' ? '个人网盘' : '工作台')}</h1>}
+                {showPageTitle && <h1 className='truncate text-base font-semibold'>{current?.title ?? (route === 'overview' ? '概览' : '个人网盘')}</h1>}
               </div>
               <div className='ms-auto flex shrink-0 items-center gap-2'>
                 {route === 'overview' && (
