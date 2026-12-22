@@ -4,7 +4,7 @@ import { AutomationPage } from '@/features/automation'
 import { EvolutionPage } from '@/features/evolution'
 import { ApprovalsPage } from '@/features/approvals'
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
-import { RefreshCw, ShieldAlert } from 'lucide-react'
+import { FileQuestion, RefreshCw, ShieldAlert } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { AppSidebar } from '@/components/layout/app-sidebar'
 import { Messenger } from '@/features/messenger'
@@ -152,12 +152,16 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
 
     if (!current) {
       return (
-        <div className='flex flex-col items-start gap-3'>
-          <p className='text-muted-foreground'>模块不存在</p>
-          <Button asChild>
-            <Link to='/chat'>返回首页</Link>
-          </Button>
-        </div>
+        <Empty className='min-h-[calc(100dvh-5rem)]'>
+          <EmptyHeader>
+            <EmptyMedia variant='icon'><FileQuestion /></EmptyMedia>
+            <EmptyTitle>404 · 模块不存在</EmptyTitle>
+            <EmptyDescription>无法找到你访问的模块。</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button asChild variant='outline'><Link to='/chat'>返回首页</Link></Button>
+          </EmptyContent>
+        </Empty>
       )
     }
 
