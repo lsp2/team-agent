@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { Package, Plus, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -15,18 +15,39 @@ import { ZipPackageField } from '@/features/browser-extension/zip-package-field'
 import type { InstalledConnector } from './use-bridge'
 import { customConnectorApi, customConnectorsKey, type CustomConnector } from './api'
 
-export function ConnectorCatalog({ versions, children }: { versions: Record<string, InstalledConnector>; children: ReactNode }) {
-  const catalog = useQuery({ queryKey: customConnectorsKey, queryFn: ({ signal }) => customConnectorApi.list(signal) })
+function useConnectorCatalog() {
+  return useQuery({ queryKey: customConnectorsKey, queryFn: ({ signal }) => customConnectorApi.list(signal) })
+}
+
+function refreshConnectors(client: QueryClient) {
+  void client.invalidateQueries({ queryKey: customConnectorsKey })
+  void client.invalidateQueries({ queryKey: ['agent-local-connectors'] })
+  void client.invalidateQueries({ queryKey: ['agents'] })
+}
+
+export function ConnectorCreateAction() {
+  const catalog = useConnectorCatalog()
   const client = useQueryClient()
-  const [release, setRelease] = useState<CustomConnector | 'new' | null>(null)
+  const [open, setOpen] = useState(false)
+  if (catalog.data?.can_manage !== true) return null
+
+  return <>
+    <Button size='sm' onClick={() => setOpen(true)}><Plus aria-hidden='true' />上传自定义扩展</Button>
+    {open && <ReleaseForm current={null} close={() => setOpen(false)}
+      saved={() => { setOpen(false); refreshConnectors(client) }} />}
+  </>
+}
+
+export function ConnectorCatalog({ versions, children }: { versions: Record<string, InstalledConnector>; children: ReactNode }) {
+  const catalog = useConnectorCatalog()
+  const client = useQueryClient()
+  const [release, setRelease] = useState<CustomConnector | null>(null)
   const [deleting, setDeleting] = useState<CustomConnector | null>(null)
   const [busy, setBusy] = useState(false)
   const canManage = catalog.data?.can_manage === true
 
   function refresh() {
-    void client.invalidateQueries({ queryKey: customConnectorsKey })
-    void client.invalidateQueries({ queryKey: ['agent-local-connectors'] })
-    void client.invalidateQueries({ queryKey: ['agents'] })
+    refreshConnectors(client)
   }
 
   async function remove() {
@@ -46,10 +67,9 @@ export function ConnectorCatalog({ versions, children }: { versions: Record<stri
 
   return (
     <section className='space-y-4' aria-label='连接器'>
-      {(canManage || catalog.isError) && (
-        <div className='flex flex-wrap items-center justify-end gap-2'>
-          {catalog.isError && <Button variant='outline' size='sm' onClick={() => void catalog.refetch()}>重新加载连接器</Button>}
-          {canManage && <Button size='sm' onClick={() => setRelease('new')}><Plus aria-hidden='true' />上传自定义扩展</Button>}
+      {catalog.isError && (
+        <div className='flex justify-end'>
+          <Button variant='outline' size='sm' onClick={() => void catalog.refetch()}>重新加载连接器</Button>
         </div>
       )}
       <div className='grid gap-3'>
@@ -69,7 +89,7 @@ export function ConnectorCatalog({ versions, children }: { versions: Record<stri
             </>} />
         })}
       </div>
-      {release && <ReleaseForm current={release === 'new' ? null : release}
+      {release && <ReleaseForm current={release}
         close={() => setRelease(null)} saved={() => { setRelease(null); refresh() }} />}
       <AlertDialog open={deleting !== null} onOpenChange={(open) => { if (!open && !busy) setDeleting(null) }}>
         <AlertDialogContent>

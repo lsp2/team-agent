@@ -27,6 +27,7 @@ import { Link, useRoute } from '@/lib/router'
 import { AuditPage } from '@/pages/audit'
 import { useCustomConnectorBridge } from '@/features/custom-connectors/use-bridge'
 import { ConnectorsPage } from '@/pages/connectors'
+import { ConnectorCreateAction } from '@/features/custom-connectors/catalog'
 import { KnowledgePage } from '@/pages/knowledge'
 import { OperationsPage } from '@/pages/operations'
 import { PlatformSettingsPage } from '@/pages/platform-settings'
@@ -247,6 +248,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
                 {showPageTitle && <h1 className='truncate text-base font-semibold'>{current?.title ?? (route === 'overview' ? '概览' : '个人网盘')}</h1>}
               </div>
               <div className='ms-auto flex shrink-0 items-center gap-2'>
+                {route === 'connectors' && <ConnectorCreateAction />}
                 {route === 'overview' && (
                   <Button variant='outline' size='sm' disabled={busy} onClick={refresh}>
                     <RefreshCw className={busy ? 'animate-spin' : undefined} />
