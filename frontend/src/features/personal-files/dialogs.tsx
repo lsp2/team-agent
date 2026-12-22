@@ -77,7 +77,7 @@ export function FileDialog({ operation, folders, parent, busy, close, save }: {
               <Select value={destination} onValueChange={setDestination} disabled={busy}>
                 <SelectTrigger id={id + '-target'} className='w-full'><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value={ROOT}>根目录</SelectItem>
+                  <SelectItem value={ROOT}>家目录</SelectItem>
                   {[...folders.values()]
                     .filter((folder) => folderChain(folders, folder.id).every((part) => !operation.ids.includes(part.id)))
                     .map((folder) => <SelectItem key={folder.id} value={folder.id}>

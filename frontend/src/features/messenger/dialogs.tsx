@@ -223,7 +223,7 @@ export function SaveFileDialog({ scope, name, close, pending, onSave }: {
       <ScrollArea className='min-h-0 min-w-0' viewportClassName='p-1'>
         {folders.isError ? <p className='text-sm text-destructive'>{folders.error.message}</p>
           : <FileTree expanded={expanded} onExpandedChange={setExpanded} selectedPath={selected} onSelect={setSelected}>
-            {node(ROOT, '根目录')}
+            {node(ROOT, '家目录')}
           </FileTree>}
       </ScrollArea>
       <DialogFooter><Button disabled={pending || folders.isPending || folders.isError || (selected === DRAFT && !draft?.name.trim())}
