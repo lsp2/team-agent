@@ -131,9 +131,6 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
           </TabsList>
         </ScrollArea>
       </Tabs>
-      {canWrite && tab === 'review' && <Button onClick={() => setOperation({ type: 'correct' })}><Plus />记录人工纠正</Button>}
-      {canWrite && tab === 'learning' && (canUpload || canReadFiles || canReadKnowledge) &&
-        <Button onClick={() => setLearning(true)}><Plus />新建学习任务</Button>}
     </div>
     <div className='flex flex-wrap items-center gap-2'>
       {expTab && <>
@@ -148,6 +145,9 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
         onChange={(value) => { setRecords(value); setOffset(0); setExperienceFilter('') }} />}
       {experienceFilter && <Button size='sm' variant='outline' onClick={() => { setExperienceFilter(''); setOffset(0) }}>清除经验筛选</Button>}
       <TableRefresh busy={active.isFetching} refresh={() => void client.invalidateQueries({ queryKey: root })} />
+      {canWrite && tab === 'review' && <Button size='sm' className='ms-auto' onClick={() => setOperation({ type: 'correct' })}><Plus />记录人工纠正</Button>}
+      {canWrite && tab === 'learning' && (canUpload || canReadFiles || canReadKnowledge) &&
+        <Button size='sm' className='ms-auto' onClick={() => setLearning(true)}><Plus />新建学习任务</Button>}
     </div>
     {queryError ? <Alert variant='destructive'>
         <AlertDescription className='flex flex-wrap items-center gap-3'>
