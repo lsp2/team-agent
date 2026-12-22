@@ -44,7 +44,9 @@ def test_formal_word_document_has_separate_cover_and_index_and_numbered_body():
     from app.word_templates import outline_level
     heading = next(paragraph for paragraph in document.paragraphs if paragraph.text == "\u9a8c\u6536\u8bb0\u5f55")
     assert outline_level(heading) == 2
-    assert not heading.style.style_id.startswith("Heading")
+    assert heading.style.name == "Normal"
+    assert str(heading.runs[0].font.color.rgb) == "000000"
+    assert heading._p.pPr.numPr.numId.val == 0
     assert document.tables[0].rows[0]._tr.xpath("./w:trPr/w:tblHeader")
     assert document._element.xpath(".//w:instrText")[0].text.strip().startswith("TOC")
     assert document.settings._element.xpath("./w:updateFields")[0].get(qn("w:val")) == "true"

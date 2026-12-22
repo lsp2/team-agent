@@ -1,17 +1,14 @@
 import asyncio
 from datetime import datetime, timezone
-from io import BytesIO
 from pathlib import PurePosixPath
 import re
-import stat
 from urllib.parse import quote, unquote, urlsplit
 from uuid import uuid4
-from zipfile import BadZipFile, ZipFile
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import and_, case, delete, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.agents_domain.models import AgentRecord
 from app.identity import Principal, require
@@ -21,7 +18,8 @@ from app.identity.audit import record
 from app.identity.creator_names import UserIdentity, identities_by_id, identity_from_principal
 from .bindings import check_hub_publish, copy_skill, hub_conflict, team_skill_ids
 from .builtins import connector_skill_id
-from .models import SkillBinding, SkillRecord, now
+from .models import SkillBinding, SkillFile, SkillRecord, now
+from .package import MAX_ZIP_BYTES, package_manifest, unpack_skill
 from .schemas import (AgentList, AgentSkills, BindingUpdate, HubConflict, HubConflictList, HubConflictQuery,
                       HubImport, PublishCheck, SkillList, SkillSummary, SkillView, UrlImport)
 
@@ -29,10 +27,6 @@ router = APIRouter(prefix="/skills", tags=["skills"])
 Reader = Depends(require("agents.read"))
 Writer = Depends(require("agents.write"))
 MAX_SKILL_BYTES = 256 * 1024
-MAX_ZIP_BYTES = 5 * 1024 * 1024
-MAX_ZIP_ENTRIES = 128
-MAX_ZIP_EXPANDED_BYTES = 2 * 1024 * 1024
-MAX_ZIP_RATIO = 100
 MAX_HUB_RESPONSE_BYTES = 1024 * 1024
 URL_TIMEOUT = httpx.Timeout(8, connect=3)
 URL_TOTAL_TIMEOUT_SECONDS = 8
@@ -68,12 +62,14 @@ def _session(db):
     return db.session()
 
 
-def _principal_visible(principal: Principal):
-    return (
+def _principal_visible(principal: Principal, *, include_builtin_connector: bool = False):
+    conditions = [
         SkillRecord.tenant_id == principal.tenant_id,
-        SkillRecord.id != connector_skill_id(principal.tenant_id),
         (SkillRecord.owner_id == principal.user_id) | (SkillRecord.visibility == "team") | (SkillRecord.source == "builtin"),
-    )
+    ]
+    if not include_builtin_connector:
+        conditions.append(SkillRecord.id != connector_skill_id(principal.tenant_id))
+    return conditions
 
 
 def _agent_visible(principal: Principal):
@@ -89,8 +85,9 @@ def _owned_agent(session: Session, principal: Principal, agent_id: str):
 
 
 def _visible_skill(session: Session, principal: Principal, skill_id: str, *, write: bool = False,
-                   lock: bool = False):
-    query = select(SkillRecord).where(SkillRecord.id == skill_id, *_principal_visible(principal))
+                   lock: bool = False, include_builtin_connector: bool = False):
+    query = select(SkillRecord).where(SkillRecord.id == skill_id,
+                                     *_principal_visible(principal, include_builtin_connector=include_builtin_connector))
     row = session.scalar(query.with_for_update() if lock else query)
     if row is None:
         raise HTTPException(404, "技能不存在")
@@ -195,7 +192,7 @@ def _skill_summary(row: SkillRecord, principal: Principal, bound_agents: int, cr
         creator = identity_from_principal(principal)
     return SkillSummary(id=row.id, name=row.name, description=row.description,
                         source="team" if row.visibility == "team" else "personal",
-                        is_builtin=row.source == "builtin", from_skillhub=row.from_skillhub, is_added=added,
+                        is_builtin=row.source == "builtin", from_skillhub=row.from_skillhub, from_share=bool(row.shared_from), is_added=added,
                         can_delete=_can_delete(row, principal), owner_id=row.owner_id, used=bound_agents > 0,
                         bound_agents=bound_agents,
                         creator=creator, creator_username=(creator.username or None) if creator else None,
@@ -203,16 +200,22 @@ def _skill_summary(row: SkillRecord, principal: Principal, bound_agents: int, cr
 
 
 def _skill_view(row: SkillRecord, principal: Principal, bound_agents: int, creator: UserIdentity | None = None):
-    return SkillView(**_skill_summary(row, principal, bound_agents, creator).model_dump(), content=row.content)
+    return SkillView(**_skill_summary(row, principal, bound_agents, creator).model_dump(), content=row.content,
+                     files=package_manifest(object_session(row), row))
 
 
-def _insert_skill(session: Session, principal: Principal, raw: bytes, fallback: str, source_url: str | None):
+def _insert_skill(session: Session, principal: Principal, raw: bytes, fallback: str, source_url: str | None,
+                  files: dict[str, bytes] | None = None):
     name, description, content = _validate_content(raw, fallback)
     row = SkillRecord(id=uuid4().hex, tenant_id=principal.tenant_id, owner_id=principal.user_id,
                       name=name, description=description, content=content, source="tenant",
                       source_url=source_url, visibility="private")
     session.add(row)
     session.flush()
+    if files:
+        session.add_all(SkillFile(skill_id=row.id, path=path, size=len(data), data=data)
+                        for path, data in files.items())
+        session.flush()
     return row
 
 
@@ -224,7 +227,7 @@ def list_skills(request: Request, principal: Principal = Reader,
                 publisher: str | None = Query(default=None, pattern="^(mine|others)$"),
                 page: Page = Depends()):
     with _session(_db(request)) as session:
-        query = select(SkillRecord).where(*_principal_visible(principal))
+        query = select(SkillRecord).where(*_principal_visible(principal, include_builtin_connector=library == "personal"))
         if library == "personal":
             query = query.where((SkillRecord.source == "builtin") |
                                 ((SkillRecord.visibility == "private") & (SkillRecord.owner_id == principal.user_id)))
@@ -389,66 +392,21 @@ async def _read_limited(request: Request):
     async for chunk in request.stream():
         total += len(chunk)
         if total > MAX_ZIP_BYTES:
-            raise HTTPException(413, "ZIP 文件超过 5 MiB")
+            raise HTTPException(413, "ZIP 文件超过 8 MiB")
         chunks.append(chunk)
     return b"".join(chunks)
-
-
-def _zip_skill(raw: bytes, filename: str):
-    if len(raw) > MAX_ZIP_BYTES:
-        raise HTTPException(413, "ZIP 文件超过 5 MiB")
-    try:
-        with ZipFile(BytesIO(raw)) as archive:
-            entries = archive.infolist()
-            if not entries or len(entries) > MAX_ZIP_ENTRIES:
-                raise HTTPException(400, "ZIP 文件条目数量无效")
-            expanded = 0
-            candidates = []
-            for entry in entries:
-                name = entry.filename
-                normalized = name.replace("\\", "/")
-                parts = normalized.rstrip("/").split("/")
-                mode = (entry.external_attr >> 16) & 0xFFFF
-                file_type = stat.S_IFMT(mode)
-                allowed_file_types = {0, stat.S_IFREG, stat.S_IFDIR}
-                if (normalized.startswith("/") or re.match(r"^[A-Za-z]:", normalized)
-                        or any(part in {"", ".", ".."} for part in parts)
-                        or "\x00" in normalized or file_type not in allowed_file_types):
-                    raise HTTPException(400, "ZIP 路径或符号链接无效")
-                expanded += entry.file_size
-                if expanded > MAX_ZIP_EXPANDED_BYTES or entry.file_size > MAX_SKILL_BYTES:
-                    raise HTTPException(400, "ZIP 展开大小超过限制")
-                if entry.file_size and entry.compress_size == 0:
-                    raise HTTPException(400, "ZIP 压缩数据无效")
-                if entry.compress_size and entry.file_size / entry.compress_size > MAX_ZIP_RATIO:
-                    raise HTTPException(400, "ZIP 压缩比超过限制")
-                if not entry.is_dir() and PurePosixPath(normalized).name == "SKILL.md":
-                    candidates.append(entry)
-            if len(candidates) != 1:
-                raise HTTPException(400, "ZIP 必须包含且只包含一个 SKILL.md")
-            member = candidates[0]
-            if member.flag_bits & 1:
-                raise HTTPException(400, "不支持加密 ZIP 文件")
-            # Read only the selected SKILL.md; all other entries remain opaque.
-            with archive.open(member) as stream:
-                content = stream.read(MAX_SKILL_BYTES + 1)
-            if len(content) > MAX_SKILL_BYTES:
-                raise HTTPException(400, "SKILL.md 超过 256 KiB")
-            fallback = PurePosixPath(filename).stem[:128] or "Imported Skill"
-            return content, fallback
-    except (BadZipFile, RuntimeError, NotImplementedError):
-        raise HTTPException(400, "ZIP 文件无效或压缩格式不受支持") from None
 
 
 @router.post("/import/zip", response_model=SkillView, status_code=201)
 async def import_zip(request: Request, principal: Principal = Writer,
                      filename: str = Query(default="Imported Skill", max_length=256)):
     raw = await _read_limited(request)
-    content, fallback = (raw, PurePosixPath(filename).stem) if filename.lower().endswith(".md") else _zip_skill(raw, filename)
+    fallback = PurePosixPath(filename).stem[:128] or "Imported Skill"
+    content, files = (raw, {}) if filename.lower().endswith(".md") else unpack_skill(raw)
     with _session(_db(request)) as session:
-        row = _insert_skill(session, principal, content, fallback, None)
+        row = _insert_skill(session, principal, content, fallback, None, files)
         record(session, request, action="skill.import", kind="新增", target_type="skill", target_id=row.id,
-               target_name=row.name, changes={"filename": filename})
+               target_name=row.name, changes={"filename": filename, "files": len(files) + 1})
         session.commit()
         return _skill_view(row, principal, 0)
 
@@ -556,6 +514,7 @@ def delete_skill(skill_id: str, request: Request, principal: Principal = Reader)
         ))
         record(session, request, action="skill.delete", kind="删除", target_type="skill", target_id=row.id,
                target_name=row.name, changes={"visibility": row.visibility, "affected_agents": changed})
+        session.execute(delete(SkillFile).where(SkillFile.skill_id == row.id))
         session.delete(row)
         session.commit()
 
@@ -671,7 +630,7 @@ def set_binding(agent_id: str, skill_id: str, payload: BindingUpdate, request: R
 @router.get("/{skill_id}", response_model=SkillView)
 def skill_detail(skill_id: str, request: Request, principal: Principal = Reader):
     with _session(_db(request)) as session:
-        row = _visible_skill(session, principal, skill_id)
+        row = _visible_skill(session, principal, skill_id, include_builtin_connector=True)
         bound_agents = session.scalar(select(func.count()).select_from(SkillBinding).where(
             SkillBinding.tenant_id == principal.tenant_id, SkillBinding.skill_id == row.id)) or 0
         creators = identities_by_id(session, principal.tenant_id, [row.owner_id])

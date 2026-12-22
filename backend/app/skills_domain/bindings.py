@@ -1,10 +1,10 @@
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, delete, func, insert, literal, or_, select
 
 from .builtins import connector_skill_id
-from .models import SkillBinding, SkillRecord, now
+from .models import SkillBinding, SkillFile, SkillRecord, now
 
 
 def lock_selectable_skill_ids(session, principal, references):
@@ -28,11 +28,20 @@ def hub_conflict(session, skill, owner_id):
 
 
 def check_hub_publish(session, skill, owner_id):
-    if skill.from_skillhub:
-        raise HTTPException(422, "从 SkillHub 添加的技能不能再次共享")
+    if skill.from_skillhub or skill.shared_from:
+        raise HTTPException(422, "来自 SkillHub 或分享的技能不能再次共享")
     if skill.source == "builtin" or skill.visibility != "private":
         raise HTTPException(422, "仅可共享个人库中的非内置技能")
     return hub_conflict(session, skill, owner_id)
+
+
+def copy_package_files(session, source_id, target_id):
+    session.execute(delete(SkillFile).where(SkillFile.skill_id == target_id))
+    session.execute(insert(SkillFile).from_select(
+        ["skill_id", "path", "size", "data"],
+        select(literal(target_id), SkillFile.path, SkillFile.size, SkillFile.data)
+        .where(SkillFile.skill_id == source_id),
+    ))
 
 
 def copy_skill(session, skill, owner_id, visibility, *, request=None, overwrite=False):
@@ -53,6 +62,7 @@ def copy_skill(session, skill, owner_id, visibility, *, request=None, overwrite=
             existing.content, existing.source_url = skill.content, skill.source_url
             existing.copied_from = skill.id
             existing.created_at = existing.updated_at = now()
+            copy_package_files(session, skill.id, existing.id)
             if request is not None:
                 from app.identity.audit import record
 
@@ -66,6 +76,7 @@ def copy_skill(session, skill, owner_id, visibility, *, request=None, overwrite=
                        copied_from=skill.id)
     session.add(copy)
     session.flush()
+    copy_package_files(session, skill.id, copy.id)
     if request is not None:
         from app.identity.audit import record
 

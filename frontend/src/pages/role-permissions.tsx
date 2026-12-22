@@ -107,25 +107,17 @@ export function RolePermissionsPage({ session, sessionClient }: {
   }
 
   return (
-    <section className='flex min-w-0 flex-col gap-4' aria-labelledby='role-directory-title'>
-      <div className='flex flex-wrap items-center justify-between gap-3 border-b pb-3'>
-        <div>
-          <h2 id='role-directory-title' className='text-sm font-semibold'>角色目录</h2>
-          <p className='mt-1 text-xs text-muted-foreground'>当前租户 {session.tenant_id}</p>
-        </div>
-        <div className='flex items-center gap-2'>
-          <Button ref={createButton} size='sm' disabled={loading || !!failure}
-            onClick={() => openEditor(createButton.current)}>
-            <Plus aria-hidden='true' /> 新建角色
-          </Button>
-        </div>
-      </div>
-      {failure && <Alert variant='destructive' role='alert'><AlertDescription>{failure.message}</AlertDescription></Alert>}
-      {loading && <p role='status' className='text-sm text-muted-foreground'>正在加载角色与权限…</p>}
+    <section className='flex min-w-0 flex-col gap-4' aria-label='角色权限'>
       <div className='flex flex-wrap items-center gap-2'>
         <TableFilter label='角色类型' allLabel='全部类型' options={{ builtin: '内置', custom: '自定义' }} value={kind} onChange={setKind} />
         <TableRefresh busy={roles.isFetching || directory.isFetching} refresh={() => void refresh()} />
+        <Button ref={createButton} size='sm' className='ml-auto' disabled={loading || !!failure}
+          onClick={() => openEditor(createButton.current)}>
+          <Plus aria-hidden='true' /> 新建角色
+        </Button>
       </div>
+      {failure && <Alert variant='destructive' role='alert'><AlertDescription>{failure.message}</AlertDescription></Alert>}
+      {loading && <p role='status' className='text-sm text-muted-foreground'>正在加载角色与权限…</p>}
       {!loading && !failure && !items.length && <p className='text-sm text-muted-foreground'>暂无结果</p>}
       {!loading && !failure && items.length > 0 && (
         <Table aria-label='角色目录'>

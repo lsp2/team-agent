@@ -101,7 +101,7 @@ export function SkillsPage({ scope, canWrite, canShare, canManage }: {
               <SkillCard key={skill.id} scope={scope} skill={skill} hub={hub} showAdded={section === team}
                 busy={mutation.isPending || shareCheck.isPending}
                 canAdd={hub && !skill.is_added && canWrite}
-                canShare={!hub && canWrite && canShare && !skill.is_builtin && !skill.from_skillhub}
+                canShare={!hub && canWrite && canShare && !skill.is_builtin && !skill.from_skillhub && !skill.from_share}
                 canDelete={skill.can_delete && (canWrite || canManage)}
                 onAdd={() => mutation.mutate({ run: () => skillsApi.addToLibrary(skill.id), message: '已添加到个人库' })}
                 onShare={button => { shareTrigger.current = button; shareCheck.mutate(skill) }}

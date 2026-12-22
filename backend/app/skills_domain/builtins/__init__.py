@@ -35,3 +35,27 @@ def _connector_skill_content() -> str:
 
 def connector_skill(tenant_id: str) -> ConversationSkill:
     return ConversationSkill(connector_skill_id(tenant_id), CONNECTOR_SKILL_NAME, _connector_skill_content())
+
+
+def sync_builtin_skills(session) -> None:
+    """Keep the read-only library record in sync with the runtime's built-in skill."""
+    from sqlalchemy import select
+    from app.identity.models import Tenant
+    from app.skills_domain.models import SkillRecord
+
+    for tenant_id in session.scalars(select(Tenant.id)):
+        skill = connector_skill(tenant_id)
+        row = session.get(SkillRecord, skill.id)
+        if row is None:
+            session.add(SkillRecord(
+                id=skill.id, tenant_id=tenant_id, owner_id="system",
+                name=skill.name, description=CONNECTOR_SKILL_DESCRIPTION,
+                content=skill.content, source="builtin", visibility="private",
+            ))
+        else:
+            row.name = skill.name
+            row.description = CONNECTOR_SKILL_DESCRIPTION
+            row.content = skill.content
+            row.source = "builtin"
+            row.owner_id = "system"
+            row.visibility = "private"

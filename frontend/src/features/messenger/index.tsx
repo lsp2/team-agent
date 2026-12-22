@@ -1,0 +1,403 @@
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Check, Download, File, MessageCircle, Plus, Send, Share2, UsersRound } from 'lucide-react'
+import { toast } from 'sonner'
+
+import { FloatingChat } from '@/components/floating-chat'
+import { UsernameAvatar } from '@/components/username-avatar'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardFooter, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
+import { Input } from '@/components/ui/input'
+import { Message, MessageAvatar, MessageContent, MessageGroup, MessageHeader } from '@/components/ui/message'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '@/components/ui/input-group'
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
+import { EmptyView } from '@/components/empty-view'
+import { createRequestId } from '@/features/uploads/upload-api'
+import { ChatMessageAction } from '@/features/chat/message-actions'
+import { formatTableDate } from '@/lib/table-date'
+import { GroupMembers, ResourceIcon, SaveFileDialog, SharePicker, UserPicker } from './dialogs'
+import { messengerApi, type ChatMessage, type Conversation, type ResourceKind, type ShareSelection } from './api'
+
+type Props = {
+  scope: string
+  userId: string
+  canReadAgents: boolean
+  canWriteAgents: boolean
+  canReadFiles: boolean
+  canWriteFiles: boolean
+}
+
+export function Messenger(props: Props) {
+  const [open, setOpen] = useState(false)
+  const [selected, setSelected] = useState('')
+  const [live, setLive] = useState(false)
+  const client = useQueryClient()
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') return
+    const source = new EventSource('/api/v1/messenger/events')
+    const invalidate = (key: string[]) => void client.invalidateQueries({ queryKey: key }, { cancelRefetch: false })
+    source.onmessage = event => {
+      try {
+        const update: { kind: string; conversation_id?: string } = JSON.parse(event.data)
+        if (update.kind === 'disconnected') { setLive(false); return }
+        if (update.kind === 'ready') setLive(true)
+        invalidate(['messenger', 'conversations', props.scope])
+        if (['ready', 'resync', 'membership', 'message'].includes(update.kind)) {
+          invalidate(['messenger', 'messages', props.scope, ...(update.conversation_id ? [update.conversation_id] : [])])
+        }
+        if (['membership', 'ready', 'resync'].includes(update.kind)) {
+          invalidate(['messenger', 'members', props.scope, ...(update.conversation_id ? [update.conversation_id] : [])])
+        }
+      } catch {
+        setLive(false)
+      }
+    }
+    source.onerror = () => setLive(false)
+    return () => source.close()
+  }, [client, props.scope])
+  const key = ['messenger', 'conversations', props.scope]
+  const conversations = useQuery({
+    queryKey: key, queryFn: ({ signal }) => messengerApi.conversations(signal),
+    refetchInterval: live ? false : open ? 4000 : 30000, refetchOnWindowFocus: !live, staleTime: 1000,
+  })
+  const items = conversations.data?.items ?? []
+  const active = items.find(row => row.id === selected) ?? items[0]
+  async function selectDirect(id: string) {
+    await client.invalidateQueries({ queryKey: key }, { cancelRefetch: false })
+    setSelected(id)
+  }
+  return <FloatingChat title='消息' count={conversations.data?.unread ?? 0} width={960} height={640}
+    open={open} onOpenChange={setOpen} scrollable={false} clickThrough bodyClassName="-mx-3 -mb-3 -mt-2">
+    <MessengerWorkspace {...props} live={live} items={items} active={active} error={conversations.error?.message}
+      loading={conversations.isPending} select={setSelected} onDirect={selectDirect} />
+  </FloatingChat>
+}
+
+function ConversationRow({ row, active, select }: { row: Conversation; active: boolean; select: () => void }) {
+  const preview = row.last?.share ? '分享：' + row.last.share.name : row.last?.text || ''
+  return <Button type='button' size='sm' variant={active ? 'secondary' : 'ghost'}
+    className='h-auto w-full min-w-0 max-w-full items-start justify-start gap-2 overflow-hidden px-2 py-2 text-start'
+    onClick={select} title={row.name}>
+    {row.kind === 'group' ? <span className='flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground'><UsersRound /></span>
+      : <span className='flex size-8 shrink-0 items-center justify-center'><UsernameAvatar username={row.name} /></span>}
+    <span className='min-w-0 flex-1 overflow-hidden'>
+      <span className='flex h-5 min-w-0 items-center justify-between gap-2'>
+        <span className='min-w-0 truncate text-sm font-medium'>{row.name}</span>
+        {row.last && <time dateTime={row.last.created_at} title={formatTableDate(row.last.created_at)}
+          className='shrink-0 whitespace-nowrap text-xs font-normal text-muted-foreground tabular-nums'>
+          {conversationTimeLabel(row.last.created_at)}
+        </time>}
+      </span>
+      <span className='flex h-6 min-w-0 items-center justify-between gap-2'>
+        <span className='min-w-0 flex-1 truncate text-xs font-normal leading-4 text-muted-foreground' title={preview || undefined}>
+          {preview}
+        </span>
+        {row.unread > 0 && <Badge variant='destructive'>{row.unread > 99 ? '99+' : row.unread}</Badge>}
+      </span>
+    </span>
+  </Button>
+}
+
+function MessengerWorkspace({ items, active, error, loading, select, onDirect, ...props }: Props & {
+  items: Conversation[]; active?: Conversation; error?: string; loading: boolean; live: boolean;
+  select: (id: string) => void; onDirect: (id: string) => Promise<void>
+}) {
+  const [search, setSearch] = useState('')
+  const [starting, setStarting] = useState(false)
+  const direct = useMutation({
+    mutationFn: messengerApi.direct,
+    onSuccess: async data => { await onDirect(data.id); setStarting(false) },
+    onError: err => toast.error(err.message),
+  })
+  const term = search.trim().toLowerCase()
+  const match = (row: Conversation) => row.name.toLowerCase().includes(term)
+  return <div className='h-full min-h-0 min-w-0 overflow-hidden'>
+    <ResizablePanelGroup orientation='horizontal' className='min-h-0 min-w-0'>
+      <ResizablePanel id='messenger-list' defaultSize='28%' minSize='18%' maxSize='48%' className='min-h-0 min-w-0'>
+        <aside className='flex h-full min-h-0 min-w-0 max-w-full flex-col overflow-hidden'>
+          <div className='flex h-12 shrink-0 items-center gap-2 px-2'>
+            <Input value={search} onChange={event => setSearch(event.target.value)} placeholder='搜索会话' aria-label='搜索会话' className='h-8 min-w-0' />
+            <Button variant='outline' size='icon-sm' aria-label='新建私聊' title='新建私聊' onClick={() => setStarting(true)}><Plus /></Button>
+          </div>
+          <ScrollArea className='min-h-0 min-w-0 max-w-full flex-1' viewportClassName='p-2 [&>div]:!block'>
+            {error ? <p className='text-sm text-destructive'>{error}</p>
+              : loading ? <p className='text-sm text-muted-foreground'>正在加载…</p>
+              : !items.filter(match).length ? <EmptyView text='暂无结果' />
+              : <div className='min-w-0 space-y-1'>
+                {items.filter(match).map(row => <ConversationRow key={row.id} row={row} active={active?.id === row.id} select={() => select(row.id)} />)}
+              </div>}
+          </ScrollArea>
+        </aside>
+      </ResizablePanel>
+      <ResizableHandle aria-label='调整会话列表宽度' className='shrink-0 hover:bg-primary/40 focus-visible:bg-primary/40' />
+      <ResizablePanel id='messenger-content' minSize='52%' className='min-h-0 min-w-0'>
+        {active ? <ConversationPanel key={active.id} {...props} conversation={active} onDirect={onDirect} />
+          : <Empty><EmptyHeader><EmptyMedia variant='icon'><MessageCircle /></EmptyMedia><EmptyTitle>暂无会话</EmptyTitle></EmptyHeader></Empty>}
+      </ResizablePanel>
+    </ResizablePanelGroup>
+    {starting && <UserPicker scope={props.scope} title='新建私聊' pending={direct.isPending}
+      close={() => setStarting(false)} onSelect={user => direct.mutate(user.id)} />}
+  </div>
+}
+
+function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canReadFiles, canWriteFiles, conversation, onDirect, live }: Props & {
+  conversation: Conversation; onDirect: (id: string) => Promise<void>; live: boolean
+}) {
+  const client = useQueryClient()
+  const [text, setText] = useState('')
+  const [showMembers, setShowMembers] = useState(false)
+  const [sharing, setSharing] = useState(false)
+  const [savingFile, setSavingFile] = useState<ChatMessage | null>(null)
+  const [recentlySaved, setRecentlySaved] = useState(new Set<number>())
+  const savedTimers = useRef(new Map<number, number>())
+  const pendingSave = useRef<{ key: string; id: string } | null>(null)
+  useEffect(() => {
+    const timers = savedTimers.current
+    return () => { timers.forEach(timer => window.clearTimeout(timer)); timers.clear() }
+  }, [])
+  const [history, setHistory] = useState<ChatMessage[]>([])
+  const [before, setBefore] = useState<number | null | undefined>(undefined)
+  const [loadingOlder, setLoadingOlder] = useState(false)
+  const scrollRoot = useRef<HTMLDivElement>(null)
+  const lastRead = useRef(0)
+  const followLatest = useRef(true)
+  const pendingRequest = useRef<{ id: string; text: string; shareKey: string } | null>(null)
+  const prevScroll = useRef<{ top: number; height: number } | null>(null)
+  const queryKey = ['messenger', 'messages', scope, conversation.id]
+  const messages = useQuery({
+    // Preserve the in-flight request for this conversation across StrictMode remounts and rapid switches.
+    queryKey, queryFn: () => messengerApi.messages(conversation.id),
+    staleTime: live ? Infinity : 1000,
+    refetchInterval: live ? false : 3000, refetchOnWindowFocus: !live,
+  })
+  const items = useMemo(() => {
+    const merged = new Map(history.map(row => [row.id, row]))
+    messages.data?.items.forEach(row => merged.set(row.id, row))
+    return [...merged.values()].sort((a, b) => a.id - b.id)
+  }, [history, messages.data])
+  const latest = items[items.length - 1]?.id ?? 0
+  const nextBefore = before === undefined ? messages.data?.before : before
+  const kinds: ResourceKind[] = [...(canReadAgents ? ['agent', 'skill'] as const : []), ...(canReadFiles ? ['file'] as const : [])]
+
+  useEffect(() => {
+    if (!messages.data?.items.length) return
+    setHistory(previous => {
+      const merged = new Map(previous.map(row => [row.id, row]))
+      messages.data?.items.forEach(row => merged.set(row.id, row))
+      return [...merged.values()]
+    })
+  }, [messages.data])
+
+  useLayoutEffect(() => {
+    const viewport = scrollRoot.current?.querySelector<HTMLElement>('[data-slot=scroll-area-viewport]')
+    if (!viewport) return
+    if (prevScroll.current) {
+      viewport.scrollTop = prevScroll.current.top + viewport.scrollHeight - prevScroll.current.height
+      prevScroll.current = null
+    } else if (latest && followLatest.current) {
+      viewport.scrollTop = viewport.scrollHeight
+    }
+  }, [latest, history.length])
+
+  useEffect(() => {
+    if (!latest || latest <= lastRead.current) return
+    lastRead.current = latest
+    void messengerApi.read(conversation.id, latest).then(() => {
+      if (!live) void client.invalidateQueries({ queryKey: ['messenger', 'conversations', scope] })
+    }).catch(() => { lastRead.current = 0 })
+  }, [latest, client, conversation.id, scope, live])
+
+  async function loadOlder() {
+    if (!nextBefore || loadingOlder) return
+    setLoadingOlder(true)
+    const viewport = scrollRoot.current?.querySelector<HTMLElement>('[data-slot=scroll-area-viewport]')
+    try {
+      const page = await messengerApi.messages(conversation.id, nextBefore)
+      if (viewport) prevScroll.current = { top: viewport.scrollTop, height: viewport.scrollHeight }
+      setHistory(previous => [...page.items, ...previous])
+      setBefore(page.before)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '读取历史消息失败')
+    } finally {
+      setLoadingOlder(false)
+    }
+  }
+
+  const send = useMutation({
+    mutationFn: (share?: ShareSelection) => {
+      const shareKey = share ? share.kind + ':' + share.resource_id : ''
+      if (!pendingRequest.current || pendingRequest.current.text !== text || pendingRequest.current.shareKey !== shareKey) {
+        pendingRequest.current = { id: createRequestId(), text, shareKey }
+      }
+      return messengerApi.send(conversation.id, { client_id: pendingRequest.current.id, text, share })
+    },
+    onSuccess: row => {
+      const sentText = pendingRequest.current?.text
+      setText(current => current === sentText ? '' : current)
+      pendingRequest.current = null
+      followLatest.current = true
+      setSharing(false)
+      setHistory(previous => [...previous, row])
+      if (!live) {
+        void client.invalidateQueries({ queryKey })
+        void client.invalidateQueries({ queryKey: ['messenger', 'conversations', scope] })
+      }
+    },
+    onError: error => toast.error(error.message),
+  })
+  const save = useMutation({
+    mutationFn: ({ message, folder }: { message: ChatMessage; folder?: { folder_id: string | null; new_folder?: string } }) => {
+      const key = JSON.stringify([message.id, folder ?? {}])
+      if (pendingSave.current?.key !== key) pendingSave.current = { key, id: createRequestId() }
+      return messengerApi.save(message.id, { ...folder, request_id: pendingSave.current.id })
+    },
+    onSuccess: (result, variables) => {
+      setSavingFile(null)
+      pendingSave.current = null
+      const id = variables.message.id
+      setRecentlySaved(previous => new Set([...previous, id]))
+      window.clearTimeout(savedTimers.current.get(id))
+      savedTimers.current.set(id, window.setTimeout(() => {
+        setRecentlySaved(previous => {
+          const next = new Set(previous)
+          next.delete(id)
+          return next
+        })
+        savedTimers.current.delete(id)
+      }, 3000))
+      const kind = variables.message.share?.kind
+      if (kind === 'agent') {
+        void client.invalidateQueries({ queryKey: ['agents'] })
+        void client.invalidateQueries({ queryKey: ['knowledge'] })
+      }
+      if (kind !== 'file') void client.invalidateQueries({ queryKey: ['skills'] })
+      else void client.invalidateQueries({ queryKey: ['personal-files'] })
+      toast.success(result.skipped_knowledge_bases ? '已保存，未获授权的知识库未绑定' : '已保存')
+    },
+    onError: error => toast.error(error.message),
+  })
+  const canSend = conversation.kind === 'group' || conversation.active !== false
+  return <section className='flex h-full min-h-0 min-w-0 flex-col'>
+    <header className='flex h-12 min-w-0 shrink-0 items-center justify-between gap-2 border-b px-4'>
+      <div className='min-w-0 truncate font-medium' title={conversation.name}>{conversation.name}</div>
+      {conversation.kind === 'group' && <Button variant='ghost' size='icon-sm' title='群成员' aria-label='群成员' onClick={() => setShowMembers(true)}><UsersRound /></Button>}
+    </header>
+    <div ref={scrollRoot} className='min-h-0 min-w-0 flex-1' onScrollCapture={event => {
+      const target = event.target as HTMLElement
+      if (target.getAttribute('data-slot') === 'scroll-area-viewport') {
+        followLatest.current = target.scrollHeight - target.scrollTop - target.clientHeight < 80
+      }
+    }}>
+      <ScrollArea className='h-full min-h-0 min-w-0' viewportClassName='px-4 py-3'>
+        {messages.isError && <p className='text-sm text-destructive'>{messages.error.message}</p>}
+        {nextBefore && <div className='pb-3 text-center'><Button variant='ghost' size='sm' disabled={loadingOlder} onClick={() => void loadOlder()}>{loadingOlder ? '正在加载…' : '查看历史消息'}</Button></div>}
+        {!messages.isPending && !items.length && !messages.isError && <p className='py-10 text-center text-sm text-muted-foreground'>暂无消息</p>}
+        <MessageGroup>
+          {items.map((row, index) => <Fragment key={row.id}>
+            {showMessageTime(row, items[index - 1]) && <time dateTime={row.created_at} className='my-2 block text-center text-xs text-muted-foreground'>
+              {messageTimeLabel(row.created_at)}
+            </time>}
+            <ChatMessageRow row={row} mine={row.sender_id === userId} showSender={conversation.kind === 'group'}
+              canSave={row.share?.kind === 'file' ? canReadFiles && canWriteFiles : canReadAgents && canWriteAgents}
+              busy={save.isPending} recentlySaved={recentlySaved.has(row.id)} onSave={() => {
+                if (row.share?.kind === 'file') setSavingFile(row)
+                else save.mutate({ message: row })
+              }} />
+          </Fragment>)}
+        </MessageGroup>
+      </ScrollArea>
+    </div>
+    <div className='p-3'>
+      <InputGroup>
+        <InputGroupTextarea value={text} onChange={event => setText(event.target.value)} placeholder={canSend ? '输入消息…' : '对方账号已停用'}
+          className='min-h-16 resize-none' disabled={!canSend} maxLength={12000}
+          onKeyDown={event => {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault()
+              if (text.trim() && !send.isPending) send.mutate(undefined)
+            }
+          }} />
+        <InputGroupAddon align='block-end' className='justify-between px-1.5 pt-0.5 pb-1.5'>
+          <InputGroupButton variant='ghost' size='icon-sm' title='分享资源' aria-label='分享资源' disabled={!canSend || !kinds.length || send.isPending}
+            onClick={() => setSharing(true)}><Share2 /></InputGroupButton>
+          <InputGroupButton variant='default' size='sm' disabled={!canSend || !text.trim() || send.isPending} onClick={() => send.mutate(undefined)}><Send />发送</InputGroupButton>
+        </InputGroupAddon>
+      </InputGroup>
+    </div>
+    {showMembers && <GroupMembers scope={scope} conversationId={conversation.id} userId={userId}
+      close={() => setShowMembers(false)} onDirect={id => { void onDirect(id) }} />}
+    {sharing && <SharePicker scope={scope} kinds={kinds} onSend={share => send.mutate(share)}
+      pending={send.isPending} close={() => setSharing(false)} />}
+    {savingFile && <SaveFileDialog scope={scope} name={savingFile.share?.name || ''} pending={save.isPending}
+      close={() => setSavingFile(null)} onSave={folder => save.mutate({ message: savingFile, folder })} />}
+  </section>
+}
+
+const TIME_GROUP_GAP = 5 * 60 * 1000
+
+function showMessageTime(row: ChatMessage, previous?: ChatMessage) {
+  if (!previous) return true
+  const current = new Date(row.created_at)
+  const before = new Date(previous.created_at)
+  return current.toDateString() !== before.toDateString() || current.getTime() - before.getTime() >= TIME_GROUP_GAP
+}
+
+function conversationTimeLabel(value: string) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const today = new Date()
+  const calendarDay = (day: Date) => Date.UTC(day.getFullYear(), day.getMonth(), day.getDate())
+  const daysAgo = (calendarDay(today) - calendarDay(date)) / 86_400_000
+  const formatted = formatTableDate(value)
+  if (daysAgo === 0) return formatted.slice(-5)
+  if (daysAgo === 1) return '昨天'
+  if (daysAgo > 1 && daysAgo < 7) return '星期' + '日一二三四五六'[date.getDay()]
+  if (date.getFullYear() === today.getFullYear()) return formatted.slice(5, 10)
+  return formatted.slice(0, 10)
+}
+
+function messageTimeLabel(value: string) {
+  const date = new Date(value)
+  const today = new Date()
+  const formatted = formatTableDate(value)
+  if (date.toDateString() === today.toDateString()) return formatted.slice(-5)
+  const yesterday = new Date(today)
+  yesterday.setDate(today.getDate() - 1)
+  if (date.toDateString() === yesterday.toDateString()) return '昨天 ' + formatted.slice(-5)
+  return formatted
+}
+
+function ChatMessageRow({ row, mine, showSender, canSave, busy, recentlySaved, onSave }: {
+  row: ChatMessage; mine: boolean; showSender: boolean; canSave: boolean; busy: boolean; recentlySaved: boolean; onSave: () => void
+}) {
+  const share = row.share
+  const Icon = share ? ResourceIcon[share.kind] : File
+  return <Message align={mine ? 'end' : 'start'}>
+    <MessageAvatar className='self-start'>
+      <UsernameAvatar username={row.sender_name} />
+    </MessageAvatar>
+    <MessageContent>
+      {showSender && <MessageHeader className='px-0'>{row.sender_name}</MessageHeader>}
+      {row.text && <div data-slot='message-bubble' className={'w-fit max-w-[90%] whitespace-pre-wrap break-words rounded-lg px-3 py-2 text-sm ' + (mine ? 'bg-primary text-primary-foreground' : 'bg-muted')}>{row.text}</div>}
+      {share && <Card className='w-64 max-w-full gap-2 py-3'>
+        <CardHeader className='flex flex-row items-start gap-2 px-3'>
+          <Icon className='mt-0.5 size-5 shrink-0 text-muted-foreground' />
+          <div className='min-w-0'><CardTitle className='break-words text-sm'>{share.name}</CardTitle>
+            <CardDescription>{share.kind === 'agent' ? '智能体' : share.kind === 'skill' ? '技能' : '文件'}</CardDescription></div>
+        </CardHeader>
+        {share.description && <CardContent className='px-3'>
+          <p className='line-clamp-2 text-xs text-muted-foreground'>{share.description}</p>
+        </CardContent>}
+        {!mine && canSave && <CardFooter className='justify-end px-3'>
+          <ChatMessageAction label={recentlySaved ? '已保存' : share.kind === 'file' ? '保存到个人网盘' : '保存到个人库'}
+            disabled={busy || recentlySaved} onClick={onSave}>
+            {recentlySaved ? <Check aria-hidden='true' /> : <Download aria-hidden='true' />}
+          </ChatMessageAction>
+        </CardFooter>}
+      </Card>}
+    </MessageContent>
+  </Message>
+}

@@ -1,6 +1,7 @@
 import { ArrowLeftRight } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import type { ChatAgent } from './api'
 import { matchNames } from './skill-match'
@@ -39,7 +40,7 @@ export function ChatAgentPicker({ agents, value, unavailableName, loading, disab
         <Button type='button' variant='ghost' disabled={disabled || loading}
           aria-label={active || unavailableName ? '选择智能体，当前为 ' + label : '选择智能体'}
           className='min-w-0 max-w-64 shrink justify-start gap-2 px-2'>
-          <span className='truncate'>{label}</span>
+          {loading && !active && !unavailableName ? <Skeleton className='h-4 w-24' /> : <span className='truncate'>{label}</span>}
           <ArrowLeftRight aria-hidden='true' className='size-4 text-muted-foreground' />
         </Button>
       }>

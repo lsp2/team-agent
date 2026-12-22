@@ -34,6 +34,7 @@ class SkillSummary(Payload):
     source: Literal["personal", "team"]
     is_builtin: bool
     from_skillhub: bool = False
+    from_share: bool = False
     is_added: bool = False
     can_delete: bool = False
     owner_id: str
@@ -43,8 +44,14 @@ class SkillSummary(Payload):
     created_at: datetime
 
 
+class SkillPackageFile(Payload):
+    path: str
+    size: int
+
+
 class SkillView(SkillSummary):
     content: str
+    files: list[SkillPackageFile] = Field(default_factory=list)
 
 
 class SkillList(Payload):

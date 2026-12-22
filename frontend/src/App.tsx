@@ -4,9 +4,10 @@ import { AutomationPage } from '@/features/automation'
 import { EvolutionPage } from '@/features/evolution'
 import { ApprovalsPage } from '@/features/approvals'
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
-import { RefreshCw, ShieldAlert } from 'lucide-react'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { FileQuestion, RefreshCw, ShieldAlert } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { AppSidebar } from '@/components/layout/app-sidebar'
+import { Messenger } from '@/features/messenger'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { routePermission } from '@/components/layout/data/sidebar-data'
@@ -37,8 +38,8 @@ import { DepartmentManagement } from '@/features/identity/departments'
 import { WorkflowPage } from '@/pages/workflow'
 import { useModules, useOverview } from '@/state/queries'
 
-const OverviewPage = lazy(() => import('@/pages/overview').then((module) => ({ default: module.OverviewPage })))
-const ChatPage = lazy(() => import('@/pages/chat').then((module) => ({ default: module.ChatPage })))
+import { OverviewPage } from '@/pages/overview'
+import { ChatPage } from '@/pages/chat'
 
 export function App() {
   const sessionClient = useQueryClient()
@@ -126,6 +127,17 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
       )
     }
 
+    if (route === 'personal-files') return can('uploads.read')
+      ? <PersonalFilesPage selectedFolder={folderId ?? null} writable={can('uploads.write')}
+        canAddToKnowledge={can('knowledge.read') && can('knowledge.write')} />
+      : <Alert><AlertDescription>当前角色无法读取个人网盘</AlertDescription></Alert>
+    if (route === 'overview') return <OverviewPage scope={scope} data={overview.data}
+      loading={overview.isPending} failed={overview.isError} onRetry={() => void overview.refetch()} />
+    if (route === 'chat') return can('agents.read')
+      ? <ChatPage key={scope} scope={scope} browserClientId={browserClientId} customClientId={customClientId} dataClientId={dataClientId} localFileClientId={localFileClientId} canUpload={can('uploads.write')} canReadFiles={can('uploads.read')}
+          canFeedback={can('agents.write')} />
+      : <Alert><AlertDescription>当前角色无法使用智能体对话</AlertDescription></Alert>
+
     if (loading) {
       return (
         <div className='flex flex-col gap-4' role='status' aria-label='正在加载工作台'>
@@ -151,34 +163,22 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
 
     if (!current) {
       return (
-        <div className='flex flex-col items-start gap-3'>
-          <p className='text-muted-foreground'>模块不存在</p>
-          <Button asChild>
-            <Link to='/chat'>返回首页</Link>
-          </Button>
-        </div>
+        <Empty className='min-h-[calc(100dvh-5rem)]'>
+          <EmptyHeader>
+            <EmptyMedia variant='icon'><FileQuestion /></EmptyMedia>
+            <EmptyTitle>404 · 模块不存在</EmptyTitle>
+            <EmptyDescription>无法找到你访问的模块。</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button asChild variant='outline'><Link to='/chat'>返回首页</Link></Button>
+          </EmptyContent>
+        </Empty>
       )
     }
 
-    if (route === 'personal-files') return can('uploads.read')
-      ? <PersonalFilesPage selectedFolder={folderId ?? null} writable={can('uploads.write')}
-        canAddToKnowledge={can('knowledge.read') && can('knowledge.write')} />
-      : <Alert><AlertDescription>当前角色无法读取个人网盘</AlertDescription></Alert>
     if (route === 'runtimes') return can('platform.read')
       ? <RuntimesPage key={scope} scope={scope} />
       : <Alert><AlertDescription>当前角色无法查看运行时实例</AlertDescription></Alert>
-    if (route === 'overview') {
-      if (overview.isPending) return <Skeleton className='h-56 w-full' aria-label='正在加载概览' />
-      if (overview.isError && !overview.data) return <Alert variant='destructive'>
-        <AlertTitle>无法加载概览</AlertTitle>
-        <AlertDescription><Button size='sm' variant='outline' onClick={() => void overview.refetch()}>重新加载</Button></AlertDescription>
-      </Alert>
-      return (
-        <Suspense fallback={<Skeleton className='h-56 w-full' aria-label='正在加载概览' />}>
-          <OverviewPage scope={scope} data={overview.data} />
-        </Suspense>
-      )
-    }
     if (route === 'approvals') return <ApprovalsPage scope={scope} canReview={can('approvals.review')} />
     if (route === 'teams') {
       return can('agents.read') ? <ExpertTeamsPage scope={scope} canWrite={can('agents.write')} />
@@ -192,12 +192,6 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
       return can('agents.read') ? <SkillsPage scope={scope} canWrite={can('agents.write')} canShare={can('skills.share')} canManage={can('skills.manage')} />
         : <Alert><AlertDescription>当前角色无法查看技能库</AlertDescription></Alert>
     }
-    if (route === 'chat') return can('agents.read')
-      ? <Suspense fallback={<Skeleton className='h-40 w-full' />}>
-        <ChatPage key={scope} scope={scope} browserClientId={browserClientId} customClientId={customClientId} dataClientId={dataClientId} localFileClientId={localFileClientId} canUpload={can('uploads.write')} canReadFiles={can('uploads.read')}
-          canFeedback={can('agents.write')} />
-      </Suspense>
-      : <Alert><AlertDescription>当前角色无法使用智能体对话</AlertDescription></Alert>
     if (route === 'workflow') return <WorkflowPage />
     if (route === 'automation') return can('agents.read')
       ? <AutomationPage canWrite={can('agents.write')} />
@@ -245,7 +239,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
           <SidebarInset>
             <Header fixed className={route === 'chat' ? 'md:hidden' : undefined}>
               <div className='min-w-0'>
-                {route !== 'chat' && <h1 className='truncate text-base font-semibold'>{current?.title ?? '工作台'}</h1>}
+                {route !== 'chat' && <h1 className='truncate text-base font-semibold'>{current?.title ?? (route === 'overview' ? '概览' : route === 'personal-files' ? '个人网盘' : '工作台')}</h1>}
                 {route === 'personal-files' &&
                   <p className='truncate text-xs text-muted-foreground' title='存放用户上传或智能体工作时产生的文件'>
                     存放用户上传或智能体工作时产生的文件
@@ -262,6 +256,8 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
             </Header>
             <Main>{content()}</Main>
           </SidebarInset>
+          <Messenger scope={scope} userId={session.user_id} canReadAgents={can("agents.read")} canWriteAgents={can("agents.write")}
+            canReadFiles={can("uploads.read")} canWriteFiles={can("uploads.write")} />
         </SidebarProvider>
       </TooltipProvider>
     </LayoutProvider>

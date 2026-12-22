@@ -1,7 +1,8 @@
 import type { UserIdentity } from '@/components/user-display'
 
-export type SkillSummary={creator?:UserIdentity|null;creator_username?:string|null;id:string;name:string;description:string;source:'personal'|'team';is_builtin:boolean;from_skillhub:boolean;is_added:boolean;can_delete:boolean;owner_id:string;used:boolean;bound_agents:number;can_edit:boolean;created_at:string}
-export type Skill=SkillSummary&{content:string}
+export type SkillSummary={creator?:UserIdentity|null;creator_username?:string|null;id:string;name:string;description:string;source:'personal'|'team';is_builtin:boolean;from_skillhub:boolean;from_share?:boolean;is_added:boolean;can_delete:boolean;owner_id:string;used:boolean;bound_agents:number;can_edit:boolean;created_at:string}
+export type SkillPackageFile={path:string;size:number}
+export type Skill=SkillSummary&{content:string;files:SkillPackageFile[]}
 export type HubConflict={skill_id:string;name:string;conflict_name:string;owner:'self'|'other'}
 export type PublishCheck={status:'ok'|'duplicate'|'blocked';conflict_name:string|null}
 async function request<T>(path:string,init?:RequestInit):Promise<T>{

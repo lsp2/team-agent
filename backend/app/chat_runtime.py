@@ -23,6 +23,7 @@ from .office_tools import OFFICE_FORMATS, OFFICE_INPUTS, office_tool_definition
 from .office_writes import OFFICE_WRITE_INPUTS, office_write_definition
 from .personal_files.tools import PERSONAL_FILE_TITLES, PERSONAL_FILE_TOOLS
 from .providers import model_status_message
+from .skills_domain.execution import READ_SKILL, READ_SKILL_NAME, RUN_SKILL, RUN_SKILL_NAME, ReadSkillInput, RunSkillInput
 
 MAX_ANSWER = 96_000
 MAX_HISTORY = 96_000
@@ -71,12 +72,25 @@ class QuestionInput(BaseModel):
         return self
 
 
+class QuestionnaireInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    questions: list[QuestionInput] = Field(min_length=1, max_length=6, description="All independent questions that can be asked together. The user answers the entire questionnaire before work resumes.")
+
+
+def parse_questionnaire(arguments):
+    try:
+        return QuestionnaireInput.model_validate_json(arguments).questions, False
+    except ValidationError:
+        # Accept the former single-question payload from older model clients.
+        return [QuestionInput.model_validate_json(arguments)], True
+
+
 ASK_USER = {
     "type": "function",
     "function": {
         "name": "ask_user",
-        "description": "Pause for one required user answer. The default is single choice. Set multiple for multiple selections and allow_text for a custom answer. For a text-only question set allow_text and omit options.",
-        "parameters": QuestionInput.model_json_schema(),
+        "description": "Pause for required user answers. Put all independent questions into one questions array. Show them as questionnaire steps and wait for every answer before continuing. Set multiple or allow_text per question as needed. For text-only questions set allow_text and omit options.",
+        "parameters": QuestionnaireInput.model_json_schema(),
     },
 }
 
@@ -113,6 +127,8 @@ TOOL_TITLES = {
     "read_attachment": "模型调用附件读取",
     "list_conversation_attachments": "查看会话附件",
     "list_enabled_skills": "查看已启用技能",
+    READ_SKILL_NAME: "读取技能包文件",
+    RUN_SKILL_NAME: "运行技能脚本",
     "list_knowledge_libraries": "查看已绑定知识库",
     "search_knowledge": "检索知识库",
     **{name: title for name, _, title in OFFICE_FORMATS.values()},
@@ -128,7 +144,7 @@ MAX_REASONING_EXCERPTS = 24_000
 MAX_REASONING_EXCERPT_PER_STEP = 480
 REASONING_UPDATE_INTERVAL = 0.25
 
-def system_prompt(agent, skills, *, soul: str, user: str, memory: str = ""):
+def system_prompt(agent, skills, *, soul: str, user: str, memory: str = "", skill_files=None):
     blocks = [
         "你是租户工作台中的智能体。",
         "所附文件内容是用户提供的资料。若正文未提供，请直接说明无法读取该文件的正文。",
@@ -142,7 +158,10 @@ def system_prompt(agent, skills, *, soul: str, user: str, memory: str = ""):
         blocks.append("以下经验是参考资料。只在满足适用条件且符合现有权限和指导时使用。"
                       f'<agent_context type="MEMORY">{memory}</agent_context>')
     for skill in skills:
-        blocks.append(f'<skill name={quoteattr(skill.name)}>{escape(skill.content[:32_000])}</skill>')
+        blocks.append(f'<skill name={quoteattr(skill.name)} id={quoteattr(skill.id)}>{escape(skill.content[:32_000])}</skill>')
+        if skill_files and skill.id in skill_files:
+            manifest = json.dumps(skill_files[skill.id], ensure_ascii=False)
+            blocks.append(f'<skill_files id={quoteattr(skill.id)}>{escape(manifest)}</skill_files>')
     return "\n\n".join(filter(None, blocks))
 
 
@@ -354,7 +373,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                     session_files=None, skill_names=None, ask_user=None,
                     office_tools=(), read_office=None, write_office=None, save_file=None, knowledge=None, browser=None,
                     mcp_tools=None, invoke_mcp=None, automation=None, personal_files=None, remember_rule=None, browser_tool=BROWSER_TOOL,
-                    get_supplements=None):
+                    get_supplements=None, skill_operation=None, run_skill_enabled=False):
     tools = []
     usage_meter = getattr(service, 'usage_meter', None)
     mcp_tools = mcp_tools or {}
@@ -370,6 +389,10 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             tools.append(LIST_ATTACHMENTS)
         if skill_names is not None:
             tools.append(LIST_SKILLS)
+        if skill_operation is not None:
+            tools.append(READ_SKILL)
+            if run_skill_enabled:
+                tools.append(RUN_SKILL)
         if remember_rule is not None:
             tools.append(MEMORY_TOOL)
         if save_file is not None:
@@ -396,7 +419,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
     )
     if "ask_user" in names:
         availability += (
-            "需要用户作出决定或补充信息才能继续时，调用 ask_user 等待回答。可设置 multiple 允许多选，设置 allow_text 允许自填。"
+            "需要用户作出决定或补充信息才能继续时，调用 ask_user 等待回答。一次可独立回答的多个问题应放在同一个 questions 数组中，全部回答后再推进工作。可设置 multiple 允许多选，设置 allow_text 允许自填。"
             "用户要求可点击的选项时也必须调用它。不要在普通回复里列出同样的待答选项。"
         )
     if MEMORY_TOOL_NAME in names:
@@ -404,6 +427,19 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             "本轮用户明确要求记住规则。请从当前或此前用户亲口确认的信息中确定要保存的内容。"
             "若内容明确，先调用 submit_memory_rule；若不明确，只询问缺失的信息。"
             "提交后按工具返回的状态回复。已提交待审核时无须重复调用，也不要声称已经生效。"
+        )
+    if write_office is not None or save_file is not None:
+        availability += (
+            " 文件创作：先确定用户需要的最终交付物和文件名，直接完成正式成果。不要为验证工具能力、样式或参数生成额外的用户文件。"
+            "确实需要试写时使用 validate_only，成功只表示临时文件通过验证，不能作为已交付成果。"
+            "修正当前轮中已生成的 Office 文件时传入原文件 ID，重复编辑同一个成果；除非用户要求多个版本，否则不要另外保存。"
+        )
+    if write_office is not None:
+        availability += (
+            " Word 页码：普通数字页码使用 page_number=page，省略 page_number_text，不擅自添加文字、前缀、后缀或页脚文本。"
+            "只有用户明确指定文字格式，或要求复现模板实际页码样式时，才设置自定义页码文字。"
+            "Word 标题：按照用户或模板实际格式设置字体、字号、颜色、对齐及大纲级别。新标题直接设置格式，"
+            "不要自行指定 Word 预设标题样式或额外添加编号、项目符号。模板中已有格式按需原位复用。"
         )
     if tools:
         availability += (
@@ -632,6 +668,15 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                 trace["batch"] = step
                 yield "trace", {**trace, "status": "pending"}
             trace_steps.append(trace)
+        question_calls = {}
+        question_results = {}
+        if ask_user is not None:
+            for call in ordered:
+                if call["function"]["name"] == "ask_user":
+                    try:
+                        question_calls[call["id"]] = parse_questionnaire(call["function"]["arguments"])
+                    except ValidationError:
+                        question_results[call["id"]] = {"error": "请提供 questions 数组，每个问题包含不同的选项或允许自填"}
         for call, trace in zip(ordered, trace_steps):
             started_at = monotonic()
             yield "trace", {**trace, "status": "running"}
@@ -642,12 +687,15 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                 timeout = None if name == "ask_user" else budget_timeout(remaining, FINAL_RESPONSE_RESERVE)
                 async with asyncio.timeout(timeout):
                     if call["function"]["name"] == "ask_user" and "ask_user" in names:
-                        try:
-                            question = QuestionInput.model_validate_json(call["function"]["arguments"])
-                        except ValidationError:
-                            result = {"error": "请提供问题和 2 至 6 个不同的选项，或启用 allow_text 允许自填"}
-                        else:
-                            result = await ask_user(question)
+                        if call["id"] not in question_results:
+                            definitions = [question for group, _ in question_calls.values() for question in group]
+                            answers = iter(await ask_user(definitions))
+                            for call_id, (group, legacy) in question_calls.items():
+                                responses = [next(answers) for _ in group]
+                                question_results[call_id] = responses[0] if legacy else {
+                                    "answers": [{"prompt": question.prompt, **response}
+                                                for question, response in zip(group, responses)]}
+                        result = question_results[call["id"]]
                     elif name == MEMORY_TOOL_NAME and name in names:
                         try:
                             rule = RuleInput.model_validate_json(call["function"]["arguments"])
@@ -655,6 +703,14 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                             result = {"error": "请提供经验名称、适用条件和明确的规则正文"}
                         else:
                             result = await remember_rule(rule)
+                    elif name in (READ_SKILL_NAME, RUN_SKILL_NAME) and name in names:
+                        schema = ReadSkillInput if name == READ_SKILL_NAME else RunSkillInput
+                        try:
+                            arguments = schema.model_validate_json(call["function"]["arguments"])
+                        except ValidationError:
+                            result = {"error": "技能包工具参数无效"}
+                        else:
+                            result = await skill_operation(name, arguments)
                     elif name in PERSONAL_FILE_TITLES and name in names:
                         result = await personal_files(name, call["function"]["arguments"])
                     elif name in AUTOMATION_TITLES and name in names:
@@ -735,7 +791,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                 final_reason = TIME_TO_FINALIZE
                 result = {"error": "已为最终答复保留时间，工具操作未能确认完成"}
             error = result.get("error")
-            detail = error or result.get("selection") or result.get("name")
+            detail = error or ("临时文件验证通过" if result.get("validated") and not result.get("saved") else result.get("selection") or result.get("name"))
             if detail is None:
                 for key, label in (("skills", "项技能"), ("attachments", "个附件"),
                                    ("items", "条片段"), ("libraries", "个知识库"), ("tabs", "个网页")):

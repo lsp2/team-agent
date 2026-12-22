@@ -51,8 +51,10 @@ export type RunStep = {
   truncated?: boolean
 }
 export type QuestionAnswer = { choices: number[]; text?: string }
+export type QuestionnaireAnswers = Record<string, QuestionAnswer>
 export type ChatQuestion = {
   id: string
+  batch_id?: string
   prompt: string
   options: string[]
   selected: number | null
@@ -123,6 +125,7 @@ type TurnEvent =
   | { type: 'trace'; step: RunStep }
   | { type: 'context'; context: ChatContextUsage }
   | { type: 'question'; question: ChatQuestion }
+  | { type: 'questions'; questions: ChatQuestion[] }
   | { type: 'file'; file: ChatFile }
   | { type: 'done' }
   | { type: 'stopped'; stopped_by_user?: boolean }
@@ -188,9 +191,9 @@ export const chatApi = {
     json<TurnSupplement>('/' + sessionId + '/turns/' + turnId + '/supplements', {
       method: 'POST', headers: jsonHeaders, body: JSON.stringify({ request_id, text, answer_offset }),
     }),
-  async answerQuestion(sessionId: string, turnId: string, questionId: string, answer: QuestionAnswer) {
-    await request('/' + sessionId + '/turns/' + turnId + '/questions/' + questionId + '/answer', {
-      method: 'POST', headers: jsonHeaders, body: JSON.stringify(answer),
+  async answerQuestionnaire(sessionId: string, turnId: string, batchId: string, answers: QuestionnaireAnswers) {
+    await request('/' + sessionId + '/turns/' + turnId + '/questionnaires/' + batchId + '/answer', {
+      method: 'POST', headers: jsonHeaders, body: JSON.stringify({ answers }),
     })
   },
   fileUrl: (sessionId: string, turnId: string, fileId: string) =>

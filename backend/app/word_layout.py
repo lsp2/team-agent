@@ -4,7 +4,6 @@ import re
 from copy import deepcopy
 
 from docx import Document
-from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.section import WD_ORIENT, WD_SECTION
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
@@ -67,16 +66,19 @@ def configure_body_style(document, layout):
 
 
 def add_cover(document, cover):
-    for key, style in (("title", neutral_style(document, name="Team Agent Cover Title")),
-                       ("subtitle", "Normal"), ("organization", "Normal"), ("date", "Normal")):
+    for key in ("title", "subtitle", "organization", "date"):
         if text := cover.get(key):
-            paragraph = document.add_paragraph(text, style=style)
-            paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            paragraph.paragraph_format.first_line_indent = Mm(0)
+            if key == "title":
+                append_text(document, text, {"align": "center", "outline_level": 0},
+                            level=1, template_paragraphs={})
+            else:
+                paragraph = document.add_paragraph(text)
+                paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                paragraph.paragraph_format.first_line_indent = Mm(0)
 
 
 def add_toc(document):
-    document.add_paragraph("目录", style=neutral_style(document, name="Team Agent Contents Title"))
+    append_text(document, "目录", {"outline_level": 0}, level=1, template_paragraphs={})
     paragraph = document.add_paragraph()
     paragraph.paragraph_format.first_line_indent = Mm(0)
     paragraph.add_run()._r.append(field_element("fldChar", fldCharType="begin", dirty="true"))
@@ -155,10 +157,20 @@ def repeat_header(table, repeat):
 
 def format_paragraph(document, paragraph, options):
     if style := options.get("style"):
-        try:
-            paragraph.style = style
-        except (KeyError, ValueError):
-            raise ValueError(f"模板中没有段落样式「{style}」") from None
+        preset_level = preset_heading_level(style)
+        if preset_level is not None and not any(
+            isinstance(node, Paragraph) and has_paragraph_style(node, style)
+            for node, _ in word_targets(document).values()
+        ):
+            # Preserve the selected paragraph's existing appearance when a preset name
+            # has no actual counterpart in the template.
+            options = {**options}
+            options.setdefault("outline_level", preset_level)
+        else:
+            try:
+                paragraph.style = style
+            except (KeyError, ValueError):
+                raise ValueError(f"模板中没有段落样式「{style}」") from None
     if align := options.get("align"):
         paragraph.alignment = ALIGNMENTS[align]
     for key in ("page_break_before", "keep_with_next"):
@@ -181,16 +193,18 @@ def format_paragraph(document, paragraph, options):
                 setattr(run.font, key, options[key])
 
 
-def neutral_style(document, level=None, *, name=None):
-    name = name or f"Team Agent Heading {level}"
-    if name not in document.styles:
-        style = document.styles.add_style(name, WD_STYLE_TYPE.PARAGRAPH)
-        style.base_style = document.styles["Normal"]
-        style.font.color.rgb = RGBColor(0, 0, 0)
-        style.font.bold = True
-        style.font.size = Pt({1: 18, 2: 15, 3: 13}.get(level, 18))
-        style.paragraph_format.keep_with_next = True
-    return name
+def preset_heading_level(style):
+    if not style:
+        return None
+    normalized = style.casefold().replace(" ", "")
+    if normalized in ("title", "标题", "subtitle", "副标题"):
+        return 1
+    match = re.fullmatch(r"(?:heading|标题)([1-9])", normalized)
+    return int(match.group(1)) if match else None
+
+
+def has_paragraph_style(paragraph, style):
+    return style.casefold() in (paragraph.style.name.casefold(), paragraph.style.style_id.casefold())
 
 
 def append_text(document, text, options, *, level=None, template_paragraphs):
@@ -199,9 +213,22 @@ def append_text(document, text, options, *, level=None, template_paragraphs):
     example = template_paragraphs.get(target) if target else None
     if target and example is None:
         raise ValueError(f"模板段落 {target} 不存在")
+
+    requested_style = updates.get("style")
+    preset_level = preset_heading_level(requested_style)
+    if preset_level is not None:
+        # A preset name alone must not introduce Word's built-in heading formatting.
+        # If the source actually uses that style, copy its real paragraph formatting.
+        if example is None:
+            example = next((p for p in template_paragraphs.values()
+                            if has_paragraph_style(p, requested_style)), None)
+        updates.pop("style")
+        if level is None:
+            level = preset_level
     if example is None and level is not None and "style" not in updates:
         example = next((p for p in template_paragraphs.values()
                         if not p.style.builtin and outline_level(p) == level), None)
+
     paragraph = document.add_paragraph(text)
     if example is not None:
         props = example._p.pPr
@@ -216,10 +243,12 @@ def append_text(document, text, options, *, level=None, template_paragraphs):
             paragraph.runs[0]._r.insert(0, deepcopy(sample._r.rPr))
     if level is not None:
         if example is None and "style" not in updates:
-            updates["style"] = neutral_style(document, level)
+            # Use direct run properties on a regular paragraph. Outline navigation is independent.
+            paragraph.paragraph_format.first_line_indent = Mm(0)
+            updates = {"bold": True, "color": "000000", "font_size_pt": {1: 18, 2: 15, 3: 13}.get(level, 12),
+                       "keep_with_next": True, **updates}
         updates.setdefault("outline_level", level)
-        if "style" not in options:
-            # Keep outline navigation independent of numbering inherited from a template style.
+        if "style" not in updates:
             numbering = paragraph._p.get_or_add_pPr().get_or_add_numPr()
             numbering.get_or_add_numId().val = 0
     format_paragraph(document, paragraph, updates)

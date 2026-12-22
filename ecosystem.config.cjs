@@ -42,8 +42,10 @@ function loadEnv() {
 }
 
 const env = loadEnv()
+const sandboxUrl = env.SKILL_SANDBOX_URL || "http://127.0.0.1:8010"
 const workerEnv = {
   ...env,
+  SKILL_SANDBOX_URL: sandboxUrl,
   CHAT_PROCESS_ROLE: 'worker',
   CHAT_WORKER_REPLICAS: env.CHAT_WORKER_REPLICAS || '1',
   CHAT_WORKER_SLOTS: env.CHAT_WORKER_SLOTS || '4',
@@ -63,9 +65,9 @@ module.exports = {
       name: 'agent-dev-api',
       cwd: path.join(__dirname, 'backend'),
       script: uv || 'uv',
-      args: 'run --frozen --offline uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload',
+      args: 'run --frozen --offline uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload --timeout-graceful-shutdown 5',
       interpreter: 'none',
-      env: { UV_PYTHON_INSTALL_DIR: path.join(toolRoot, 'python'), ...env, CHAT_PROCESS_ROLE: 'api' },
+      env: { UV_PYTHON_INSTALL_DIR: path.join(toolRoot, 'python'), ...env, SKILL_SANDBOX_URL: sandboxUrl, CHAT_PROCESS_ROLE: 'api' },
     },
     {
       name: 'agent-dev-chat-worker',
@@ -75,6 +77,14 @@ module.exports = {
       interpreter: 'none',
       kill_timeout: 5000,
       env: { UV_PYTHON_INSTALL_DIR: path.join(toolRoot, 'python'), ...workerEnv },
+    },
+    {
+      name: 'agent-dev-skill-sandbox',
+      cwd: path.join(__dirname, 'backend'),
+      script: uv || 'uv',
+      args: 'run --frozen --offline uvicorn app.skill_sandbox:app --host 127.0.0.1 --port 8010',
+      interpreter: 'none',
+      env: { UV_PYTHON_INSTALL_DIR: path.join(toolRoot, 'python'), AGENT_SECRET_KEY: env.AGENT_SECRET_KEY || '', SKILL_SANDBOX_SLOTS: env.SKILL_SANDBOX_SLOTS || '4', SKILL_SANDBOX_IMAGE: env.SKILL_SANDBOX_IMAGE || 'python:3.11-slim-bookworm' },
     },
     {
       name: 'agent-dev-web',

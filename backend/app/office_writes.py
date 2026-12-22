@@ -36,7 +36,8 @@ class OfficeWriteInput(EditInput):
     name: str = Field(min_length=1, max_length=128, description="Name of the downloadable output file.")
     source_file_id: UUID | None = Field(default=None, description="Current conversation Office attachment ID to edit.")
 
-    save_as_copy: bool = Field(default=False, description="Set true only when a separate version is wanted. Editing a file generated in this turn otherwise updates its existing file ID and name. Uploaded originals and prior-turn files are edited as copies.")
+    save_as_copy: bool = Field(default=False, description="Set true only when the user wants a separate version. Editing a file generated in this turn otherwise updates its existing file ID and name. Uploaded originals and prior-turn files are edited as copies.")
+    validate_only: bool = Field(default=False, description="Build and validate a temporary artifact without saving it or creating an attachment. Use only when a trial is genuinely necessary. For the requested deliverable omit this option and save using its final name.")
 
     @model_validator(mode="after")
     def validate_name(self):
@@ -73,9 +74,9 @@ class WordLayout(EditInput):
     header_text: ShortLine | None = None
     footer_text: ShortLine | None = None
     page_number: Literal["page", "page_and_total"] | None = Field(
-        default=None, description="Use a bare Word PAGE field, or PAGE / total. Literal wording is added only by page_number_text.",
+        default=None, description="Use page for an ordinary bare numeric PAGE field; page_and_total for a page count. Omit page_number_text unless literal wording is explicitly requested.",
     )
-    page_number_text: PageNumberText | None = Field(default=None, description="Optional explicit page text, for example 第 {page} 页. Omit for bare numeric page numbers. Use {total} only when requested.")
+    page_number_text: PageNumberText | None = Field(default=None, description="Custom literal page-number format. Omit this field for ordinary or Arabic numeric page numbering. Set it only to reproduce literal wording explicitly requested by the user or an inspected template. Format tokens: {page}, optionally {total}.")
     start_page: int | None = Field(default=None, ge=1, le=999, description="First body page number. Cover and contents are unnumbered.")
     repeat_table_headers: bool | None = Field(default=None, description="Repeat the first row of existing tables across pages.")
 
@@ -88,7 +89,7 @@ class WordCover(EditInput):
 
 
 class WordTextFormat(EditInput):
-    style: FontName | None = Field(default=None, description="Exact template paragraph style name from inspection.")
+    style: FontName | None = Field(default=None, description="Exact paragraph style actually used in an inspected source template. Omit for newly created text and headings; set font, size, color, alignment and outline_level directly.")
     align: Alignment | None = None
     font_family: FontName | None = None
     east_asian_font: FontName | None = None
@@ -161,8 +162,8 @@ class WordParagraphFill(EditInput):
 class WordSectionEdit(EditInput):
     section: int = Field(ge=1, description="1-based section number from template inspection, including cover sections.")
     start: Literal["continuous", "new_page", "odd_page", "even_page"] | None = None
-    page_number: Literal["none", "page", "page_and_total"] | None = None
-    page_number_text: PageNumberText | None = Field(default=None, description="Optional explicit page text, for example 第 {page} 页. Omit for bare numeric page numbers. Use {total} only when requested.")
+    page_number: Literal["none", "page", "page_and_total"] | None = Field(default=None, description="Use page for bare numeric numbering, page_and_total for page and total, none to remove page numbering.")
+    page_number_text: PageNumberText | None = Field(default=None, description="Custom literal page-number format. Omit this field for ordinary or Arabic numeric page numbering. Set it only to reproduce literal wording explicitly requested by the user or an inspected template. Format tokens: {page}, optionally {total}.")
     start_page: int | None = Field(default=None, ge=0, le=9999)
     continue_numbering: bool = False
     number_format: Literal["decimal", "lowerRoman", "upperRoman", "lowerLetter", "upperLetter"] | None = None
@@ -305,7 +306,7 @@ class PowerPointWrite(OfficeWriteInput):
 
 OFFICE_WRITE_INPUTS = {
     "office_write_word": (WordWrite, "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                          "Create a downloadable DOCX or edit a copy via source_file_id. For template work, inspect with office_read_word mode=template when needed, then use the returned IDs. Use paragraph_fills on fillable_blank body paragraphs to insert one or more paragraphs in place under the existing heading. Use fills for cover fields and other identified placeholders. Use paragraph_edits, table_edits and section_edits for targeted changes. Keep template settings unless explicitly requested. Adding title/blocks appends content; use paragraph_edits to change an existing title in place. Use format_from or title_format_from to reuse inspected heading formatting, including headings manually formatted in the template. Do not set built-in Heading/Title styles by default. Set outline level separately. Use page_break_before for an existing paragraph and section_break for a new section."),
+                          "Create a downloadable DOCX or edit a copy via source_file_id. For template work, inspect with office_read_word mode=template when needed, then use the returned IDs. Use paragraph_fills on fillable_blank body paragraphs to insert one or more paragraphs in place under the existing heading. Use fills for cover fields and other identified placeholders. Use paragraph_edits, table_edits and section_edits for targeted changes. Keep template settings unless explicitly requested. Adding title/blocks appends content; use paragraph_edits to change an existing title in place. Use format_from or title_format_from to reuse inspected heading formatting, including headings manually formatted in the template. New headings and titles use neutral direct formatting. Do not pass generic Word Heading, Title or other preset style names for new content. Use a named style only if it is actually used by the source template. Set visual formatting and outline level separately. For ordinary page numbers use page_number=page and omit page_number_text; do not invent literal prefixes, suffixes or extra footer text. Use page_break_before for an existing paragraph and section_break for a new section."),
     "office_write_excel": (ExcelWrite, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                            "Create an Excel workbook or edit a conversation XLSX. Write one or more cell ranges and add missing worksheets. Returns a downloadable XLSX."),
     "office_write_powerpoint": (PowerPointWrite, "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -328,7 +329,7 @@ async def write_word(invoke, args, creating):
         if not result["replaced_count"]:
             raise OfficeError("未在 Word 文档中找到要替换的文字")
     result = await invoke("app_word_layout", options={
-        **args.model_dump(exclude={"name", "source_file_id", "replacements"}, exclude_none=True, mode="json"),
+        **args.model_dump(exclude={"name", "source_file_id", "replacements", "validate_only"}, exclude_none=True, mode="json"),
         "creating": creating,
     })
     if error := result.get("error"):

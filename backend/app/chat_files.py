@@ -57,6 +57,7 @@ class SaveFileInput(BaseModel):
     name: str = Field(min_length=1, max_length=128, description="File name ending in .txt, .md, .csv, .tsv, .json; use .zip for a connector package.")
     content: str | None = Field(default=None, max_length=MAX_FILE_BYTES, description="UTF-8 text, at most 16 KiB.")
     source_file_id: UUID | None = Field(default=None, description="Instead of text, use the ID of an existing generated file in this conversation.")
+    validate_only: bool = Field(default=False, description="Validate the proposed file or connector package without creating a user file. Use only for a necessary trial; save the final requested artifact with this option omitted.")
 
     entries: list[ArchiveEntry] | None = Field(default=None, min_length=2, max_length=64,
         description="For connector .zip only: all source files as {path, content}. Include manifest.json and team-agent-connector.json at root. Server builds and validates the ZIP, then saves it in the current session folder in personal files.")
@@ -89,7 +90,7 @@ SAVE_FILE_TOOL = {
             "For a connector use name='plugin-1.0.0.zip' and entries=[{path:'manifest.json',content:'...'}, ...]; "
             "supply all source files, not base64, local paths or a shell command. The server packs and validates it. "
             "When asked to save or generate a downloadable text file, call this tool. "
-            "Reply with the name returned by the tool. Identical saves in the same turn reuse the file."
+            "Save only the requested deliverables under their final names. Never save test or intermediate files to the user folder unless requested. Use validate_only for necessary validation without publication. Reply with the name returned by the actual save."
         ),
         "parameters": SaveFileInput.model_json_schema(),
     },
@@ -165,12 +166,20 @@ def file_content(database, store, authorize, source_prefix, args, content_type):
     return data
 
 
+def validated_file_view(name, content_type, data):
+    return {"validated": True, "saved": False, "name": name, "size": len(data), "content_type": content_type}
+
+
 def save_session_file(database, store, authorize, session_id, turn_id, args):
     if args.entries is not None:
-        data = connector_archive(args.entries)
-        return publish_session_file(database, store, authorize, session_id, turn_id, args.name, "application/zip", data)
-    content_type = CONTENT_TYPES[PurePath(args.name).suffix.lower()]
-    data = file_content(database, store, authorize, f"{CHAT_FILE_PREFIX}{session_id}/", args, content_type)
+        content_type, data = "application/zip", connector_archive(args.entries)
+    else:
+        content_type = CONTENT_TYPES[PurePath(args.name).suffix.lower()]
+        data = file_content(database, store, authorize, f"{CHAT_FILE_PREFIX}{session_id}/", args, content_type)
+    if args.validate_only:
+        with database.session() as db:
+            authorize(db)
+        return validated_file_view(args.name, content_type, data)
     return publish_session_file(database, store, authorize, session_id, turn_id, args.name, content_type, data)
 
 

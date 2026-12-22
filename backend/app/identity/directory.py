@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from .audit import record
+from app.messenger.events import publish as publish_messenger
 from .governance import ensure_manager, manages_identity
 from .http import DatabaseSession, NewPassword, Principal, principal_in_session, require
 from .models import Department, Role, Tenant, User
@@ -176,12 +177,19 @@ def add_user(payload: UserFields, request: Request, actor: MutationPrincipal, db
         record(db, request, action="user.create", kind="新增", target_type="user", target_id=user.id,
                target_name=user.username, changes={"role": role.slug})
         result = view(user, role, actor, department_names(db, actor.tenant_id))
+        publish_messenger(db, actor.tenant_id, "membership")
         db.commit()
         return result
     except ValueError as error:
         raise HTTPException(422, str(error)) from None
     except IntegrityError:
         raise HTTPException(409, "该邮箱或用户名已存在") from None
+
+
+def require_not_department_manager(db, actor, user_id):
+    if db.scalar(select(Department.id).where(Department.tenant_id == actor.tenant_id,
+        Department.manager_user_id == user_id).limit(1)):
+        raise HTTPException(409, "请先为该用户负责的部门指定其他负责人")
 
 
 def existing_user(db: DatabaseSession, actor: Principal, user_id: str) -> User:
@@ -197,6 +205,11 @@ def existing_user(db: DatabaseSession, actor: Principal, user_id: str) -> User:
 def edit_user(user_id: str, payload: UserEdit, request: Request, actor: UserStatusPrincipal,
               db: DatabaseSession):
     user = existing_user(db, actor, user_id)
+    if payload.enabled is False:
+        user = lock_user(db, actor.tenant_id, user_id)
+        if user is None:
+            raise HTTPException(404, "用户不存在")
+        require_not_department_manager(db, actor, user_id)
     current_role = assignable_role(db, actor, user.role)
     role = current_role if payload.role is None else assignable_role(db, actor, payload.role)
     if payload.department_id is not None and db.scalar(select(Department.id).where(
@@ -238,6 +251,8 @@ def edit_user(user_id: str, payload: UserEdit, request: Request, actor: UserStat
             record(db, request, action="user.department", kind="变更", target_type="user", target_id=user.id,
                    target_name=user.username, changes={"from": previous_department, "to": user.department_id})
         result = view(user, role, actor, department_names(db, actor.tenant_id))
+        if previous_department != user.department_id or previous_status != user.enabled:
+            publish_messenger(db, actor.tenant_id, "membership")
         db.commit()
         return result
     except IntegrityError:
@@ -257,7 +272,10 @@ def reset_user_password(user_id: str, payload: NewPassword, actor: UserStatusPri
 
 @router.delete("/{user_id}", status_code=204)
 def delete_user(user_id: str, request: Request, actor: UserStatusPrincipal, db: DatabaseSession):
-    user = existing_user(db, actor, user_id)
+    user = lock_user(db, actor.tenant_id, user_id)
+    if user is None:
+        raise HTTPException(404, "用户不存在")
+    require_not_department_manager(db, actor, user_id)
     role = assignable_role(db, actor, user.role)
     if user.id == actor.user_id:
         raise HTTPException(409, "不能删除自己的账号")
@@ -269,4 +287,5 @@ def delete_user(user_id: str, request: Request, actor: UserStatusPrincipal, db: 
     user.archived_role = role.slug
     user.role = None
     user.deleted_at = now()
+    publish_messenger(db, actor.tenant_id, "membership")
     db.commit()
