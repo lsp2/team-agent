@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { ChevronDown, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -10,10 +10,11 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Badge } from '@/components/ui/badge'
+import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from '@/components/ui/combobox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Select, SelectContent, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { governanceRequest as request } from '@/features/identity/governance'
 
@@ -113,11 +114,6 @@ export function DepartmentManagement({ sessionClient, canEdit }: { sessionClient
     queryKey: ['identity-departments'],
     queryFn: ({ signal }) => request<DepartmentResponse>(sessionClient, endpoint, { signal }),
   })
-  const managers = useQuery({
-    queryKey: ['identity-department-managers'],
-    queryFn: ({ signal }) => request<{ items: ManagerOption[] }>(sessionClient, endpoint + '/manager-options', { signal }),
-    enabled: canEdit,
-  })
   const [editing, setEditing] = useState<DepartmentOption | 'new' | null>(null)
   const [removing, setRemoving] = useState<DepartmentOption | null>(null)
   const items = departments.data?.items ?? []
@@ -161,7 +157,7 @@ export function DepartmentManagement({ sessionClient, canEdit }: { sessionClient
         </TableRow>)}</TableBody>
       </Table> : <p className='text-sm text-muted-foreground'>暂无结果</p>}
     {editing && <DepartmentDialog item={editing === 'new' ? undefined : editing} items={items}
-      managers={managers.data?.items ?? []} pending={save.isPending} close={() => setEditing(null)}
+      sessionClient={sessionClient} pending={save.isPending} close={() => setEditing(null)}
       save={payload => save.mutate(payload)} />}
     {removing && <DeleteConfirmation title='删除部门' name={removing.full_name}
       consequence='部门下存在成员或下级部门时，需要先调整其归属。'
@@ -169,10 +165,10 @@ export function DepartmentManagement({ sessionClient, canEdit }: { sessionClient
   </section>
 }
 
-function DepartmentDialog({ item, items, managers, pending, close, save }: {
+function DepartmentDialog({ item, items, sessionClient, pending, close, save }: {
   item?: DepartmentOption
   items: DepartmentOption[]
-  managers: ManagerOption[]
+  sessionClient: QueryClient
   pending: boolean
   close: () => void
   save: (payload: object) => void
@@ -215,12 +211,72 @@ function DepartmentDialog({ item, items, managers, pending, close, save }: {
             onValueChange={setParentId} rootLabel='请选择上级部门' showRoot={false}
             disabled={pending || (!!item && item.parent_id === null)} /></Field>
         <Field className='gap-2'><FieldLabel htmlFor='department-manager' className='gap-0'>部门负责人<RequiredMark /></FieldLabel>
-          <Select value={managerId} onValueChange={setManagerId} required><SelectTrigger id='department-manager' className='w-full'><SelectValue placeholder='请选择负责人' /></SelectTrigger>
-            <SelectContent>{managers.map(manager => <SelectItem key={manager.id} value={manager.id}>{manager.display_name} · {manager.username}</SelectItem>)}</SelectContent>
-          </Select></Field>
+          <DepartmentManagerSelect sessionClient={sessionClient} value={managerId} onValueChange={setManagerId}
+            initial={item?.manager_user_id ? { id: item.manager_user_id, display_name: item.manager_name ?? '', username: item.manager_username ?? '' } : null}
+            disabled={pending} /></Field>
       </form>
       <DialogFooter><Button type='button' variant='outline' disabled={pending} onClick={close}>取消</Button>
         <Button type='submit' form='department-form' disabled={pending || !name.trim() || !code.trim() || !parentId || !managerId}>{pending ? '正在保存…' : '保存'}</Button></DialogFooter>
     </DialogContent>
   </Dialog>
+}
+
+function managerLabel(manager: ManagerOption) {
+  return manager.display_name + ' · ' + manager.username
+}
+
+function DepartmentManagerSelect({ sessionClient, value, onValueChange, initial, disabled }: {
+  sessionClient: QueryClient
+  value: string
+  onValueChange: (id: string) => void
+  initial: ManagerOption | null
+  disabled: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const [input, setInput] = useState(initial ? managerLabel(initial) : '')
+  const [search, setSearch] = useState('')
+  const [term, setTerm] = useState('')
+  const [selected, setSelected] = useState(initial)
+  const query = search.trim()
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setTerm(query), 200)
+    return () => window.clearTimeout(timer)
+  }, [query])
+
+  const managers = useQuery({
+    queryKey: ['identity-department-managers', term],
+    queryFn: ({ signal }) => request<{ items: ManagerOption[] }>(sessionClient,
+      endpoint + '/manager-options?' + new URLSearchParams({ query: term }), { signal }),
+    enabled: open && !!term && term === query,
+    staleTime: 15_000,
+  })
+  const matches = query && term === query ? managers.data?.items ?? [] : []
+  const current = selected?.id === value ? selected : null
+  const results = current ? [current, ...matches.filter(manager => manager.id !== current.id)] : matches
+
+  return <Combobox items={results} filter={null} value={current}
+    itemToStringLabel={managerLabel} itemToStringValue={manager => manager.id}
+    isItemEqualToValue={(left, right) => left.id === right.id}
+    inputValue={input} onInputValueChange={(next, { reason }) => {
+      setInput(next)
+      if (reason === 'input-change') setSearch(next)
+    }} onValueChange={(next, details) => {
+      if (!next) { details.cancel(); return }
+      setSelected(next)
+      onValueChange(next.id)
+    }} open={open} onOpenChange={next => {
+      setOpen(next)
+      if (!next) { setSearch(''); setTerm('') }
+    }} disabled={disabled} required>
+    <ComboboxInput id='department-manager' placeholder='请选择负责人' className='w-full' maxLength={128} />
+    <ComboboxContent>
+      <ComboboxEmpty>{query && (term !== query || managers.isFetching) ? '正在搜索…' : query && managers.isError ? '搜索失败' : '暂无结果'}</ComboboxEmpty>
+      <ComboboxList>
+        {(manager: ManagerOption) => <ComboboxItem key={manager.id} value={manager}>
+          {managerLabel(manager)}
+        </ComboboxItem>}
+      </ComboboxList>
+    </ComboboxContent>
+  </Combobox>
 }

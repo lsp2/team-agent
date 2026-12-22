@@ -22,10 +22,7 @@
     @apply bg-background font-sans text-sm leading-6 text-foreground antialiased;
   }
 
-  a:focus-visible,
-  button:focus-visible,
-  input:focus-visible,
-  [role='button']:focus-visible {
+  :where(a:focus-visible, button:focus-visible, input:focus-visible, [role='button']:focus-visible) {
     @apply outline outline-2 outline-offset-2 outline-ring;
   }
 }
