@@ -9,8 +9,9 @@ from app.agents_domain.routes import _db
 from app.identity import Principal, require
 from app.identity.audit import record
 from .tasks import (
-    READ, WRITE, TASK_ID, AutomationTask, NewTask, Operation, TaskPatch,
+    READ, WRITE, TASK_ID, AutomationTask, NewTask, Operation, TaskPatch, RunSelection, DeleteRuns,
     create_task, detail, find_task, list_tasks, operate, owned_tasks, task_view, update_task,
+    list_runs, deletion_plan, delete_runs,
 )
 
 router = APIRouter(prefix="/automation", tags=["automation"])
@@ -55,9 +56,37 @@ def list_items(request: Request, principal: Reader, agent_id: Annotated[str, Que
 
 
 @router.get("/tasks/{task_id}")
-def get_item(task_id: TASK_ID, request: Request, principal: Reader):
+def get_item(task_id: TASK_ID, request: Request, principal: Reader, include_runs: bool = True):
     with _db(request).session() as db:
-        return detail(db, find_task(db, principal, task_id))
+        return detail(db, find_task(db, principal, task_id), include_runs)
+
+
+@router.get("/tasks/{task_id}/runs")
+def run_history(task_id: TASK_ID, request: Request, principal: Reader,
+                offset: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=60)] = 12):
+    with _db(request).session() as db:
+        return list_runs(db, find_task(db, principal, task_id), offset, limit)
+
+
+@router.post("/tasks/{task_id}/runs/deletion-plan")
+def plan_run_deletion(task_id: TASK_ID, payload: RunSelection, request: Request, principal: Writer):
+    require_reader(principal)
+    with _db(request).session() as db:
+        return deletion_plan(db, find_task(db, principal, task_id), payload.ids)
+
+
+@router.post("/tasks/{task_id}/runs/delete")
+def remove_runs(task_id: TASK_ID, payload: DeleteRuns, request: Request, principal: Writer):
+    require_reader(principal)
+    with _db(request).session() as db, db.begin():
+        task = find_task(db, principal, task_id, lock=True)
+        result = delete_runs(db, principal, task, payload.items)
+        record(db, request, action="automation.runs.delete", kind="删除", target_type="automation",
+               target_id=task.id, target_name=task.name, changes=result)
+        if result["folders_deleted"]:
+            record(db, request, action="file.delete", kind="删除", target_type="file",
+                   target_id=task.id, target_name=task.name, changes={"automation_run_folders": result["folders_deleted"]})
+        return result
 
 
 @router.post("/tasks", status_code=201)

@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 from pydantic import Field, StringConstraints, TypeAdapter, ValidationError
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, JSON, String, Text, delete, select
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, JSON, String, Text, delete, func, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.agents_domain.models import now
@@ -128,20 +128,98 @@ def list_tasks(db, principal, agent_id, offset=0):
     return {"items": [task_view(row) for row in rows[:50]], "next_offset": offset + 50 if len(rows) > 50 else None}
 
 
-def detail(db, task):
+class RunSelection(StrictModel):
+    ids: list[TASK_ID] | None = None
+
+
+class RunDeletion(StrictModel):
+    id: TASK_ID
+    folder_id: TASK_ID | None = None
+
+
+class DeleteRuns(StrictModel):
+    items: Annotated[list[RunDeletion], Field(min_length=1)]
+
+
+def runs_query(task):
+    return select(AutomationRun).where(AutomationRun.task_id == task.id)
+
+
+def finished_runs(task):
+    conditions = [AutomationRun.status != "running"]
+    if task.active_run_id:
+        conditions.append(AutomationRun.id != task.active_run_id)
+    return conditions
+
+
+def run_folders(db, task, run_ids):
     from app.personal_files.entries import Entry
     from app.personal_files.sources import automation_origin
 
-    runs = list(db.scalars(select(AutomationRun).where(AutomationRun.task_id == task.id)
-                           .order_by(AutomationRun.started_at.desc(), AutomationRun.id.desc()).limit(20)))
-    origins = {run.id: automation_origin(run.id) for run in runs}
-    folders = dict(db.execute(select(Entry.origin_key, Entry.id).where(
+    origins = {automation_origin(id_): id_ for id_ in run_ids}
+    if not origins:
+        return {}
+    return {origins[row.origin_key]: row for row in db.scalars(select(Entry).where(
         Entry.tenant_id == task.tenant_id, Entry.owner_id == task.owner_id, Entry.deleted_at.is_(None),
-        Entry.origin_key.in_(origins.values()),
-    )).tuples().all()) if origins else {}
-    return {"task": task_view(task), "runs": [
-        {**run_view(run), "file_folder_id": folders.get(origins[run.id])} for run in runs
+        Entry.upload_id.is_(None), Entry.origin_key.in_(origins),
+    ))}
+
+
+def list_runs(db, task, offset=0, limit=20):
+    query = runs_query(task)
+    counts = db.execute(select(func.count(), func.count().filter(*finished_runs(task)))
+                        .where(AutomationRun.task_id == task.id)).one()
+    runs = list(db.scalars(query.order_by(AutomationRun.started_at.desc(), AutomationRun.id.desc())
+                           .offset(offset).limit(limit)))
+    folders = run_folders(db, task, [run.id for run in runs])
+    return {"items": [
+        {**run_view(run), "file_folder_id": folders[run.id].id if run.id in folders else None}
+        for run in runs
+    ], "total": counts[0], "deletable_total": counts[1]}
+
+
+def detail(db, task, include_runs=True):
+    return {"task": task_view(task), "runs": list_runs(db, task)["items"] if include_runs else []}
+
+
+def deletion_plan(db, task, ids):
+    query = select(AutomationRun.id, AutomationRun.started_at).where(
+        AutomationRun.task_id == task.id, *finished_runs(task),
+    )
+    if ids is not None:
+        query = query.where(AutomationRun.id.in_(ids))
+    rows = list(db.execute(query.order_by(AutomationRun.started_at.desc(), AutomationRun.id.desc())))
+    folders = run_folders(db, task, [row.id for row in rows])
+    return {"items": [
+        {"id": row.id, "started_at": utc(row.started_at).isoformat(),
+         "folder_id": folders[row.id].id if row.id in folders else None,
+         "folder_name": folders[row.id].name if row.id in folders else None}
+        for row in rows
     ]}
+
+
+def delete_runs(db, principal, task, items):
+    from app.personal_files.entries import delete_entries, lock_tree
+
+    requested = {item.id: item.folder_id for item in items}
+    if any(requested.values()):
+        if not (principal.allows("uploads.read") and principal.allows("uploads.write")):
+            raise HTTPException(403, "没有个人网盘管理权限")
+        lock_tree(db, principal)
+    eligible = list(db.scalars(select(AutomationRun.id).where(
+        AutomationRun.task_id == task.id, AutomationRun.id.in_(requested), *finished_runs(task),
+    )))
+    folders = run_folders(db, task, [id_ for id_ in eligible if requested[id_]])
+    folder_ids = []
+    for id_, folder in folders.items():
+        if folder.id != requested[id_]:
+            raise HTTPException(409, "运行日志的文件目录已变化，请重新确认")
+        folder_ids.append(folder.id)
+    if folder_ids:
+        delete_entries(db, principal, folder_ids)
+    if eligible:
+        db.execute(delete(AutomationRun).where(AutomationRun.task_id == task.id, AutomationRun.id.in_(eligible)))
+    return {"deleted": len(eligible), "folders_deleted": len(folder_ids), "skipped": len(requested) - len(eligible)}
 
 
 def selected_skills(db, agent, principal, ids):

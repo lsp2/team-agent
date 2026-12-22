@@ -200,7 +200,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     }
     if (route === 'workflow') return <WorkflowPage />
     if (route === 'automation') return can('agents.read')
-      ? <AutomationPage canWrite={can('agents.write')} />
+      ? <AutomationPage canWrite={can('agents.write')} canDeleteFiles={can('uploads.read') && can('uploads.write')} />
       : <Alert><AlertDescription>当前角色无法查看自动化任务</AlertDescription></Alert>
     if (route === 'evolution') return can('agents.read')
       ? <EvolutionPage key={scope} scope={scope} canWrite={can('agents.write')} canShare={can('agents.share')}

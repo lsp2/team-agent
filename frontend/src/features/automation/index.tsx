@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, ChevronDown, Clock3, Folder, Pencil, Play, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { Bot, Clock3, Pencil, Play, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import {
@@ -10,21 +10,18 @@ import { Badge } from '@/components/ui/badge'
 import { ScopeBadge } from '@/components/scope-badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Empty, EmptyDescription, EmptyHeader } from '@/components/ui/empty'
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { folderPath } from '@/features/personal-files/api'
-import { Link } from '@/lib/router'
 import { chatApi } from '@/features/chat/api'
-import { automationApi, type AutomationAgent, type Run, type Task, type TaskOperation } from './api'
+import { automationApi, type AutomationAgent, type Task, type TaskOperation } from './api'
 import { TaskEditor } from './editor'
+import { RunHistory } from './run-history'
 import { frequencyLabels, scheduleLabel, scheduleTime, taskStatus } from './schedule'
 
-const runStatus = { running: '运行中', completed: '已完成', failed: '失败', interrupted: '已中断' }
 const messages: Record<TaskOperation, string> = { run: '已加入运行队列', pause: '任务已暂停', resume: '任务已启用', delete: '任务已删除' }
 
 function NoResults({ text = '暂无结果' }: { text?: string }) {
@@ -51,44 +48,11 @@ function TaskState({ task }: { task: Task }) {
   </Badge>
 }
 
-function RunLog({ run, timezone }: { run: Run; timezone: string }) {
-  const hasResult = Boolean(run.output || run.error || run.file_folder_id)
-  const row = (
-    <>
-      <div className='flex min-w-0 flex-wrap items-center gap-2 text-left'>
-        <Badge variant='outline'>
-          {runStatus[run.status]}
-        </Badge>
-        <time dateTime={run.started_at} className='text-xs tabular-nums'>{scheduleTime(run.started_at, timezone, true)}</time>
-      </div>
-      <span className='flex shrink-0 items-center gap-1 text-xs text-muted-foreground'>
-        {run.trigger === 'manual' ? '手动' : '计划'}
-        {hasResult && <ChevronDown className='size-4' />}
-      </span>
-    </>
-  )
-  if (!hasResult) return <div className='flex items-center justify-between gap-2 rounded-md border px-3 py-2'>{row}</div>
-  return (
-    <Collapsible className='rounded-md border'>
-      <CollapsibleTrigger asChild>
-        <Button variant='ghost' className='h-auto min-h-9 w-full justify-between whitespace-normal px-3 py-2'>{row}</Button>
-      </CollapsibleTrigger>
-      <CollapsibleContent className='space-y-2 border-t p-3 text-sm'>
-        {(run.error || run.output) && <p className='whitespace-pre-wrap break-words leading-relaxed'>{run.error ?? run.output}</p>}
-        {run.file_folder_id && <Button asChild size='sm' variant='outline'>
-          <Link to={folderPath(run.file_folder_id)}><Folder />查看生成文件</Link>
-        </Button>}
-        {run.finished_at && <p className='text-xs text-muted-foreground'>结束于 {scheduleTime(run.finished_at, timezone, true)}</p>}
-      </CollapsibleContent>
-    </Collapsible>
-  )
-}
-
-function TaskDetails({ task, runs, agent, canWrite, busy, onEdit, onOperation, onDelete }: {
+function TaskDetails({ task, agent, canWrite, canDeleteFiles, busy, onEdit, onOperation, onDelete }: {
   task: Task
-  runs: Run[]
   agent: AutomationAgent
   canWrite: boolean
+  canDeleteFiles: boolean
   busy: boolean
   onEdit: () => void
   onOperation: (action: TaskOperation) => void
@@ -143,15 +107,12 @@ function TaskDetails({ task, runs, agent, canWrite, busy, onEdit, onOperation, o
           </dl>
         </CardContent>
       </Card>
-      <section aria-label='最近运行日志' className='space-y-2'>
-        <h3 className='text-sm font-semibold'>最近运行日志</h3>
-        {runs.length ? runs.map((run) => <RunLog key={run.id} run={run} timezone={task.timezone} />) : <NoResults />}
-      </section>
+      <RunHistory key={task.id} task={task} canWrite={canWrite} canDeleteFiles={canDeleteFiles} />
     </div>
   )
 }
 
-export function AutomationPage({ canWrite }: { canWrite: boolean }) {
+export function AutomationPage({ canWrite, canDeleteFiles }: { canWrite: boolean; canDeleteFiles: boolean }) {
   const queryClient = useQueryClient()
   const [selection, setSelection] = useState<{ agentId?: string; taskId?: string }>({})
   const [editing, setEditing] = useState<Task | 'new' | null>(null)
@@ -252,7 +213,7 @@ export function AutomationPage({ canWrite }: { canWrite: boolean }) {
         </Column>
         <Column title='任务详情'>
           {agent && task && task.agent_id === agent.id ? (
-            <TaskDetails task={task} runs={detail.data?.runs ?? []} agent={agent} canWrite={canWrite} busy={busy}
+            <TaskDetails task={task} agent={agent} canWrite={canWrite} canDeleteFiles={canDeleteFiles} busy={busy}
               onEdit={() => setEditing(task)} onOperation={(action) => void operate(task, action)} onDelete={() => setDeleting(task)} />
           ) : taskId && detail.isPending ? <Skeleton className='m-2 h-28' />
             : detail.isError ? <NoResults text='任务详情加载失败' /> : <NoResults text='选择任务查看详情' />}

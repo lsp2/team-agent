@@ -79,7 +79,11 @@ def test_automation_api_executes_with_bound_skills_and_revokes_access(tmp_path):
 
     def principal(request: Request):
         actor = normal_principal(request)
-        return replace(actor, permissions=frozenset({"agents.read"})) if actor.user_id == "reader" else actor
+        if actor.user_id == "reader":
+            return replace(actor, permissions=frozenset({"agents.read"}))
+        if request.headers.get("x-test-no-files") == "true":
+            return actor
+        return replace(actor, permissions=actor.permissions | {"uploads.read", "uploads.write"})
 
     app.dependency_overrides[get_principal] = principal
     skill_id = "a" * 32
@@ -165,6 +169,51 @@ def test_automation_api_executes_with_bound_skills_and_revokes_access(tmp_path):
             assert detail["runs"][0]["status"] == "failed"
             assert detail["task"]["enabled"] is False
             assert len(calls) == 2
+
+            # A deletion snapshot must cover all pages, exclude running jobs, and
+            # distinguish explicitly confirmed directories from retained files.
+            from app.agents_domain.models import now
+            from app.personal_files.entries import Entry, create_entry
+            from app.personal_files.sources import automation_origin
+            from app.identity.http import principal_for_account
+
+            failed_id = detail["runs"][0]["id"]
+            active_id = "c" * 32
+            with app.state.db.session() as db, db.begin():
+                actor = principal_for_account(db, "tenant-a", "owner")
+                preserved = create_entry(db, actor, "", "保留目录", origin=automation_origin(failed_id))
+                preserved_id = preserved.id
+                db.add(AutomationRun(id=active_id, task_id=task["id"], trigger="manual", status="running",
+                                     scheduled_at=now(), started_at=now()))
+                db.get(AutomationTask, task["id"]).active_run_id = active_id
+            page = api.get(resource + "/runs", params={"limit": 1}).json()
+            assert page["total"] == 3 and page["deletable_total"] == 2 and len(page["items"]) == 1
+            second = api.get(resource + "/runs", params={"limit": 1, "offset": 1}).json()
+            assert second["items"][0]["id"] != page["items"][0]["id"]
+            plan = api.post(resource + "/runs/deletion-plan", json={"ids": None}).json()["items"]
+            assert {item["id"] for item in plan} == {run["id"], failed_id}
+            assert any(item["folder_id"] == preserved_id for item in plan)
+            items = [{"id": run["id"], "folder_id": run["file_folder_id"]},
+                     {"id": failed_id, "folder_id": None}, {"id": active_id, "folder_id": None}]
+            assert api.post(resource + "/runs/delete", json={"items": items},
+                            headers={"x-test-user": "reader"}).status_code == 403
+            assert api.post(resource + "/runs/delete", json={"items": items},
+                            headers={"x-test-no-files": "true"}).status_code == 403
+            assert api.post(resource + "/runs/delete", json={"items": items},
+                            headers={"x-test-user": "outsider"}).status_code == 404
+            assert api.post(resource + "/runs/delete", json={"items": items}).json() == {
+                "deleted": 2, "folders_deleted": 1, "skipped": 1,
+            }
+            assert api.get(resource + "/runs").json()["total"] == 1
+            with app.state.db.session() as db, db.begin():
+                assert db.get(Entry, preserved_id).deleted_at is None
+                assert db.get(Entry, run["file_folder_id"]).deleted_at is not None
+                from sqlalchemy import select
+                child = db.scalar(select(Entry).where(Entry.parent_id == run["file_folder_id"]))
+                assert child.deleted_at is not None
+                assert db.get(Upload, child.upload_id).status == "deleting"
+                assert db.get(AutomationRun, active_id) is not None
+                db.get(AutomationTask, task["id"]).active_run_id = None
             assert api.get(path + "/agents").json()["items"][0]["id"] == agent["id"]
             assert api.post(resource + "/operation", json={"action": "delete"}).json()["deleted"]
             assert api.get(path + "/agents").json()["items"] == []

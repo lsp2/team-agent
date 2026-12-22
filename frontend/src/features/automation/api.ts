@@ -35,6 +35,13 @@ export type Run = {
   error: string | null
 }
 
+export type RunDeletionTarget = {
+  id: string
+  started_at: string
+  folder_id: string | null
+  folder_name: string | null
+}
+
 export type TaskOperation = 'run' | 'pause' | 'resume' | 'delete'
 
 async function request<T>(path: string, options?: RequestInit) {
@@ -58,7 +65,15 @@ export const automationApi = {
     request<{ items: Task[]; next_offset: number | null }>(
       '/tasks?' + new URLSearchParams({ agent_id: agentId, offset: String(offset) }), { signal },
     ),
-  detail: (id: string, signal: AbortSignal) => request<{ task: Task; runs: Run[] }>('/tasks/' + id, { signal }),
+  detail: (id: string, signal: AbortSignal) => request<{ task: Task }>('/tasks/' + id + '?include_runs=false', { signal }),
+  runs: (id: string, offset: number, limit: number, signal: AbortSignal) =>
+    request<{ items: Run[]; total: number; deletable_total: number }>(
+      '/tasks/' + id + '/runs?' + new URLSearchParams({ offset: String(offset), limit: String(limit) }), { signal }),
+  deletionPlan: (id: string, ids: string[] | null) => request<{ items: RunDeletionTarget[] }>(
+    '/tasks/' + id + '/runs/deletion-plan', json('POST', { ids })),
+  deleteRuns: (id: string, items: { id: string; folder_id: string | null }[]) =>
+    request<{ deleted: number; folders_deleted: number; skipped: number }>(
+      '/tasks/' + id + '/runs/delete', json('POST', { items })),
   save: (agentId: string, fields: TaskFields, id?: string) => id
     ? request<Task>('/tasks/' + id, json('PUT', fields))
     : request<Task>('/tasks', json('POST', { ...fields, agent_id: agentId })),
