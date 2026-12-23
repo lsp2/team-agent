@@ -124,7 +124,7 @@ export function FloatingChat({
           height: 'min(' + Math.max(200, height) + 'px, calc(100vh - 16px))',
           transform: 'translate3d(' + dialog.position.x + 'px,' + dialog.position.y + 'px,0)',
         }}>
-        <DialogHeader className={cn('min-w-0 pe-14', !expanded && 'touch-none cursor-grab select-none active:cursor-grabbing')}
+        <DialogHeader className={cn('min-w-0 -mx-6 -mt-6 -mb-2 px-6 pt-6 pb-2 pe-20', !expanded && 'touch-none cursor-grab select-none active:cursor-grabbing')}
           {...dialog.handleProps}>
           <DialogTitle className='break-words'>{title}</DialogTitle>
           {description
