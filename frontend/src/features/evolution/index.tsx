@@ -8,6 +8,8 @@ import { TableEmptyState } from '@/components/table-empty-state'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { TableRowActions } from '@/components/table-row-actions'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { DeleteConfirmation } from '@/components/delete-confirmation'
+import { messengerApi } from '@/features/messenger/api'
 import { ScopeBadge } from '@/components/scope-badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -53,10 +55,12 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
   const [operation, setOperation] = useState<Operation>()
   const [learning, setLearning] = useState(false)
   const [used, setUsed] = useState<Usage>()
+  const [deleting, setDeleting] = useState<Experience>()
   const q = useDeferredValue(search.trim())
   const expTab = tab === 'review' || tab === 'library'
 
   const agents = useQuery({ queryKey: ['chat', scope, 'agents'], queryFn: ({ signal }) => chatApi.agents(signal) })
+  const groups = useQuery({queryKey: ['evolution', scope, 'group-agents'], queryFn: ({signal}) => messengerApi.groupedAgents(signal)})
   const directions = useQuery({
     queryKey: [...root, 'directions'], queryFn: ({ signal }) => get<{ items: Direction[] }>('/directions', signal),
   })
@@ -114,8 +118,10 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
   const next = expTab ? experience.data?.next_offset : tab === 'records' && records === 'usage'
     ? history.data?.next_offset : jobs.data?.next_offset
   const agentList = agents.data?.items ?? []
-  const agentNames = new Map(agentList.map((agent) => [agent.id, agent.name]))
-  const agentVisibilities = new Map<string, 'private' | 'team'>(agentList.map((agent) => [agent.id, agent.visibility]))
+  const groupAgents = (groups.data?.groups ?? []).flatMap(group => group.items.map(agent => ({id: agent.id, name: group.name + ' · ' + agent.name, visibility: 'group' as const})))
+  const allAgents = [...agentList, ...groupAgents]
+  const agentNames = new Map(allAgents.map((agent) => [agent.id, agent.name]))
+  const agentVisibilities = new Map<string, 'private' | 'team' | 'group'>(allAgents.map((agent) => [agent.id, agent.visibility]))
   function openUsage(row: Experience) {
     changeTab('records')
     setRecords('usage')
@@ -136,7 +142,7 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
       {expTab && <>
         <Input className='h-8 w-44' value={search} type='search' aria-label='搜索经验名称' placeholder='搜索经验名称'
           onChange={(event) => { setSearch(event.target.value); setOffset(0) }} />
-        <TableFilter label='按可见性筛选' allLabel='全部可见性' value={filter} options={{ private: '个人', team: '团队' }}
+        <TableFilter label='按可见性筛选' allLabel='全部可见性' value={filter} options={{ private: '个人', team: '团队', group: '群聊' }}
           onChange={(value) => { setFilter(value); setOffset(0) }} />
         <TableFilter label='按状态筛选' allLabel='全部状态' value={status} options={statusFilters[tab]}
           onChange={(value) => { setStatus(value); setOffset(0) }} />
@@ -157,7 +163,7 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
       </Alert>
       : active.isPending ? <Skeleton className='h-32 w-full' />
       : expTab ? <ExperienceTable rows={experience.data?.items ?? []} review={tab === 'review'} canWrite={canWrite}
-        canShare={canShare} mutate={mutate} busy={mutation.isPending} open={setOperation} openUsage={openUsage} />
+        canShare={canShare} mutate={mutate} busy={mutation.isPending} open={setOperation} openUsage={openUsage} onDelete={setDeleting} />
       : tab === 'settings' ? config.data && <SettingsPanel scope={scope}
         key={[config.data.provider_id, config.data.model, config.data.strategy].join(':')} config={config.data}
         providers={providers.data?.items ?? []}
@@ -167,9 +173,12 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
     {tab !== 'settings' && <TablePagination page={offset / pageSize} pageSize={pageSize}
       onPageSizeChange={(size) => { setPageSize(size); setOffset(0) }} hasNext={next != null} pending={active.isFetching}
       onPageChange={page => setOffset(page * pageSize)} />}
-    {operation && <ExperienceDialog operation={operation} agents={agentList} agentVisibilities={agentVisibilities}
+    {operation && <ExperienceDialog operation={operation} agents={allAgents} agentVisibilities={agentVisibilities}
       teamAgents={agentList.filter((agent) => agent.visibility === 'team')} directions={directions.data?.items ?? []}
       mutate={mutate} busy={mutation.isPending} close={() => setOperation(undefined)} />}
+    {deleting && <DeleteConfirmation title='删除经验' name={deleting.content.title} consequence='经验及其历史版本将一并删除。' close={() => setDeleting(undefined)} remove={async () => {
+      await mutation.mutateAsync({path: '/experiences/' + deleting.id, body: {}, method: 'DELETE'}); toast.success('已删除经验')
+    }} />}
     {learning && <LearningDialog agents={agentList} directions={directions.data?.items ?? []} scope={scope}
       canUpload={canUpload} canReadFiles={canReadFiles} canReadKnowledge={canReadKnowledge}
       mutate={mutate} busy={mutation.isPending} close={() => setLearning(false)} />}
@@ -205,9 +214,9 @@ function DataTable({ label, columns, children }: { label: string; columns: strin
   </Table>
 }
 
-function ExperienceTable({ rows, review, canWrite, canShare, busy, mutate, open, openUsage }: {
+function ExperienceTable({ rows, review, canWrite, canShare, busy, mutate, open, openUsage, onDelete }: {
   rows: Experience[]; review: boolean; canWrite: boolean; canShare: boolean; busy: boolean
-  mutate: Mutate; open: (operation: Operation) => void; openUsage: (row: Experience) => void
+  mutate: Mutate; open: (operation: Operation) => void; openUsage: (row: Experience) => void; onDelete: (row: Experience) => void
 }) {
   if (!rows.length) return <TableEmptyState />
   return <DataTable label={review ? '待审核经验' : '经验库'} columns={['经验名称', '可见性', '智能体', '来源', '状态', '更新时间', '操作']}>
@@ -221,6 +230,7 @@ function ExperienceTable({ rows, review, canWrite, canShare, busy, mutate, open,
         ...(!review && canWrite && canShare && row.scope === 'private'
           ? [{ label: '发布团队版', run: () => open({ type: 'release', row }) }] : []),
         ...(!review ? [{ label: '查看调用记录', run: () => openUsage(row) }] : []),
+        ...(!review && canWrite && row.editable ? [{ label: '删除', variant: 'destructive' as const, run: () => onDelete(row) }] : []),
       ]
       return <TableRow key={row.id}>
         <TableCell className='min-w-36 max-w-md'><span className='block break-words font-medium'>{row.content.title}</span></TableCell>
@@ -263,7 +273,7 @@ function UsageTable({ rows, open }: { rows: Usage[]; open: (row: Usage) => void 
   return <DataTable label='经验调用' columns={['经验', '可见性', '智能体', '类型', '调用时间', '操作']}>
     {rows.map((row) => <TableRow key={row.id}>
       <TableCell>{row.title} · v{row.version}</TableCell><TableCell><ScopeBadge scope={row.scope} /></TableCell>
-      <TableCell>{row.agent_name}</TableCell><TableCell>{row.kind === 'chat' ? '对话' : '自动化'}</TableCell>
+      <TableCell>{row.agent_name}</TableCell><TableCell>{row.kind === 'chat' ? '对话' : row.kind === 'group' ? '群聊' : '自动化'}</TableCell>
       <TableCell className='whitespace-nowrap tabular-nums'><time dateTime={row.created_at}>{formatTableDate(row.created_at)}</time></TableCell>
       <TableCell className='text-right'><Button variant='outline' size='sm' aria-label={'查看输入 ' + row.title} onClick={() => open(row)}>查看输入</Button></TableCell>
     </TableRow>)}

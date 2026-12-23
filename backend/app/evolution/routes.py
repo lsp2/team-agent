@@ -2,7 +2,7 @@ from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
@@ -14,7 +14,7 @@ from app.identity.audit import record
 from app.pagination import Page
 from app.platform_domain import PlatformRecord
 
-from .models import Direction, Experience, LearningJob, Revision, Usage
+from .models import Direction, Experience, LearningJob, Revision, Term, Usage
 from .schemas import Content, Correction, Decision, DirectionInput, Learn, Release, SettingsInput, Toggle
 from .service import candidate, SETTINGS_KEY, publish_revision, settings, source_file
 
@@ -22,24 +22,44 @@ router = APIRouter(prefix="/evolution", tags=["evolution"])
 PAGE_SIZE = 30
 
 
-def allowed_experiences(principal):
+def group_experience_access(db, principal):
+    from app.messenger.access import departments, group_access
+    rows = departments(db, principal.tenant_id)
+    groups = group_access(db, principal, rows)
+    managers = {id_ for id_ in groups if rows[id_].manager_user_id == principal.user_id
+                or principal.allows("approvals.review") or principal.allows("platform.write")}
+    def agent_ids(ids):
+        return select(AgentRecord.id).where(AgentRecord.tenant_id == principal.tenant_id,
+            AgentRecord.visibility == "group", AgentRecord.owner_id.in_(ids)).correlate(None)
+    return agent_ids(groups), agent_ids(managers)
+
+
+def allowed_experiences(db, principal, group_rules=None):
     owns = and_(Experience.scope == "private", Experience.owner_id == principal.user_id)
     team = and_(Experience.scope == "team", or_(
         Experience.status == "published", Experience.owner_id == principal.user_id,
         principal.allows("approvals.review"),
     ))
-    return Experience.tenant_id == principal.tenant_id, or_(owns, team)
+    group_ids, manager_ids = group_rules or group_experience_access(db, principal)
+    group = and_(Experience.scope == "group", Experience.agent_id.in_(group_ids), or_(
+        Experience.status == "published", Experience.owner_id == principal.user_id, Experience.agent_id.in_(manager_ids)))
+    return Experience.tenant_id == principal.tenant_id, or_(owns, team, group)
 
 
 def experience(db, principal, id_, *, lock=False):
-    query = select(Experience).where(Experience.id == id_, *allowed_experiences(principal))
+    query = select(Experience).where(Experience.id == id_, *allowed_experiences(db, principal))
     row = db.scalar(query.with_for_update() if lock else query)
     if not row:
         raise HTTPException(404, "经验不存在")
     return row
 
 
-def require_manager(principal, item, *, submitter=False):
+def require_manager(db, principal, item, *, submitter=False):
+    if item.scope == "group":
+        _, manager_ids = group_experience_access(db, principal)
+        if db.scalar(manager_ids.where(AgentRecord.id == item.agent_id)) or submitter and item.owner_id == principal.user_id and not item.version:
+            return
+        raise HTTPException(403, "没有群聊经验管理权限")
     if item.scope == "private" or principal.allows("approvals.review"):
         return
     if submitter and item.owner_id == principal.user_id and principal.allows("agents.share"):
@@ -47,8 +67,23 @@ def require_manager(principal, item, *, submitter=False):
     raise HTTPException(403, "没有团队经验审核权限")
 
 
-def target(db, principal, payload, *, team=False):
-    agent = get_agent(db, principal, payload.agent_id)
+def experience_agent(db, principal, item):
+    if item.scope == "group":
+        from .group_learning import group_agent
+        return group_agent(db, principal, item.agent_id)
+    return get_agent(db, principal, item.agent_id)
+
+
+def target(db, principal, payload, *, team=False, allow_group=False):
+    if allow_group:
+        candidate_agent = db.get(AgentRecord, payload.agent_id)
+        if candidate_agent and candidate_agent.visibility == "group":
+            from .group_learning import group_agent
+            agent = group_agent(db, principal, payload.agent_id)
+        else:
+            agent = get_agent(db, principal, payload.agent_id)
+    else:
+        agent = get_agent(db, principal, payload.agent_id)
     if team and agent.visibility != "team":
         raise HTTPException(422, "团队经验须绑定已发布的团队智能体")
     direction = db.get(Direction, payload.direction_id) if payload.direction_id else None
@@ -57,8 +92,8 @@ def target(db, principal, payload, *, team=False):
     return agent, direction
 
 
-def experience_view(item, revision, principal, *, review=False, agent_name=None):
-    editable = item.scope == "private" or principal.allows("approvals.review")
+def experience_view(item, revision, principal, *, review=False, agent_name=None, group_editable=False):
+    editable = group_editable if item.scope == "group" else (item.scope == "private" or principal.allows("approvals.review"))
     see_draft = editable or item.owner_id == principal.user_id
     is_candidate = (review or not revision) and see_draft
     return {"id": item.id, "agent_id": item.agent_id, "agent_name": agent_name, "direction_id": item.direction_id,
@@ -73,12 +108,15 @@ def experience_view(item, revision, principal, *, review=False, agent_name=None)
 @router.get("/experiences")
 def list_experiences(request: Request, principal: Reader,
                      view: Literal["review", "library"] = "library",
-                     scope: Literal["all", "private", "team"] = "all",
+                     scope: Literal["all", "private", "team", "group"] = "all",
                      status: Literal["all", "enabled", "disabled", "pending", "rejected", "returned"] = "all",
                      q: str = Query(default="", max_length=128), offset: int = Query(default=0, ge=0),
                      limit: int = Query(default=PAGE_SIZE, ge=1, le=100)):
     with _db(request).session() as db:
-        rule = allowed_experiences(principal)
+        group_rules = group_experience_access(db, principal)
+        rule = allowed_experiences(db, principal, group_rules)
+        _, group_managers = group_rules
+        managed_agent_ids = set(db.scalars(group_managers))
         query = select(Experience, Revision, AgentRecord.name).outerjoin(Revision, and_(
             Experience.id == Revision.experience_id, Experience.version == Revision.version,
         )).outerjoin(AgentRecord, and_(AgentRecord.id == Experience.agent_id,
@@ -87,6 +125,7 @@ def list_experiences(request: Request, principal: Reader,
             query = query.where(Experience.draft.is_not(None), or_(
                 Experience.scope == "private", Experience.owner_id == principal.user_id,
                 principal.allows("approvals.review"),
+                and_(Experience.scope == "group", Experience.agent_id.in_(managed_agent_ids)),
             ))
             if status == "pending":
                 query = query.where(Experience.status.in_(("pending", "published")), Experience.decision.is_(None))
@@ -104,7 +143,7 @@ def list_experiences(request: Request, principal: Reader,
         if q.strip():
             query = query.where(title.icontains(q.strip(), autoescape=True))
         rows = db.execute(query.order_by(Experience.updated_at.desc(), Experience.id).offset(offset).limit(limit + 1)).all()
-        return {"items": [experience_view(item, revision, principal, review=view == "review", agent_name=name)
+        return {"items": [experience_view(item, revision, principal, review=view == "review", agent_name=name, group_editable=item.agent_id in managed_agent_ids)
                           for item, revision, name in rows[:limit]],
                 "next_offset": offset + limit if len(rows) > limit else None}
 
@@ -112,9 +151,10 @@ def list_experiences(request: Request, principal: Reader,
 @router.post("/corrections", status_code=201)
 def corrections(payload: Correction, request: Request, principal: Writer):
     with _db(request).session() as db, db.begin():
-        agent, direction = target(db, principal, payload)
+        agent, direction = target(db, principal, payload, allow_group=True)
+        scope = "group" if agent.visibility == "group" else "private"
         item = candidate(db, principal, agent, direction, payload.content.model_dump(),
-                         {"kind": "correction", "name": "人工纠正"})
+                         {"kind": "correction", "name": "人工纠正"}, scope=scope)
         record(db, request, action="evolution.correct", kind="新增", target_type="evolution",
                target_id=item.id, target_name=item.draft["title"], changes={"agent_id": item.agent_id})
         return {"id": item.id}
@@ -124,13 +164,13 @@ def corrections(payload: Correction, request: Request, principal: Writer):
 def review(id_: str, payload: Decision, request: Request, principal: Writer):
     with _db(request).session() as db, db.begin():
         item = experience(db, principal, id_, lock=True)
-        require_manager(principal, item)
+        require_manager(db, principal, item)
         if not item.draft or item.decision or item.status == "rejected":
             raise HTTPException(409, "经验已处理，请刷新列表")
         record(db, request, action="evolution.review", kind="变更", target_type="evolution",
                target_id=item.id, target_name=item.draft["title"], changes={"decision": payload.action})
         if payload.action == "approve":
-            agent = get_agent(db, principal, item.agent_id)
+            agent = experience_agent(db, principal, item)
             if item.scope == "team" and agent.visibility != "team":
                 raise HTTPException(409, "团队智能体已不可用")
             source_file(db, principal, item.draft_source or {})
@@ -152,14 +192,14 @@ def review(id_: str, payload: Decision, request: Request, principal: Writer):
 def revise(id_: str, payload: Content, request: Request, principal: Writer):
     with _db(request).session() as db, db.begin():
         item = experience(db, principal, id_, lock=True)
-        require_manager(principal, item, submitter=True)
+        require_manager(db, principal, item, submitter=True)
         if item.scope == "team" and item.version and not principal.allows("approvals.review"):
             raise HTTPException(403, "没有团队经验编辑权限")
         if item.draft and not item.decision:
             raise HTTPException(409, "已有正在审核的版本")
         revision = db.get(Revision, (item.id, item.version)) if item.version else None
         source = item.draft_source or (revision.source if revision else {})
-        agent = get_agent(db, principal, item.agent_id)
+        agent = experience_agent(db, principal, item)
         if item.scope == "private" and agent.visibility == "private":
             publish_revision(db, item, payload.model_dump(), source, principal.user_id)
         else:
@@ -193,13 +233,28 @@ def release_team(id_: str, payload: Release, request: Request, principal: Writer
 def toggle(id_: str, payload: Toggle, request: Request, principal: Writer):
     with _db(request).session() as db, db.begin():
         item = experience(db, principal, id_, lock=True)
-        require_manager(principal, item)
+        require_manager(db, principal, item)
         if item.status != "published":
             raise HTTPException(409, "经验尚未发布")
         item.enabled, item.updated_at = payload.enabled, now()
         record(db, request, action="evolution.update", kind="变更", target_type="evolution",
                target_id=item.id, changes={"enabled": payload.enabled})
         return {"id": item.id}
+
+
+@router.delete("/experiences/{id_}", status_code=204)
+def delete_experience(id_: str, request: Request, principal: Writer):
+    with _db(request).session() as db, db.begin():
+        item = experience(db, principal, id_, lock=True)
+        require_manager(db, principal, item)
+        revision = db.get(Revision, (item.id, item.version)) if item.version else None
+        title = (revision.content if revision else item.draft or {}).get("title", item.id)
+        record(db, request, action="evolution.delete", kind="删除", target_type="evolution",
+               target_id=item.id, target_name=title, changes={"scope": item.scope})
+        db.execute(delete(Usage).where(Usage.experience_id == item.id))
+        db.execute(delete(Term).where(Term.experience_id == item.id))
+        db.execute(delete(Revision).where(Revision.experience_id == item.id))
+        db.delete(item)
 
 
 @router.get("/experiences/{id_}/versions")
@@ -216,7 +271,7 @@ def versions(id_: str, request: Request, principal: Reader):
 def restore(id_: str, version: int, request: Request, principal: Writer):
     with _db(request).session() as db, db.begin():
         item = experience(db, principal, id_, lock=True)
-        require_manager(principal, item)
+        require_manager(db, principal, item)
         revision = db.get(Revision, (item.id, version))
         if not revision:
             raise HTTPException(404, "经验版本不存在")
@@ -234,6 +289,7 @@ def usage(request: Request, principal: Reader, offset: int = Query(default=0, ge
     with _db(request).session() as db:
         chat = aliased(ChatSession)
         automation = aliased(AutomationTask)
+        group_agents, _ = group_experience_access(db, principal)
         query = select(Usage, Experience.scope, Revision.content, AgentRecord.name).join(
             Experience, Experience.id == Usage.experience_id,
         ).join(Revision, and_(Revision.experience_id == Usage.experience_id, Revision.version == Usage.version)
@@ -241,7 +297,7 @@ def usage(request: Request, principal: Reader, offset: int = Query(default=0, ge
             chat, and_(Usage.kind == "chat", Usage.context_id == chat.id, chat.owner_id == principal.user_id),
         ).outerjoin(automation, and_(Usage.kind == "automation", Usage.context_id == automation.id,
                                     automation.owner_id == principal.user_id)).where(Usage.tenant_id == principal.tenant_id, Usage.actor_id == principal.user_id,
-                or_(chat.id.is_not(None), automation.id.is_not(None)))
+                or_(chat.id.is_not(None), automation.id.is_not(None), and_(Usage.kind == 'group', Usage.agent_id.in_(group_agents))))
         if experience_id:
             query = query.where(Usage.experience_id == experience_id)
         rows = db.execute(query.order_by(Usage.created_at.desc(), Usage.id).offset(offset).limit(limit + 1)).all()

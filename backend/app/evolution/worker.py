@@ -62,7 +62,7 @@ def claim(database, allow_files=True):
             active.tenant_id == LearningJob.tenant_id, active.id != LearningJob.id,
             active.status == "running", active.lease_until > instant,
         ).correlate(LearningJob).exists()
-        available = True if allow_files else LearningJob.source["kind"].as_string() == "feedback"
+        available = True if allow_files else LearningJob.source["kind"].as_string().in_(("feedback", "group_feedback"))
         item = db.scalar(select(LearningJob).where(available, ~tenant_busy, or_(LearningJob.status == "queued",
                          and_(LearningJob.status == "running", LearningJob.lease_until <= instant,
                               LearningJob.attempts < 2)))
@@ -85,9 +85,16 @@ def claim(database, allow_files=True):
 
 def authorize(db, job, *, include_feedback=False):
     actor = principal_for_account(db, job.tenant_id, job.owner_id)
-    if not all(actor.allows(key) for key in ("agents.read", "agents.write")):
-        raise HTTPException(403, "学习任务发起者已失去权限")
-    agent = get_agent(db, actor, job.agent_id)
+    if job.source.get("kind") == "group_feedback":
+        from .group_learning import group_agent
+        from app.platform_domain import agent_memory_enabled
+        agent = group_agent(db, actor, job.agent_id)
+        if agent.owner_id != job.source.get("group_id") or not agent_memory_enabled(db, agent):
+            raise HTTPException(403, "群智能体长期记忆不可用")
+    else:
+        if not all(actor.allows(key) for key in ("agents.read", "agents.write")):
+            raise HTTPException(403, "学习任务发起者已失去权限")
+        agent = get_agent(db, actor, job.agent_id)
     direction = db.get(Direction, job.direction_id) if job.direction_id else None
     return actor, agent, direction, source_file(db, actor, job.source, include_feedback=include_feedback)
 
@@ -172,7 +179,17 @@ def complete(database, id_, lease, proposals, error):
                 error = str(exc.detail)
         if error is None:
             for content in proposals:
-                candidate(db, actor, agent, direction, content, {**job.source, "job_id": id_})
+                if job.source.get("kind") == "group_feedback":
+                    from app.messenger.group_agents import GroupTask
+                    from .group_learning import submit_group_experience
+                    group_task = db.get(GroupTask, job.source["task_id"])
+                    if group_task:
+                        try:
+                            submit_group_experience(db, actor, group_task, agent, content)
+                        except HTTPException:
+                            continue
+                else:
+                    candidate(db, actor, agent, direction, content, {**job.source, "job_id": id_})
         job.status, job.error = ("failed", error) if error else ("completed", None)
         job.candidate_count = 0 if error else len(proposals)
         job.lease = job.lease_until = None
@@ -193,7 +210,11 @@ async def run_next(state):
                 return True
             service, model, target, file, indexed = prepared
             feedback = file.get("feedback")
-            if feedback is not None:
+            group_feedback = file.get("group_feedback")
+            if group_feedback is not None:
+                text = "\n".join(group_feedback.values())
+                material = {"学习目标": target, "群任务反馈": group_feedback}
+            elif feedback is not None:
                 text = "\n".join(feedback[key] for key in ("反馈原因", "用户问题", "智能体回答"))
                 material = {"学习目标": target, "回答反馈": feedback}
             else:
@@ -202,10 +223,10 @@ async def run_next(state):
                     raise HTTPException(422, "资料没有可读取的文本，或超过此格式的解析上限")
                 material = {"学习目标": target, "资料": text}
             response = await service.chat(Chat(model=model, messages=[
-                {"role": "system", "content": PROMPT + (FEEDBACK_PROMPT if feedback else "")},
+                {"role": "system", "content": PROMPT + (FEEDBACK_PROMPT if feedback else "") + (" 从群任务中根据用户纠正、协作智能体反馈、已核实的执行失败与改进方法提炼经验。仅提炼对未来任务可复用的规则，不要把无关群聊、一次性数据、未经验证的模型输出视为事实。没有充分证据时返回空数组。" if group_feedback is not None else "")},
                 {"role": "user", "content": json.dumps(material, ensure_ascii=False)},
             ]))
-            proposals = parse_candidates(response, text, min_evidence=2 if feedback else 4)
+            proposals = parse_candidates(response, text, min_evidence=2 if feedback or group_feedback is not None else 4)
     except HTTPException as exc:
         error = str(exc.detail)
     except TimeoutError:

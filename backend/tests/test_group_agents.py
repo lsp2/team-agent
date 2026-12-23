@@ -2,6 +2,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from uuid import uuid4
 import asyncio
+import json
 
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
@@ -16,7 +17,17 @@ from app.messenger.membership import sync_memberships
 from app.messenger.models import Message
 from app.messenger.routes import router
 from app.messenger.group_agents import router as groups, GroupTask
-from app.messenger import group_worker
+from app.messenger import group_worker, shares
+from app.evolution.routes import router as evolution
+from app.evolution import worker as learning_worker
+from app.evolution.models import LearningJob, Experience, Revision, Usage
+from app.evolution.service import recall
+from app.evolution.group_learning import group_material
+from app.agents_domain.models import AgentRecord, now
+from app.identity.http import principal_for_account
+from app.personal_files.entries import Entry, create_entry
+from app.uploads.service import Upload, UPLOAD_TTL
+from app.messenger.group_agents import group_scope
 from app.platform_domain import PlatformRecord
 from app.skills_domain.models import SkillRecord, SkillFile
 
@@ -36,6 +47,7 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
     app.state.store = None
     app.include_router(router, prefix="/api/v1")
     app.include_router(groups, prefix="/api/v1")
+    app.include_router(evolution, prefix="/api/v1")
     with sessions.begin() as db:
         create_tenant(db, "workspace", "Workspace")
         root = db.scalar(select(Department).where(Department.tenant_id == "workspace"))
@@ -59,7 +71,7 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
     def principal(request: Request):
         id_ = request.headers.get("x-test-user", admin_id)
         return Principal(tenant_id="workspace", user_id=id_, role="admin" if id_ == admin_id else "owner",
-                         display_name="Test", session_id="fixture", permissions=frozenset({"*"}) if id_ == admin_id else frozenset())
+                         display_name="Test", session_id="fixture", permissions=frozenset({"*"}) if id_ == admin_id else frozenset({"agents.read", "agents.write", "uploads.read", "uploads.write"}))
     app.dependency_overrides[get_principal] = principal
     base = "/api/v1/messenger/groups/" + root_id
     member_headers = {"x-test-user": member_id}
@@ -78,7 +90,7 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         initial = api.get(base + "/agents/" + lead).json()
         assert initial["tags"] == ["协调"]
         updated = api.put(base + "/agents/" + lead, json={"name": "协调者", "provider_id": "model",
-            "tools": ["agents.delegate"], "tags": ["协调", "报告"], "version": initial["version"]})
+            "tools": ["agents.delegate"], "tags": ["协调", "报告"], "version": initial["version"], "memory_enabled": True})
         assert updated.status_code == 200, updated.text
         assert updated.json()["version"] == initial["version"] + 1
         assert api.put(base + "/agents/" + lead, json={"name": "旧", "provider_id": "model",
@@ -108,6 +120,9 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
                 result = await kwargs["invoke_mcp"](kwargs["mcp_tools"]["delegate_group_agent"], {"agent_id": expert, "instruction": "分析数据"})
                 assert result["status"] == "completed", result
                 yield "trace", {"id": "delegate", "kind": "tool", "title": "委托", "status": "completed"}
+                proposal = await kwargs["invoke_mcp"](kwargs["mcp_tools"]["submit_group_experience"], {
+                    "title": "确认分析结论", "trigger": "始终适用", "guidance": "汇总前核对专家结论", "evidence": "专家结果"})
+                assert proposal["status"] == "pending", proposal
                 yield "delta", "已汇总"
             else:
                 yield "delta", "专家结果"
@@ -123,6 +138,60 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         assert [m["text"] for m in messages[1:]] == ["开始协作", "专家结果", "已汇总"]
         assert api.get(base + "/tasks/" + task_id, headers=member_headers).json()["trace"][0]["status"] == "completed"
         assert api.get(base + "/tasks/" + task_id, headers=member_headers).json()["answer"].endswith("已汇总")
+        review_path = "/api/v1/evolution/experiences"
+        pending = api.get(review_path, params={"scope": "group", "view": "review"}).json()["items"]
+        assert len(pending) == 1 and pending[0]["scope"] == "group" and pending[0]["status"] == "pending"
+        experience_id = pending[0]["id"]
+        assert api.get(review_path, params={"scope": "group"}).json()["items"] == []
+        assert api.post(review_path + "/" + experience_id + "/review", json={"action": "approve"}, headers=member_headers).status_code == 403
+        assert api.post(review_path + "/" + experience_id + "/review", json={"action": "approve"}).status_code == 200
+        assert api.get(review_path, params={"scope": "group"}, headers=member_headers).json()["items"][0]["enabled"]
+        with sessions.begin() as db:
+            learning = db.scalar(select(LearningJob).where(LearningJob.agent_id == lead))
+            assert learning is not None and learning.source["kind"] == "group_feedback"
+            person = principal_for_account(db, "workspace", member_id)
+            material = group_material(db, person, learning.source, include_text=True)
+            assert "专家结果" in material["group_feedback"]["协作结果"]
+            memory = recall(db, person, db.get(AgentRecord, lead), "报告", "group", uuid4().hex, root_id, allow_personal=False)
+            assert "汇总前核对专家结论" in memory
+        class LearningModel:
+            async def chat(self, payload):
+                content = {"items": [{"title": "协作结果核实", "trigger": "撰写报告时", "guidance": "使用经过核实的专家意见", "evidence": "专家结果"}]}
+                return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(content, ensure_ascii=False)))])
+        monkeypatch.setattr(learning_worker, "resolve_agent_model_for_state", lambda *_: (LearningModel(), "fake"))
+        app.state.store = SimpleNamespace(available=True)
+        assert asyncio.run(learning_worker.run_next(app.state))
+        assert any(item["content"]["title"] == "协作结果核实" for item in api.get(review_path,
+            params={"scope": "group", "view": "review"}).json()["items"])
+        assert api.delete(review_path + "/" + experience_id).status_code == 204
+        with sessions() as db:
+            assert db.get(Experience, experience_id) is None
+            assert db.scalar(select(Revision).where(Revision.experience_id == experience_id)) is None
+            assert db.scalar(select(Usage).where(Usage.experience_id == experience_id)) is None
+
+        with sessions.begin() as db:
+            group_space = group_scope("workspace", root_id)
+            folder = create_entry(db, group_space, "", "报告目录")
+            upload_id = uuid4()
+            db.add(Upload(id=upload_id, request_id=upload_id, tenant_id="workspace", user_id=group_space.user_id,
+                name="报告.md", size=4, content_type="text/markdown", status="completed", object_key="personal-uploads/test",
+                expires_at=now() + UPLOAD_TTL))
+            db.flush()
+            create_entry(db, group_space, folder.id, "报告.md", upload_id=upload_id)
+            folder_id = folder.id
+        copies = []
+        monkeypatch.setattr(shares, "copy_object", lambda store, source, target: copies.append((source, target)) or "etag")
+        export = {"entry_id": folder_id, "folder_id": None, "request_id": str(uuid4())}
+        result = api.post(base + "/files/export", json=export, headers=member_headers)
+        assert result.status_code == 200, result.text
+        assert api.post(base + "/files/export", json=export, headers=member_headers).json() == result.json()
+        assert len(copies) == 1
+        with sessions() as db:
+            root = db.get(Entry, result.json()["id"])
+            assert root.owner_id == member_id and root.name == "报告目录"
+            child_file = db.scalar(select(Entry).where(Entry.parent_id == root.id))
+            assert child_file.name == "报告.md" and db.get(Upload, child_file.upload_id).user_id == member_id
+
         assert api.delete(base + "/skills/" + copied).status_code == 204
         assert api.get(base + "/skills").json()["items"] == []
     engine.dispose()

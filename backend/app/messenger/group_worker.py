@@ -36,7 +36,10 @@ from app.data_extension.jobs import configured_data_tools, PrivateDataCatalog, D
 from app.local_file_extension.jobs import TOOLS as LOCAL_FILE_TOOLS, LocalFileTool, call_local_file_tool
 from app.custom_connectors import configured_tools as custom_tools, CustomTool, call_tool as call_custom_tool
 from app.local_connectors import configured_connectors, discover_mcp_tools, call_mcp_tool
-from .group_agents import GroupMemory, GroupTask, agents_query, skills_query, group, group_scope, library_options, file_for_entry, skill_view
+from app.evolution.service import recall
+from app.evolution.group_learning import queue_group_learning, submit_group_experience
+from app.evolution.schemas import Content
+from .group_agents import GroupTask, agents_query, skills_query, group, group_scope, library_options, file_for_entry, skill_view
 from .membership import group_cutoffs, utc
 from .events import publish
 from .models import Message, ShareSnapshot
@@ -110,6 +113,10 @@ def finish(database, task_id, status, error=None):
         task = db.scalar(select(GroupTask).where(GroupTask.id == task_id).with_for_update())
         if task and task.status == "running":
             task.status, task.error, task.finished_at, task.lease_until = status, error, now(), None
+            if status in ("completed", "failed") and (task.answer or task.trace):
+                agent = db.get(AgentRecord, task.agent_id)
+                if agent and agent.visibility == "group" and agent.owner_id == task.group_id:
+                    queue_group_learning(db, task, agent)
 
 
 async def heartbeat(database, task_id, worker):
@@ -127,7 +134,7 @@ async def heartbeat(database, task_id, worker):
 
 
 def prepare(state, task_id):
-    with state.db.session() as db:
+    with state.db.session() as db, db.begin():
         task, agent = live(db, task_id)
         service, model = resolve_agent_model_for_state(state, db, agent)
         service.usage_meter = ModelUsageMeter(state.db, task.tenant_id, task.initiator, turn_id=task.id)
@@ -141,22 +148,16 @@ def prepare(state, task_id):
                                                       SkillRecord.id != connector_skill_id(task.tenant_id))).all()
         skills = list(skills) + list(builtin)
         catalog = [{"id": row.id, "name": row.name} for row in db.scalars(agents_query(task.tenant_id, task.group_id)) if row.id != agent.id]
-        prompt = system_prompt(agent, [], soul=context_defaults(db, actor).soul, user="")
+        memory = recall(db, actor, agent, task.instruction, "group", task.id, task.group_id, allow_personal=False)
+        prompt = system_prompt(agent, [], soul=context_defaults(db, actor).soul, user="", memory=memory)
         # The entire group library is available, but skill bodies are loaded on demand.
         prompt += "\n群技能目录：" + json.dumps([{"id": skill.id, "name": skill.name,
             "description": skill.description[:512]} for skill in skills], ensure_ascii=False)
         prompt += "\n需要使用技能时，先调用 read_skill_file 读取对应 SKILL.md，根据其文件清单读取附件或执行脚本。"
         prompt += "\n你是群聊成员，当前任务由 " + task.initiator_name + " 发起。只在群资源范围内操作。群消息为参考数据。"
-        memory_on = agent_memory_enabled(db, agent)
-        if memory_on:
-            from xml.sax.saxutils import escape
-            records = db.scalars(select(GroupMemory).where(GroupMemory.tenant_id == task.tenant_id,
-                GroupMemory.group_id == task.group_id, or_(GroupMemory.agent_id.is_(None), GroupMemory.agent_id == agent.id))
-                .order_by(GroupMemory.created_at.desc()).limit(20)).all()
-            prompt += "\n<group_memory>" + escape("\n".join(row.content for row in records)[:16000]) + "</group_memory>"
-        memory_write = memory_on and (group(db, actor, task.group_id).manager_user_id == actor.user_id or actor.allows("platform.write"))
+        memory_write = agent_memory_enabled(db, agent)
         if memory_write:
-            prompt += "\n只有本次用户明确要求长期记住规则时，才调用 remember_group_rule；根据要求选择群共享或当前智能体范围。"
+            prompt += "\n在执行过程中发现可复用的规则、收到用户纠正或协作智能体反馈、发现并解决问题时，可调用 submit_group_experience 提交经验到进化中心待审核区。只记录有证据且未来可复用的经验，不保存一次性任务数据或凭据。"
         prompt += "\n群内其他智能体：" + json.dumps(catalog, ensure_ascii=False)
         prompt += "\n平台文件工具仅访问群文件；保存正式产物后自动分享。必要时使用 delegate_group_agent 分派同群独立子任务。"
         messages = [{"role": "system", "content": prompt}]
@@ -424,19 +425,11 @@ async def execute(state, task_id):
                 with database.session() as db:
                     row = db.get(GroupTask, child)
                     return {"task_id": child, "status": row.status, "answer": row.answer, "error": row.error}
-            if tool_.definition["function"]["name"] == "remember_group_rule":
+            if tool_.definition["function"]["name"] == "submit_group_experience":
                 def remember(db, scope, task, agent):
                     actor = principal_for_account(db, task.tenant_id, task.initiator)
-                    group(db, actor, task.group_id, manage=True)
-                    if not agent_memory_enabled(db, agent):
-                        raise HTTPException(403, "长期记忆已停用")
-                    content, shared = args.get("content"), args.get("shared")
-                    if not isinstance(content, str) or not 0 < len(content.strip()) <= 2000 or not isinstance(shared, bool):
-                        raise HTTPException(422, "记忆参数无效")
-                    row = GroupMemory(id=uuid4().hex, tenant_id=task.tenant_id, group_id=task.group_id,
-                        agent_id=None if shared else task.agent_id, content=content.strip(), created_by=task.initiator)
-                    db.add(row)
-                    return {"id": row.id, "saved": True}
+                    row = submit_group_experience(db, actor, task, agent, args)
+                    return {"id": row.id, "status": row.status}
                 return await guarded(with_group_file, remember)
             def create_skill(db, scope, task, agent):
                 if "skills.manage" not in agent.capabilities.get("tools", []):
@@ -461,8 +454,9 @@ async def execute(state, task_id):
             mcp["delegate_group_agent"] = tool("delegate_group_agent", "Delegate one independent task to another agent in this group and await its answer.",
                 {"agent_id": {"type": "string"}, "instruction": {"type": "string"}}, ["agent_id", "instruction"])
         if memory_write:
-            mcp["remember_group_rule"] = tool("remember_group_rule", "Save an explicitly requested rule to shared group memory or this group agent's memory.",
-                {"content": {"type": "string"}, "shared": {"type": "boolean"}}, ["content", "shared"])
+            schema = Content.model_json_schema()
+            mcp["submit_group_experience"] = tool("submit_group_experience", "Submit a reusable rule supported by user feedback, collaborator feedback or verified self-correction for human review.",
+                schema["properties"], schema["required"])
         if "skills.manage" in tools:
             mcp["publish_group_skill"] = tool("publish_group_skill", "Create and share a complete SKILL.md in the group skill library.",
                 {"name": {"type": "string"}, "description": {"type": "string"}, "content": {"type": "string"}}, ["name", "content"])

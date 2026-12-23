@@ -15,7 +15,7 @@ export type Experience = {
   agent_name?: string
   direction_id: string | null
   business: string
-  scope: 'private' | 'team'
+  scope: 'private' | 'team' | 'group'
   status: 'published' | 'pending' | 'rejected' | 'returned'
   content: Content
   source: Source
@@ -49,10 +49,10 @@ export type Usage = {
   id: string
   experience_id: string
   title: string
-  scope: 'private' | 'team'
+  scope: 'private' | 'team' | 'group'
   agent_name: string
   version: number
-  kind: 'chat' | 'automation'
+  kind: 'chat' | 'automation' | 'group'
   context_id: string
   run_id: string
   input_summary: string

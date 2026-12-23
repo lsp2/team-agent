@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, Puzzle, ListTodo, FolderOpen, Check, Download, File, Loader2, MessageCircle, Plus, Send, Share2, UsersRound } from 'lucide-react'
+import { Puzzle, ListTodo, FolderOpen, Check, Download, File, Loader2, MessageCircle, Plus, Send, Share2, UsersRound } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { readPrivateDataCatalog } from '@/features/data-extension/api'
@@ -156,15 +156,8 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
   const [text, setText] = useState('')
   const [showMembers, setShowMembers] = useState(false)
   const [sharing, setSharing] = useState(false)
-  const [groupPanel, setGroupPanel] = useState<'agents' | 'tasks' | 'files' | 'picker' | null>(null)
+  const [groupPanel, setGroupPanel] = useState<'agents' | 'tasks' | 'files' | null>(null)
   const [selectedAgents, setSelectedAgents] = useState<string[]>([])
-  const [allowedConnections, setAllowedConnections] = useState<string[]>([])
-  const connections = [
-    {id: 'browser', name: '浏览器操作扩展', clientId: browserClientId},
-    {id: 'data', name: '数据接口扩展', clientId: dataClientId},
-    {id: 'files', name: '本地文件连接器', clientId: localFileClientId},
-    {id: 'custom', name: '自定义连接器', clientId: customClientId},
-  ].filter(c => c.clientId)
   const groupAgents = useGroupAgents(conversation.id, conversation.kind === 'group')
   const [savingFile, setSavingFile] = useState<ChatMessage | null>(null)
   const [recentlySaved, setRecentlySaved] = useState(new Set<number>())
@@ -197,7 +190,7 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
   }, [history, messages.data])
   const latest = items[items.length - 1]?.id ?? 0
   const nextBefore = before === undefined ? messages.data?.before : before
-  const kinds: ResourceKind[] = [...(canReadAgents ? ['agent', 'skill'] as const : []), ...(canReadFiles ? ['file'] as const : [])]
+  const kinds: ResourceKind[] = [...(canReadAgents ? ['agent', 'skill'] as const : []), ...(canReadFiles && conversation.kind === 'direct' ? ['file'] as const : [])]
 
   useEffect(() => {
     if (!messages.data?.items.length) return
@@ -255,17 +248,18 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
 
   const send = useMutation({
     mutationFn: async (share?: ShareSelection) => {
-      const shareKey = (share ? share.kind + ':' + share.resource_id : '') + ':' + selectedAgents.join(',') + ':' + allowedConnections.join(',')
+      const shareKey = (share ? share.kind + ':' + share.resource_id : '') + ':' + selectedAgents.join(',')
       if (!pendingRequest.current || pendingRequest.current.text !== text || pendingRequest.current.shareKey !== shareKey) {
         pendingRequest.current = { id: createRequestId(), text, shareKey }
       }
-      const use = (id: string) => selectedAgents.length > 0 && allowedConnections.includes(id)
-      return messengerApi.send(conversation.id, { client_id: pendingRequest.current.id, text, share, agent_ids: selectedAgents,
-        browser_client_id: use('browser') ? browserClientId : undefined,
-        data_client_id: use('data') ? dataClientId : undefined,
-        local_file_client_id: use('files') ? localFileClientId : undefined,
-        custom_client_id: use('custom') ? customClientId : undefined,
-        private_data_catalog: use('data') && dataClientId ? await readPrivateDataCatalog(client) : undefined,
+      const use = selectedAgents.length > 0 && !!text.trim()
+      const privateCatalog = use && dataClientId ? await readPrivateDataCatalog(client).catch(() => undefined) : undefined
+      return messengerApi.send(conversation.id, { client_id: pendingRequest.current.id, text, share, agent_ids: use ? selectedAgents : [],
+        browser_client_id: use ? browserClientId : undefined,
+        data_client_id: use ? dataClientId : undefined,
+        local_file_client_id: use ? localFileClientId : undefined,
+        custom_client_id: use ? customClientId : undefined,
+        private_data_catalog: privateCatalog,
       })
     },
     onSuccess: row => {
@@ -275,7 +269,6 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
       followLatest.current = true
       setSharing(false)
       setSelectedAgents([])
-      setAllowedConnections([])
       setHistory(previous => [...previous, row])
       if (!live) {
         void client.invalidateQueries({ queryKey })
@@ -370,7 +363,7 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
           <div className='flex min-w-0 items-center gap-1'>
           <InputGroupButton variant='ghost' size='icon-sm' title='分享资源' aria-label='分享资源' disabled={!canSend || !kinds.length || send.isPending}
             onClick={() => setSharing(true)}><Share2 /></InputGroupButton>
-          {conversation.kind === 'group' && <InputGroupButton variant='ghost' size='icon-sm' title='选择智能体' aria-label='选择智能体' onClick={() => setGroupPanel('picker')}><Bot /></InputGroupButton>}
+          {conversation.kind === 'group' && <GroupAgentPicker agents={groupAgents.data?.items ?? []} selected={selectedAgents} onSelect={setSelectedAgents} disabled={send.isPending || !canSend} onOpen={() => {if (!groupAgents.isFetching) void groupAgents.refetch()}} />}
           {selectedAgents.length > 0 && <div className='flex min-w-0 flex-wrap gap-1'>{selectedAgents.map(id => <Badge key={id} variant='secondary' asChild><button type='button' title='取消选择' onClick={() => setSelectedAgents(ids => ids.filter(value => value !== id))}>@{groupAgents.data?.items.find(a => a.id === id)?.name ?? id}</button></Badge>)}</div>}
           </div>
           <InputGroupButton variant='default' size='sm' disabled={!canSend || !text.trim() || send.isPending} onClick={() => send.mutate(undefined)}><Send />发送</InputGroupButton>
@@ -379,8 +372,7 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
     </div>
     {groupPanel === 'agents' && <GroupSkillManagement groupId={conversation.id} close={() => setGroupPanel(null)} />}
     {groupPanel === 'tasks' && <GroupTasks groupId={conversation.id} close={() => setGroupPanel(null)} />}
-    {groupPanel === 'files' && <GroupFiles groupId={conversation.id} scope={scope} canReadFiles={canReadFiles} close={() => setGroupPanel(null)} />}
-    {groupPanel === 'picker' && <GroupAgentPicker groupId={conversation.id} selected={selectedAgents} onSelect={setSelectedAgents} connections={connections} allowed={allowedConnections} onAllow={setAllowedConnections} close={() => setGroupPanel(null)} />}
+    {groupPanel === 'files' && <GroupFiles groupId={conversation.id} scope={scope} canReadFiles={canReadFiles} canWriteFiles={canWriteFiles} close={() => setGroupPanel(null)} />}
     {showMembers && <GroupMembers scope={scope} conversationId={conversation.id} userId={userId}
       close={() => setShowMembers(false)} onDirect={id => { void onDirect(id) }} />}
     {sharing && <SharePicker scope={scope} kinds={kinds} onSend={share => send.mutate(share)}

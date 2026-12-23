@@ -1,10 +1,10 @@
 """Group resources and durable group-agent tasks."""
 from datetime import datetime
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, ConfigDict, StringConstraints
 from sqlalchemy import DateTime, ForeignKey, Index, JSON, String, Text, delete, func, select, update
 from sqlalchemy.orm import Mapped, mapped_column
@@ -220,7 +220,8 @@ def delete_agent(group_id: str, agent_id: str, request: Request, actor: Actor):
             raise HTTPException(404, "群智能体不存在")
         if db.scalar(select(GroupTask.id).where(GroupTask.agent_id == row.id, GroupTask.status.in_(("queued", "running"))).limit(1)):
             raise HTTPException(409, "请先结束智能体的任务")
-        db.execute(delete(GroupMemory).where(GroupMemory.tenant_id == actor.tenant_id, GroupMemory.group_id == group_id, GroupMemory.agent_id == row.id))
+        from app.evolution.service import delete_agent_data
+        delete_agent_data(db, actor.tenant_id, row.id)
         db.execute(delete(LibraryGrant).where(LibraryGrant.subject_type == "agent", LibraryGrant.subject_id == row.id))
         record(db, request, action="agent.delete", kind="删除", target_type="group_agent", target_id=row.id, target_name=row.name, changes={"group_id": group_id})
         db.delete(row)
@@ -345,10 +346,10 @@ def stop_task(group_id: str, task_id: str, request: Request, actor: Actor):
 
 
 @router.get("/{group_id}/files")
-def files(group_id: str, request: Request, actor: Actor, parent_id: str = "", q: str = "", offset: int = 0):
+def files(group_id: str, request: Request, actor: Actor, parent_id: str = "", q: str = "", offset: int = Query(0, ge=0), limit: int = Query(12, ge=1, le=60), sort: str = "name", reverse: bool = False):
     with _db(request).session() as db:
         group(db, actor, group_id)
-        return list_entries(db, group_scope(actor.tenant_id, group_id), parent_id, query=q[:255], offset=max(0, offset))
+        return list_entries(db, group_scope(actor.tenant_id, group_id), parent_id, query=q[:255], offset=offset, limit=limit, sort=sort if sort in ('name', 'time') else 'name', reverse=reverse)
 
 
 @router.post("/{group_id}/files/operate")
@@ -369,21 +370,19 @@ def file_for_entry(db, scope, id_):
 
 @router.get("/{group_id}/files/{entry_id}/download")
 def download(group_id: str, entry_id: str, request: Request, actor: Actor):
-    from urllib.parse import quote
     from fastapi.responses import StreamingResponse
+    from app.personal_files.downloads import archive_manifest, zip_chunks, download_headers, download_upload
+    store = request.app.state.store
     with _db(request).session() as db:
         group(db, actor, group_id)
-        file = file_for_entry(db, group_scope(actor.tenant_id, group_id), entry_id)
-    store = request.app.state.store
-    def stream():
-        response = store._client.get_object(store.bucket, file["key"])
-        try:
-            yield from response.stream(64 * 1024)
-        finally:
-            response.close()
-            response.release_conn()
-    return StreamingResponse(stream(), media_type=file["content_type"], headers={
-        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(file["name"]), "Content-Length": str(file["size"])})
+        scope = group_scope(actor.tenant_id, group_id)
+        entry = get_entry(db, scope, entry_id)
+        if entry.upload_id is not None:
+            file_for_entry(db, scope, entry_id)
+            return download_upload(store, db.get(Upload, entry.upload_id), entry.name)
+        name, manifest = archive_manifest(db, scope, [entry_id])
+    return StreamingResponse(zip_chunks(store, manifest), media_type="application/zip", headers=download_headers(name))
+
 
 class GroupFileImport(BaseModel):
     entry_id: str = Field(min_length=32, max_length=32)
@@ -439,41 +438,100 @@ class GroupMemory(Base):
     content: Mapped[str] = mapped_column(Text)
     created_by: Mapped[str] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+class GroupFileExport(BaseModel):
+    entry_id: str = Field(min_length=32, max_length=32)
+    folder_id: str | None = None
+    new_folder: str | None = Field(default=None, min_length=1, max_length=255)
+    request_id: UUID
 
 
-class GroupMemoryInput(BaseModel):
-    content: str = Field(min_length=1, max_length=2000)
-    agent_id: str | None = None
-
-
-@router.get("/{group_id}/memory")
-def list_memory(group_id: str, request: Request, actor: Actor):
+@router.get("/{group_id}/files/tree")
+def group_file_tree(group_id: str, request: Request, actor: Actor):
+    from app.personal_files.entries import folder_tree
     with _db(request).session() as db:
-        group(db, actor, group_id, manage=True)
-        rows = db.scalars(select(GroupMemory).where(GroupMemory.tenant_id == actor.tenant_id, GroupMemory.group_id == group_id)
-                          .order_by(GroupMemory.created_at.desc()).limit(100))
-        return {"items": [{"id": row.id, "agent_id": row.agent_id, "content": row.content} for row in rows]}
+        group(db, actor, group_id)
+        return {"items": folder_tree(db, group_scope(actor.tenant_id, group_id))}
 
 
-@router.post("/{group_id}/memory")
-def save_memory(group_id: str, payload: GroupMemoryInput, request: Request, actor: Actor):
-    with _db(request).session() as db, db.begin():
-        group(db, actor, group_id, manage=True)
-        if not payload.content.strip() or payload.agent_id and not db.scalar(agents_query(actor.tenant_id, group_id).where(AgentRecord.id == payload.agent_id)):
-            raise HTTPException(422, "记忆内容或智能体无效")
-        row = GroupMemory(id=uuid4().hex, tenant_id=actor.tenant_id, group_id=group_id, agent_id=payload.agent_id,
-                          content=payload.content.strip(), created_by=actor.user_id)
-        db.add(row)
-        return {"id": row.id}
+def export_manifest(db, scope, entry_id):
+    from app.personal_files.entries import descendants, roots_for
+    roots = roots_for(db, scope, [entry_id])
+    rows = descendants(db, scope, roots)
+    uploads = {row.id: file_for_entry(db, scope, row.id) for row in rows if row.upload_id}
+    return {row.id: {"id": row.id, "parent": row.parent_id, "name": row.name, "file": uploads.get(row.id)} for row in rows}
 
 
-@router.delete("/{group_id}/memory/{memory_id}", status_code=204)
-def delete_memory(group_id: str, memory_id: str, request: Request, actor: Actor):
-    with _db(request).session() as db, db.begin():
-        group(db, actor, group_id, manage=True)
-        row = db.scalar(select(GroupMemory).where(GroupMemory.id == memory_id, GroupMemory.tenant_id == actor.tenant_id,
-                                                GroupMemory.group_id == group_id))
-        if not row:
-            raise HTTPException(404, "记忆不存在")
-        db.delete(row)
+@router.post("/{group_id}/files/export")
+def export_file(group_id: str, payload: GroupFileExport, request: Request, actor: Actor):
+    from app.personal_files.entries import create_entry, lock_tree, origin_entry
+    from app.uploads.service import PERSONAL_UPLOAD_PREFIX, UPLOAD_TTL
+    from .shares import copy_object
 
+    if not actor.allows("uploads.write") or not actor.allows("uploads.read"):
+        raise HTTPException(403, "无权保存到个人网盘")
+    database, store = _db(request), request.app.state.store
+    scope = group_scope(actor.tenant_id, group_id)
+    origin = "group-export:" + str(payload.request_id)
+    with database.session() as db:
+        group(db, actor, group_id)
+        existing = origin_entry(db, actor, origin)
+        if existing and existing.deleted_at is None:
+            return {"id": existing.id, "name": existing.name}
+        manifest = export_manifest(db, scope, payload.entry_id)
+    copied = {}
+    committed = False
+    try:
+        # Object-store copies are independent of the write transaction and use no
+        # application-side file buffering. Only publish entries once every copy succeeds.
+        for row in manifest.values():
+            file = row["file"]
+            if file is None:
+                continue
+            id_ = uuid4()
+            key = PERSONAL_UPLOAD_PREFIX + str(id_)
+            etag = copy_object(store, file["key"], key)
+            copied[row["id"]] = (id_, key, etag)
+        with database.session() as db, db.begin():
+            group(db, actor, group_id)
+            current = export_manifest(db, scope, payload.entry_id)
+            if current != manifest:
+                raise HTTPException(409, "群文件已变更，请重新保存")
+            lock_tree(db, actor)
+            existing = origin_entry(db, actor, origin)
+            if existing and existing.deleted_at is None:
+                return {"id": existing.id, "name": existing.name}
+            if existing:
+                raise HTTPException(409, "原保存结果已删除，请重新操作")
+            destination = payload.folder_id or ""
+            if payload.new_folder:
+                destination = create_entry(db, actor, destination, payload.new_folder).id
+            created = {}
+            children = {}
+            for row in manifest.values():
+                children.setdefault(row["parent"], []).append(row)
+            stack = [(manifest[payload.entry_id], destination)]
+            while stack:
+                row, parent = stack.pop()
+                file = row["file"]
+                upload_id = None
+                if file:
+                    upload_id, key, etag = copied[row["id"]]
+                    db.add(Upload(id=upload_id, request_id=upload_id, tenant_id=actor.tenant_id, user_id=actor.user_id,
+                        name=row["name"], size=file["size"], content_type=file["content_type"], status="completed",
+                        object_key=key, etag=etag, expires_at=now() + UPLOAD_TTL))
+                    db.flush()
+                item = create_entry(db, actor, parent, row["name"], upload_id=upload_id, unique=True,
+                    origin=origin if row["id"] == payload.entry_id else None)
+                created[row["id"]] = item
+                stack.extend((child, item.id) for child in children.get(row["id"], []))
+            root = created[payload.entry_id]
+            result = {"id": root.id, "name": root.name}
+        committed = True
+        return result
+    finally:
+        if not committed:
+            for _, key, _ in copied.values():
+                try:
+                    store._client.remove_object(store.bucket, key)
+                except Exception:
+                    pass

@@ -17,7 +17,7 @@ const titles = { correct: '记录人工纠正', detail: '查看经验', review: 
 export type Mutate = (path: string, body: unknown, label: string, method?: string) => Promise<boolean>
 
 export function ExperienceDialog({ operation, agents, teamAgents, agentVisibilities, directions, mutate, busy, close }: {
-  operation: Operation; agents: Choice[]; teamAgents: Choice[]; agentVisibilities: ReadonlyMap<string, 'private' | 'team'>; directions: Direction[]
+  operation: Operation; agents: Choice[]; teamAgents: Choice[]; agentVisibilities: ReadonlyMap<string, 'private' | 'team' | 'group'>; directions: Direction[]
   mutate: Mutate; busy: boolean; close: () => void
 }) {
   const form = useId()

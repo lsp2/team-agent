@@ -2,7 +2,7 @@ import { Ellipsis, Settings2, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 
-type MenuAction = { label: string; run: () => void }
+type MenuAction = { label: string; run: () => void; variant?: 'destructive' }
 
 export function TableRowActions({ name, configure, configureLabel = '配置', actions, remove, locked = false }: {
   name: string
@@ -23,7 +23,7 @@ export function TableRowActions({ name, configure, configureLabel = '配置', ac
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align='end'>
-        {actions.map(({ label, run }) => <DropdownMenuItem key={label} onSelect={run}>{label}</DropdownMenuItem>)}
+        {actions.map(({ label, run, variant }) => <DropdownMenuItem key={label} variant={variant} onSelect={run}>{label}</DropdownMenuItem>)}
       </DropdownMenuContent>
     </DropdownMenu>}
     {(locked || remove) && <Button type='button' variant='destructive' size='icon-sm' title={locked ? '撤消申请' : '删除'}

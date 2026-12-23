@@ -20,7 +20,7 @@ import { messengerApi, type Folder as FolderEntry, type Member, type ResourceKin
 const kindLabels: Record<ResourceKind, string> = { agent: '智能体', skill: '技能', file: '平台文件' }
 export const ResourceIcon = { agent: Bot, skill: Puzzle, file: File }
 
-function useDebouncedSearch(value: string) {
+export function useDebouncedSearch(value: string) {
   const [term, setTerm] = useState(value)
   useEffect(() => {
     const timer = window.setTimeout(() => setTerm(value), 250)
@@ -136,12 +136,12 @@ export function SharePicker({ scope, kinds, onSend, close, pending, title = '分
     else onSend({ kind, resource_id: selectedResource.id })
   }
   return <><Dialog open onOpenChange={open => { if (!open && !pending) close() }}>
-    <DialogContent className='h-[32rem] max-h-[80dvh] grid-rows-[auto_auto_auto_minmax(0,1fr)_auto]'>
+    <DialogContent className={'h-[32rem] max-h-[80dvh] ' + (kinds.length > 1 ? 'grid-rows-[auto_auto_auto_minmax(0,1fr)_auto]' : 'grid-rows-[auto_auto_minmax(0,1fr)_auto]')}>
       <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription className='sr-only'>选择要分享的个人资源</DialogDescription></DialogHeader>
-      <Tabs value={kind} onValueChange={value => { setKind(value as ResourceKind); setSelected(undefined); setSearch('') }}>
+      {kinds.length > 1 && <Tabs value={kind} onValueChange={value => { setKind(value as ResourceKind); setSelected(undefined); setSearch('') }}>
         <TabsList>{kinds.map(item => <TabsTrigger key={item} value={item}>{kindLabels[item]}</TabsTrigger>)}</TabsList>
-      </Tabs>
-      <SearchInput value={search} onChange={value => { setSearch(value); setSelected(undefined) }} placeholder={'搜索' + kindLabels[kind]} />
+      </Tabs>}
+      <SearchInput value={search} onChange={value => { setSearch(value); setSelected(undefined) }} placeholder={'搜索' + (kinds.length === 1 && kind === 'file' ? '个人网盘文件' : kindLabels[kind])} />
       <ScrollArea className='min-h-0 min-w-0' viewportClassName='p-1 [&>div]:!block'>
         <div className='space-y-2'>
           {!search.trim() ? <EmptyView text='暂无结果' />
@@ -179,11 +179,12 @@ export function SharePicker({ scope, kinds, onSend, close, pending, title = '分
 const ROOT = '__root__'
 const DRAFT = '__draft__'
 
-export function SaveFileDialog({ scope, name, close, pending, onSave }: {
+export function SaveFileDialog({ scope, name, close, pending, onSave, title = '保存到个人网盘', action = '保存', folderSource, allowCreate = true }: {
   scope: string; name: string; close: () => void; pending: boolean;
   onSave: (folder: { folder_id: string | null; new_folder?: string }) => void
+  title?: string; action?: string; folderSource?: { key: string[]; load: () => Promise<{ items: FolderEntry[] }> }; allowCreate?: boolean
 }) {
-  const folders = useQuery({ queryKey: ['personal-files', 'messenger-save', scope], queryFn: ({ signal }) => messengerApi.folders(signal) })
+  const folders = useQuery({ queryKey: folderSource?.key ?? ['personal-files', 'messenger-save', scope], queryFn: folderSource?.load ?? (({ signal }) => messengerApi.folders(signal)) })
   const [selected, setSelected] = useState(ROOT)
   const [expanded, setExpanded] = useState(new Set([ROOT]))
   const [draft, setDraft] = useState<{ parent: string; name: string } | null>(null)
@@ -198,27 +199,27 @@ export function SaveFileDialog({ scope, name, close, pending, onSave }: {
     setSelected(DRAFT)
   }
   function node(id: string, label: string): ReactNode {
+    const folder = <FileTreeFolder path={id} name={label}>
+      {(byParent.get(id) ?? []).map(folder => node(folder.id, folder.name))}
+      {draft?.parent === id && <div className='flex items-center gap-1 px-2 py-1'>
+        <Folder className='size-4 shrink-0 text-muted-foreground' />
+        <Input autoFocus className='h-7 min-w-0' value={draft.name} maxLength={255}
+          onFocus={event => event.currentTarget.select()} onClick={() => setSelected(DRAFT)}
+          onChange={event => setDraft({ parent: id, name: event.target.value })} />
+      </div>}
+    </FileTreeFolder>
+    if (!allowCreate) return <div key={id}>{folder}</div>
     return <ContextMenu key={id}>
-      <ContextMenuTrigger asChild><div>
-        <FileTreeFolder path={id} name={label}>
-          {(byParent.get(id) ?? []).map(folder => node(folder.id, folder.name))}
-          {draft?.parent === id && <div className='flex items-center gap-1 px-2 py-1'>
-            <Folder className='size-4 shrink-0 text-muted-foreground' />
-            <Input autoFocus className='h-7 min-w-0' value={draft.name} maxLength={255}
-              onFocus={event => event.currentTarget.select()} onClick={() => setSelected(DRAFT)}
-              onChange={event => setDraft({ parent: id, name: event.target.value })} />
-          </div>}
-        </FileTreeFolder>
-      </div></ContextMenuTrigger>
+      <ContextMenuTrigger asChild><div>{folder}</div></ContextMenuTrigger>
       <ContextMenuContent><ContextMenuItem onSelect={() => createDraft(id)}>新建文件夹</ContextMenuItem></ContextMenuContent>
     </ContextMenu>
   }
   return <Dialog open onOpenChange={open => { if (!open && !pending) close() }}>
     <DialogContent className='max-h-[80dvh] grid-rows-[auto_auto_minmax(0,1fr)_auto]'>
-      <DialogHeader><DialogTitle>保存到个人网盘</DialogTitle><DialogDescription className='truncate'>{name}</DialogDescription></DialogHeader>
+      <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription className='truncate'>{name}</DialogDescription></DialogHeader>
       <div className='flex items-center justify-between gap-2'>
-        <span className='text-sm text-muted-foreground'>选择保存目录</span>
-        <Button variant='outline' size='sm' disabled={selected === DRAFT} onClick={() => createDraft(selected)}><Plus />新建文件夹</Button>
+        <span className='text-sm text-muted-foreground'>{action === '移动' ? '选择目标目录' : '选择保存目录'}</span>
+        {allowCreate && <Button variant='outline' size='sm' disabled={selected === DRAFT} onClick={() => createDraft(selected)}><Plus />新建文件夹</Button>}
       </div>
       <ScrollArea className='min-h-0 min-w-0' viewportClassName='p-1'>
         {folders.isError ? <p className='text-sm text-destructive'>{folders.error.message}</p>
@@ -229,7 +230,7 @@ export function SaveFileDialog({ scope, name, close, pending, onSave }: {
       <DialogFooter><Button disabled={pending || folders.isPending || folders.isError || (selected === DRAFT && !draft?.name.trim())}
         onClick={() => onSave(selected === DRAFT && draft
           ? { folder_id: draft.parent === ROOT ? null : draft.parent, new_folder: draft.name.trim() }
-          : { folder_id: selected === ROOT ? null : selected })}>保存</Button></DialogFooter>
+          : { folder_id: selected === ROOT ? null : selected })}>{action}</Button></DialogFooter>
     </DialogContent>
   </Dialog>
 }

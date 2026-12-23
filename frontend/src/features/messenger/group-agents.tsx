@@ -1,6 +1,6 @@
-import { useId, useState } from 'react'
+import { Fragment, lazy, Suspense, useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, ChevronLeft, Download, Ellipsis, Folder, Plus, Trash2 } from 'lucide-react'
+import { Bot, Ellipsis, Folder, FolderPlus, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
@@ -10,27 +10,36 @@ import { AgentRequestError, type AgentInput } from '@/features/agents/api'
 import type { Resource } from '@/features/agents/resource-picker'
 import { CardGrid } from '@/components/card-grid'
 import { TableRefresh } from '@/components/table-filter'
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuCheckboxItem } from '@/components/ui/dropdown-menu'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
-import { FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Item, ItemContent, ItemTitle, ItemDescription, ItemActions } from '@/components/ui/item'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { SharePicker } from './dialogs'
+import { SharePicker, SaveFileDialog, useDebouncedSearch } from './dialogs'
+import { InputGroupButton } from '@/components/ui/input-group'
+import { TablePagination, useServerTablePage } from '@/components/table-pagination'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb'
+import { FilePreviewSkeleton } from '@/components/file-preview-feedback'
+import { FileTypeIcon } from '@/components/file-type-icon'
+import { formatTableDate } from '@/lib/table-date'
+import { createRequestId } from '@/features/uploads/upload-api'
+import { DeleteConfirmation } from '@/components/delete-confirmation'
+import type { Folder as FolderEntry } from './api'
 import { RunTrace } from '@/features/chat/run-trace'
 import type { RunStep } from '@/features/chat/api'
 import { EmptyView } from '@/components/empty-view'
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@/components/ui/alert-dialog'
 
+const FilePreview = lazy(() => import('@/components/file-preview').then(module => ({default: module.FilePreview})))
+
 type Named = { id: string; name: string; description?: string }
 export type GroupAgent = Named & { tags?: string[]; version?: number; provider_id?: string; profile?: string; tools?: string[]; knowledge_bases?: string[]; mcp?: string[]; memory_enabled?: boolean }
 type Skill = Named & { source_id?: string }
 type Task = { id: string; parent_id?: string | null; root_id: string; agent_name: string; initiator_name: string; instruction: string; status: string; answer?: string; error?: string; trace?: RunStep[]; can_stop: boolean }
-type GroupFile = { id: string; name: string; kind: 'file' | 'folder'; size?: number; parent_id?: string }
+type GroupFile = { id: string; name: string; kind: 'file' | 'folder'; size: number | null; parent_id?: string; content_type: string | null; updated_at: string }
 
 function path(id: string) { return '/api/v1/messenger/groups/' + encodeURIComponent(id.replace(/^group:/, '')) }
 async function request<T>(id: string, suffix: string, method = 'GET', body?: unknown): Promise<T> {
@@ -43,12 +52,6 @@ async function request<T>(id: string, suffix: string, method = 'GET', body?: unk
 }
 export function useGroupAgents(id: string, enabled = true) {
   return useQuery({queryKey: ['messenger-group', id, 'agents'], queryFn: () => request<{items: GroupAgent[]; can_manage: boolean}>(id, '/agents'), enabled, staleTime: 1000})
-}
-function Selection({ items, value, change }: { items: Named[]; value: string[]; change: (value: string[]) => void }) {
-  return <div className='space-y-2'>{items.length ? items.map(item => <Item key={item.id} variant='outline' size='sm' asChild>
-    <label className='cursor-pointer'><Checkbox checked={value.includes(item.id)} onCheckedChange={checked => change(checked ? [...value, item.id] : value.filter(id => id !== item.id))} />
-      <ItemContent><ItemTitle>{item.name}</ItemTitle>{item.description && <ItemDescription>{item.description}</ItemDescription>}</ItemContent></label>
-  </Item>) : <EmptyView text='暂无结果' />}</div>
 }
 function GroupAgentEditor({ groupId, agent, scope, tagOptions, close }: {groupId: string; agent?: GroupAgent; scope: string; tagOptions: string[]; close: () => void}) {
   const client = useQueryClient()
@@ -97,15 +100,20 @@ function GroupAgentEditor({ groupId, agent, scope, tagOptions, close }: {groupId
   </Sheet>
 }
 
-export function GroupAgentPicker({ groupId, selected, onSelect, close, connections, allowed, onAllow }: { groupId: string; selected: string[]; onSelect: (ids: string[]) => void; close: () => void; connections: Named[]; allowed: string[]; onAllow: (ids: string[]) => void }) {
-  const agents = useGroupAgents(groupId)
-  const [search, setSearch] = useState('')
-  return <Dialog open onOpenChange={open => {if (!open) close()}}><DialogContent className='max-h-[70dvh] grid-rows-[auto_auto_minmax(0,1fr)_auto]'>
-    <DialogHeader><DialogTitle>选择智能体</DialogTitle><DialogDescription className='sr-only'>选择要参与当前任务的智能体</DialogDescription></DialogHeader>
-    <Input value={search} onChange={e => setSearch(e.target.value)} placeholder='搜索智能体' />
-    <ScrollArea className='min-h-0' viewportClassName='p-1.5'><Selection items={(agents.data?.items ?? []).filter(a => a.name.toLowerCase().includes(search.toLowerCase()))} value={selected} change={ids => onSelect(ids.slice(0, 8))} />{selected.length > 0 && connections.length > 0 && <div className='mt-4 space-y-2'><FieldLabel>本次任务允许使用我的连接器</FieldLabel><Selection items={connections} value={allowed} change={onAllow} /></div>}</ScrollArea>
-    <DialogFooter><Button onClick={close}>确定</Button></DialogFooter>
-  </DialogContent></Dialog>
+export function GroupAgentPicker({ agents, selected, onSelect, disabled, onOpen }: {
+  agents: GroupAgent[]; selected: string[]; onSelect: (ids: string[]) => void; disabled: boolean; onOpen: () => void
+}) {
+  return <DropdownMenu onOpenChange={open => {if (open) onOpen()}}>
+    <DropdownMenuTrigger asChild><InputGroupButton size='icon-sm' variant='ghost' title='选择智能体' aria-label='选择智能体' disabled={disabled}><Bot /></InputGroupButton></DropdownMenuTrigger>
+    <DropdownMenuContent side='top' align='start' className='min-w-40 max-w-72'>
+      {agents.map(agent => <DropdownMenuCheckboxItem key={agent.id} checked={selected.includes(agent.id)}
+        disabled={!selected.includes(agent.id) && selected.length >= 8} onSelect={event => event.preventDefault()}
+        onCheckedChange={checked => onSelect(checked ? [...selected, agent.id] : selected.filter(id => id !== agent.id))}>
+        <span className='truncate'>{agent.name}</span>
+      </DropdownMenuCheckboxItem>)}
+      {!agents.length && <DropdownMenuItem disabled>暂无智能体</DropdownMenuItem>}
+    </DropdownMenuContent>
+  </DropdownMenu>
 }
 
 export function GroupAgentsSection({scope}: {scope: string}) {
@@ -113,7 +121,6 @@ export function GroupAgentsSection({scope}: {scope: string}) {
   const groups = useQuery({queryKey: ['messenger-group', 'groups', scope], queryFn: () => request<{groups: {id: string; name: string; can_manage: boolean; items: GroupAgent[]}[]}>('', 'agents')})
   const [search, setSearch] = useState('')
   const [editor, setEditor] = useState<{groupId: string; agent?: GroupAgent} | null>(null)
-  const [memoryGroup, setMemoryGroup] = useState<string | null>(null)
   const [remove, setRemove] = useState<{groupId: string; agent: GroupAgent} | null>(null)
   const deletion = useMutation({mutationFn: () => request(remove!.groupId, '/agents/' + remove!.agent.id, 'DELETE'),
     onSuccess: () => {setRemove(null); void client.invalidateQueries({queryKey: ['messenger-group']}); toast.success('已删除')}, onError: e => toast.error(e.message)})
@@ -124,7 +131,7 @@ export function GroupAgentsSection({scope}: {scope: string}) {
       const rows = group.items.filter(agent => !term || agent.name.toLowerCase().includes(term) || group.name.toLowerCase().includes(term))
       if (term && !rows.length && !group.name.toLowerCase().includes(term)) return null
       return <section key={group.id} className='flex flex-col gap-3'>
-        <div className='flex items-center justify-between gap-2 border-b pb-2'><h2 className='font-medium'>{group.name}</h2>{group.can_manage && <div className='flex gap-2'><Button variant='outline' size='sm' onClick={() => setMemoryGroup(group.id)}>群记忆</Button><Button size='sm' onClick={() => setEditor({groupId: group.id})}><Plus />新建智能体</Button></div>}</div>
+        <div className='flex items-center justify-between gap-2 border-b pb-2'><h2 className='font-medium'>{group.name}</h2>{group.can_manage && <div className='flex gap-2'><Button size='sm' onClick={() => setEditor({groupId: group.id})}><Plus />新建智能体</Button></div>}</div>
         {rows.length ? <CardGrid label={group.name}>{rows.map(agent => <Card key={agent.id} role='listitem' className={'w-full min-w-0 gap-4 py-5' + (group.can_manage ? ' cursor-pointer hover:border-ring/40 hover:bg-accent/20 hover:shadow-md' : '')} onClick={event => {if (group.can_manage && !(event.target as HTMLElement).closest('button,[role=menuitem]')) setEditor({groupId: group.id, agent})}}>
           <CardHeader className='flex min-w-0 flex-row items-center gap-3 px-5'><div className='flex size-11 shrink-0 items-center justify-center rounded-md border'><Bot className='size-5' /></div><div className='min-w-0 flex-1'><CardTitle className='truncate'>{agent.name}</CardTitle><Badge variant='outline'>群聊</Badge></div>{group.can_manage && <DropdownMenu><DropdownMenuTrigger asChild><Button size='icon-sm' variant='ghost' title='更多'><Ellipsis /></Button></DropdownMenuTrigger><DropdownMenuContent align='end'><DropdownMenuItem onSelect={() => setEditor({groupId: group.id, agent})}>配置</DropdownMenuItem><DropdownMenuItem variant='destructive' onSelect={() => setRemove({groupId: group.id, agent})}>删除</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}</CardHeader>
           <CardContent className='px-5'><CardDescription className='line-clamp-2 h-10 break-words leading-5'>{agent.description || '无描述'}</CardDescription>{!!agent.tags?.length && <OverflowTags tags={agent.tags} />}</CardContent>
@@ -133,7 +140,6 @@ export function GroupAgentsSection({scope}: {scope: string}) {
     })}
     {!groups.isPending && !groups.data?.groups.length && <EmptyView text='暂无结果' />}
     {editor && <GroupAgentEditor groupId={editor.groupId} agent={editor.agent} scope={scope} tagOptions={(groups.data?.groups.find(group => group.id === editor.groupId)?.items ?? []).flatMap(agent => agent.tags ?? [])} close={() => setEditor(null)} />}
-    {memoryGroup && <GroupMemoryManagement groupId={memoryGroup} close={() => setMemoryGroup(null)} />}
     <AlertDialog open={!!remove} onOpenChange={open => {if (!open) setRemove(null)}}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>删除{remove?.agent.name}？</AlertDialogTitle><AlertDialogDescription>该智能体的长期记忆也会一并删除。</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>取消</AlertDialogCancel><AlertDialogAction onClick={() => deletion.mutate()}>删除</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
   </>
 }
@@ -145,32 +151,17 @@ export function GroupSkillManagement({ groupId, close }: { groupId: string; clos
   const [search, setSearch] = useState('')
   const [remove, setRemove] = useState<Skill | null>(null)
   const skills = useQuery({queryKey: ['messenger-group', groupId, 'skills'], queryFn: () => request<{items: Skill[]}>(groupId, '/skills')})
-  const hubSkills = useQuery({queryKey: ['messenger-group', groupId, 'hub', search], queryFn: () => request<{items: Skill[]}>(groupId, '/skills?' + new URLSearchParams({hub: 'true', q: search})), enabled: hub && !!agents.data?.can_manage})
+  const term = useDebouncedSearch(search)
+  const hubSkills = useQuery({queryKey: ['messenger-group', groupId, 'hub', term], queryFn: () => request<{items: Skill[]}>(groupId, '/skills?' + new URLSearchParams({hub: 'true', q: term})), enabled: hub && !!agents.data?.can_manage})
   const change = useMutation({mutationFn: ({id, method}: {id: string; method: string}) => request(groupId, '/skills/' + id, method),
     onSuccess: () => {setRemove(null); void client.invalidateQueries({queryKey: ['messenger-group', groupId, 'skills']}); toast.success('操作成功')}, onError: e => toast.error(e.message)})
   const rows = hub ? hubSkills.data?.items ?? [] : (skills.data?.items ?? []).filter(s => s.name.toLowerCase().includes(search.toLowerCase()))
   return <Dialog open onOpenChange={open => {if (!open) close()}}><DialogContent expandable className='sm:max-w-3xl h-[75dvh] grid-rows-[auto_auto_minmax(0,1fr)]'>
     <DialogHeader><DialogTitle>群技能</DialogTitle><DialogDescription className='sr-only'>群智能体共享技能库</DialogDescription></DialogHeader>
-    <div className='flex items-center gap-2'><Input value={search} onChange={e => setSearch(e.target.value)} placeholder='搜索技能' />{agents.data?.can_manage && <Button variant='outline' size='sm' onClick={() => {setHub(!hub); setSearch('')}}>{hub ? '返回群技能库' : '从 SkillHub 添加'}</Button>}</div>
+    <div className='flex items-center gap-2'><Input className='h-8' value={search} onChange={e => setSearch(e.target.value)} placeholder='搜索技能' />{agents.data?.can_manage && <Button variant='outline' size='sm' onClick={() => {setHub(!hub); setSearch('')}}>{hub ? '返回群技能库' : '从 SkillHub 添加'}</Button>}</div>
     <ScrollArea className='min-h-0' viewportClassName='p-1.5'><div className='space-y-2'>{rows.map(skill => <Item key={skill.id} variant='outline' size='sm'><ItemContent><ItemTitle>{skill.name}</ItemTitle><ItemDescription>{skill.description || '无描述'}</ItemDescription></ItemContent>
       {agents.data?.can_manage && <ItemActions>{hub ? <Button size='sm' variant='outline' disabled={change.isPending || skills.data?.items.some(s => s.source_id === skill.id)} onClick={() => change.mutate({id: skill.id, method: 'POST'})}>{skills.data?.items.some(s => s.source_id === skill.id) ? '已在库中' : '添加'}</Button> : <Button size='icon-sm' variant='destructive' onClick={() => setRemove(skill)} title='删除'><Trash2 /></Button>}</ItemActions>}</Item>)}{!rows.length && <EmptyView text='暂无结果' />}</div></ScrollArea>
     <AlertDialog open={!!remove} onOpenChange={open => {if (!open) setRemove(null)}}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>删除{remove?.name}？</AlertDialogTitle><AlertDialogDescription>群智能体将无法继续使用该技能。</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>取消</AlertDialogCancel><AlertDialogAction onClick={() => remove && change.mutate({id: remove.id, method: 'DELETE'})}>删除</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
-  </DialogContent></Dialog>
-}
-
-function GroupMemoryManagement({groupId, close}: {groupId: string; close: () => void}) {
-  const client = useQueryClient()
-  const agents = useGroupAgents(groupId)
-  const [memory, setMemory] = useState('')
-  const [memoryScope, setMemoryScope] = useState('group')
-  const memoryQuery = useQuery({queryKey: ['messenger-group', groupId, 'memory'], queryFn: () => request<{items: {id: string; content: string; agent_id?: string}[]}>(groupId, '/memory')})
-  const refresh = () => void client.invalidateQueries({queryKey: ['messenger-group', groupId, 'memory']})
-  const save = useMutation({mutationFn: () => request(groupId, '/memory', 'POST', {content: memory, agent_id: memoryScope === 'group' ? null : memoryScope}), onSuccess: () => {setMemory(''); refresh(); toast.success('已保存')}, onError: e => toast.error(e.message)})
-  const remove = useMutation({mutationFn: (id: string) => request(groupId, '/memory/' + id, 'DELETE'), onSuccess: refresh, onError: e => toast.error(e.message)})
-  return <Dialog open onOpenChange={open => {if (!open) close()}}><DialogContent className='sm:max-w-2xl max-h-[80dvh] grid-rows-[auto_auto_minmax(0,1fr)]'>
-    <DialogHeader><DialogTitle>群记忆</DialogTitle><DialogDescription className='sr-only'>群共享及智能体独立记忆</DialogDescription></DialogHeader>
-    <div className='flex gap-2'><Select value={memoryScope} onValueChange={setMemoryScope}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value='group'>群共享</SelectItem>{agents.data?.items.map(agent => <SelectItem key={agent.id} value={agent.id}>{agent.name}</SelectItem>)}</SelectContent></Select><Input value={memory} onChange={e => setMemory(e.target.value)} placeholder='输入规则或工作经验' /><Button disabled={!memory.trim() || save.isPending} onClick={() => save.mutate()}>添加</Button></div>
-    <ScrollArea className='min-h-0' viewportClassName='p-1.5'><div className='space-y-2'>{memoryQuery.data?.items.map(item => <Item key={item.id} size='sm' variant='outline'><ItemContent><ItemTitle>{item.agent_id ? agents.data?.items.find(a => a.id === item.agent_id)?.name : '群共享'}</ItemTitle><ItemDescription className='whitespace-pre-wrap'>{item.content}</ItemDescription></ItemContent><ItemActions><Button variant='destructive' size='icon-sm' title='删除' onClick={() => remove.mutate(item.id)}><Trash2 /></Button></ItemActions></Item>)}{!memoryQuery.data?.items.length && <EmptyView text='暂无结果' />}</div></ScrollArea>
   </DialogContent></Dialog>
 }
 
@@ -199,30 +190,109 @@ export function GroupTasks({ groupId, close }: {groupId: string; close: () => vo
   </DialogContent></Dialog>
 }
 
-export function GroupFiles({ groupId, scope, canReadFiles, close }: {groupId: string; scope: string; canReadFiles: boolean; close: () => void}) {
+function fileSize(size: number | null) {
+  if (size === null) return '—'
+  if (size >= 1024 ** 2) return (size / 1024 ** 2).toFixed(1) + ' MiB'
+  return size >= 1024 ? (size / 1024).toFixed(1) + ' KiB' : size + ' B'
+}
+
+export function GroupFiles({ groupId, scope, canReadFiles, canWriteFiles, close }: {
+  groupId: string; scope: string; canReadFiles: boolean; canWriteFiles: boolean; close: () => void
+}) {
   const client = useQueryClient()
   const agents = useGroupAgents(groupId)
+  const canManage = !!agents.data?.can_manage
   const [importing, setImporting] = useState(false)
   const [creating, setCreating] = useState(false)
   const [rename, setRename] = useState<GroupFile | null>(null)
+  const [move, setMove] = useState<GroupFile | null>(null)
+  const [preview, setPreview] = useState<GroupFile | null>(null)
+  const [exporting, setExporting] = useState<{file: GroupFile; requestId: string} | null>(null)
   const [pendingDelete, setPendingDelete] = useState<GroupFile | null>(null)
   const [name, setName] = useState('')
   const [parents, setParents] = useState<GroupFile[]>([])
   const [q, setQ] = useState('')
-  const [offset, setOffset] = useState(0)
   const parent = parents[parents.length - 1]
-  const files = useQuery({queryKey: ['messenger-group', groupId, 'files', parent?.id, q, offset], queryFn: () => request<{items: GroupFile[]; next_offset: number | null}>(groupId, '/files?' + new URLSearchParams({parent_id: parent?.id ?? '', q, offset: String(offset)}))})
-  const change = useMutation({mutationFn: ({suffix, body}: {suffix: string; body: unknown}) => request(groupId, suffix, 'POST', body), onSuccess: () => {
-    setImporting(false); setCreating(false); setRename(null); setPendingDelete(null); toast.success('操作成功')
+  const term = useDebouncedSearch(q.trim())
+  const paging = useServerTablePage(JSON.stringify([parent?.id, term]))
+  const files = useQuery({queryKey: ['messenger-group', groupId, 'files', parent?.id, term, paging.offset, paging.pageSize],
+    queryFn: () => request<{items: GroupFile[]; next_offset: number | null}>(groupId, '/files?' + new URLSearchParams({
+      parent_id: parent?.id ?? '', q: term, offset: String(paging.offset), limit: String(paging.pageSize),
+    }))})
+  const tree = useQuery({queryKey: ['messenger-group', groupId, 'file-tree'], queryFn: () => request<{items: GroupFile[]}>(groupId, '/files/tree')})
+  function refresh() {
     void client.invalidateQueries({queryKey: ['messenger-group', groupId, 'files']})
-  }, onError: e => toast.error(e.message)})
-  return <Dialog open onOpenChange={open => {if (!open) close()}}><DialogContent expandable className='sm:max-w-3xl h-[75dvh] grid-rows-[auto_auto_minmax(0,1fr)_auto]'>
-    <DialogHeader><DialogTitle>群文件</DialogTitle><DialogDescription className='sr-only'>浏览群工作空间</DialogDescription></DialogHeader>
-    <div className='flex items-center gap-2'><Button variant='outline' size='icon-sm' disabled={!parents.length} onClick={() => {setParents(items => items.slice(0, -1)); setOffset(0)}}><ChevronLeft /></Button><span className='truncate text-sm'>{parents.map(p => p.name).join(' / ') || '根目录'}</span><Input className='ml-auto max-w-48' placeholder='搜索文件' value={q} onChange={e => {setQ(e.target.value); setOffset(0)}} />{canReadFiles && <Button variant='outline' size='sm' onClick={() => setImporting(true)}><Plus />添加文件</Button>}{agents.data?.can_manage && <Button variant='outline' size='sm' onClick={() => {setName(''); setCreating(true)}}>新建文件夹</Button>}</div>
-    <ScrollArea className='min-h-0' viewportClassName='p-1.5'><div className='space-y-2'>{files.data?.items.map(file => <Item key={file.id} size='sm' variant='outline'><Folder /><ItemContent><ItemTitle>{file.kind === 'folder' ? <Button variant='link' className='h-auto p-0' onClick={() => {setParents(items => [...items, file]); setQ(''); setOffset(0)}}>{file.name}</Button> : file.name}</ItemTitle></ItemContent><ItemActions>{file.kind === 'file' && <Button variant='outline' size='icon-sm' asChild><a href={path(groupId) + '/files/' + file.id + '/download'} download title='下载'><Download /></a></Button>}{agents.data?.can_manage && <><Button variant='outline' size='sm' onClick={() => {setName(file.name); setRename(file)}}>重命名</Button><Button variant='destructive' size='icon-sm' title='删除' onClick={() => setPendingDelete(file)}><Trash2 /></Button></>}</ItemActions></Item>)}{!files.data?.items.length && <EmptyView text='暂无结果' />}</div></ScrollArea>
-    {importing && <SharePicker scope={scope} kinds={['file']} title='添加个人网盘文件' action='添加' pending={change.isPending} close={() => setImporting(false)} onSend={share => change.mutate({suffix: '/files/import', body: {entry_id: share.resource_id, parent_id: parent?.id ?? ''}})} />}
-    {(creating || rename) && <Dialog open onOpenChange={open => {if (!open) {setCreating(false); setRename(null)}}}><DialogContent><DialogHeader><DialogTitle>{creating ? '新建文件夹' : '重命名'}</DialogTitle><DialogDescription className='sr-only'>输入名称</DialogDescription></DialogHeader><Input value={name} onChange={e => setName(e.target.value)} /><DialogFooter><Button disabled={!name.trim() || change.isPending} onClick={() => change.mutate({suffix: '/files/operate', body: creating ? {action: 'mkdir', name, parent_id: parent?.id ?? null} : {action: 'rename', name, entry_id: rename?.id}})}>保存</Button></DialogFooter></DialogContent></Dialog>}
-    <AlertDialog open={!!pendingDelete} onOpenChange={open => {if (!open) setPendingDelete(null)}}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>删除{pendingDelete?.name}？</AlertDialogTitle><AlertDialogDescription>目录内所有文件也将被删除。</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>取消</AlertDialogCancel><AlertDialogAction onClick={() => pendingDelete && change.mutate({suffix: '/files/operate', body: {action: 'delete', ids: [pendingDelete.id]}})}>删除</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
-        <DialogFooter><Button variant='outline' size='sm' disabled={!offset} onClick={() => setOffset(n => Math.max(0, n - 200))}>上一页</Button><Button variant='outline' size='sm' disabled={files.data?.next_offset == null} onClick={() => setOffset(files.data?.next_offset ?? 0)}>下一页</Button></DialogFooter>
-  </DialogContent></Dialog>
+    void client.invalidateQueries({queryKey: ['messenger-group', groupId, 'file-tree']})
+  }
+  const change = useMutation({mutationFn: ({suffix, body}: {suffix: string; body: unknown}) => request(groupId, suffix, 'POST', body),
+    onSuccess: () => {setImporting(false); setCreating(false); setRename(null); setMove(null); toast.success('操作成功'); refresh()},
+    onError: e => toast.error(e.message)})
+  const save = useMutation({mutationFn: (folder: {folder_id: string | null; new_folder?: string}) =>
+    request(groupId, '/files/export', 'POST', {...folder, entry_id: exporting!.file.id, request_id: exporting!.requestId}),
+    onSuccess: () => {setExporting(null); void client.invalidateQueries({queryKey: ['personal-files']}); toast.success('已保存到个人网盘')},
+    onError: e => toast.error(e.message)})
+  function openFolder(file: GroupFile) {
+    const byId = new Map((tree.data?.items ?? []).map(item => [item.id, item]))
+    const chain = [file]
+    let id = file.parent_id
+    while (id && byId.has(id) && !chain.some(item => item.id === id)) {
+      const ancestor = byId.get(id)!
+      chain.unshift(ancestor)
+      id = ancestor.parent_id
+    }
+    setParents(chain); setQ('')
+  }
+  return <Dialog open onOpenChange={open => {if (!open) close()}}>
+    <DialogContent expandable className='sm:max-w-4xl h-[75dvh] grid-rows-[auto_auto_auto_minmax(0,1fr)_auto]'>
+      <DialogHeader><DialogTitle>群文件</DialogTitle><DialogDescription className='sr-only'>浏览群工作空间</DialogDescription></DialogHeader>
+      <Breadcrumb><BreadcrumbList>
+        <BreadcrumbItem>{parents.length ? <BreadcrumbLink asChild><button type='button' onClick={() => {setParents([]); setQ('')}}>家目录</button></BreadcrumbLink> : <BreadcrumbPage>家目录</BreadcrumbPage>}</BreadcrumbItem>
+        {parents.map((folder, index) => <Fragment key={folder.id}><BreadcrumbSeparator /><BreadcrumbItem>{index === parents.length - 1 ? <BreadcrumbPage>{folder.name}</BreadcrumbPage> :
+          <BreadcrumbLink asChild><button type='button' onClick={() => {setParents(rows => rows.slice(0, index + 1)); setQ('')}}>{folder.name}</button></BreadcrumbLink>}</BreadcrumbItem></Fragment>)}
+      </BreadcrumbList></Breadcrumb>
+      <div className='flex flex-wrap items-center gap-2'>
+        <Input className='h-8 w-48' placeholder='搜索文件' value={q} onChange={e => setQ(e.target.value)} />
+        <TableRefresh busy={files.isFetching} refresh={refresh} />
+        <div className='ml-auto flex items-center gap-2'>
+          {canManage && <Button variant='outline' size='icon-sm' title='新建文件夹' aria-label='新建文件夹' onClick={() => {setName(''); setCreating(true)}}><FolderPlus /></Button>}
+          {canReadFiles && <Button size='sm' onClick={() => setImporting(true)}><Plus />添加文件</Button>}
+        </div>
+      </div>
+      <ScrollArea className='min-h-0' viewportClassName='p-1.5'>
+        <Table><TableHeader><TableRow><TableHead>名称</TableHead><TableHead>大小</TableHead><TableHead>更新时间</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
+          <TableBody>{files.data?.items.map(file => <TableRow key={file.id}>
+            <TableCell className='min-w-0 max-w-56'><div className='flex min-w-0 items-center gap-2'>
+              {file.kind === 'folder' ? <Folder className='size-4 shrink-0 text-blue-500' /> : <FileTypeIcon file={file} />}
+              {file.kind === 'folder' ? <button type='button' className='min-w-0 cursor-pointer truncate text-left hover:underline' onClick={() => openFolder(file)} title={file.name}>{file.name}</button> :
+              <a className='min-w-0 truncate hover:underline' href={path(groupId) + '/files/' + file.id + '/download'} onClick={event => {event.preventDefault(); setPreview(file)}} title={file.name}>{file.name}</a>}
+            </div></TableCell>
+            <TableCell className='whitespace-nowrap'>{fileSize(file.size)}</TableCell>
+            <TableCell className='whitespace-nowrap tabular-nums'>{formatTableDate(file.updated_at)}</TableCell>
+            <TableCell className='text-right'><DropdownMenu><DropdownMenuTrigger asChild><Button variant='ghost' size='icon-sm' title='更多' aria-label={file.name + ' 操作'}><Ellipsis /></Button></DropdownMenuTrigger>
+              <DropdownMenuContent align='end'>
+                <DropdownMenuItem asChild><a href={path(groupId) + '/files/' + file.id + '/download'} download>{file.kind === 'folder' ? '打包下载' : '下载'}</a></DropdownMenuItem>
+                {canReadFiles && canWriteFiles && <DropdownMenuItem onSelect={() => setExporting({file, requestId: createRequestId()})}>保存到网盘</DropdownMenuItem>}
+                {canManage && <><DropdownMenuItem onSelect={() => {setName(file.name); setRename(file)}}>重命名</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setMove(file)}>移动</DropdownMenuItem>
+                  <DropdownMenuItem variant='destructive' onSelect={() => setPendingDelete(file)}>删除</DropdownMenuItem></>}
+              </DropdownMenuContent></DropdownMenu></TableCell>
+          </TableRow>)}</TableBody></Table>
+        {!files.isPending && !files.data?.items.length && <EmptyView text='暂无结果' />}
+      </ScrollArea>
+      <div className='pt-2'><TablePagination {...paging} hasNext={files.data?.next_offset != null} pending={files.isFetching} /></div>
+      {preview && <Dialog open onOpenChange={open => {if (!open) setPreview(null)}}><DialogContent expandable className='sm:max-w-4xl h-[75dvh] grid-rows-[auto_minmax(0,1fr)]'>
+        <DialogHeader><DialogTitle className='truncate'>{preview.name}</DialogTitle><DialogDescription className='sr-only'>文件预览</DialogDescription></DialogHeader>
+        <div className='min-h-0 min-w-0 overflow-hidden'><Suspense fallback={<FilePreviewSkeleton />}><FilePreview key={preview.id} source={{name: preview.name, size: preview.size ?? 0, url: path(groupId) + '/files/' + preview.id + '/download'}} /></Suspense></div>
+      </DialogContent></Dialog>}
+      {importing && <SharePicker scope={scope} kinds={['file']} title='添加个人网盘文件' action='添加' pending={change.isPending} close={() => setImporting(false)} onSend={share => change.mutate({suffix: '/files/import', body: {entry_id: share.resource_id, parent_id: parent?.id ?? ''}})} />}
+      {exporting && <SaveFileDialog scope={scope} name={exporting.file.name} pending={save.isPending} close={() => setExporting(null)} onSave={folder => save.mutate(folder)} />}
+      {move && <SaveFileDialog scope={scope} name={move.name} title='移动到群目录' action='移动' allowCreate={false} folderSource={{
+        key: ['messenger-group', groupId, 'file-tree'], load: () => request<{items: FolderEntry[]}>(groupId, '/files/tree'),
+      }} pending={change.isPending} close={() => setMove(null)} onSave={folder => change.mutate({suffix: '/files/operate', body: {action: 'move', ids: [move.id], parent_id: folder.folder_id}})} />}
+      {(creating || rename) && <Dialog open onOpenChange={open => {if (!open) {setCreating(false); setRename(null)}}}><DialogContent><DialogHeader><DialogTitle>{creating ? '新建文件夹' : '重命名'}</DialogTitle><DialogDescription className='sr-only'>输入名称</DialogDescription></DialogHeader><Input value={name} onChange={e => setName(e.target.value)} /><DialogFooter><Button disabled={!name.trim() || change.isPending} onClick={() => change.mutate({suffix: '/files/operate', body: creating ? {action: 'mkdir', name, parent_id: parent?.id ?? null} : {action: 'rename', name, entry_id: rename?.id}})}>保存</Button></DialogFooter></DialogContent></Dialog>}
+      {pendingDelete && <DeleteConfirmation title='删除' name={pendingDelete.name} consequence={pendingDelete.kind === 'folder' ? '目录内所有文件也将被删除。' : '删除后无法恢复。'} close={() => setPendingDelete(null)} remove={async () => {
+        await request(groupId, '/files/operate', 'POST', {action: 'delete', ids: [pendingDelete.id]}); refresh(); toast.success('已删除')
+      }} />}
+    </DialogContent>
+  </Dialog>
 }

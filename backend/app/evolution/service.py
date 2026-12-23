@@ -57,6 +57,9 @@ def source_file(db, principal, source, *, include_feedback=False):
     kind = source.get("kind")
     if kind in ("correction", "release", None):
         return None
+    if kind == "group_feedback":
+        from .group_learning import group_material
+        return group_material(db, principal, source, include_text=include_feedback)
     if kind == "feedback":
         from .feedback import feedback_material
 
@@ -88,7 +91,7 @@ def candidate(db, principal, agent, direction, content, source, *, scope="privat
                      draft=content, draft_source=source)
     db.add(row)
     db.flush()
-    if agent.visibility == "private":
+    if agent.visibility == "private" and scope == "private":
         publish_revision(db, row, content, source, principal.user_id)
     return row
 
@@ -130,6 +133,7 @@ def recall(db, principal, agent, query, kind, run_id, context_id, *, allow_perso
 def _recall(db, principal, agent, query, kind, run_id, context_id, allow_personal, business, keywords):
     scope = or_(
         Experience.scope == "team" if agent.visibility == "team" else False,
+        Experience.scope == "group" if agent.visibility == "group" else False,
         and_(Experience.scope == "private", Experience.owner_id == principal.user_id) if allow_personal else False,
     )
     allowed = select(Revision.experience_id, Revision.version, Revision.length).join(

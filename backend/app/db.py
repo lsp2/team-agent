@@ -84,6 +84,11 @@ class Database:
                         connection, initial_admin_tenant, initial_department_name, initial_department_code,
                     )
                 if engine.dialect.name == "postgresql":
+                    connection.exec_driver_sql("ALTER TABLE IF EXISTS messenger_group_tasks ADD COLUMN IF NOT EXISTS artifact_ids JSON NOT NULL DEFAULT '[]'")
+                    connection.exec_driver_sql("ALTER TABLE IF EXISTS messenger_group_tasks ADD COLUMN IF NOT EXISTS run_input JSON NOT NULL DEFAULT '{}'")
+                    connection.exec_driver_sql("ALTER TABLE IF EXISTS messenger_group_tasks ADD COLUMN IF NOT EXISTS authorization_digest VARCHAR(64)")
+                    from app.evolution.group_learning import migrate_legacy_group_memories
+                    migrate_legacy_group_memories(connection)
                     self._migrate_knowledge(connection)
                     self._migrate_sharing_roles(connection)
                     self._migrate_template_permissions(connection)

@@ -55,6 +55,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "collaboration.delete": ("删除任务看板", "智能体"),
     "evolution.correct": ("提交经验纠正", "智能体"),
     "evolution.review": ("审核经验", "智能体"),
+    "evolution.delete": ("删除经验", "智能体"),
     "evolution.update": ("修改经验", "智能体"),
     "evolution.learning": ("提交学习任务", "智能体"),
     "evolution.settings": ("修改进化设置", "智能体"),
