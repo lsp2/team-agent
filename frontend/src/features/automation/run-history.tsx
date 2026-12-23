@@ -1,12 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, Folder, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { toast } from 'sonner'
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Field, FieldLabel } from '@/components/ui/field'
 import { Skeleton } from '@/components/ui/skeleton'
 import { TableEmptyState } from '@/components/table-empty-state'
 import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
@@ -65,18 +66,13 @@ export function RunHistory({ task, canWrite, canDeleteFiles }: {
     refetchInterval: task.running || task.queued || task.enabled ? 3000 : false,
   })
   const rows = history.data?.items ?? []
-  const selectable = rows.filter(run => run.status !== 'running')
-  const allSelected = selectable.length > 0 && selectable.every(run => selected.has(run.id))
-  const partiallySelected = selectable.some(run => selected.has(run.id))
   const blocked = preparing || plan !== null
 
-  function select(ids: string[], checked: boolean) {
+  function select(id: string, checked: boolean) {
     setSelected(current => {
       const next = new Set(current)
-      for (const id of ids) {
-        if (checked) next.add(id)
-        else next.delete(id)
-      }
+      if (checked) next.add(id)
+      else next.delete(id)
       return next
     })
   }
@@ -113,17 +109,12 @@ export function RunHistory({ task, canWrite, canDeleteFiles }: {
       <h3 className='text-sm font-semibold'>最近运行日志</h3>
       {canWrite && <div className='ms-auto flex flex-wrap items-center gap-2'>
         <Button size='sm' variant='outline' disabled={!selected.size || blocked} onClick={() => void prepare([...selected])}>
-          <Trash2 />删除所选{selected.size ? ' (' + selected.size + ')' : ''}
+          <Trash2 />删除{selected.size ? ' (' + selected.size + ')' : ''}
         </Button>
         <Button size='sm' variant='destructive' disabled={!history.data?.deletable_total || blocked}
           onClick={() => void prepare(null)}>清空日志</Button>
       </div>}
     </div>
-    {canWrite && rows.length > 0 && <div className='flex items-center gap-2'>
-      <Checkbox id={'select-runs-' + task.id} checked={allSelected ? true : partiallySelected ? 'indeterminate' : false}
-        disabled={blocked || !selectable.length} onCheckedChange={checked => select(selectable.map(run => run.id), checked === true)} />
-      <label htmlFor={'select-runs-' + task.id} className='text-xs text-muted-foreground'>全选本页</label>
-    </div>}
     {history.isError && <div className='flex items-center gap-2 text-sm text-muted-foreground'>
       无法加载运行日志<Button size='sm' variant='outline' onClick={() => void history.refetch()}>重试</Button>
     </div>}
@@ -131,7 +122,7 @@ export function RunHistory({ task, canWrite, canDeleteFiles }: {
       <div className='flex min-w-0 items-start gap-2' key={run.id}>
         {canWrite && <Checkbox className='mt-3' aria-label={'选择运行日志 ' + scheduleTime(run.started_at, task.timezone, true)}
           checked={selected.has(run.id)} disabled={blocked || run.status === 'running'}
-          onCheckedChange={checked => select([run.id], checked === true)} />}
+          onCheckedChange={checked => select(run.id, checked === true)} />}
         <div className='min-w-0 flex-1'><RunLog run={run} timezone={task.timezone} /></div>
       </div>
     ) : !history.isError && <TableEmptyState />}
@@ -148,9 +139,11 @@ function ConfirmRunDeletion({ task, plan, canDeleteFiles, close, onDeleted }: {
   close: () => void
   onDeleted: () => void
 }) {
+  const checkboxId = useId()
   const folders = plan.filter(item => item.folder_id !== null)
   const [index, setIndex] = useState(-1)
   const [deleteFolders, setDeleteFolders] = useState<Set<string>>(new Set())
+  const [applyAll, setApplyAll] = useState(false)
   const [busy, setBusy] = useState(false)
   const current = folders[index]
 
@@ -172,7 +165,7 @@ function ConfirmRunDeletion({ task, plan, canDeleteFiles, close, onDeleted }: {
     }
   }
 
-  function choose(remove: boolean, applyAll = false) {
+  function choose(remove: boolean) {
     const next = new Set(deleteFolders)
     for (const item of applyAll ? folders.slice(index) : [current]) {
       if (remove) next.add(item.id)
@@ -199,12 +192,15 @@ function ConfirmRunDeletion({ task, plan, canDeleteFiles, close, onDeleted }: {
           </>}
         </AlertDialogDescription>
       </AlertDialogHeader>
+      {current && index < folders.length - 1 && <Field orientation='horizontal'>
+        <Checkbox id={checkboxId} checked={applyAll} onCheckedChange={checked => setApplyAll(checked === true)} disabled={busy} />
+        <FieldLabel htmlFor={checkboxId}>后续 {folders.length - index - 1} 个目录都执行此操作</FieldLabel>
+      </Field>}
       <AlertDialogFooter>
         <Button variant='outline' disabled={busy} onClick={close}>取消</Button>
         {current ? <>
           <Button variant='outline' disabled={busy} onClick={() => choose(false)}>跳过</Button>
           <Button variant='destructive' disabled={busy} onClick={() => choose(true)}>删除</Button>
-          <Button variant='destructive' disabled={busy} onClick={() => choose(true, true)}>删除之后全部</Button>
         </> : <Button variant='destructive' disabled={busy} onClick={() => {
           if (canDeleteFiles && folders.length) setIndex(0)
           else void submit(new Set())
