@@ -142,11 +142,12 @@ export function RelationshipGraph({ board, selectedAgent, onInspect }: {
     if (step.parent !== null) {
       const highlighted = selectedAgent !== null &&
         (step.agent_id === selectedAgent || board.steps[step.parent].agent_id === selectedAgent)
-      const color = highlighted ? 'var(--primary)' : 'var(--muted-foreground)'
+      // SVG strokes and marker fills must also work in Chrome 109.
+      const color = highlighted ? '#0f172a' : '#64748b'
       edges.push({
         id: 'dependency-' + index, source: String(step.parent), target: String(index),
         type: 'smoothstep',
-        style: { stroke: color, strokeWidth: highlighted ? 2 : 1.5 },
+        style: { stroke: color, strokeWidth: highlighted ? 2.5 : 2 },
         markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 },
       })
     }
