@@ -104,7 +104,8 @@
     radial-gradient(ellipse 53% 66% at 100% 0%,
       transparent 76%, rgba(113, 146, 190, 0.12) 76.2%, transparent 76.6%,
       transparent 93%, rgba(113, 146, 190, 0.08) 93.2%, transparent 93.6%),
-    radial-gradient(ellipse at 10% 8%, #e6efff 0%, transparent 49%),
+    radial-gradient(ellipse at 0% 0%, #fff 0%, rgba(255, 255, 255, 0.75) 18%, transparent 48%),
+    radial-gradient(ellipse at 18% 26%, #edf3ff 0%, transparent 49%),
     radial-gradient(ellipse at 98% 36%, #e7f5f2 0%, transparent 46%),
     radial-gradient(ellipse at 45% 83%, #f1effb 0%, transparent 43%),
     linear-gradient(180deg, #fcfdff 0%, #fff 78%);
