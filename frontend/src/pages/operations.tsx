@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Plus, Settings2 } from 'lucide-react'
+import { Inbox, Plus, Settings2 } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { StatusBadge, type StatusTone } from '@/components/status-badge'
@@ -14,7 +14,7 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -131,7 +131,7 @@ export function OperationsPage({ scope, canWrite }: Props) {
                 <h2 className='text-sm font-semibold'>{label}</h2>
                 <Badge variant='secondary'>{items.length}</Badge>
               </div>
-              {items.length === 0 ? <Empty><EmptyHeader><EmptyTitle>暂无结果</EmptyTitle></EmptyHeader></Empty> :
+              {items.length === 0 ? <Empty role='status' aria-label='暂无结果'><EmptyHeader><EmptyMedia><Inbox className='size-8 text-muted-foreground' aria-hidden='true' /></EmptyMedia></EmptyHeader></Empty> :
                 items.map((board) => {
                   const config = board.definition
                   const state = statusFor(board)
