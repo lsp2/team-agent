@@ -192,8 +192,8 @@ function ConfirmRunDeletion({ task, plan, canDeleteFiles, close, onDeleted }: {
           </>}
         </AlertDialogDescription>
       </AlertDialogHeader>
-      {current && index < folders.length - 1 && <Field orientation='horizontal'>
-        <Checkbox id={checkboxId} checked={applyAll} onCheckedChange={checked => setApplyAll(checked === true)} disabled={busy} />
+      {current && <Field orientation='horizontal' data-disabled={busy || index === folders.length - 1}>
+        <Checkbox id={checkboxId} checked={applyAll} onCheckedChange={checked => setApplyAll(checked === true)} disabled={busy || index === folders.length - 1} />
         <FieldLabel htmlFor={checkboxId}>后续 {folders.length - index - 1} 个目录都执行此操作</FieldLabel>
       </Field>}
       <AlertDialogFooter>
