@@ -11,7 +11,7 @@ import { skillsApi, type SkillSummary } from '@/features/skills/api'
 import { SkillSourceBadge, systemSkillCreator } from '@/features/skills/skill-source-badge'
 import { CapabilityCard } from './capability-card'
 
-type Resource = {
+export type Resource = {
   id: string
   name: string
   description: string
@@ -22,18 +22,20 @@ type Resource = {
   is_builtin?: boolean
   visibility?: string
 }
+export type LibrarySource = { key: string[]; load: () => Promise<{ items: Resource[] }> }
 const visibilityNames: Record<string, string> = { shared: '共享', tenant: '租户' }
 
-export function ResourcePicker({ kind, visibility, selected, disabled, onToggle }: {
+export function ResourcePicker({ kind, visibility, selected, disabled, onToggle, librarySource }: {
   kind: 'skills' | 'knowledge_bases'; visibility?: string; selected: string[]; disabled: boolean
   onToggle: (id: string, checked: boolean) => void
+  librarySource?: LibrarySource
 }) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('all')
   const isSkills = kind === 'skills'
   const skills = useQuery({ queryKey: ['skills', 'agent-directory'], queryFn: () => skillsApi.list('all'), enabled: isSkills })
   const libraries = useQuery({
-    queryKey: ['agent-library-directory'], queryFn: () => getLibraries({ visibility: 'all', q: '' }), enabled: !isSkills,
+    queryKey: librarySource?.key ?? ['agent-library-directory'], queryFn: librarySource?.load ?? (() => getLibraries({ visibility: 'all', q: '' })), enabled: !isSkills,
   })
   const current = isSkills ? skills : libraries
   const items: Resource[] = current.data?.items ?? []
@@ -61,7 +63,7 @@ export function ResourcePicker({ kind, visibility, selected, disabled, onToggle 
           <SelectTrigger aria-label={'筛选' + title}><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value='all'>全部可见性</SelectItem>
-            <SelectItem value='private'>个人</SelectItem>
+            {!librarySource && <SelectItem value='private'>个人</SelectItem>}
             <SelectItem value='tenant'>租户</SelectItem>
             <SelectItem value='shared'>共享</SelectItem>
           </SelectContent>

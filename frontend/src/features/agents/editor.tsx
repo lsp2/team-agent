@@ -13,12 +13,12 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, 
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import { SheetFooter } from '@/components/ui/sheet'
-import { ResourcePicker } from './resource-picker'
+import { ResourcePicker, type LibrarySource } from './resource-picker'
 import { AgentTagPicker } from './tag-picker'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { LEGACY_DELIVERY_ID, TOOLSETS } from './toolsets'
+import { LEGACY_DELIVERY_ID, TOOLSETS, GROUP_TOOLSETS, GROUP_UNAVAILABLE_TOOLSETS } from './toolsets'
 import { agentApi, AgentRequestError, isTemplate, type AgentDetail, type AgentInput, type Visibility } from './api'
 
 const emptyModel = { provider_id: null, provider: '', name: '', url: null, multimodal: false, long_term_memory: false }
@@ -38,7 +38,9 @@ const editorSteps = [
 ] as const
 type EditorStep = (typeof editorSteps)[number]['id']
 
-function initialInput(detail?: AgentDetail, visibility?: Visibility, copying?: boolean): AgentInput {
+type EditorDetail = Pick<AgentDetail, 'name' | 'description' | 'visibility' | 'runtime' | 'tags' | 'status' | 'model' | 'capabilities' | 'profiles'>
+
+function initialInput(detail?: EditorDetail, visibility?: Visibility, copying?: boolean): AgentInput {
   return {
     name: copying ? (detail?.name ?? '').slice(0, 120) + ' 副本' : detail?.name ?? '',
     description: detail?.description ?? '',
@@ -59,9 +61,9 @@ function parseReferences(value: string) {
   return [...new Set(value.split(/[,，\n]/).map((item) => item.trim()).filter(Boolean))]
 }
 
-export function AgentEditor({ scope, detail, newVisibility, copying, requireProvider, tagOptions, submitLabel, readOnly, busy, error, onCancel, onSave, onReload, formId }: {
+export function AgentEditor({ scope, detail, newVisibility, copying, requireProvider, tagOptions, submitLabel, readOnly, busy, error, onCancel, onSave, onReload, formId, groupLibraries }: {
   scope: string
-  detail?: AgentDetail
+  detail?: EditorDetail
   newVisibility?: Visibility
   copying?: boolean
   requireProvider: boolean
@@ -74,7 +76,9 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
   onSave: (input: AgentInput) => void
   onReload: () => void
   formId: string
+  groupLibraries?: LibrarySource
 }) {
+  const groupMode = !!groupLibraries
   const [input, setInput] = useState(() => initialInput(detail, newVisibility, copying))
   const [step, setStep] = useState<EditorStep>('general')
   const providers = useQuery({
@@ -119,7 +123,7 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
       setInvalid('请输入名称')
       return
     }
-    if (newVisibility && (input.tags.length > agentMaxTags || input.tags.some((tag) => Array.from(tag).length > agentMaxTagLength))) {
+    if ((newVisibility || groupMode) && (input.tags.length > agentMaxTags || input.tags.some((tag) => Array.from(tag).length > agentMaxTagLength))) {
       setStep('general')
       setInvalid('最多选择 ' + agentMaxTags + ' 个标签，单个标签最多 ' + agentMaxTagLength + ' 个字符')
       return
@@ -130,7 +134,7 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
       return
     }
     const capabilities = {
-      tools: selectedTools, skills: parseReferences(references.skills),
+      tools: selectedTools, skills: groupMode ? [] : parseReferences(references.skills),
       mcp: selectedConnectors, knowledge_bases: parseReferences(references.knowledge_bases),
     }
     onSave({
@@ -228,7 +232,7 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
               className='flex h-auto w-full flex-wrap items-stretch justify-start gap-1 rounded-none border-b bg-transparent p-0 pb-2 sm:flex-col sm:self-start sm:border-b-0 sm:border-r sm:pb-0 sm:pr-2'>
               {[
                 ['tools', '工具集'], ['skills', '技能'], ['mcp', '连接器'], ['knowledge_bases', '知识库'],
-              ].map(([value, label]) => (
+              ].filter(([value]) => !groupMode || value !== 'skills').map(([value, label]) => (
                 <TabsTrigger key={value} value={value}
                   className='justify-start rounded-md px-2.5 py-1.5 shadow-none data-[state=active]:bg-accent data-[state=active]:text-accent-foreground data-[state=active]:shadow-none sm:w-full'>
                   {label}
@@ -237,11 +241,11 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
             </TabsList>
             <ScrollArea className='min-h-0 min-w-0 pb-4 pr-2' viewportClassName='p-1.5'>
             <TabsContent value='tools' className='mt-0 space-y-3'>
-              <p className='text-xs text-muted-foreground'>按智能体选择可用工具组。Office 工具集可读取和编辑有权限的对话附件。</p>
+              <p className='text-xs text-muted-foreground'>按智能体选择可用工具组。{groupMode ? 'Office 工具集可读取和编辑群文件。' : 'Office 工具集可读取和编辑有权限的对话附件。'}</p>
               <div className='grid min-w-0 gap-3 sm:grid-cols-2'>
-                {TOOLSETS.map((toolset) => (
-                  <CapabilityCard key={toolset.id} title={toolset.name} description={toolset.description}
-                    checked={selectedTools.includes(toolset.id)} disabled={readOnly || busy}
+                {(groupMode ? GROUP_TOOLSETS : TOOLSETS).map((toolset) => (
+                  <CapabilityCard key={toolset.id} title={toolset.name} description={groupMode && GROUP_UNAVAILABLE_TOOLSETS.has(toolset.id) ? '群聊暂未开放此工具集。' : toolset.description}
+                    checked={selectedTools.includes(toolset.id)} disabled={readOnly || busy || groupMode && GROUP_UNAVAILABLE_TOOLSETS.has(toolset.id)}
                     onCheckedChange={(checked) => setSelectedTools((current) => checked
                       ? [...new Set([...current, toolset.id])]
                       : current.filter((id) => id !== toolset.id))}>
@@ -259,12 +263,12 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
                 <p className='font-medium'>旧 / 不可见工具</p>{unknownTools.filter(id => id !== LEGACY_DELIVERY_ID).map(id => <div key={id} className='flex justify-between gap-2'><code className='break-all'>{id}</code><Button type='button' size='sm' variant='ghost' disabled={readOnly || busy} onClick={() => setSelectedTools(current => current.filter(value => value !== id))}>移除</Button></div>)}
               </div>}
             </TabsContent>
-            <TabsContent value='skills' className='mt-0'>
+            {!groupMode && <TabsContent value='skills' className='mt-0'>
               <ResourcePicker kind='skills' visibility={skillScope} selected={parseReferences(references.skills)} disabled={!!readOnly || busy}
                 onToggle={(id, checked) => setReferences(current => ({...current, skills: (checked ? [...parseReferences(current.skills), id] : parseReferences(current.skills).filter(value => value !== id)).join('\n')}))} />
-            </TabsContent>
+            </TabsContent>}
             <TabsContent value='knowledge_bases' className='mt-0'>
-              <ResourcePicker kind='knowledge_bases' selected={parseReferences(references.knowledge_bases)} disabled={!!readOnly || busy}
+              <ResourcePicker kind='knowledge_bases' librarySource={groupLibraries} selected={parseReferences(references.knowledge_bases)} disabled={!!readOnly || busy}
                 onToggle={(id, checked) => setReferences(current => ({...current, knowledge_bases: (checked ? [...parseReferences(current.knowledge_bases), id] : parseReferences(current.knowledge_bases).filter(value => value !== id)).join('\n')}))} />
             </TabsContent>
             <TabsContent value='mcp' className='mt-0 space-y-3'>

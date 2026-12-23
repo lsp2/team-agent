@@ -1,24 +1,25 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bot, ChevronLeft, Download, Ellipsis, Folder, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
+import { OverflowTags } from '@/components/overflow-tags'
+import { AgentEditor } from '@/features/agents/editor'
+import { AgentRequestError, type AgentInput } from '@/features/agents/api'
+import type { Resource } from '@/features/agents/resource-picker'
 import { CardGrid } from '@/components/card-grid'
 import { TableRefresh } from '@/components/table-filter'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu'
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetFooter } from '@/components/ui/sheet'
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
-import { Field, FieldLabel } from '@/components/ui/field'
+import { FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Item, ItemContent, ItemTitle, ItemDescription, ItemActions } from '@/components/ui/item'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
-import { Textarea } from '@/components/ui/textarea'
 import { SharePicker } from './dialogs'
 import { RunTrace } from '@/features/chat/run-trace'
 import type { RunStep } from '@/features/chat/api'
@@ -26,7 +27,7 @@ import { EmptyView } from '@/components/empty-view'
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@/components/ui/alert-dialog'
 
 type Named = { id: string; name: string; description?: string }
-export type GroupAgent = Named & { provider_id?: string; profile?: string; tools?: string[]; knowledge_bases?: string[]; mcp?: string[]; memory_enabled?: boolean }
+export type GroupAgent = Named & { tags?: string[]; version?: number; provider_id?: string; profile?: string; tools?: string[]; knowledge_bases?: string[]; mcp?: string[]; memory_enabled?: boolean }
 type Skill = Named & { source_id?: string }
 type Task = { id: string; parent_id?: string | null; root_id: string; agent_name: string; initiator_name: string; instruction: string; status: string; answer?: string; error?: string; trace?: RunStep[]; can_stop: boolean }
 type GroupFile = { id: string; name: string; kind: 'file' | 'folder'; size?: number; parent_id?: string }
@@ -36,59 +37,64 @@ async function request<T>(id: string, suffix: string, method = 'GET', body?: unk
   const response = await fetch(path(id) + suffix, { credentials: 'same-origin', method, headers: { Accept: 'application/json', ...(body ? {'Content-Type': 'application/json'} : {}) }, ...(body ? {body: JSON.stringify(body)} : {}) })
   if (!response.ok) {
     const error = await response.json().catch(() => ({}))
-    throw new Error(typeof error.detail === 'string' ? error.detail : '请求失败')
+    throw new AgentRequestError(response.status, typeof error.detail === 'string' ? error.detail : '请求失败')
   }
   return response.status === 204 ? undefined as T : response.json()
 }
 export function useGroupAgents(id: string, enabled = true) {
   return useQuery({queryKey: ['messenger-group', id, 'agents'], queryFn: () => request<{items: GroupAgent[]; can_manage: boolean}>(id, '/agents'), enabled, staleTime: 1000})
 }
-const tools: Named[] = [
-  {id: 'platform.files', name: '群文件', description: '浏览、读取、创建和管理群文件'},
-  {id: 'office.read', name: 'Office 工具集', description: '读写 Word、Excel 和 PowerPoint'},
-  {id: 'knowledge.search', name: '知识库工具', description: '查询已授权的绑定知识库'},
-  {id: 'terminal.access', name: '终端', description: '在隔离沙箱执行技能包脚本'},
-  {id: 'agents.delegate', name: '子智能体', description: '向同群智能体委派任务'},
-  {id: 'skills.manage', name: '技能管理', description: '查询技能、生成并分享群技能'},
-]
 function Selection({ items, value, change }: { items: Named[]; value: string[]; change: (value: string[]) => void }) {
   return <div className='space-y-2'>{items.length ? items.map(item => <Item key={item.id} variant='outline' size='sm' asChild>
     <label className='cursor-pointer'><Checkbox checked={value.includes(item.id)} onCheckedChange={checked => change(checked ? [...value, item.id] : value.filter(id => id !== item.id))} />
       <ItemContent><ItemTitle>{item.name}</ItemTitle>{item.description && <ItemDescription>{item.description}</ItemDescription>}</ItemContent></label>
   </Item>) : <EmptyView text='暂无结果' />}</div>
 }
-function GroupAgentEditor({ groupId, agent, close }: {groupId: string; agent?: GroupAgent; close: () => void}) {
+function GroupAgentEditor({ groupId, agent, scope, tagOptions, close }: {groupId: string; agent?: GroupAgent; scope: string; tagOptions: string[]; close: () => void}) {
   const client = useQueryClient()
-  const [name, setName] = useState(agent?.name ?? '')
-  const [description, setDescription] = useState(agent?.description ?? '')
-  const [profile, setProfile] = useState(agent?.profile ?? '')
-  const [memoryEnabled, setMemoryEnabled] = useState(agent?.memory_enabled ?? false)
-  const [provider, setProvider] = useState(agent?.provider_id ?? '')
-  const [selectedTools, setTools] = useState(agent?.tools ?? [])
-  const [libraries, setLibraries] = useState(agent?.knowledge_bases ?? [])
-  const [connectors, setConnectors] = useState(agent?.mcp ?? [])
-  const options = useQuery({queryKey: ['messenger-group', groupId, 'options', agent?.id], queryFn: () => request<{providers: Named[]; libraries: Named[]; connectors: Named[]}>(groupId, '/options?' + new URLSearchParams({agent_id: agent?.id ?? ''}))})
-  const save = useMutation({
-    mutationFn: () => request(groupId, '/agents/' + (agent?.id ?? 'new'), 'PUT', {name, description, profile, memory_enabled: memoryEnabled, provider_id: provider, tools: selectedTools, mcp: connectors, knowledge_bases: libraries.filter(id => options.data?.libraries.some(lib => lib.id === id))}),
-    onSuccess: () => { void client.invalidateQueries({queryKey: ['messenger-group']}); toast.success('已保存'); close() },
-    onError: error => toast.error(error.message),
+  const formId = useId()
+  const [generation, setGeneration] = useState(0)
+  const detail = useQuery({
+    queryKey: ['messenger-group', groupId, 'agent', agent?.id],
+    queryFn: () => request<GroupAgent>(groupId, '/agents/' + agent?.id),
+    enabled: !!agent, gcTime: 0, refetchOnWindowFocus: false,
   })
-  return <Sheet open onOpenChange={open => {if (!open) close()}}><SheetContent className='w-full sm:max-w-2xl gap-0'>
-    <SheetHeader className='border-b'><SheetTitle>{agent ? '配置群智能体' : '新建群智能体'}</SheetTitle><SheetDescription className='sr-only'>群智能体配置</SheetDescription></SheetHeader>
-    <ScrollArea className='min-h-0 flex-1 mx-3 my-3' viewportClassName='p-1.5'><div className='space-y-4'>
-      <Field><FieldLabel htmlFor='group-agent-name'>名称<span className='text-destructive'>*</span></FieldLabel><Input id='group-agent-name' value={name} onChange={e => setName(e.target.value)} maxLength={128} /></Field>
-      <Field><FieldLabel htmlFor='group-agent-description'>描述</FieldLabel><Textarea id='group-agent-description' value={description} onChange={e => setDescription(e.target.value)} /></Field>
-      <Field><FieldLabel>模型供应商<span className='text-destructive'>*</span></FieldLabel><Select value={provider} onValueChange={setProvider}><SelectTrigger className='w-full'><SelectValue placeholder='选择供应商' /></SelectTrigger><SelectContent>{options.data?.providers.map(p => <SelectItem value={p.id} key={p.id}>{p.name}</SelectItem>)}</SelectContent></Select></Field>
-      <Field orientation='horizontal'><FieldLabel htmlFor='group-agent-memory'>长期记忆</FieldLabel><Switch id='group-agent-memory' checked={memoryEnabled} onCheckedChange={setMemoryEnabled} /></Field>
-      <Field><FieldLabel htmlFor='group-agent-profile'>自定义画像</FieldLabel><Textarea id='group-agent-profile' value={profile} onChange={e => setProfile(e.target.value)} placeholder='在此处写下该智能体必须遵守的原则、工作指导' /></Field>
-      <Tabs defaultValue='tools'><TabsList><TabsTrigger value='tools'>工具集</TabsTrigger><TabsTrigger value='connectors'>连接器</TabsTrigger><TabsTrigger value='knowledge'>知识库</TabsTrigger></TabsList>
-        <TabsContent value='tools'><Selection items={tools} value={selectedTools} change={setTools} /></TabsContent>
-        <TabsContent value='connectors'><Selection items={options.data?.connectors ?? []} value={connectors} change={setConnectors} /></TabsContent>
-        <TabsContent value='knowledge'><Selection items={options.data?.libraries ?? []} value={libraries} change={setLibraries} /></TabsContent>
-      </Tabs>
-    </div></ScrollArea>
-    <SheetFooter className='border-t flex-row justify-end'><Button disabled={!name.trim() || !provider || options.isPending || save.isPending} onClick={() => save.mutate()}>保存</Button></SheetFooter>
-  </SheetContent></Sheet>
+  const current = detail.data
+  const mutation = useMutation({
+    mutationFn: (input: AgentInput) => request(groupId, '/agents/' + (agent?.id ?? 'new'), 'PUT', {
+      name: input.name, description: input.description, tags: input.tags, profile: input.profiles.agents,
+      memory_enabled: input.model.long_term_memory, provider_id: input.model.provider_id, tools: input.capabilities.tools,
+      mcp: input.capabilities.mcp, knowledge_bases: input.capabilities.knowledge_bases, version: current?.version,
+    }),
+    onSuccess: () => { void client.invalidateQueries({queryKey: ['messenger-group']}); toast.success('已保存'); close() },
+  })
+  async function reload() {
+    mutation.reset()
+    await detail.refetch()
+    setGeneration(value => value + 1)
+  }
+  const model = current ? {
+    provider_id: current.provider_id, provider: '', name: '', url: null, multimodal: false,
+    long_term_memory: !!current.memory_enabled, api_key_configured: false,
+  } : undefined
+  const editorDetail = current && model ? {
+    name: current.name, description: current.description ?? '', visibility: 'private' as const,
+    runtime: 'agent' as const, status: 'published' as const, tags: current.tags ?? [], model,
+    capabilities: { tools: current.tools ?? [], mcp: current.mcp ?? [], knowledge_bases: current.knowledge_bases ?? [], skills: [] },
+    profiles: { agents: current.profile ?? '' },
+  } : undefined
+  return <Sheet open onOpenChange={open => {if (!open && !mutation.isPending) close()}}>
+    <SheetContent side='right' showCloseButton={!mutation.isPending} className='w-full gap-0 overflow-hidden sm:max-w-3xl'>
+      <SheetHeader className='shrink-0 border-b pe-12'><SheetTitle>{agent ? '配置详情' : '新建智能体'}</SheetTitle><SheetDescription>配置模型、能力和运行参数。</SheetDescription></SheetHeader>
+      {agent && detail.isPending && <p role='status' className='p-4 text-sm text-muted-foreground'>正在加载详情…</p>}
+      {agent && detail.isError && <div className='p-4'><Button variant='outline' size='sm' onClick={() => void reload()}>重新加载</Button></div>}
+      {(!agent || editorDetail) && <AgentEditor key={generation} scope={scope} detail={editorDetail} tagOptions={tagOptions} requireProvider
+        groupLibraries={{key: ['messenger-group', groupId, 'libraries', agent?.id ?? 'new'],
+          load: () => request<{items: Resource[]}>(groupId, '/libraries?' + new URLSearchParams({agent_id: agent?.id ?? ''}))}}
+        formId={formId} submitLabel='保存' busy={mutation.isPending} error={mutation.error}
+        onCancel={close} onReload={() => void reload()} onSave={input => mutation.mutate(input)} />}
+    </SheetContent>
+  </Sheet>
 }
 
 export function GroupAgentPicker({ groupId, selected, onSelect, close, connections, allowed, onAllow }: { groupId: string; selected: string[]; onSelect: (ids: string[]) => void; close: () => void; connections: Named[]; allowed: string[]; onAllow: (ids: string[]) => void }) {
@@ -121,12 +127,12 @@ export function GroupAgentsSection({scope}: {scope: string}) {
         <div className='flex items-center justify-between gap-2 border-b pb-2'><h2 className='font-medium'>{group.name}</h2>{group.can_manage && <div className='flex gap-2'><Button variant='outline' size='sm' onClick={() => setMemoryGroup(group.id)}>群记忆</Button><Button size='sm' onClick={() => setEditor({groupId: group.id})}><Plus />新建智能体</Button></div>}</div>
         {rows.length ? <CardGrid label={group.name}>{rows.map(agent => <Card key={agent.id} role='listitem' className={'w-full min-w-0 gap-4 py-5' + (group.can_manage ? ' cursor-pointer hover:border-ring/40 hover:bg-accent/20 hover:shadow-md' : '')} onClick={event => {if (group.can_manage && !(event.target as HTMLElement).closest('button,[role=menuitem]')) setEditor({groupId: group.id, agent})}}>
           <CardHeader className='flex min-w-0 flex-row items-center gap-3 px-5'><div className='flex size-11 shrink-0 items-center justify-center rounded-md border'><Bot className='size-5' /></div><div className='min-w-0 flex-1'><CardTitle className='truncate'>{agent.name}</CardTitle><Badge variant='outline'>群聊</Badge></div>{group.can_manage && <DropdownMenu><DropdownMenuTrigger asChild><Button size='icon-sm' variant='ghost' title='更多'><Ellipsis /></Button></DropdownMenuTrigger><DropdownMenuContent align='end'><DropdownMenuItem onSelect={() => setEditor({groupId: group.id, agent})}>配置</DropdownMenuItem><DropdownMenuItem variant='destructive' onSelect={() => setRemove({groupId: group.id, agent})}>删除</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}</CardHeader>
-          <CardContent className='px-5'><CardDescription className='line-clamp-2 h-10 break-words leading-5'>{agent.description || '无描述'}</CardDescription></CardContent>
+          <CardContent className='px-5'><CardDescription className='line-clamp-2 h-10 break-words leading-5'>{agent.description || '无描述'}</CardDescription>{!!agent.tags?.length && <OverflowTags tags={agent.tags} />}</CardContent>
         </Card>)}</CardGrid> : <EmptyView text='暂无结果' />}
       </section>
     })}
     {!groups.isPending && !groups.data?.groups.length && <EmptyView text='暂无结果' />}
-    {editor && <GroupAgentEditor groupId={editor.groupId} agent={editor.agent} close={() => setEditor(null)} />}
+    {editor && <GroupAgentEditor groupId={editor.groupId} agent={editor.agent} scope={scope} tagOptions={(groups.data?.groups.find(group => group.id === editor.groupId)?.items ?? []).flatMap(agent => agent.tags ?? [])} close={() => setEditor(null)} />}
     {memoryGroup && <GroupMemoryManagement groupId={memoryGroup} close={() => setMemoryGroup(null)} />}
     <AlertDialog open={!!remove} onOpenChange={open => {if (!open) setRemove(null)}}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>删除{remove?.agent.name}？</AlertDialogTitle><AlertDialogDescription>该智能体的长期记忆也会一并删除。</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>取消</AlertDialogCancel><AlertDialogAction onClick={() => deletion.mutate()}>删除</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
   </>

@@ -11,3 +11,11 @@ export const TOOLSETS:Toolset[]=[
 {id:'skills.manage',name:'技能管理',description:'浏览并配置可用技能。',capabilities:['skills.list','skills.read','skills.bind']},
 ]
 export const LEGACY_DELIVERY_ID='deliverables.export'
+
+export const GROUP_UNAVAILABLE_TOOLSETS = new Set(['automation.tasks', 'tasks.planning'])
+export const GROUP_TOOLSETS: Toolset[] = TOOLSETS.map(tool => {
+  if (tool.id === 'platform.files') return {...tool, name: '群文件', description: '浏览和管理群文件，读取群工作区文件，将任务成果保存到群文件目录。', capabilities: ['list_group_files', 'read_group_file', 'download_group_files', 'operate_group_files', 'save_session_file']}
+  if (tool.id === 'agents.delegate') return {...tool, description: '委托同群智能体执行子任务。', capabilities: ['delegate_group_agent']}
+  if (tool.id === 'skills.manage') return {...tool, description: '浏览、读取和生成群技能。', capabilities: ['list_skills', 'read_skill_file', 'publish_group_skill']}
+  return tool
+})

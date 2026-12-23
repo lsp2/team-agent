@@ -27,7 +27,7 @@ from app.chat_files import CONTENT_TYPES, connector_archive, file_content, publi
 from app.office_tools import OFFICE_FORMATS, execute_office_tool
 from app.office_writes import OFFICE_WRITE_INPUTS, build_office_file
 from app.personal_files.entries import Entry, create_entry, list_entries, lock_tree, visible, source_folder, name_key, origin_entry
-from app.personal_files.tools import FILE_TOOL_SPECS, ListFiles, ReadFile, OperateFiles, file_tool_operation
+from app.personal_files.tools import FILE_TOOL_SPECS, ListFiles, ReadFile, DownloadFiles, OperateFiles, file_tool_operation
 from app.chat_attachments import read_attachment_bytes, decode_text
 from app.uploads.service import PERSONAL_UPLOAD_PREFIX, Upload
 from app.model_usage import ModelUsageMeter
@@ -305,7 +305,13 @@ async def execute(state, task_id):
                     return result
                 if isinstance(args, ReadFile):
                     return file_for_entry(db, scope, args.entry_id)
-                return {"error": "请通过群文件界面下载，或读取指定文件"}
+                if isinstance(args, DownloadFiles):
+                    items = []
+                    for id_ in args.ids:
+                        file = file_for_entry(db, scope, id_)
+                        items.append({"name": file["name"], "download_url": f"/api/v1/messenger/groups/{task.group_id}/files/{id_}/download"})
+                    return {"files": items}
+                return {"error": "群文件操作不可用"}
             result = await guarded(with_group_file, operation)
             if name == "read_personal_file" and "key" in result:
                 key = result.pop("key")

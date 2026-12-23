@@ -72,9 +72,19 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         assert api.post(base + "/skills/" + skill_id).json()["id"] == copied
         with sessions() as db:
             assert db.get(SkillFile, (copied, "scripts/test.py")).data == b"print(1)"
-        parent = api.put(base + "/agents/new", json={"name": "协调者", "provider_id": "model", "tools": ["agents.delegate"]})
+        parent = api.put(base + "/agents/new", json={"name": "协调者", "provider_id": "model", "tools": ["agents.delegate"], "tags": ["协调"]})
         assert parent.status_code == 200, parent.text
         lead = parent.json()["id"]
+        initial = api.get(base + "/agents/" + lead).json()
+        assert initial["tags"] == ["协调"]
+        updated = api.put(base + "/agents/" + lead, json={"name": "协调者", "provider_id": "model",
+            "tools": ["agents.delegate"], "tags": ["协调", "报告"], "version": initial["version"]})
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["version"] == initial["version"] + 1
+        assert api.put(base + "/agents/" + lead, json={"name": "旧", "provider_id": "model",
+            "version": initial["version"]}).status_code == 409
+        assert api.get(base + "/agents/" + lead, headers=member_headers).status_code == 403
+        assert api.get(base + "/libraries", params={"agent_id": lead}).status_code == 200
         child = api.put(base + "/agents/new", json={"name": "专家", "provider_id": "model"})
         assert child.status_code == 200, child.text
         expert = child.json()["id"]

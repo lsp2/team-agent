@@ -5,7 +5,7 @@ from uuid import uuid4
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, StringConstraints
 from sqlalchemy import DateTime, ForeignKey, Index, JSON, String, Text, delete, func, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -61,9 +61,11 @@ class GroupTask(Base):
 class AgentInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=128)
-    description: str = Field(default="", max_length=2000)
+    version: int | None = Field(default=None, ge=1)
+    description: str = Field(default="", max_length=4096)
+    tags: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16)]] = Field(default_factory=list, max_length=5)
     provider_id: str = Field(min_length=1, max_length=64)
-    profile: str = Field(default="", max_length=32000)
+    profile: str = Field(default="", max_length=100000)
     memory_enabled: bool = False
     tools: list[str] = Field(default_factory=list, max_length=20)
     knowledge_bases: list[str] = Field(default_factory=list, max_length=100)
@@ -99,9 +101,9 @@ def library_options(db, agent):
 
 
 def agent_view(row, manage=True):
-    result = {"id": row.id, "name": row.name, "description": row.description}
+    result = {"id": row.id, "name": row.name, "description": row.description, "tags": row.tags}
     if manage:
-        result.update(provider_id=row.model["provider_id"], profile=row.profiles.get("agents", ""), memory_enabled=row.model.get("long_term_memory", False),
+        result.update(version=row.version, provider_id=row.model["provider_id"], profile=row.profiles.get("agents", ""), memory_enabled=row.model.get("long_term_memory", False),
                       **{key: row.capabilities.get(key, []) for key in ("tools", "knowledge_bases", "mcp")})
     return result
 
@@ -146,6 +148,36 @@ def options(group_id: str, request: Request, actor: Actor, agent_id: str = ""):
                 "libraries": library_options(db, agent)}
 
 
+@router.get("/{group_id}/libraries")
+def group_libraries(group_id: str, request: Request, actor: Actor, agent_id: str = ""):
+    from app.identity.creator_names import identities_by_id
+
+    with _db(request).session() as db:
+        group(db, actor, group_id, manage=True)
+        agent = db.scalar(agents_query(actor.tenant_id, group_id).where(AgentRecord.id == agent_id))
+        if agent_id and agent is None:
+            raise HTTPException(404, "群智能体不存在")
+        agent = agent or SimpleNamespace(id="", tenant_id=actor.tenant_id)
+        allowed = {item["id"] for item in library_options(db, agent)}
+        rows = db.scalars(select(Library).where(Library.tenant_id == actor.tenant_id, Library.id.in_(allowed))
+                          .order_by(Library.name)).all()
+        creators = identities_by_id(db, actor.tenant_id, (row.created_by for row in rows))
+        return {"items": [{"id": row.id, "name": row.name, "description": row.description, "visibility": row.visibility,
+                           "created_at": row.created_at, "creator": creators.get(row.created_by),
+                           "creator_username": creators[row.created_by].username if row.created_by in creators else None}
+                          for row in rows]}
+
+
+@router.get("/{group_id}/agents/{agent_id}")
+def group_agent_detail(group_id: str, agent_id: str, request: Request, actor: Actor):
+    with _db(request).session() as db:
+        group(db, actor, group_id, manage=True)
+        row = db.scalar(agents_query(actor.tenant_id, group_id).where(AgentRecord.id == agent_id))
+        if not row:
+            raise HTTPException(404, "群智能体不存在")
+        return agent_view(row)
+
+
 @router.put("/{group_id}/agents/{agent_id}")
 def save_agent(group_id: str, agent_id: str, payload: AgentInput, request: Request, actor: Actor):
     with _db(request).session() as db, db.begin():
@@ -156,6 +188,8 @@ def save_agent(group_id: str, agent_id: str, payload: AgentInput, request: Reque
                 raise HTTPException(404, "群智能体不存在")
             row = AgentRecord(id=uuid4().hex, tenant_id=actor.tenant_id, owner_id=group_id, visibility="group",
                               status="published", runtime="agent", tags=[])
+        elif payload.version is not None and row.version != payload.version:
+            raise HTTPException(409, "配置已更新，请重新加载后再试")
         if not payload.name.strip() or set(payload.tools) - TOOLS:
             raise HTTPException(422, "智能体名称或工具配置无效")
         if set(payload.knowledge_bases) - {item["id"] for item in library_options(db, row)}:
@@ -164,10 +198,12 @@ def save_agent(group_id: str, agent_id: str, payload: AgentInput, request: Reque
         available = {item["id"] for item in agent_local_connectors(request, actor)["items"]}
         if set(payload.mcp) - available:
             raise HTTPException(422, "连接器不可用")
-        row.name, row.description = payload.name.strip(), payload.description
+        row.name, row.description, row.tags = payload.name.strip(), payload.description, list(dict.fromkeys(payload.tags))
         row.model = _bound_model(db, actor.tenant_id, {"provider_id": payload.provider_id, "long_term_memory": payload.memory_enabled})
         row.profiles = {"agents": payload.profile}
         row.capabilities = {key: list(dict.fromkeys(getattr(payload, key))) for key in ("tools", "knowledge_bases", "mcp")}
+        if agent_id != "new":
+            row.version += 1
         row.updated_at = now()
         db.add(row)
         db.flush()
