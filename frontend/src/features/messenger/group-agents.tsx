@@ -10,7 +10,7 @@ import { AgentRequestError, type AgentInput } from '@/features/agents/api'
 import type { Resource } from '@/features/agents/resource-picker'
 import { CardGrid } from '@/components/card-grid'
 import { TableRefresh } from '@/components/table-filter'
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuCheckboxItem } from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuCheckboxItem, DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent } from '@/components/ui/dropdown-menu'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
@@ -122,6 +122,16 @@ export function GroupAgentsSection({scope}: {scope: string}) {
   const [search, setSearch] = useState('')
   const [editor, setEditor] = useState<{groupId: string; agent?: GroupAgent} | null>(null)
   const [remove, setRemove] = useState<{groupId: string; agent: GroupAgent} | null>(null)
+  const copying = useMutation({
+    mutationFn: ({groupId, agentId, targetGroupId}: {groupId: string; agentId: string; targetGroupId: string}) =>
+      request<{agent: GroupAgent; pending_knowledge: number}>(groupId, '/agents/' + agentId + '/copy', 'POST', {target_group_id: targetGroupId}),
+    onSuccess: data => {
+      void client.invalidateQueries({queryKey: ['messenger-group']})
+      setSearch('')
+      toast.success('已创建' + data.agent.name, {description: data.pending_knowledge ? data.pending_knowledge + ' 个知识库需单独授权后才能使用' : undefined})
+    },
+    onError: error => toast.error(error.message),
+  })
   const deletion = useMutation({mutationFn: () => request(remove!.groupId, '/agents/' + remove!.agent.id, 'DELETE'),
     onSuccess: () => {setRemove(null); void client.invalidateQueries({queryKey: ['messenger-group']}); toast.success('已删除')}, onError: e => toast.error(e.message)})
   return <>
@@ -133,7 +143,10 @@ export function GroupAgentsSection({scope}: {scope: string}) {
       return <section key={group.id} className='flex flex-col gap-3'>
         <div className='flex items-center justify-between gap-2 border-b pb-2'><h2 className='font-medium'>{group.name}</h2>{group.can_manage && <div className='flex gap-2'><Button size='sm' onClick={() => setEditor({groupId: group.id})}><Plus />新建智能体</Button></div>}</div>
         {rows.length ? <CardGrid label={group.name}>{rows.map(agent => <Card key={agent.id} role='listitem' className={'w-full min-w-0 gap-4 py-5' + (group.can_manage ? ' cursor-pointer hover:border-ring/40 hover:bg-accent/20 hover:shadow-md' : '')} onClick={event => {if (group.can_manage && !(event.target as HTMLElement).closest('button,[role=menuitem]')) setEditor({groupId: group.id, agent})}}>
-          <CardHeader className='flex min-w-0 flex-row items-center gap-3 px-5'><div className='flex size-11 shrink-0 items-center justify-center rounded-md border'><Bot className='size-5' /></div><div className='min-w-0 flex-1'><CardTitle className='truncate'>{agent.name}</CardTitle><Badge variant='outline'>群聊</Badge></div>{group.can_manage && <DropdownMenu><DropdownMenuTrigger asChild><Button size='icon-sm' variant='ghost' title='更多'><Ellipsis /></Button></DropdownMenuTrigger><DropdownMenuContent align='end'><DropdownMenuItem onSelect={() => setEditor({groupId: group.id, agent})}>配置</DropdownMenuItem><DropdownMenuItem variant='destructive' onSelect={() => setRemove({groupId: group.id, agent})}>删除</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}</CardHeader>
+          <CardHeader className='flex min-w-0 flex-row items-center gap-3 px-5'><div className='flex size-11 shrink-0 items-center justify-center rounded-md border'><Bot className='size-5' /></div><div className='min-w-0 flex-1'><CardTitle className='truncate'>{agent.name}</CardTitle></div>{group.can_manage && <DropdownMenu><DropdownMenuTrigger asChild><Button size='icon-sm' variant='ghost' title='更多'><Ellipsis /></Button></DropdownMenuTrigger><DropdownMenuContent align='end'><DropdownMenuItem onSelect={() => setEditor({groupId: group.id, agent})}>配置</DropdownMenuItem><DropdownMenuSub>
+            <DropdownMenuSubTrigger disabled={copying.isPending}>复制</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>{groups.data?.groups.filter(target => target.can_manage).map(target => <DropdownMenuItem key={target.id} onSelect={() => copying.mutate({groupId: group.id, agentId: agent.id, targetGroupId: target.id})}>{target.name}</DropdownMenuItem>)}</DropdownMenuSubContent>
+          </DropdownMenuSub><DropdownMenuItem variant='destructive'  onSelect={() => setRemove({groupId: group.id, agent})}>删除</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}</CardHeader>
           <CardContent className='px-5'><CardDescription className='line-clamp-2 h-10 break-words leading-5'>{agent.description || '无描述'}</CardDescription>{!!agent.tags?.length && <OverflowTags tags={agent.tags} />}</CardContent>
         </Card>)}</CardGrid> : <EmptyView text='暂无结果' />}
       </section>

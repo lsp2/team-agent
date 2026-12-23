@@ -100,6 +100,30 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         child = api.put(base + "/agents/new", json={"name": "专家", "provider_id": "model"})
         assert child.status_code == 200, child.text
         expert = child.json()["id"]
+        from app.knowledge.models import Library, LibraryGrant
+        from app.messenger.models import DepartmentGuest
+        library_id = uuid4().hex
+        with sessions.begin() as db:
+            db.add(Library(id=library_id, tenant_id="workspace", created_by=admin_id, name="受限库",
+                description="", visibility="shared", status="active"))
+            db.add(LibraryGrant(library_id=library_id, subject_type="agent", subject_id=lead, permission="read", created_by=admin_id))
+            original = db.get(AgentRecord, lead)
+            original.capabilities = {**original.capabilities, "knowledge_bases": [library_id]}
+        copy_path = base + "/agents/" + lead + "/copy"
+        assert api.post(copy_path, json={"target_group_id": dept_id}).status_code == 404
+        assert api.post(copy_path, json={"target_group_id": root_id}, headers=member_headers).status_code == 403
+        with sessions.begin() as db:
+            db.add(DepartmentGuest(tenant_id="workspace", department_id=dept_id, user_id=admin_id))
+            sync_memberships(db, "workspace", [admin_id])
+        agent_copy = api.post(copy_path, json={"target_group_id": dept_id})
+        assert agent_copy.status_code == 201, agent_copy.text
+        duplicate = agent_copy.json()["agent"]
+        assert duplicate["id"] != lead and duplicate["name"] == "协调者-副本"
+        assert duplicate["tags"] == ["协调", "报告"] and duplicate["knowledge_bases"] == [library_id]
+        assert duplicate["memory_enabled"] and agent_copy.json()["pending_knowledge"] == 1
+        with sessions() as db:
+            assert db.get(AgentRecord, duplicate["id"]).owner_id == dept_id
+            assert db.get(LibraryGrant, (library_id, "agent", duplicate["id"])) is None
         assert api.put(base + "/agents/new", json={"name": "禁止", "provider_id": "model"}, headers=member_headers).status_code == 403
         assert api.get("/api/v1/messenger/groups/" + dept_id + "/agents", headers=member_headers).status_code == 404
         request_id = str(uuid4())

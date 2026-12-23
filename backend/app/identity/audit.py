@@ -42,6 +42,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "agent.create": ("新建智能体", "智能体"),
     "agent.update": ("修改智能体", "智能体"),
     "agent.delete": ("删除智能体", "智能体"),
+    "agent.copy_group": ("复制群智能体", "智能体"),
     "agent.instantiate": ("从草稿创建智能体", "智能体"),
     "agent.template": ("保存智能体草稿", "智能体"),
     "agent.publish_template": ("发布团队草稿", "智能体"),

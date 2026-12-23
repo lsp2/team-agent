@@ -1,4 +1,5 @@
 """Group resources and durable group-agent tasks."""
+from copy import deepcopy
 from datetime import datetime
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -192,7 +193,9 @@ def save_agent(group_id: str, agent_id: str, payload: AgentInput, request: Reque
             raise HTTPException(409, "配置已更新，请重新加载后再试")
         if not payload.name.strip() or set(payload.tools) - TOOLS:
             raise HTTPException(422, "智能体名称或工具配置无效")
-        if set(payload.knowledge_bases) - {item["id"] for item in library_options(db, row)}:
+        authorized = {item["id"] for item in library_options(db, row)}
+        existing = set((row.capabilities or {}).get("knowledge_bases", []))
+        if set(payload.knowledge_bases) - authorized - existing:
             raise HTTPException(403, "部分知识库尚未授权给此群智能体")
         from app.agents_domain.routes import agent_local_connectors
         available = {item["id"] for item in agent_local_connectors(request, actor)["items"]}
@@ -209,6 +212,44 @@ def save_agent(group_id: str, agent_id: str, payload: AgentInput, request: Reque
         db.flush()
         record(db, request, action="agent.create" if agent_id == "new" else "agent.update", kind="新增" if agent_id == "new" else "变更", target_type="group_agent", target_id=row.id, target_name=row.name, changes={"group_id": group_id, "capabilities": row.capabilities})
         return agent_view(row)
+
+
+class GroupAgentCopy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    target_group_id: str = Field(min_length=1, max_length=32)
+
+
+@router.post("/{group_id}/agents/{agent_id}/copy", status_code=201)
+def copy_agent(group_id: str, agent_id: str, payload: GroupAgentCopy, request: Request, actor: Actor):
+    with _db(request).session() as db, db.begin():
+        group(db, actor, group_id, manage=True)
+        target = group(db, actor, payload.target_group_id, manage=True)
+        db.execute(select(Department.id).where(Department.id == target.id).with_for_update())
+        source = db.scalar(agents_query(actor.tenant_id, group_id).where(AgentRecord.id == agent_id))
+        if not source:
+            raise HTTPException(404, "群智能体不存在")
+
+        # Preserve capability references, while the new identity still needs its own grants.
+        base = source.name[:125] + "-副本"
+        names = set(db.scalars(agents_query(actor.tenant_id, target.id).with_only_columns(AgentRecord.name)))
+        name = base
+        number = 2
+        while name in names:
+            suffix = f" ({number})"
+            name = base[:128 - len(suffix)] + suffix
+            number += 1
+        row = AgentRecord(id=uuid4().hex, tenant_id=actor.tenant_id, owner_id=target.id,
+                          name=name, description=source.description, visibility="group", status="published",
+                          runtime=source.runtime, tags=deepcopy(source.tags), model=deepcopy(source.model),
+                          profiles=deepcopy(source.profiles), capabilities=deepcopy(source.capabilities))
+        db.add(row)
+        db.flush()
+        authorized = {item["id"] for item in library_options(db, row)}
+        pending = len(set(row.capabilities.get("knowledge_bases", [])) - authorized)
+        record(db, request, action="agent.copy_group", kind="新增", target_type="group_agent",
+               target_id=row.id, target_name=row.name, changes={"source_id": source.id,
+               "source_group_id": group_id, "group_id": target.id})
+        return {"agent": agent_view(row), "pending_knowledge": pending}
 
 
 @router.delete("/{group_id}/agents/{agent_id}", status_code=204)
