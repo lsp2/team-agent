@@ -37,7 +37,6 @@ class TeamInput(Payload):
     tags: list[Reference] = Field(default_factory=list, max_length=100)
     visibility: Literal["private", "tenant"] = "private"
     concurrency: int = Field(default=1, ge=1, le=100)
-    auto_dispatch: bool = False
     members: list[Reference] = Field(min_length=1, max_length=100)
     status: Literal["draft", "published"] = "published"
 
@@ -45,7 +44,7 @@ class TeamInput(Payload):
     @classmethod
     def drop_legacy_fields(cls, value):
         if isinstance(value, dict):
-            return {key: item for key, item in value.items() if key not in ("category", "badge")}
+            return {key: item for key, item in value.items() if key not in ("category", "badge", "auto_dispatch")}
         return value
 
 
@@ -196,7 +195,7 @@ def _insert(session, principal, payload, *, request: Request, audit_action: str,
 
 @router.get("", response_model=TeamList, response_model_exclude_unset=True)
 def list_teams(request: Request, principal: Reader, page: Annotated[Page, Depends()],
-               source: str | None = None, status: str | None = None, dispatch: str | None = None):
+               source: str | None = None, status: str | None = None):
     from app.sharing import Approval
 
     with _db(request).session() as session:
@@ -211,8 +210,6 @@ def list_teams(request: Request, principal: Reader, page: Annotated[Page, Depend
             ).exists()
             query = query.where(pending_delete if status == "pending_delete" else
                                 ((func.coalesce(Team.definition["status"].as_string(), "published") == status) & ~pending_delete))
-        if dispatch:
-            query = query.where(func.coalesce(Team.definition["auto_dispatch"].as_boolean(), False) == (dispatch == "auto"))
         query, total = page.apply(session, query.order_by(Team.id))
         rows = session.scalars(query).all()
         metadata = {}

@@ -106,7 +106,7 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
 
             payload = dict(name="协作任务", max_parallel=2, team_id=team, agent_ids=[], coordinator_id=agents["coordinator"],
                            executor_id=agents["executor"], background="项目背景", goal="给出结论", constraints="保留依据",
-                           acceptance="可复查", auto_dispatch=True, auto_triage=True, auto_advance=False)
+                           acceptance="可复查", auto_dispatch=True, auto_advance=False)
             assert api.post(PATH, json={**payload, "agent_ids": list(agents.values())}).status_code == 422
             assert api.post(PATH, json={**payload, "executor_id": "not-a-member"}).status_code == 422
             response = api.post(PATH, json=payload)
@@ -156,6 +156,13 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
             manual = api.post(PATH, json={**payload, "auto_dispatch": False, "auto_triage": False}).json()
             manual_id = manual["id"]
             manual_path = PATH + "/" + manual_id
+            assert manual["phase"] == "triage" and manual["state"] == "queued"
+            assert "auto_triage" not in manual["definition"]
+            asyncio.run(process(manual_id))
+            manual = api.get(manual_path).json()
+            assert manual["state"] == "waiting"
+            assert all(item["state"] == "pending" for item in manual["steps"])
+            assert claim(app.state.db) is None
             with app.state.db.session() as db:
                 row = db.get(Board, manual_id)
                 row.state = "waiting"
@@ -226,7 +233,7 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
             direct = {**payload, "auto_dispatch": False, "auto_triage": False}
             old = api.post(PATH, json={**direct, "goal": "保持运行"}).json()
             reset_path = PATH + "/" + old["id"]
-            assert api.post(reset_path + "/actions", json={"action": "run", "version": old["version"]}).status_code == 200
+            assert old["phase"] == "triage" and old["steps"] == []
 
             async def restart_running_board():
                 async with httpx.AsyncClient(transport=httpx.MockTransport(model)) as client:
@@ -237,7 +244,7 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
                     try:
                         await asyncio.wait_for(slow_started.wait(), 3)
                         running = (await asyncio.to_thread(api.get, reset_path)).json()
-                        assert running["steps"][0]["state"] == "running"
+                        assert running["phase"] == "triage" and running["busy"] and running["steps"] == []
                         path = reset_path + "/restart"
                         updated = {**direct, "name": "新协作", "version": running["version"]}
                         assert (await asyncio.to_thread(
@@ -250,14 +257,15 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
                         assert response.status_code == 200, response.text
                         restarted = response.json()
                         assert restarted["id"] == old["id"]
-                        assert not restarted["busy"] and restarted["steps"][0]["title"] == "新协作"
+                        assert not restarted["busy"] and restarted["steps"] == [] and restarted["phase"] == "triage"
+                        assert restarted["definition"]["name"] == "新协作"
                         assert restarted["state"] == "queued"
                         assert running["started_at"] and restarted["started_at"] is None
                         assert restarted["creator_username"] == old["creator_username"]
                         await asyncio.to_thread(save_step_result, app.state.db, *job, (0, "旧执行的结果", None))
                         await asyncio.wait_for(slow_cancelled.wait(), 4)
                         await work
-                        assert (await asyncio.to_thread(api.get, reset_path)).json()["steps"][0]["output"] is None
+                        assert (await asyncio.to_thread(api.get, reset_path)).json()["steps"] == []
                     finally:
                         if not work.done():
                             work.cancel()
@@ -265,16 +273,24 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
 
             asyncio.run(restart_running_board())
             asyncio.run(process(old["id"]))
-            completed = api.get(reset_path).json()
-            assert completed["steps"][0]["output"] == "检查项已完成"
+            replanned = api.get(reset_path).json()
+            assert replanned["state"] == "waiting"
+            assert all(item["state"] == "pending" for item in replanned["steps"])
             reset = api.post(reset_path + "/restart", json={
-                **direct, "auto_triage": True, "version": completed["version"],
+                **direct, "auto_advance": True, "version": replanned["version"],
             }).json()
             assert reset["phase"] == "triage" and reset["steps"] == []
             asyncio.run(process(old["id"]))
             replanned = api.get(reset_path).json()
             assert replanned["state"] == "waiting"
             assert [item["title"] for item in replanned["steps"]] == ["准备", "验收"]
+            assert claim(app.state.db) is None
+            assert api.post(reset_path + "/steps/0/actions", json={"action": "run", "version": replanned["version"]}).status_code == 200
+            asyncio.run(process(old["id"]))
+            advancing = api.get(reset_path).json()
+            assert advancing["phase"] == "execute_children" and advancing["state"] == "queued"
+            asyncio.run(process(old["id"]))
+            assert api.get(reset_path).json()["state"] == "completed"
 
             response = api.post(PATH, json={**payload, "team_id": None, "agent_ids": list(agents.values())})
             next_board = response.json()["id"]

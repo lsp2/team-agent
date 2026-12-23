@@ -23,7 +23,6 @@ import { RequiredMark } from '@/components/required-mark'
 import { AgentTagPicker } from '@/features/agents/tag-picker'
 import { AgentMemberPicker } from '@/features/agents/member-picker'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
-import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { agentApi, isTemplate, publicationLabels, publicationTones, type AgentSummary } from '@/features/agents/api'
 import { platformRequest } from '@/features/platform/api'
@@ -35,7 +34,6 @@ type TeamInput = {
   tags: string[]
   visibility: 'private' | 'tenant'
   concurrency: number
-  auto_dispatch: boolean
   members: string[]
   status: 'published'
 }
@@ -50,7 +48,7 @@ const path = '/expert-teams'
 const visibilityLabels = { private: '个人', tenant: '团队' }
 const blank: TeamInput = {
   name: '', description: '', tags: [], visibility: 'private', status: 'published',
-  concurrency: 1, auto_dispatch: false, members: [],
+  concurrency: 1, members: [],
 }
 
 export function ExpertTeamsPage({ scope, canWrite }: {
@@ -60,12 +58,10 @@ export function ExpertTeamsPage({ scope, canWrite }: {
   const key = ['expert-teams', scope]
   const [visibility, setVisibility] = useState('all')
   const [status, setStatus] = useState('all')
-  const [dispatch, setDispatch] = useState('all')
-  const paging = useServerTablePage([visibility, status, dispatch].join(':'))
+  const paging = useServerTablePage([visibility, status].join(':'))
   const params = new URLSearchParams({ offset: String(paging.offset), limit: String(paging.pageSize) })
   if (visibility !== 'all') params.set('source', visibility)
   if (status !== 'all') params.set('status', status)
-  if (dispatch !== 'all') params.set('dispatch', dispatch)
   const teams = useQuery({ queryKey: [...key, params.toString()],
     queryFn: () => platformRequest<{ items: Team[]; total: number }>(path + '?' + params) })
   const rows = teams.data?.items ?? []
@@ -112,7 +108,6 @@ export function ExpertTeamsPage({ scope, canWrite }: {
       <div className='flex flex-wrap items-center gap-2'>
         <TableFilter label='专家团可见性' allLabel='全部可见性' options={visibilityLabels} value={visibility} onChange={setVisibility} />
         <TableFilter label='专家团状态' allLabel='全部状态' options={publicationFilterOptions} value={status} onChange={setStatus} />
-        <TableFilter label='专家团调度方式' allLabel='全部调度方式' options={{ auto: '自动调度', manual: '手动调度' }} value={dispatch} onChange={setDispatch} />
         <TableRefresh busy={teams.isFetching} refresh={() => void teams.refetch()} />
         {canWrite && (
           <Button size='sm' className='ms-auto' onClick={() => setSelected('create')}>
@@ -128,7 +123,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
         <Table aria-label='专家团列表'>
           <TableHeader><TableRow>
             <TableHead>名称</TableHead><TableHead>创建者</TableHead><TableHead>可见性</TableHead><TableHead>状态</TableHead>
-            <TableHead>标签</TableHead><TableHead>成员专家</TableHead><TableHead>协作配置</TableHead><TableHead className='text-right'>操作</TableHead>
+            <TableHead>标签</TableHead><TableHead>成员专家</TableHead><TableHead>最大并发成员数</TableHead><TableHead className='text-right'>操作</TableHead>
           </TableRow></TableHeader>
           <TableBody>
             {rows.map((team) => (
@@ -145,7 +140,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
                 <TableCell>{team.tags.length ? <div className='flex flex-wrap gap-1'>{team.tags.map((tag) => <Badge key={tag} variant='outline'>{tag}</Badge>)}</div> : <span className='text-muted-foreground'>—</span>}</TableCell>
                 <TableCell>{team.members.length} 位专家</TableCell>
                 <TableCell className='text-sm text-muted-foreground'>
-                  并发 {team.concurrency} · {team.auto_dispatch ? '自动调度' : '手动调度'}
+                  {team.concurrency}
                 </TableCell>
                 <TableCell className='text-right'>
                   <TableRowActions name={team.name} configure={() => setSelected(team)}
@@ -208,7 +203,7 @@ function TeamForm({ team, experts, tagOptions, loadingExperts, expertsError, ret
     name: team.name, description: team.description,
     tags: team.tags, visibility: sharing ? 'tenant' : team.visibility, concurrency: team.concurrency,
     status: 'published',
-    auto_dispatch: team.auto_dispatch, members: team.members,
+    members: team.members,
   } : blank)
   const eligible = experts.filter((agent) => agent.status === 'published' && !isTemplate(agent.visibility) && !agent.pending_action &&
     (input.visibility === 'private' || agent.visibility === 'team'))
@@ -246,11 +241,6 @@ function TeamForm({ team, experts, tagOptions, loadingExperts, expertsError, ret
           <NumberInput id={formId + '-concurrency'} name='concurrency' min={1} max={100} step={1} smallStep={1}
             snapOnStep format={{ maximumFractionDigits: 0 }} required value={input.concurrency || null}
             disabled={readOnly || busy} onValueChange={(value) => update('concurrency', value ?? 0)} />
-        </Field>
-        <Field orientation='horizontal' className='self-end py-2'>
-          <Switch id={formId + '-auto-dispatch'} checked={input.auto_dispatch} disabled={readOnly || busy}
-            onCheckedChange={(checked) => update('auto_dispatch', checked)} />
-          <FieldLabel htmlFor={formId + '-auto-dispatch'}>自动调度协作</FieldLabel>
         </Field>
         <div className='min-w-0 sm:col-span-2'>
           <AgentMemberPicker id={formId + '-members'} label='成员专家' agents={experts} eligible={eligible}

@@ -14,7 +14,7 @@ export function ConfigurationStepper<T extends string>({ id, label, steps, step,
   const stepIndex = steps.findIndex(item => item.id === step)
   return (
     <nav aria-label={label} className='shrink-0 px-4 pt-4 pb-2'>
-      <ol className={cn('grid gap-2', steps.length === 3 ? 'grid-cols-3' : 'grid-cols-4')}>
+      <ol className={cn('grid gap-2', steps.length === 2 ? 'grid-cols-2' : steps.length === 3 ? 'grid-cols-3' : 'grid-cols-4')}>
         {steps.map((item, index) => {
           const active = step === item.id
           const labelId = id + '-step-' + item.id

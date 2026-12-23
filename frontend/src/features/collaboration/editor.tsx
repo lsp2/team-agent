@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useId, useState } from 'react'
-import { FileText, Settings2, SlidersHorizontal } from 'lucide-react'
+import { FileText, Settings2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { ConfigurationStepper } from '@/components/configuration-stepper'
 import { RequiredMark } from '@/components/required-mark'
@@ -21,7 +21,6 @@ import { collaborationApi, type Board, type Definition } from './api'
 const steps = [
   { id: 'general', title: '基本设置', icon: Settings2 },
   { id: 'context', title: '共享上下文', icon: FileText },
-  { id: 'rules', title: '调度规则', icon: SlidersHorizontal },
 ] as const
 type Step = (typeof steps)[number]['id']
 type MemberSource = 'agents' | 'team'
@@ -34,9 +33,8 @@ const contextFields = [
 ] as const
 
 const rules = [
-  { key: 'auto_triage', label: '自动分解 Triage 任务', description: '启用调度后，由编排 Profile 生成任务计划。' },
-  { key: 'auto_advance', label: '父任务完成后自动推进子任务', description: '父任务的结果将提供给子任务。关闭时可从看板手动推进。' },
-  { key: 'auto_dispatch', label: '启用自动调度', description: '按任务依赖分配候选智能体，并遵循并发上限。' },
+  { key: 'auto_dispatch', label: '自动调度', description: '分解完成后自动调度初始任务。' },
+  { key: 'auto_advance', label: '自动推进', description: '父任务完成后自动推进子任务。' },
 ] as const
 
 function initial(board?: Board): Definition {
@@ -46,7 +44,7 @@ function initial(board?: Board): Definition {
   }
   return {
     name: '', max_parallel: 1, agent_ids: [], team_id: null, coordinator_id: '', executor_id: '',
-    background: '', goal: '', constraints: '', acceptance: '', auto_triage: false, auto_advance: false, auto_dispatch: false,
+    background: '', goal: '', constraints: '', acceptance: '', auto_advance: false, auto_dispatch: false,
   }
 }
 
@@ -198,25 +196,10 @@ export function CollaborationEditor({ scope, board, close, onSaved }: {
                         </Select>
                         <FieldDescription>{key === 'coordinator_id'
                           ? '负责首次规划和分配步骤。'
-                          : '直接执行任务，或接手计划中未指定执行者的步骤。'}</FieldDescription>
+                          : '接手计划中未指定执行者的步骤。'}</FieldDescription>
                       </Field>
                     ))}
                   </div>
-                </fieldset>
-              )}
-              {step === 'context' && (
-                <fieldset disabled={saving} className='mt-3 grid min-w-0 gap-4'>
-                  {contextFields.map(({ key, label, required }) => (
-                    <Field key={key} className='min-w-0 gap-1.5'>
-                      <FieldLabel htmlFor={id + '-' + key} className='gap-0'>{label}{required && <RequiredMark />}</FieldLabel>
-                      <Textarea id={id + '-' + key} rows={4} required={required} maxLength={6000} value={input[key]}
-                        onChange={(event) => change(key, event.target.value)} />
-                    </Field>
-                  ))}
-                </fieldset>
-              )}
-              {step === 'rules' && (
-                <fieldset disabled={saving} className='mt-3'>
                   <FieldGroup>
                     {rules.map(({ key, label, description }) => (
                       <Field key={key} orientation='horizontal'>
@@ -228,6 +211,17 @@ export function CollaborationEditor({ scope, board, close, onSaved }: {
                       </Field>
                     ))}
                   </FieldGroup>
+                </fieldset>
+              )}
+              {step === 'context' && (
+                <fieldset disabled={saving} className='mt-3 grid min-w-0 gap-4'>
+                  {contextFields.map(({ key, label, required }) => (
+                    <Field key={key} className='min-w-0 gap-1.5'>
+                      <FieldLabel htmlFor={id + '-' + key} className='gap-0'>{label}{required && <RequiredMark />}</FieldLabel>
+                      <Textarea id={id + '-' + key} rows={4} required={required} maxLength={6000} value={input[key]}
+                        onChange={(event) => change(key, event.target.value)} />
+                    </Field>
+                  ))}
                 </fieldset>
               )}
             </ScrollArea>

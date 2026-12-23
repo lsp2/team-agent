@@ -119,6 +119,8 @@ def prepare(state, board_id, claim_id):
                 ready = ready_steps(tasks)
                 if row.phase == "execute_roots":
                     ready = [index for index in ready if tasks[index]["parent"] is None]
+                elif row.phase == "execute_children":
+                    ready = [index for index in ready if tasks[index]["parent"] is not None]
             for index in ready[:limit]:
                 item = tasks[index]
                 if item["agent_id"] not in agents:

@@ -58,9 +58,15 @@ class BoardInput(Payload):
     goal: Annotated[str, Field(min_length=1, max_length=6000)]
     constraints: str = Field(max_length=6000)
     acceptance: Annotated[str, Field(min_length=1, max_length=6000)]
-    auto_triage: bool = False
     auto_advance: bool = False
     auto_dispatch: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def drop_legacy_triage(cls, value):
+        if isinstance(value, dict):
+            return {key: item for key, item in value.items() if key != "auto_triage"}
+        return value
 
     @model_validator(mode="after")
     def source_and_context(self):
@@ -103,10 +109,11 @@ def schedule_ready(row):
         enqueue(row, "single")
         return
     config = row.definition
-    if config["auto_dispatch"]:
-        ready = ready_steps(row.steps)
-        if ready and (config["auto_advance"] or any(row.steps[index]["parent"] is None for index in ready)):
-            enqueue(row, "execute" if config["auto_advance"] else "execute_roots")
+    ready = ready_steps(row.steps)
+    roots = config["auto_dispatch"] and any(row.steps[index]["parent"] is None for index in ready)
+    children = config["auto_advance"] and any(row.steps[index]["parent"] is not None for index in ready)
+    if roots or children:
+        enqueue(row, "execute" if roots and children else "execute_roots" if roots else "execute_children")
 
 
 def candidates(db, actor, ids=None):
@@ -175,7 +182,8 @@ def view(row, actor, *, detail=True):
     steps = row.steps if detail else [
         {key: value for key, value in item.items() if key not in ("output", "error")} for item in row.steps
     ]
-    return {"id": row.id, "definition": row.definition, "state": row.state, "version": row.version,
+    return {"id": row.id, "definition": {key: value for key, value in row.definition.items() if key != "auto_triage"},
+            "state": row.state, "version": row.version,
             "steps": steps, "phase": row.phase, "error": row.error, "created_at": row.created_at,
             "started_at": row.started_at, "creator": identity_from_principal(actor).model_dump(),
             "creator_username": actor.username or actor.display_name,
@@ -193,8 +201,7 @@ def set_definition(db, actor, row, payload):
     row.definition = {**definition, "member_names": {id_: agent.name for id_, agent in members.items()},
                       "team_name": team.definition["name"] if team else None}
     row.state, row.error = "draft", None
-    if payload.auto_triage and payload.auto_dispatch:
-        enqueue(row, "triage")
+    enqueue(row, "triage")
 
 
 @router.get("/options")
@@ -295,12 +302,6 @@ def restart(board_id: str, payload: BoardUpdate, request: Request, actor: Writer
         row.steps = []
         row.claim_id = row.lease_until = row.phase = row.queued_at = row.started_at = None
         set_definition(db, actor, row, payload)
-        if payload.auto_triage:
-            if row.state == "draft":
-                enqueue(row, "triage")
-        else:
-            row.steps = [step(payload.name, payload.goal, payload.executor_id)]
-            enqueue(row, "execute")
         row.version += 1
         record(db, request, action="collaboration.action", kind="变更", target_type="collaboration",
                target_id=row.id, target_name=row.definition["name"],
@@ -352,10 +353,7 @@ def queue_board_action(db, actor, row, action):
         row.steps = [{**item, "state": "pending", "error": None} if item["state"] == "failed" else item for item in row.steps]
     elif row.steps:
         raise HTTPException(409, "当前任务已存在执行计划")
-    elif action == "run":
-        definition = row.definition
-        row.steps = [step(definition["name"], definition["goal"], definition["executor_id"])]
-    enqueue(row, "triage" if action == "triage" else "execute")
+    enqueue(row, "execute" if action == "advance" else "triage")
 
 
 @router.post("/{board_id}/steps/{index}/actions")

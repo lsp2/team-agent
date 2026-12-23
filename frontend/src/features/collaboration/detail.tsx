@@ -108,8 +108,7 @@ export function BoardDetail({ scope, board: summary, canWrite, onChanged, onConf
           {board.state === 'paused' &&
             <Button size='sm' disabled={operation.isPending} onClick={() => operation.mutate({ action: 'resume' })}>继续调度</Button>}
           {!board.steps.length && (board.state === 'draft' || board.state === 'failed') && <>
-            <Button size='sm' variant='outline' disabled={operation.isPending} onClick={() => operation.mutate({ action: 'run' })}>直接执行</Button>
-            <Button size='sm' disabled={operation.isPending} onClick={() => operation.mutate({ action: 'triage' })}>分解任务</Button>
+            <Button size='sm' disabled={operation.isPending} onClick={() => operation.mutate({ action: 'triage' })}>{board.state === 'failed' ? '重新分解' : '分解任务'}</Button>
           </>}
         </div>}
         <div className='ms-auto flex justify-end gap-2'>

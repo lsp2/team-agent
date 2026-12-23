@@ -13,7 +13,6 @@ export type Definition = {
   goal: string
   constraints: string
   acceptance: string
-  auto_triage: boolean
   auto_advance: boolean
   auto_dispatch: boolean
 }
@@ -32,7 +31,7 @@ export type Board = {
   id: string
   definition: Definition & { member_names: Record<string, string>; team_name: string | null }
   state: 'draft' | 'queued' | 'running' | 'waiting' | 'paused' | 'completed' | 'failed'
-  phase: 'triage' | 'execute' | 'execute_roots' | 'single' | null
+  phase: 'triage' | 'execute' | 'execute_roots' | 'execute_children' | 'single' | null
   candidate_names?: Record<string, string>
   version: number
   busy: boolean
@@ -52,7 +51,7 @@ export type Options = {
   max_parallel: number
 }
 
-export type Action = 'triage' | 'run' | 'advance' | 'pause' | 'resume'
+export type Action = 'triage' | 'advance' | 'pause' | 'resume'
 export type StepAction = { action: 'run' | 'pause' | 'resume' } |
   { action: 'assign'; agent_id: string; instruction: string }
 const root = '/collaboration'
