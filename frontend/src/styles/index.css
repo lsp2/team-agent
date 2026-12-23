@@ -121,3 +121,15 @@
 .dark .chat-conversation-backdrop {
   background-image: none;
 }
+
+
+/* Shared page surface, kept lighter than the cards and controls above it. */
+.workspace-backdrop {
+  background-image:
+    radial-gradient(ellipse 44rem 30rem at 100% 0%, #f1f5fc 0%, transparent 100%),
+    radial-gradient(ellipse 36rem 26rem at 0% 100%, #f5f6fa 0%, transparent 100%);
+}
+
+.dark .workspace-backdrop {
+  background-image: none;
+}

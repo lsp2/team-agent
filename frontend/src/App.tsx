@@ -242,7 +242,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
       <TooltipProvider delayDuration={0}>
         <SidebarProvider>
           <AppSidebar session={session} sessionClient={sessionClient} />
-          <SidebarInset>
+          <SidebarInset className="workspace-backdrop">
             <Header fixed className={route === 'chat' ? 'md:hidden' : undefined}>
               <div className='min-w-0'>
                 {showPageTitle && <h1 className='truncate text-base font-semibold'>{current?.title ?? (route === 'overview' ? '概览' : '个人网盘')}</h1>}
