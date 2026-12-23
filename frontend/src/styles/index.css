@@ -126,8 +126,9 @@
 /* Shared page surface, kept lighter than the cards and controls above it. */
 .workspace-backdrop {
   background-image:
-    radial-gradient(ellipse 44rem 30rem at 100% 0%, #f1f5fc 0%, transparent 100%),
-    radial-gradient(ellipse 36rem 26rem at 0% 100%, #f5f6fa 0%, transparent 100%);
+    radial-gradient(ellipse at 100% 0%, #edf2fa 0%, transparent 55%),
+    radial-gradient(ellipse at 0% 100%, #f1f3f8 0%, transparent 55%),
+    linear-gradient(155deg, #fff 0%, #f8faff 45%, #f9fafc 78%, #fff 100%);
 }
 
 .dark .workspace-backdrop {
