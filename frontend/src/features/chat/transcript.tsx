@@ -1,4 +1,4 @@
-import { CircleAlert, CircleStop, FileText, GitFork, MessageCircleDashed, RefreshCcw } from 'lucide-react'
+import { Bot, CircleAlert, CircleStop, FileText, GitFork, MessageCircleDashed, RefreshCcw } from 'lucide-react'
 import { Fragment, useState } from 'react'
 import { Streamdown } from 'streamdown'
 import { code } from '@streamdown/code'
@@ -57,10 +57,16 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
         </div>
       ) : !turns.length ? (
         <Empty className='h-full border-0'>
-          <EmptyHeader>
-            <EmptyMedia variant='icon'><MessageCircleDashed /></EmptyMedia>
-            <EmptyTitle>{agentName || '开始新对话'}</EmptyTitle>
-            <EmptyDescription>{description || (agentName ? '发送一条消息开始对话。' : '选择智能体开始对话。')}</EmptyDescription>
+          <EmptyHeader className='w-full max-w-lg gap-3'>
+            <EmptyMedia variant='icon' className='mb-3 size-16 rounded-2xl border bg-background shadow-sm ring-4 ring-background/70'>
+              {agentName ? <Bot className='size-8' aria-hidden='true' /> : <MessageCircleDashed className='size-8' aria-hidden='true' />}
+            </EmptyMedia>
+            <EmptyTitle className='max-w-full break-words text-2xl font-semibold leading-tight sm:text-3xl'>
+              {agentName || '开始新对话'}
+            </EmptyTitle>
+            <EmptyDescription className='max-w-md break-words text-base leading-relaxed line-clamp-4' title={description}>
+              {description || (agentName ? '发送一条消息开始对话。' : '选择智能体开始对话。')}
+            </EmptyDescription>
           </EmptyHeader>
         </Empty>
       ) : (
