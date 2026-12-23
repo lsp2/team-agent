@@ -1,0 +1,443 @@
+"""Group resources and durable group-agent tasks."""
+from datetime import datetime
+from types import SimpleNamespace
+from uuid import uuid4
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field, ConfigDict
+from sqlalchemy import DateTime, ForeignKey, Index, JSON, String, Text, delete, func, select, update
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db import Base
+from app.agents_domain.models import AgentRecord, now
+from app.agents_domain.routes import _bound_model, _db
+from app.identity import Principal, require
+from app.identity.models import Department
+from app.identity.audit import record
+from .models import Message
+from app.knowledge.models import Library, LibraryGrant
+from app.knowledge.routes import active_agent_grant, agent_grant
+from app.platform_domain import PlatformRecord
+from app.skills_domain.models import SkillRecord
+from app.skills_domain.bindings import copy_package_files
+from app.personal_files.entries import get_entry, list_entries
+from app.personal_files.tools import OperateFiles, file_tool_operation
+from app.uploads.service import Upload
+from .access import require_conversation, group_access, departments
+
+router = APIRouter(prefix="/messenger/groups", tags=["group-agents"])
+Actor = Annotated[Principal, Depends(require())]
+TOOLS = {"platform.files", "office.read", "knowledge.search", "terminal.access", "skills.manage", "agents.delegate"}
+
+
+class GroupTask(Base):
+    __tablename__ = "messenger_group_tasks"
+    __table_args__ = (Index("ix_group_task_queue", "status", "created_at"), Index("ix_group_task_agent", "agent_id", "status"))
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64))
+    group_id: Mapped[str] = mapped_column(ForeignKey("identity_departments.id", ondelete="CASCADE"))
+    agent_id: Mapped[str] = mapped_column(String(64))
+    agent_name: Mapped[str] = mapped_column(String(128))
+    initiator: Mapped[str] = mapped_column(String(32))
+    initiator_name: Mapped[str] = mapped_column(String(128))
+    message_id: Mapped[int] = mapped_column(ForeignKey("messenger_messages.id", ondelete="CASCADE"))
+    parent_id: Mapped[str | None] = mapped_column(String(32))
+    root_id: Mapped[str] = mapped_column(String(32), index=True)
+    instruction: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16), default="queued")
+    answer: Mapped[str] = mapped_column(Text, default="")
+    error: Mapped[str | None] = mapped_column(Text)
+    trace: Mapped[list] = mapped_column(JSON, default=list)
+    artifact_ids: Mapped[list] = mapped_column(JSON, default=list)
+    run_input: Mapped[dict] = mapped_column(JSON, default=dict)
+    authorization_digest: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AgentInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=128)
+    description: str = Field(default="", max_length=2000)
+    provider_id: str = Field(min_length=1, max_length=64)
+    profile: str = Field(default="", max_length=32000)
+    memory_enabled: bool = False
+    tools: list[str] = Field(default_factory=list, max_length=20)
+    knowledge_bases: list[str] = Field(default_factory=list, max_length=100)
+    mcp: list[str] = Field(default_factory=list, max_length=100)
+
+
+def group(db, actor, group_id, *, manage=False):
+    row = require_conversation(db, actor, "group:" + group_id)
+    if manage and not (row.manager_user_id == actor.user_id or actor.allows("platform.write")):
+        raise HTTPException(403, "无权管理群智能体")
+    return row
+
+
+def group_scope(tenant_id, group_id):
+    return SimpleNamespace(tenant_id=tenant_id, user_id="group:" + group_id)
+
+
+def agents_query(tenant_id, group_id):
+    return select(AgentRecord).where(AgentRecord.tenant_id == tenant_id, AgentRecord.owner_id == group_id,
+                                     AgentRecord.visibility == "group", AgentRecord.status == "published")
+
+
+def skills_query(tenant_id, group_id):
+    return select(SkillRecord).where(SkillRecord.tenant_id == tenant_id, SkillRecord.owner_id == group_id,
+                                     SkillRecord.visibility == "group")
+
+
+def library_options(db, agent):
+    rows = db.scalars(select(Library).where(Library.tenant_id == agent.tenant_id, Library.status == "active",
+                                           Library.visibility.in_(("shared", "tenant"))))
+    return [{"id": row.id, "name": row.name} for row in rows if row.visibility == "tenant" or
+            active_agent_grant(agent_grant(db, row.id, agent.id))]
+
+
+def agent_view(row, manage=True):
+    result = {"id": row.id, "name": row.name, "description": row.description}
+    if manage:
+        result.update(provider_id=row.model["provider_id"], profile=row.profiles.get("agents", ""), memory_enabled=row.model.get("long_term_memory", False),
+                      **{key: row.capabilities.get(key, []) for key in ("tools", "knowledge_bases", "mcp")})
+    return result
+
+
+@router.get("/agents")
+def grouped_agents(request: Request, actor: Actor):
+    with _db(request).session() as db:
+        groups = departments(db, actor.tenant_id)
+        ids = group_access(db, actor, groups)
+        agents = db.scalars(select(AgentRecord).where(AgentRecord.tenant_id == actor.tenant_id,
+            AgentRecord.owner_id.in_(ids), AgentRecord.visibility == "group", AgentRecord.status == "published")
+            .order_by(AgentRecord.name)).all()
+        result = []
+        for group_id in sorted(ids, key=lambda id_: groups[id_].name):
+            row = groups[group_id]
+            manage = row.manager_user_id == actor.user_id or actor.allows("platform.write")
+            result.append({"id": group_id, "name": row.name, "can_manage": manage,
+                           "items": [agent_view(a, manage) for a in agents if a.owner_id == group_id]})
+        return {"groups": result}
+
+
+@router.get("/{group_id}/agents")
+def list_agents(group_id: str, request: Request, actor: Actor):
+    with _db(request).session() as db:
+        row = group(db, actor, group_id)
+        manage = row.manager_user_id == actor.user_id or actor.allows("platform.write")
+        return {"items": [agent_view(a, manage) for a in db.scalars(agents_query(actor.tenant_id, group_id).order_by(AgentRecord.name))],
+                "can_manage": manage}
+
+
+@router.get("/{group_id}/options")
+def options(group_id: str, request: Request, actor: Actor, agent_id: str = ""):
+    with _db(request).session() as db:
+        group(db, actor, group_id, manage=True)
+        agent = db.scalar(agents_query(actor.tenant_id, group_id).where(AgentRecord.id == agent_id))
+        if agent is None:
+            agent = SimpleNamespace(id="", tenant_id=actor.tenant_id)
+        providers = db.scalars(select(PlatformRecord).where(PlatformRecord.tenant_id == actor.tenant_id, PlatformRecord.kind == "provider"))
+        from app.agents_domain.routes import agent_local_connectors
+        connectors = agent_local_connectors(request, actor)["items"]
+        return {"connectors": connectors, "providers": [{"id": p.id, "name": p.data.get("display_name", p.data.get("name", p.id))} for p in providers],
+                "libraries": library_options(db, agent)}
+
+
+@router.put("/{group_id}/agents/{agent_id}")
+def save_agent(group_id: str, agent_id: str, payload: AgentInput, request: Request, actor: Actor):
+    with _db(request).session() as db, db.begin():
+        group(db, actor, group_id, manage=True)
+        row = db.scalar(agents_query(actor.tenant_id, group_id).where(AgentRecord.id == agent_id).with_for_update())
+        if not row:
+            if agent_id != "new":
+                raise HTTPException(404, "群智能体不存在")
+            row = AgentRecord(id=uuid4().hex, tenant_id=actor.tenant_id, owner_id=group_id, visibility="group",
+                              status="published", runtime="agent", tags=[])
+        if not payload.name.strip() or set(payload.tools) - TOOLS:
+            raise HTTPException(422, "智能体名称或工具配置无效")
+        if set(payload.knowledge_bases) - {item["id"] for item in library_options(db, row)}:
+            raise HTTPException(403, "部分知识库尚未授权给此群智能体")
+        from app.agents_domain.routes import agent_local_connectors
+        available = {item["id"] for item in agent_local_connectors(request, actor)["items"]}
+        if set(payload.mcp) - available:
+            raise HTTPException(422, "连接器不可用")
+        row.name, row.description = payload.name.strip(), payload.description
+        row.model = _bound_model(db, actor.tenant_id, {"provider_id": payload.provider_id, "long_term_memory": payload.memory_enabled})
+        row.profiles = {"agents": payload.profile}
+        row.capabilities = {key: list(dict.fromkeys(getattr(payload, key))) for key in ("tools", "knowledge_bases", "mcp")}
+        row.updated_at = now()
+        db.add(row)
+        db.flush()
+        record(db, request, action="agent.create" if agent_id == "new" else "agent.update", kind="新增" if agent_id == "new" else "变更", target_type="group_agent", target_id=row.id, target_name=row.name, changes={"group_id": group_id, "capabilities": row.capabilities})
+        return agent_view(row)
+
+
+@router.delete("/{group_id}/agents/{agent_id}", status_code=204)
+def delete_agent(group_id: str, agent_id: str, request: Request, actor: Actor):
+    with _db(request).session() as db, db.begin():
+        group(db, actor, group_id, manage=True)
+        row = db.scalar(agents_query(actor.tenant_id, group_id).where(AgentRecord.id == agent_id).with_for_update())
+        if not row:
+            raise HTTPException(404, "群智能体不存在")
+        if db.scalar(select(GroupTask.id).where(GroupTask.agent_id == row.id, GroupTask.status.in_(("queued", "running"))).limit(1)):
+            raise HTTPException(409, "请先结束智能体的任务")
+        db.execute(delete(GroupMemory).where(GroupMemory.tenant_id == actor.tenant_id, GroupMemory.group_id == group_id, GroupMemory.agent_id == row.id))
+        db.execute(delete(LibraryGrant).where(LibraryGrant.subject_type == "agent", LibraryGrant.subject_id == row.id))
+        record(db, request, action="agent.delete", kind="删除", target_type="group_agent", target_id=row.id, target_name=row.name, changes={"group_id": group_id})
+        db.delete(row)
+
+
+def skill_view(row):
+    return {"id": row.id, "name": row.name, "description": row.description, "source_id": row.copied_from}
+
+
+@router.get("/{group_id}/skills")
+def list_skills(group_id: str, request: Request, actor: Actor, q: str = "", hub: bool = False):
+    with _db(request).session() as db:
+        group(db, actor, group_id, manage=hub)
+        stmt = (select(SkillRecord).where(SkillRecord.tenant_id == actor.tenant_id, SkillRecord.visibility == "team")
+                if hub else skills_query(actor.tenant_id, group_id))
+        if q.strip():
+            stmt = stmt.where(SkillRecord.name.icontains(q.strip(), autoescape=True))
+        return {"items": [skill_view(row) for row in db.scalars(stmt.order_by(SkillRecord.name).limit(200))]}
+
+
+@router.post("/{group_id}/skills/{skill_id}")
+def add_skill(group_id: str, skill_id: str, request: Request, actor: Actor):
+    with _db(request).session() as db, db.begin():
+        group(db, actor, group_id, manage=True)
+        db.execute(select(Department.id).where(Department.id == group_id).with_for_update())
+        source = db.scalar(select(SkillRecord).where(SkillRecord.id == skill_id, SkillRecord.tenant_id == actor.tenant_id,
+                                                   SkillRecord.visibility == "team"))
+        if not source:
+            raise HTTPException(404, "SkillHub 技能不存在")
+        existing = db.scalar(skills_query(actor.tenant_id, group_id).where(SkillRecord.copied_from == source.id))
+        if existing:
+            return skill_view(existing)
+        row = SkillRecord(id=uuid4().hex, tenant_id=actor.tenant_id, owner_id=group_id, visibility="group",
+                          name=source.name, description=source.description, content=source.content,
+                          source="tenant", copied_from=source.id, source_url=source.source_url)
+        db.add(row)
+        db.flush()
+        copy_package_files(db, source.id, row.id)
+        record(db, request, action="skill.add_personal", kind="新增", target_type="group_skill", target_id=row.id, target_name=row.name, changes={"group_id": group_id, "source": source.id})
+        return skill_view(row)
+
+
+@router.delete("/{group_id}/skills/{skill_id}", status_code=204)
+def remove_skill(group_id: str, skill_id: str, request: Request, actor: Actor):
+    with _db(request).session() as db, db.begin():
+        group(db, actor, group_id, manage=True)
+        row = db.scalar(skills_query(actor.tenant_id, group_id).where(SkillRecord.id == skill_id).with_for_update())
+        if not row:
+            raise HTTPException(404, "群技能不存在")
+        record(db, request, action="skill.delete", kind="删除", target_type="group_skill", target_id=row.id, target_name=row.name, changes={"group_id": group_id})
+        db.delete(row)
+
+
+def enqueue(db, actor, message, ids, run_input=None, digest=None):
+    if not ids:
+        return
+    if not message.conversation_id.startswith("group:") or not message.text.strip():
+        raise HTTPException(422, "请选择群智能体并输入任务内容")
+    group_id = message.conversation_id.split(":", 1)[1]
+    rows = {a.id: a for a in db.scalars(agents_query(actor.tenant_id, group_id).where(AgentRecord.id.in_(ids)))}
+    if set(rows) != set(ids):
+        raise HTTPException(422, "部分群智能体不可用")
+    queued = db.scalar(select(func.count()).select_from(GroupTask).where(GroupTask.tenant_id == actor.tenant_id,
+        GroupTask.initiator == actor.user_id, GroupTask.status == "queued"))
+    if queued + len(rows) > 8:
+        raise HTTPException(429, "待执行群任务过多")
+    root_id = uuid4().hex
+    instruction = message.text
+    message.text = " ".join("@" + rows[id_].name for id_ in dict.fromkeys(ids)) + " " + instruction
+    for index, agent_id in enumerate(dict.fromkeys(ids)):
+        agent = rows[agent_id]
+        id_ = root_id if index == 0 else uuid4().hex
+        db.add(GroupTask(id=id_, root_id=root_id, tenant_id=actor.tenant_id, group_id=group_id,
+            agent_id=agent.id, agent_name=agent.name, initiator=actor.user_id, initiator_name=actor.display_name,
+            message_id=message.id, instruction=instruction, run_input=run_input or {}, authorization_digest=digest))
+
+
+def task_view(row, actor, department, *, detail=False):
+    keys = ("id", "root_id", "parent_id", "agent_id", "agent_name", "initiator_name",
+            "instruction", "status", "error", "created_at", "started_at", "finished_at")
+    result = {key: getattr(row, key) for key in keys}
+    result["can_stop"] = row.initiator == actor.user_id or actor.user_id == department.manager_user_id or actor.allows("platform.write")
+    if detail:
+        result.update(answer=row.answer, trace=row.trace)
+    return result
+
+
+def visible_tasks(db, actor, group_id):
+    from .membership import group_cutoffs
+    cutoff = group_cutoffs(db, actor, [group_id])[group_id]
+    return select(GroupTask).join(Message, Message.id == GroupTask.message_id).where(
+        GroupTask.tenant_id == actor.tenant_id, GroupTask.group_id == group_id, Message.created_at >= cutoff)
+
+
+@router.get("/{group_id}/tasks")
+def tasks(group_id: str, request: Request, actor: Actor):
+    with _db(request).session() as db:
+        department = group(db, actor, group_id)
+        rows = db.scalars(visible_tasks(db, actor, group_id).order_by(GroupTask.created_at.desc()).limit(100))
+        return {"items": [task_view(row, actor, department) for row in rows]}
+
+
+@router.get("/{group_id}/tasks/{task_id}")
+def task_detail(group_id: str, task_id: str, request: Request, actor: Actor):
+    with _db(request).session() as db:
+        department = group(db, actor, group_id)
+        row = db.scalar(visible_tasks(db, actor, group_id).where(GroupTask.id == task_id))
+        if not row:
+            raise HTTPException(404, "任务不存在")
+        return task_view(row, actor, department, detail=True)
+
+
+@router.post("/{group_id}/tasks/{task_id}/stop", status_code=204)
+def stop_task(group_id: str, task_id: str, request: Request, actor: Actor):
+    with _db(request).session() as db, db.begin():
+        department = group(db, actor, group_id)
+        row = db.scalar(visible_tasks(db, actor, group_id).where(GroupTask.id == task_id).with_for_update(of=GroupTask))
+        if not row or not (row.initiator == actor.user_id or department.manager_user_id == actor.user_id or actor.allows("platform.write")):
+            raise HTTPException(403, "无权停止该任务")
+        db.execute(update(GroupTask).where(GroupTask.root_id == row.root_id, GroupTask.status.in_(("queued", "running")))
+                   .values(status="stopped", finished_at=now(), lease_until=None))
+
+
+@router.get("/{group_id}/files")
+def files(group_id: str, request: Request, actor: Actor, parent_id: str = "", q: str = "", offset: int = 0):
+    with _db(request).session() as db:
+        group(db, actor, group_id)
+        return list_entries(db, group_scope(actor.tenant_id, group_id), parent_id, query=q[:255], offset=max(0, offset))
+
+
+@router.post("/{group_id}/files/operate")
+def operate_file(group_id: str, payload: OperateFiles, request: Request, actor: Actor):
+    with _db(request).session() as db, db.begin():
+        group(db, actor, group_id, manage=True)
+        return file_tool_operation(db, group_scope(actor.tenant_id, group_id), payload, payload.parent_id or "")
+
+
+def file_for_entry(db, scope, id_):
+    entry = get_entry(db, scope, id_)
+    upload = db.get(Upload, entry.upload_id) if entry.upload_id else None
+    if upload is None or upload.status != "completed" or (upload.tenant_id, upload.user_id) != (scope.tenant_id, scope.user_id):
+        raise HTTPException(404, "群文件不存在")
+    return {"id": str(upload.id), "entry_id": entry.id, "name": entry.name, "size": upload.size,
+            "content_type": upload.content_type, "key": upload.object_key}
+
+
+@router.get("/{group_id}/files/{entry_id}/download")
+def download(group_id: str, entry_id: str, request: Request, actor: Actor):
+    from urllib.parse import quote
+    from fastapi.responses import StreamingResponse
+    with _db(request).session() as db:
+        group(db, actor, group_id)
+        file = file_for_entry(db, group_scope(actor.tenant_id, group_id), entry_id)
+    store = request.app.state.store
+    def stream():
+        response = store._client.get_object(store.bucket, file["key"])
+        try:
+            yield from response.stream(64 * 1024)
+        finally:
+            response.close()
+            response.release_conn()
+    return StreamingResponse(stream(), media_type=file["content_type"], headers={
+        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(file["name"]), "Content-Length": str(file["size"])})
+
+class GroupFileImport(BaseModel):
+    entry_id: str = Field(min_length=32, max_length=32)
+    parent_id: str = ""
+
+
+@router.post("/{group_id}/files/import")
+def import_file(group_id: str, payload: GroupFileImport, request: Request, actor: Actor):
+    """Copy a personal file to the independent group space without buffering the file."""
+    from app.personal_files.entries import read_file_references, create_entry, lock_tree
+    from app.uploads.service import PERSONAL_UPLOAD_PREFIX, UPLOAD_TTL
+    from .shares import copy_object
+    from uuid import uuid4
+    database, store = _db(request), request.app.state.store
+    with database.session() as db:
+        group(db, actor, group_id)
+        source = read_file_references(db, actor, [payload.entry_id])[0]
+    upload_id = uuid4()
+    key = PERSONAL_UPLOAD_PREFIX + str(upload_id)
+    try:
+        etag = copy_object(store, source["key"], key)
+        with database.session() as db, db.begin():
+            group(db, actor, group_id)
+            current = read_file_references(db, actor, [payload.entry_id])[0]
+            if current["key"] != source["key"]:
+                raise HTTPException(409, "源文件已更新，请重试")
+            scope = group_scope(actor.tenant_id, group_id)
+            lock_tree(db, scope)
+            from datetime import timedelta
+            upload = Upload(id=upload_id, request_id=upload_id, tenant_id=actor.tenant_id,
+                            user_id=scope.user_id, name=source["name"], size=source["size"], content_type=source["content_type"],
+                            status="completed", object_key=key, etag=etag, expires_at=now() + UPLOAD_TTL)
+            db.add(upload)
+            db.flush()
+            item = create_entry(db, scope, payload.parent_id, source["name"], upload_id=upload.id, unique=True)
+            upload.name = item.name
+            return {"id": item.id, "name": item.name}
+    except Exception:
+        try:
+            store._client.remove_object(store.bucket, key)
+        except Exception:
+            pass
+        raise
+
+
+
+class GroupMemory(Base):
+    __tablename__ = "messenger_group_memories"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64))
+    group_id: Mapped[str] = mapped_column(ForeignKey("identity_departments.id", ondelete="CASCADE"), index=True)
+    agent_id: Mapped[str | None] = mapped_column(String(64))
+    content: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class GroupMemoryInput(BaseModel):
+    content: str = Field(min_length=1, max_length=2000)
+    agent_id: str | None = None
+
+
+@router.get("/{group_id}/memory")
+def list_memory(group_id: str, request: Request, actor: Actor):
+    with _db(request).session() as db:
+        group(db, actor, group_id, manage=True)
+        rows = db.scalars(select(GroupMemory).where(GroupMemory.tenant_id == actor.tenant_id, GroupMemory.group_id == group_id)
+                          .order_by(GroupMemory.created_at.desc()).limit(100))
+        return {"items": [{"id": row.id, "agent_id": row.agent_id, "content": row.content} for row in rows]}
+
+
+@router.post("/{group_id}/memory")
+def save_memory(group_id: str, payload: GroupMemoryInput, request: Request, actor: Actor):
+    with _db(request).session() as db, db.begin():
+        group(db, actor, group_id, manage=True)
+        if not payload.content.strip() or payload.agent_id and not db.scalar(agents_query(actor.tenant_id, group_id).where(AgentRecord.id == payload.agent_id)):
+            raise HTTPException(422, "记忆内容或智能体无效")
+        row = GroupMemory(id=uuid4().hex, tenant_id=actor.tenant_id, group_id=group_id, agent_id=payload.agent_id,
+                          content=payload.content.strip(), created_by=actor.user_id)
+        db.add(row)
+        return {"id": row.id}
+
+
+@router.delete("/{group_id}/memory/{memory_id}", status_code=204)
+def delete_memory(group_id: str, memory_id: str, request: Request, actor: Actor):
+    with _db(request).session() as db, db.begin():
+        group(db, actor, group_id, manage=True)
+        row = db.scalar(select(GroupMemory).where(GroupMemory.id == memory_id, GroupMemory.tenant_id == actor.tenant_id,
+                                                GroupMemory.group_id == group_id))
+        if not row:
+            raise HTTPException(404, "记忆不存在")
+        db.delete(row)
+

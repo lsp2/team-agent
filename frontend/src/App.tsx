@@ -260,7 +260,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
             <Main>{content()}</Main>
           </SidebarInset>
           <Messenger scope={scope} userId={session.user_id} canReadAgents={can("agents.read")} canWriteAgents={can("agents.write")}
-            canReadFiles={can("uploads.read")} canWriteFiles={can("uploads.write")} />
+            canReadFiles={can("uploads.read")} canWriteFiles={can("uploads.write")} browserClientId={browserClientId} dataClientId={dataClientId} localFileClientId={localFileClientId} customClientId={customClientId} />
         </SidebarProvider>
       </TooltipProvider>
     </LayoutProvider>

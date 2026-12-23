@@ -373,8 +373,9 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                     session_files=None, skill_names=None, ask_user=None,
                     office_tools=(), read_office=None, write_office=None, save_file=None, knowledge=None, browser=None,
                     mcp_tools=None, invoke_mcp=None, automation=None, personal_files=None, remember_rule=None, browser_tool=BROWSER_TOOL,
-                    get_supplements=None, skill_operation=None, run_skill_enabled=False):
+                    get_supplements=None, skill_operation=None, run_skill_enabled=False, group_files=False):
     tools = []
+    file_aliases = {name.replace("personal", "group"): name for name in PERSONAL_FILE_TITLES} if group_files else {}
     usage_meter = getattr(service, 'usage_meter', None)
     mcp_tools = mcp_tools or {}
     budget, ceiling, increment = RUN_BUDGETS[difficulty]
@@ -396,7 +397,11 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
         if remember_rule is not None:
             tools.append(MEMORY_TOOL)
         if save_file is not None:
-            tools.append(SAVE_FILE_TOOL)
+            if group_files:
+                function = SAVE_FILE_TOOL["function"]
+                tools.append({**SAVE_FILE_TOOL, "function": {**function, "description": function["description"].replace("personal files", "the group file space").replace("CURRENT conversation folder", "group workspace")}})
+            else:
+                tools.append(SAVE_FILE_TOOL)
         if knowledge is not None:
             tools.extend((LIST_KNOWLEDGE, SEARCH_KNOWLEDGE))
         if read_office is not None:
@@ -404,7 +409,13 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
         if write_office is not None:
             tools.extend(office_write_definition(name) for name in OFFICE_WRITE_INPUTS)
         if personal_files is not None:
-            tools.extend(PERSONAL_FILE_TOOLS)
+            if group_files:
+                for tool in PERSONAL_FILE_TOOLS:
+                    function = tool["function"]
+                    tools.append({**tool, "function": {**function, "name": function["name"].replace("personal", "group"),
+                        "description": function["description"].replace("personal drive", "group file space").replace("current conversation workspace", "group workspace").replace("list_personal_files", "list_group_files")}})
+            else:
+                tools.extend(PERSONAL_FILE_TOOLS)
         if automation is not None:
             tools.extend(AUTOMATION_TOOLS)
         if browser is not None:
@@ -413,6 +424,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             tools.extend(tool.definition for tool in mcp_tools.values())
     names = [tool["function"]["name"] for tool in tools]
     titles = {**TOOL_TITLES, **AUTOMATION_TITLES, **PERSONAL_FILE_TITLES, **{name: tool.connector.name for name, tool in mcp_tools.items()}}
+    titles.update({alias: PERSONAL_FILE_TITLES[original].replace('个人网盘', '群文件') for alias, original in file_aliases.items()})
     availability = (
         "本轮可调用工具 " + "、".join(f"{titles[name]}（{name}）" for name in names) + "。"
         if names else "本轮没有可调用工具。"
@@ -711,8 +723,8 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                             result = {"error": "技能包工具参数无效"}
                         else:
                             result = await skill_operation(name, arguments)
-                    elif name in PERSONAL_FILE_TITLES and name in names:
-                        result = await personal_files(name, call["function"]["arguments"])
+                    elif (name in PERSONAL_FILE_TITLES or name in file_aliases) and name in names:
+                        result = await personal_files(file_aliases.get(name, name), call["function"]["arguments"])
                     elif name in AUTOMATION_TITLES and name in names:
                         result = await automation(name, call["function"]["arguments"])
                     elif call["function"]["name"] == BROWSER_TOOL_NAME and BROWSER_TOOL_NAME in names:

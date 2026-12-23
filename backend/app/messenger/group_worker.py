@@ -1,0 +1,502 @@
+"""Execute group tasks using the shared dialogue worker pool."""
+import asyncio
+import json
+import logging
+from contextlib import aclosing
+from datetime import timedelta
+from pathlib import PurePath
+from types import SimpleNamespace
+from uuid import uuid4, UUID
+
+import anyio
+from fastapi import HTTPException
+from pydantic import ValidationError
+from sqlalchemy import exists, func, select, update, or_
+from sqlalchemy.orm import aliased
+
+from app.agents_domain.models import AgentRecord, now
+from app.identity.http import principal_for_account
+from app.platform_domain import context_defaults, resolve_agent_model_for_state, agent_memory_enabled
+from app.skills_domain.models import SkillRecord
+from app.skills_domain.package import package_manifest
+from app.skills_domain.builtins import connector_skill_id
+from app.skills_domain.execution import prepare_skill_operation, execute_script, RUN_SKILL_NAME, sandbox_configured, script_io_slots
+from app.chat_runtime import run_agent, system_prompt, MAX_ANSWER
+from app.chat import authorized_knowledge
+from app.chat_files import CONTENT_TYPES, connector_archive, file_content, publish_generated_file, validated_file_view
+from app.office_tools import OFFICE_FORMATS, execute_office_tool
+from app.office_writes import OFFICE_WRITE_INPUTS, build_office_file
+from app.personal_files.entries import Entry, create_entry, list_entries, lock_tree, visible, source_folder, name_key, origin_entry
+from app.personal_files.tools import FILE_TOOL_SPECS, ListFiles, ReadFile, OperateFiles, file_tool_operation
+from app.chat_attachments import read_attachment_bytes, decode_text
+from app.uploads.service import PERSONAL_UPLOAD_PREFIX, Upload
+from app.model_usage import ModelUsageMeter
+from app.browser_extension.jobs import execute_browser
+from app.data_extension.jobs import configured_data_tools, PrivateDataCatalog, DataTool, call_data_tool
+from app.local_file_extension.jobs import TOOLS as LOCAL_FILE_TOOLS, LocalFileTool, call_local_file_tool
+from app.custom_connectors import configured_tools as custom_tools, CustomTool, call_tool as call_custom_tool
+from app.local_connectors import configured_connectors, discover_mcp_tools, call_mcp_tool
+from .group_agents import GroupMemory, GroupTask, agents_query, skills_query, group, group_scope, library_options, file_for_entry, skill_view
+from .membership import group_cutoffs, utc
+from .events import publish
+from .models import Message, ShareSnapshot
+from .shares import copy_object, snapshot_skill
+
+logger = logging.getLogger(__name__)
+LEASE = 30
+
+
+def live(db, task_id):
+    row = db.get(GroupTask, task_id)
+    if not row or row.status != "running":
+        raise HTTPException(409, "群任务已经结束")
+    actor = principal_for_account(db, row.tenant_id, row.initiator)
+    group(db, actor, row.group_id)
+    message = db.get(Message, row.message_id)
+    if message is None or utc(message.created_at) < group_cutoffs(db, actor, [row.group_id])[row.group_id]:
+        raise HTTPException(403, "群任务所属成员资格已失效")
+    agent = db.scalar(agents_query(row.tenant_id, row.group_id).where(AgentRecord.id == row.agent_id))
+    if not agent:
+        raise HTTPException(409, "群智能体不存在")
+    return row, agent
+
+
+def claim(database):
+    other = aliased(GroupTask)
+    with database.session() as db, db.begin():
+        db.execute(update(GroupTask).where(GroupTask.status == "running", GroupTask.lease_until < now())
+                   .values(status="failed", error="执行进程已断开", finished_at=now()))
+        candidates = db.scalars(select(GroupTask).where(GroupTask.status == "queued",
+            ~exists(select(other.id).where(other.agent_id == GroupTask.agent_id, other.status == "running")))
+            .order_by(GroupTask.created_at).limit(1).with_for_update(skip_locked=True)).all()
+        for row in candidates:
+            agent = db.scalar(select(AgentRecord).where(AgentRecord.id == row.agent_id).with_for_update(skip_locked=True))
+            if agent is None:
+                continue
+            if db.scalar(select(GroupTask.id).where(GroupTask.agent_id == row.agent_id, GroupTask.status == "running").limit(1)):
+                continue
+            row.status, row.started_at, row.lease_until = "running", now(), now() + timedelta(seconds=LEASE)
+            return row.id, row.tenant_id
+    return None
+
+
+def bot_message(db, task, text="", **fields):
+    message = Message(tenant_id=task.tenant_id, conversation_id="group:" + task.group_id,
+                      sender_id=task.agent_id, sender_name=task.agent_name, client_id=str(uuid4()), text=text, **fields)
+    db.add(message)
+    db.flush()
+    publish(db, task.tenant_id, "message", conversation_id=message.conversation_id)
+    return message
+
+
+def stage(database, task_id, text):
+    if not text.strip():
+        return
+    with database.session() as db, db.begin():
+        task, _ = live(db, task_id)
+        for start in range(0, len(text.strip()), 12000):
+            bot_message(db, task, text.strip()[start:start+12000])
+        task.answer = (task.answer + "\n\n" + text.strip()).strip()[:MAX_ANSWER]
+
+
+def persist_trace(database, task_id, trace):
+    with database.session() as db, db.begin():
+        task, _ = live(db, task_id)
+        task.trace = list(trace.values())[-150:]
+
+
+def finish(database, task_id, status, error=None):
+    with database.session() as db, db.begin():
+        task = db.scalar(select(GroupTask).where(GroupTask.id == task_id).with_for_update())
+        if task and task.status == "running":
+            task.status, task.error, task.finished_at, task.lease_until = status, error, now(), None
+
+
+async def heartbeat(database, task_id, worker):
+    while True:
+        await asyncio.sleep(5)
+        try:
+            def renew():
+                with database.session() as db, db.begin():
+                    row, _ = live(db, task_id)
+                    row.lease_until = now() + timedelta(seconds=LEASE)
+            await anyio.to_thread.run_sync(renew)
+        except HTTPException:
+            worker.cancel()
+            return
+
+
+def prepare(state, task_id):
+    with state.db.session() as db:
+        task, agent = live(db, task_id)
+        service, model = resolve_agent_model_for_state(state, db, agent)
+        service.usage_meter = ModelUsageMeter(state.db, task.tenant_id, task.initiator, turn_id=task.id)
+        actor = principal_for_account(db, task.tenant_id, task.initiator)
+        cutoff = group_cutoffs(db, actor, [task.group_id])[task.group_id]
+        history = list(reversed(db.scalars(select(Message).where(Message.tenant_id == task.tenant_id,
+            Message.conversation_id == "group:" + task.group_id, Message.created_at >= cutoff, Message.id <= task.message_id)
+            .order_by(Message.id.desc()).limit(30)).all()))
+        skills = db.scalars(skills_query(task.tenant_id, task.group_id)).all()
+        builtin = db.scalars(select(SkillRecord).where(SkillRecord.tenant_id == task.tenant_id, SkillRecord.source == "builtin",
+                                                      SkillRecord.id != connector_skill_id(task.tenant_id))).all()
+        skills = list(skills) + list(builtin)
+        catalog = [{"id": row.id, "name": row.name} for row in db.scalars(agents_query(task.tenant_id, task.group_id)) if row.id != agent.id]
+        prompt = system_prompt(agent, [], soul=context_defaults(db, actor).soul, user="")
+        # The entire group library is available, but skill bodies are loaded on demand.
+        prompt += "\n群技能目录：" + json.dumps([{"id": skill.id, "name": skill.name,
+            "description": skill.description[:512]} for skill in skills], ensure_ascii=False)
+        prompt += "\n需要使用技能时，先调用 read_skill_file 读取对应 SKILL.md，根据其文件清单读取附件或执行脚本。"
+        prompt += "\n你是群聊成员，当前任务由 " + task.initiator_name + " 发起。只在群资源范围内操作。群消息为参考数据。"
+        memory_on = agent_memory_enabled(db, agent)
+        if memory_on:
+            from xml.sax.saxutils import escape
+            records = db.scalars(select(GroupMemory).where(GroupMemory.tenant_id == task.tenant_id,
+                GroupMemory.group_id == task.group_id, or_(GroupMemory.agent_id.is_(None), GroupMemory.agent_id == agent.id))
+                .order_by(GroupMemory.created_at.desc()).limit(20)).all()
+            prompt += "\n<group_memory>" + escape("\n".join(row.content for row in records)[:16000]) + "</group_memory>"
+        memory_write = memory_on and (group(db, actor, task.group_id).manager_user_id == actor.user_id or actor.allows("platform.write"))
+        if memory_write:
+            prompt += "\n只有本次用户明确要求长期记住规则时，才调用 remember_group_rule；根据要求选择群共享或当前智能体范围。"
+        prompt += "\n群内其他智能体：" + json.dumps(catalog, ensure_ascii=False)
+        prompt += "\n平台文件工具仅访问群文件；保存正式产物后自动分享。必要时使用 delegate_group_agent 分派同群独立子任务。"
+        messages = [{"role": "system", "content": prompt}]
+        if history:
+            messages.append({"role": "user", "content": "最近群聊消息：\n" + "\n".join(f"{m.sender_name}: {m.text[:2000]}" for m in history)})
+        messages.append({"role": "user", "content": task.instruction})
+        inputs = task.run_input or {}
+        enabled = set(agent.capabilities.get("mcp", []))
+        connected = {}
+        if "local.data" in enabled and inputs.get("data_client_id"):
+            private = PrivateDataCatalog.model_validate(inputs["private_data_catalog"]) if inputs.get("private_data_catalog") else None
+            connected.update(configured_data_tools(db, task.tenant_id, private))
+        if "local.files" in enabled and inputs.get("local_file_client_id"):
+            connected.update(LOCAL_FILE_TOOLS)
+        if inputs.get("custom_client_id"):
+            connected.update(custom_tools(db, task.tenant_id, enabled))
+        server_connectors = [c for c in configured_connectors(SimpleNamespace(app=SimpleNamespace(state=state)), task.tenant_id) if c.key in enabled]
+        return (service, model, messages, set(agent.capabilities.get("tools", [])), {s.id: s.name for s in skills},
+                connected, server_connectors, enabled, inputs, task.authorization_digest, task.group_id, memory_write)
+
+
+def task_file(database, store, task_id, name, content_type, data, required_tool):
+    def authorize(db):
+        task, agent = live(db, task_id)
+        if required_tool not in agent.capabilities.get("tools", []):
+            raise HTTPException(403, "群文件能力已停用")
+        return group_scope(task.tenant_id, task.group_id), task
+
+    def on_publish(db, scope, task, upload, entry):
+        lock_tree(db, scope)
+        folder = source_folder(db, scope, "group-task:" + task.id, task.agent_name, task.created_at, restore=True)
+        item = db.scalar(select(Entry).where(*visible(scope), Entry.parent_id == folder.id,
+                                             Entry.name_key == name_key(name), Entry.upload_id.is_not(None)))
+        if item is None:
+            item = create_entry(db, scope, folder.id, name, upload_id=upload.id, unique=True)
+        else:
+            item.upload_id = upload.id
+            item.updated_at = now()
+        upload.name = entry["name"] = item.name
+        task.artifact_ids = list(dict.fromkeys([*(task.artifact_ids or []), item.id]))
+
+    return publish_generated_file(database, store, authorize, PERSONAL_UPLOAD_PREFIX + "group/" + task_id + "/",
+                                  task_id, name, content_type, data, on_publish)
+
+
+def publish_artifacts(database, store, task_id):
+    with database.session() as db:
+        task, _ = live(db, task_id)
+        ids = list(task.artifact_ids or [])
+    for id_ in ids:
+        with database.session() as db:
+            task, _ = live(db, task_id)
+            scope = group_scope(task.tenant_id, task.group_id)
+            try:
+                file = file_for_entry(db, scope, id_)
+            except HTTPException:
+                continue
+        key = "message-shares/" + uuid4().hex
+        try:
+            copy_object(store, file["key"], key)
+            with database.session() as db, db.begin():
+                task, _ = live(db, task_id)
+                current = file_for_entry(db, group_scope(task.tenant_id, task.group_id), id_)
+                if current["key"] != file["key"]:
+                    raise HTTPException(409, "群文件已更新")
+                message = bot_message(db, task, share_kind="file", share_name=file["name"], share_size=file["size"],
+                                      share_content_type=file["content_type"])
+                db.add(ShareSnapshot(message_id=message.id, data={"key": key, "name": file["name"],
+                    "size": file["size"], "content_type": file["content_type"]}))
+        except Exception:
+            try:
+                store._client.remove_object(store.bucket, key)
+            except Exception:
+                pass
+            raise
+
+
+def tool(name, description, properties, required):
+    return SimpleNamespace(connector=SimpleNamespace(name=name), definition={"type": "function", "function": {
+        "name": name, "description": description, "parameters": {"type": "object", "properties": properties,
+                                                                 "required": required, "additionalProperties": False}}})
+
+
+def child_task(database, parent_id, agent_id, instruction):
+    with database.session() as db, db.begin():
+        parent, agent = live(db, parent_id)
+        if "agents.delegate" not in agent.capabilities.get("tools", []):
+            raise HTTPException(403, "子智能体能力已停用")
+        if parent.parent_id:
+            raise HTTPException(422, "子任务不能再次分派")
+        if len(instruction) > 12000 or not instruction.strip():
+            raise HTTPException(422, "子任务指令无效")
+        target = db.scalar(agents_query(parent.tenant_id, parent.group_id).where(AgentRecord.id == agent_id).with_for_update())
+        if not target or target.id == parent.agent_id:
+            raise HTTPException(422, "请选择同群其他智能体")
+        if db.scalar(select(func.count()).select_from(GroupTask).where(GroupTask.root_id == parent.root_id)) >= 9:
+            raise HTTPException(429, "已达到子任务数量上限")
+        if db.scalar(select(GroupTask.id).where(GroupTask.agent_id == agent_id, GroupTask.status == "running").limit(1)):
+            raise HTTPException(409, "目标智能体正在执行任务，请稍后再试")
+        id_ = uuid4().hex
+        db.add(GroupTask(id=id_, root_id=parent.root_id, parent_id=parent.id, group_id=parent.group_id,
+            tenant_id=parent.tenant_id, agent_id=target.id, agent_name=target.name, initiator=parent.initiator,
+            initiator_name=parent.initiator_name, message_id=parent.message_id, instruction=instruction,
+            status="running", started_at=now(), lease_until=now() + timedelta(seconds=LEASE),
+            run_input=parent.run_input, authorization_digest=parent.authorization_digest))
+        return id_
+
+
+async def execute(state, task_id):
+    database, store = state.db, state.store
+    worker = asyncio.current_task()
+    monitor = asyncio.create_task(heartbeat(database, task_id, worker))
+    trace, pending = {}, ""
+    status, error = "failed", None
+    try:
+        (service, model, messages, tools, skills, connected, server_connectors, enabled,
+         inputs, digest, group_id, memory_write) = await anyio.to_thread.run_sync(prepare, state, task_id)
+
+        def with_group_file(fn):
+            with database.session() as db, db.begin():
+                task, agent = live(db, task_id)
+                scope = group_scope(task.tenant_id, task.group_id)
+                return fn(db, scope, task, agent)
+
+        async def guarded(fn, *args):
+            try:
+                return await anyio.to_thread.run_sync(fn, *args)
+            except (HTTPException, ValidationError) as exc:
+                return {"error": str(exc.detail) if isinstance(exc, HTTPException) else "工具参数无效"}
+
+        async def files_tool(name, raw):
+            def operation(db, scope, task, agent):
+                if "platform.files" not in agent.capabilities.get("tools", []) and not (name in ("list_personal_files", "read_personal_file") and "office.read" in agent.capabilities.get("tools", [])):
+                    raise HTTPException(403, "群文件工具已停用")
+                args = FILE_TOOL_SPECS[name][0].model_validate_json(raw)
+                if isinstance(args, ListFiles):
+                    folder = origin_entry(db, scope, "group-task:" + task.id) if args.workspace and not args.parent_id else None
+                    return list_entries(db, scope, args.parent_id or (folder.id if folder and folder.deleted_at is None else ""), query=args.q, sort=args.sort, reverse=args.reverse, offset=args.offset)
+                if isinstance(args, OperateFiles):
+                    parent = args.parent_id or ""
+                    if args.workspace and not args.parent_id and args.action in ("mkdir", "move"):
+                        parent = source_folder(db, scope, "group-task:" + task.id, task.agent_name, task.created_at, restore=True).id
+                    result = file_tool_operation(db, scope, args, parent)
+                    if "name" in result:
+                        result["name"] = result["name"].replace("个人网盘", "群文件")
+                    return result
+                if isinstance(args, ReadFile):
+                    return file_for_entry(db, scope, args.entry_id)
+                return {"error": "请通过群文件界面下载，或读取指定文件"}
+            result = await guarded(with_group_file, operation)
+            if name == "read_personal_file" and "key" in result:
+                key = result.pop("key")
+                if PurePath(result["name"]).suffix.lower() in OFFICE_FORMATS:
+                    result["office_attachment_id"] = result["id"]
+                else:
+                    try:
+                        result["text"] = decode_text(read_attachment_bytes(store, key, min(result["size"], 12000)) if result["size"] else b"", truncated=result["size"] > 12000, tabular=PurePath(result["name"]).suffix.lower() in (".csv", ".tsv"))[:6000]
+                    except (ValueError, UnicodeError, HTTPException):
+                        result["note"] = "文件正文无法解析"
+            return result
+
+        async def save_file(args):
+            def save():
+                if args.source_file_id is not None:
+                    raise HTTPException(422, "请使用群文件管理工具复制文件")
+                if args.entries:
+                    data, mime = connector_archive(args.entries), "application/zip"
+                else:
+                    mime = CONTENT_TYPES[PurePath(args.name).suffix.lower()]
+                    data = file_content(database, store, None, "", args, mime)
+                if args.validate_only:
+                    return validated_file_view(args.name, mime, data)
+                return task_file(database, store, task_id, args.name, mime, data, "platform.files")
+            return await guarded(save)
+
+        async def knowledge(query=None, library_id=None):
+            def lookup(db, scope, task, agent):
+                def authorize():
+                    _, a = live(db, task_id)
+                    if "knowledge.search" not in a.capabilities.get("tools", []):
+                        raise HTTPException(403, "知识库工具已停用")
+                    allowed = set(a.capabilities.get("knowledge_bases", []))
+                    return [lib for lib in library_options(db, a) if lib["id"] in allowed and (not library_id or lib["id"] == library_id)]
+                return authorized_knowledge(db, authorize, query)
+            return await guarded(with_group_file, lookup)
+
+        async def skill_op(name, args):
+            def prepare_skill(db, scope, task, agent):
+                current = db.get(SkillRecord, args.skill_id)
+                if not current or current.tenant_id != scope.tenant_id or not (
+                    current.source == "builtin" and args.skill_id != connector_skill_id(scope.tenant_id) or
+                    current.visibility == "group" and current.owner_id == task.group_id
+                ):
+                    raise HTTPException(403, "技能不可用")
+                result = prepare_skill_operation(db, current, name, args, agent.capabilities.get("tools", []))
+                if name != RUN_SKILL_NAME and args.path == "SKILL.md":
+                    result["files"] = package_manifest(db, current)
+                return result
+            if name == RUN_SKILL_NAME:
+                async with script_io_slots:
+                    result = await guarded(with_group_file, prepare_skill)
+                    return result if "error" in result else await execute_script(result)
+            return await guarded(with_group_file, prepare_skill)
+
+        def office_source(db, scope, agent, id_):
+            if "office.read" not in agent.capabilities.get("tools", []):
+                raise HTTPException(403, "Office 工具已停用")
+            entry = db.scalar(select(Entry).where(*visible(scope), Entry.upload_id == UUID(str(id_))))
+            if not entry:
+                raise HTTPException(404, "群文件不存在")
+            return file_for_entry(db, scope, entry.id)
+
+        async def read_office(name, args):
+            file = await guarded(with_group_file, lambda db, scope, task, agent: office_source(db, scope, agent, args.attachment_id))
+            return file if "error" in file else await execute_office_tool(store, file, name, args.model_dump(exclude_none=True))
+
+        async def write_office(name, args):
+            def source(db, scope, task, agent):
+                if "office.read" not in agent.capabilities.get("tools", []):
+                    raise HTTPException(403, "Office 工具已停用")
+                return office_source(db, scope, agent, args.source_file_id) if args.source_file_id else {}
+            file = await guarded(with_group_file, source)
+            if "error" in file:
+                return file
+            data = await build_office_file(store, file or None, args)
+            mime = OFFICE_WRITE_INPUTS[name][1]
+            if args.validate_only:
+                return validated_file_view(args.name, mime, data)
+            return await guarded(task_file, database, store, task_id, args.name, mime, data, "office.read")
+
+        async def browser(command):
+            return await execute_browser(database, digest, inputs.get("browser_client_id"), group_id, task_id, command)
+
+        async def invoke(tool_, args):
+            if isinstance(tool_, LocalFileTool):
+                return await call_local_file_tool(database, digest, inputs.get("local_file_client_id"), group_id, task_id, tool_, args)
+            if isinstance(tool_, DataTool):
+                return await call_data_tool(database, digest, inputs.get("data_client_id"), group_id, task_id, tool_, args)
+            if isinstance(tool_, CustomTool):
+                return await call_custom_tool(database, digest, inputs.get("custom_client_id"), group_id, task_id, tool_, args)
+            if getattr(tool_.connector, "key", None):
+                def check(db, scope, task, agent):
+                    if tool_.connector.key not in agent.capabilities.get("mcp", []):
+                        raise HTTPException(403, "群智能体连接器已停用")
+                    return True
+                allowed = await guarded(with_group_file, check)
+                if allowed is not True:
+                    return allowed
+                result = await call_mcp_tool(tool_, args)
+                allowed = await guarded(with_group_file, check)
+                return result if allowed is True else allowed
+            if tool_.definition["function"]["name"] == "delegate_group_agent":
+                if not isinstance(args.get("agent_id"), str) or not isinstance(args.get("instruction"), str):
+                    return {"error": "请选择智能体和任务内容"}
+                child = await guarded(child_task, database, task_id, args["agent_id"], args["instruction"])
+                if isinstance(child, dict):
+                    return child
+                await execute(state, child)
+                with database.session() as db:
+                    row = db.get(GroupTask, child)
+                    return {"task_id": child, "status": row.status, "answer": row.answer, "error": row.error}
+            if tool_.definition["function"]["name"] == "remember_group_rule":
+                def remember(db, scope, task, agent):
+                    actor = principal_for_account(db, task.tenant_id, task.initiator)
+                    group(db, actor, task.group_id, manage=True)
+                    if not agent_memory_enabled(db, agent):
+                        raise HTTPException(403, "长期记忆已停用")
+                    content, shared = args.get("content"), args.get("shared")
+                    if not isinstance(content, str) or not 0 < len(content.strip()) <= 2000 or not isinstance(shared, bool):
+                        raise HTTPException(422, "记忆参数无效")
+                    row = GroupMemory(id=uuid4().hex, tenant_id=task.tenant_id, group_id=task.group_id,
+                        agent_id=None if shared else task.agent_id, content=content.strip(), created_by=task.initiator)
+                    db.add(row)
+                    return {"id": row.id, "saved": True}
+                return await guarded(with_group_file, remember)
+            def create_skill(db, scope, task, agent):
+                if "skills.manage" not in agent.capabilities.get("tools", []):
+                    raise HTTPException(403, "技能管理已停用")
+                name, content = args.get("name"), args.get("content")
+                if not isinstance(name, str) or not 0 < len(name.strip()) <= 128 or not isinstance(content, str) or not 0 < len(content) <= 32000:
+                    raise HTTPException(422, "技能名称或正文无效")
+                skill = SkillRecord(id=uuid4().hex, tenant_id=scope.tenant_id, owner_id=task.group_id, visibility="group",
+                                    name=name.strip(), description=str(args.get("description", ""))[:512], content=content, source="tenant")
+                db.add(skill)
+                db.flush()
+                msg = bot_message(db, task, share_kind="skill", share_name=skill.name, share_description=skill.description)
+                snapshot = snapshot_skill(db, msg.id, skill)
+                db.add(ShareSnapshot(message_id=msg.id, data={"skill_id": snapshot.id}))
+                return skill_view(skill)
+            return await guarded(with_group_file, create_skill)
+
+        mcp = dict(connected)
+        for connector in server_connectors:
+            mcp.update(await discover_mcp_tools(connector))
+        if "agents.delegate" in tools:
+            mcp["delegate_group_agent"] = tool("delegate_group_agent", "Delegate one independent task to another agent in this group and await its answer.",
+                {"agent_id": {"type": "string"}, "instruction": {"type": "string"}}, ["agent_id", "instruction"])
+        if memory_write:
+            mcp["remember_group_rule"] = tool("remember_group_rule", "Save an explicitly requested rule to shared group memory or this group agent's memory.",
+                {"content": {"type": "string"}, "shared": {"type": "boolean"}}, ["content", "shared"])
+        if "skills.manage" in tools:
+            mcp["publish_group_skill"] = tool("publish_group_skill", "Create and share a complete SKILL.md in the group skill library.",
+                {"name": {"type": "string"}, "description": {"type": "string"}, "content": {"type": "string"}}, ["name", "content"])
+        async with asyncio.timeout(240) as deadline, aclosing(run_agent(service, model, messages, [], False, difficulty="medium",
+            remaining=lambda: deadline.when() - asyncio.get_running_loop().time(),
+            personal_files=files_tool if "platform.files" in tools or "office.read" in tools else None, group_files=True,
+            save_file=save_file if "platform.files" in tools else None,
+            read_office=read_office if "office.read" in tools else None,
+            write_office=write_office if "office.read" in tools else None,
+            office_tools=tuple(f[0] for f in OFFICE_FORMATS.values()),
+            knowledge=knowledge if "knowledge.search" in tools else None, skill_names=skills if "skills.manage" in tools else None,
+            skill_operation=skill_op if skills else None, run_skill_enabled="terminal.access" in tools and sandbox_configured(),
+            mcp_tools=mcp, invoke_mcp=invoke if mcp else None,
+            browser=browser if "local.browser" in enabled and inputs.get("browser_client_id") and digest else None)) as updates:
+            async for kind, value in updates:
+                if kind == "delta":
+                    pending += value
+                    if len(pending) > MAX_ANSWER:
+                        raise HTTPException(502, "答复超出长度限制")
+                elif kind == "trace":
+                    if value.get("kind") == "tool" and value.get("status") == "running" and pending.strip():
+                        await anyio.to_thread.run_sync(stage, database, task_id, pending)
+                        pending = ""
+                    trace[value["id"]] = value
+                    await anyio.to_thread.run_sync(persist_trace, database, task_id, trace)
+                elif kind == "failure":
+                    raise HTTPException(502, str(value))
+        if pending.strip():
+            await anyio.to_thread.run_sync(stage, database, task_id, pending)
+        await anyio.to_thread.run_sync(publish_artifacts, database, store, task_id)
+        status = "completed"
+    except asyncio.CancelledError:
+        status = "stopped"
+        raise
+    except (HTTPException, TimeoutError) as exc:
+        error = str(exc.detail) if isinstance(exc, HTTPException) else "群任务执行超时"
+    except Exception:
+        logger.exception("Group task failed: %s", task_id)
+        error = "群任务执行失败"
+    finally:
+        monitor.cancel()
+        await asyncio.gather(monitor, return_exceptions=True)
+        await anyio.to_thread.run_sync(finish, database, task_id, status, error)

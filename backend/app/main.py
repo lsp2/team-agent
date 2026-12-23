@@ -39,6 +39,7 @@ from .knowledge.bm25 import maintain_index
 from .overview import router as overview
 from .local_file_extension.package import router as local_file_package
 from .messenger.routes import router as messenger
+from .messenger.group_agents import router as group_agents
 from .messenger.events import maintain_messenger_events
 from .providers import KnowledgeProvider, ModelProvider
 from .runtime_monitor import router as runtimes
@@ -156,7 +157,7 @@ def create_app(config=None, transport=None):
     async def invalid(request, exc):
         return JSONResponse({"detail": "请求参数无效", "request_id": request.state.request_id}, status_code=422)
 
-    for router in (core, integrations, identity, tenant_directory, user_directory, department_directory, role_directory, audit_events, document_routes, uploads, agents, expert_teams, skills, knowledge, platform, chat, approvals, browser_releases, browser_jobs, data_releases, automation, collaboration, personal_files, evolution, overview, runtimes, local_file_package, custom_connectors, messenger):
+    for router in (core, integrations, identity, tenant_directory, user_directory, department_directory, role_directory, audit_events, document_routes, uploads, agents, expert_teams, skills, knowledge, platform, chat, approvals, browser_releases, browser_jobs, data_releases, automation, collaboration, personal_files, evolution, overview, runtimes, local_file_package, custom_connectors, messenger, group_agents):
         app.include_router(router, prefix="/api/v1")
     app.include_router(agent_knowledge, prefix="/api/v1")
     return app

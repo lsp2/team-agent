@@ -217,6 +217,20 @@ class BrowserCompletion(BrowserClient):
 def usable_turn(db, principal, session_id, turn_id, *, connector=None):
     from app.chat import ChatTurn, get_agent, owned_session
 
+    from app.messenger.group_agents import GroupTask
+    task = db.get(GroupTask, turn_id)
+    if task is not None and task.group_id == session_id:
+        from app.messenger.group_worker import live
+        if (task.tenant_id, task.initiator) != (principal.tenant_id, principal.user_id):
+            raise HTTPException(403, "群任务客户端不属于当前账号")
+        _, group_agent = live(db, turn_id)
+        key = connector or "local.browser"
+        inputs = task.run_input or {}
+        client_key = {"local.browser": "browser_client_id", "local.files": "local_file_client_id",
+                      "local.data": "data_client_id"}.get(key, "custom_client_id")
+        if key not in group_agent.capabilities.get("mcp", ()) or not inputs.get(client_key):
+            raise HTTPException(403, "群任务未授权此连接器")
+        return task
     conversation = owned_session(db, principal, session_id)
     agent = get_agent(db, principal, conversation.agent_id)
     turn = db.get(ChatTurn, turn_id)
@@ -272,6 +286,11 @@ def active_browser_turns(request: Request, payload: BrowserTurnCheck, principal:
             ChatTurn.status == "running",
             ChatTurn.stop_requested.is_(False),
             active_lease(now() - timedelta(seconds=LEASE_SECONDS)),
+        )))
+        from app.messenger.group_agents import GroupTask
+        chat_turns.extend(db.scalars(select(GroupTask.id).where(
+            GroupTask.id.in_(payload.turn_ids), GroupTask.tenant_id == principal.tenant_id,
+            GroupTask.initiator == principal.user_id, GroupTask.status == "running", GroupTask.lease_until > now(),
         )))
         remaining = set(payload.turn_ids) - set(chat_turns)
         if remaining and principal.allows("agents.write"):
@@ -394,6 +413,8 @@ def finish(request: Request, job_id: str, payload: BrowserCompletion, principal:
                 return Response(status_code=204)
             result_model = LocalFileResult
         else:
+            if job.kind == "chat":
+                validate_chat_job(db, principal, job)
             result_model = BrowserResult
         try:
             result = result_model.model_validate(payload.result)
@@ -410,6 +431,12 @@ def finish(request: Request, job_id: str, payload: BrowserCompletion, principal:
 
 
 def validate_chat_job(db, actor, job):
+    from app.messenger.group_agents import GroupTask
+    task = db.get(GroupTask, job.turn_id)
+    if task is not None:
+        expected = {"data": "data_client_id", "local_file": "local_file_client_id", "chat": "browser_client_id"}.get(job.kind)
+        if expected and (task.run_input or {}).get(expected) != job.client_id:
+            raise HTTPException(403, "群任务客户端已变更")
     if job.kind == "data":
         from app.data_extension.jobs import check_data_job
 

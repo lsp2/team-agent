@@ -532,9 +532,13 @@ def grant_subject_query(subject_type, principal):
     from app.agents_domain.models import AgentRecord
     from app.agents_domain.routes import _visible
 
-    return select(AgentRecord.id, AgentRecord.name, AgentRecord.visibility).where(
-        *_visible(principal), AgentRecord.status == "published", AgentRecord.visibility.in_(("private", "team")),
-    ), AgentRecord.id, AgentRecord.name, AgentRecord.visibility
+    from app.identity.models import Department
+    group_name = select(Department.name).where(Department.id == AgentRecord.owner_id, Department.tenant_id == AgentRecord.tenant_id).scalar_subquery()
+    detail = case((AgentRecord.visibility == "group", func.coalesce("群聊 · " + group_name, "群聊")), else_=AgentRecord.visibility)
+    return select(AgentRecord.id, AgentRecord.name, detail).where(
+        AgentRecord.tenant_id == principal.tenant_id, AgentRecord.status == "published",
+        or_(and_(*_visible(principal), AgentRecord.visibility.in_(("private", "team"))), AgentRecord.visibility == "group"),
+    ), AgentRecord.id, AgentRecord.name, detail
 
 
 @router.get("/libraries/{library_id}/grants/subjects")

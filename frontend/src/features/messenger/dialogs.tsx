@@ -116,8 +116,8 @@ export function GroupMembers({ scope, conversationId, userId, close, onDirect }:
   </>
 }
 
-export function SharePicker({ scope, kinds, onSend, close, pending }: {
-  scope: string; kinds: ResourceKind[]; onSend: (share: ShareSelection) => void; close: () => void; pending: boolean
+export function SharePicker({ scope, kinds, onSend, close, pending, title = '分享资源', action = '发送' }: {
+  scope: string; kinds: ResourceKind[]; onSend: (share: ShareSelection) => void; close: () => void; pending: boolean; title?: string; action?: string
 }) {
   const [kind, setKind] = useState<ResourceKind>(kinds[0])
   const [search, setSearch] = useState('')
@@ -137,7 +137,7 @@ export function SharePicker({ scope, kinds, onSend, close, pending }: {
   }
   return <><Dialog open onOpenChange={open => { if (!open && !pending) close() }}>
     <DialogContent className='h-[32rem] max-h-[80dvh] grid-rows-[auto_auto_auto_minmax(0,1fr)_auto]'>
-      <DialogHeader><DialogTitle>分享资源</DialogTitle><DialogDescription className='sr-only'>选择要分享的个人资源</DialogDescription></DialogHeader>
+      <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription className='sr-only'>选择要分享的个人资源</DialogDescription></DialogHeader>
       <Tabs value={kind} onValueChange={value => { setKind(value as ResourceKind); setSelected(undefined); setSearch('') }}>
         <TabsList>{kinds.map(item => <TabsTrigger key={item} value={item}>{kindLabels[item]}</TabsTrigger>)}</TabsList>
       </Tabs>
@@ -159,7 +159,7 @@ export function SharePicker({ scope, kinds, onSend, close, pending }: {
             </Item>)}
         </div>
       </ScrollArea>
-      <DialogFooter className='min-h-9'>{hasSelection && <Button disabled={pending} onClick={send}>发送</Button>}</DialogFooter>
+      <DialogFooter className='min-h-9'>{hasSelection && <Button disabled={pending} onClick={send}>{action}</Button>}</DialogFooter>
     </DialogContent>
   </Dialog>
     <AlertDialog open={confirming} onOpenChange={setConfirming}>

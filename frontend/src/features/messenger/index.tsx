@@ -1,8 +1,9 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Download, File, Loader2, MessageCircle, Plus, Send, Share2, UsersRound } from 'lucide-react'
+import { Bot, Puzzle, ListTodo, FolderOpen, Check, Download, File, Loader2, MessageCircle, Plus, Send, Share2, UsersRound } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { readPrivateDataCatalog } from '@/features/data-extension/api'
 import { FloatingChat } from '@/components/floating-chat'
 import { UsernameAvatar } from '@/components/username-avatar'
 import { Badge } from '@/components/ui/badge'
@@ -19,6 +20,7 @@ import { createRequestId } from '@/features/uploads/upload-api'
 import { ChatMessageAction } from '@/features/chat/message-actions'
 import { formatTableDate } from '@/lib/table-date'
 import { GroupMembers, ResourceIcon, SaveFileDialog, SharePicker, UserPicker } from './dialogs'
+import { GroupSkillManagement, GroupAgentPicker, GroupTasks, GroupFiles, useGroupAgents } from './group-agents'
 import { messengerApi, type ChatMessage, type Conversation, type ResourceKind, type ShareSelection } from './api'
 
 type Props = {
@@ -28,6 +30,10 @@ type Props = {
   canWriteAgents: boolean
   canReadFiles: boolean
   canWriteFiles: boolean
+  browserClientId?: string
+  dataClientId?: string
+  localFileClientId?: string
+  customClientId?: string
 }
 
 export function Messenger(props: Props) {
@@ -143,13 +149,23 @@ function MessengerWorkspace({ items, active, error, loading, select, onDirect, .
   </div>
 }
 
-function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canReadFiles, canWriteFiles, conversation, onDirect, live }: Props & {
+function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canReadFiles, canWriteFiles, browserClientId, dataClientId, localFileClientId, customClientId, conversation, onDirect, live }: Props & {
   conversation: Conversation; onDirect: (id: string) => Promise<void>; live: boolean
 }) {
   const client = useQueryClient()
   const [text, setText] = useState('')
   const [showMembers, setShowMembers] = useState(false)
   const [sharing, setSharing] = useState(false)
+  const [groupPanel, setGroupPanel] = useState<'agents' | 'tasks' | 'files' | 'picker' | null>(null)
+  const [selectedAgents, setSelectedAgents] = useState<string[]>([])
+  const [allowedConnections, setAllowedConnections] = useState<string[]>([])
+  const connections = [
+    {id: 'browser', name: '浏览器操作扩展', clientId: browserClientId},
+    {id: 'data', name: '数据接口扩展', clientId: dataClientId},
+    {id: 'files', name: '本地文件连接器', clientId: localFileClientId},
+    {id: 'custom', name: '自定义连接器', clientId: customClientId},
+  ].filter(c => c.clientId)
+  const groupAgents = useGroupAgents(conversation.id, conversation.kind === 'group')
   const [savingFile, setSavingFile] = useState<ChatMessage | null>(null)
   const [recentlySaved, setRecentlySaved] = useState(new Set<number>())
   const savedTimers = useRef(new Map<number, number>())
@@ -238,12 +254,19 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
   }, [nextBefore, items.length])
 
   const send = useMutation({
-    mutationFn: (share?: ShareSelection) => {
-      const shareKey = share ? share.kind + ':' + share.resource_id : ''
+    mutationFn: async (share?: ShareSelection) => {
+      const shareKey = (share ? share.kind + ':' + share.resource_id : '') + ':' + selectedAgents.join(',') + ':' + allowedConnections.join(',')
       if (!pendingRequest.current || pendingRequest.current.text !== text || pendingRequest.current.shareKey !== shareKey) {
         pendingRequest.current = { id: createRequestId(), text, shareKey }
       }
-      return messengerApi.send(conversation.id, { client_id: pendingRequest.current.id, text, share })
+      const use = (id: string) => selectedAgents.length > 0 && allowedConnections.includes(id)
+      return messengerApi.send(conversation.id, { client_id: pendingRequest.current.id, text, share, agent_ids: selectedAgents,
+        browser_client_id: use('browser') ? browserClientId : undefined,
+        data_client_id: use('data') ? dataClientId : undefined,
+        local_file_client_id: use('files') ? localFileClientId : undefined,
+        custom_client_id: use('custom') ? customClientId : undefined,
+        private_data_catalog: use('data') && dataClientId ? await readPrivateDataCatalog(client) : undefined,
+      })
     },
     onSuccess: row => {
       const sentText = pendingRequest.current?.text
@@ -251,6 +274,8 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
       pendingRequest.current = null
       followLatest.current = true
       setSharing(false)
+      setSelectedAgents([])
+      setAllowedConnections([])
       setHistory(previous => [...previous, row])
       if (!live) {
         void client.invalidateQueries({ queryKey })
@@ -294,7 +319,12 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
   return <section className='flex h-full min-h-0 min-w-0 flex-col'>
     <header className='flex h-12 min-w-0 shrink-0 items-center justify-between gap-2 border-b px-4'>
       <div className='min-w-0 truncate font-medium' title={conversation.name}>{conversation.name}</div>
-      {conversation.kind === 'group' && <Button variant='ghost' size='icon-sm' title='群成员' aria-label='群成员' onClick={() => setShowMembers(true)}><UsersRound /></Button>}
+      {conversation.kind === 'group' && <div className='flex shrink-0 items-center gap-1'>
+        <Button variant='ghost' size='icon-sm' title='群技能' aria-label='群技能' onClick={() => setGroupPanel('agents')}><Puzzle /></Button>
+        <Button variant='ghost' size='icon-sm' title='群任务' aria-label='群任务' onClick={() => setGroupPanel('tasks')}><ListTodo /></Button>
+        <Button variant='ghost' size='icon-sm' title='群文件' aria-label='群文件' onClick={() => setGroupPanel('files')}><FolderOpen /></Button>
+        <Button variant='ghost' size='icon-sm' title='群成员' aria-label='群成员' onClick={() => setShowMembers(true)}><UsersRound /></Button>
+      </div>}
     </header>
     <div ref={scrollRoot} className='min-h-0 min-w-0 flex-1' onScrollCapture={event => {
       const target = event.target as HTMLElement
@@ -337,12 +367,20 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
             }
           }} />
         <InputGroupAddon align='block-end' className='justify-between px-1.5 pt-0.5 pb-1.5'>
+          <div className='flex min-w-0 items-center gap-1'>
           <InputGroupButton variant='ghost' size='icon-sm' title='分享资源' aria-label='分享资源' disabled={!canSend || !kinds.length || send.isPending}
             onClick={() => setSharing(true)}><Share2 /></InputGroupButton>
+          {conversation.kind === 'group' && <InputGroupButton variant='ghost' size='icon-sm' title='选择智能体' aria-label='选择智能体' onClick={() => setGroupPanel('picker')}><Bot /></InputGroupButton>}
+          {selectedAgents.length > 0 && <div className='flex min-w-0 flex-wrap gap-1'>{selectedAgents.map(id => <Badge key={id} variant='secondary' asChild><button type='button' title='取消选择' onClick={() => setSelectedAgents(ids => ids.filter(value => value !== id))}>@{groupAgents.data?.items.find(a => a.id === id)?.name ?? id}</button></Badge>)}</div>}
+          </div>
           <InputGroupButton variant='default' size='sm' disabled={!canSend || !text.trim() || send.isPending} onClick={() => send.mutate(undefined)}><Send />发送</InputGroupButton>
         </InputGroupAddon>
       </InputGroup>
     </div>
+    {groupPanel === 'agents' && <GroupSkillManagement groupId={conversation.id} close={() => setGroupPanel(null)} />}
+    {groupPanel === 'tasks' && <GroupTasks groupId={conversation.id} close={() => setGroupPanel(null)} />}
+    {groupPanel === 'files' && <GroupFiles groupId={conversation.id} scope={scope} canReadFiles={canReadFiles} close={() => setGroupPanel(null)} />}
+    {groupPanel === 'picker' && <GroupAgentPicker groupId={conversation.id} selected={selectedAgents} onSelect={setSelectedAgents} connections={connections} allowed={allowedConnections} onAllow={setAllowedConnections} close={() => setGroupPanel(null)} />}
     {showMembers && <GroupMembers scope={scope} conversationId={conversation.id} userId={userId}
       close={() => setShowMembers(false)} onDirect={id => { void onDirect(id) }} />}
     {sharing && <SharePicker scope={scope} kinds={kinds} onSend={share => send.mutate(share)}

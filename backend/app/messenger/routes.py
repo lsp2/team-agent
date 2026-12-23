@@ -22,6 +22,7 @@ from .events import publish
 from .membership import group_cutoffs, lock_memberships, sync_memberships, utc
 from .models import ConversationRead, DepartmentGuest, DirectConversation, Message, ShareSave
 from .shares import options, prepare_share, save_resource
+from app.data_extension.jobs import PrivateDataCatalog
 
 router = APIRouter(prefix="/messenger", tags=["messenger"])
 Actor = Annotated[Principal, Depends(require())]
@@ -46,6 +47,12 @@ class SendInput(Input):
     client_id: UUID
     text: str = Field(default="", max_length=12000)
     share: ShareInput | None = None
+    agent_ids: list[str] = Field(default_factory=list, max_length=8)
+    browser_client_id: UUID | None = None
+    local_file_client_id: UUID | None = None
+    data_client_id: UUID | None = None
+    custom_client_id: UUID | None = None
+    private_data_catalog: PrivateDataCatalog | None = None
 
 
 class ReadInput(Input):
@@ -296,6 +303,11 @@ def send_message(conversation_id: str, payload: SendInput, request: Request, act
                 key = prepare_share(db, request, actor, row, payload.share)
             # Do not hold the group lock during a large object copy; recheck membership before commit.
             require_conversation(db, actor, conversation_id, lock=True)
+            if payload.agent_ids:
+                from .group_agents import enqueue
+                enqueue(db, actor, row, payload.agent_ids, payload.model_dump(mode="json", exclude_none=True, include={
+                    "browser_client_id", "local_file_client_id", "data_client_id", "custom_client_id", "private_data_catalog"}),
+                    token_digest(token_from_request(request)))
             publish(db, actor.tenant_id, "message", conversation_id=conversation_id)
             return message_view(row)
     except Exception:

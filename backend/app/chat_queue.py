@@ -116,9 +116,25 @@ def discard_expired(database):
 
 async def worker(app, monitor):
     database = app.state.db
+    from .messenger.group_worker import claim as claim_group, execute as execute_group
+    prefer_group = False
     while True:
         try:
-            job = await anyio.to_thread.run_sync(claim_job, database)
+            prefer_group = not prefer_group
+            group_job = await anyio.to_thread.run_sync(claim_group, database) if prefer_group else None
+            job = None if group_job else await anyio.to_thread.run_sync(claim_job, database)
+            if job is None and not group_job and not prefer_group:
+                group_job = await anyio.to_thread.run_sync(claim_group, database)
+            if group_job:
+                task_id, tenant_id = group_job
+                monitor.active[tenant_id] += 1
+                try:
+                    await asyncio.gather(asyncio.create_task(execute_group(app.state, task_id)), return_exceptions=True)
+                finally:
+                    monitor.active[tenant_id] -= 1
+                    if not monitor.active[tenant_id]:
+                        del monitor.active[tenant_id]
+                continue
         except Exception:
             logger.exception("Unable to claim a chat job")
             await asyncio.sleep(3)

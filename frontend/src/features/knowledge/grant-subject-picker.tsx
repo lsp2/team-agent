@@ -56,7 +56,7 @@ export function GrantSubjectPicker({ id, libraryId, subjectType, value, disabled
               : results.data.items.length === 0 ? <CommandEmpty>无结果</CommandEmpty>
               : <CommandGroup>
                 {results.data.items.map((subject) => {
-                  const detail = subjectType === 'agent' ? (subject.detail === 'team' ? '团队' : '个人') : subject.detail
+                  const detail = subjectType === 'agent' ? (subject.detail === 'team' ? '团队' : subject.detail === 'private' ? '个人' : subject.detail) : subject.detail
                   return <CommandItem key={subject.id} value={subject.id} onSelect={() => { onChange(subject); close() }}>
                     <span className='flex min-w-0 flex-1 flex-col'>
                       <span className='truncate'>{subject.name}</span>

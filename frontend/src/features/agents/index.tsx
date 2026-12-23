@@ -26,6 +26,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { skillsApi, type HubConflict } from '@/features/skills/api'
 import { agentApi, isTemplate, publicationLabels, type AgentDetail, type AgentInput, type AgentSummary } from './api'
 import { agentPublicationFilterOptions, visibilityGroup } from './list-filters'
+import { GroupAgentsSection } from '@/features/messenger/group-agents'
 import { AgentEditor } from './editor'
 
 type Mode = { kind: 'new'; visibility: 'private' | 'private_template' } |
@@ -47,7 +48,7 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
   const paging = useServerTablePage([group, status, search].join(':'))
   const params = new URLSearchParams({ source: group, q: search, offset: String(paging.offset), limit: String(paging.pageSize) })
   if (status !== 'all') params.set('status', status)
-  const list = useQuery({ queryKey: [...listKey, 'page', params.toString()], queryFn: () => agentApi.page(params) })
+  const list = useQuery({ queryKey: [...listKey, 'page', params.toString()], queryFn: () => agentApi.page(params), enabled: group !== 'group' })
   const rows = list.data?.items ?? []
 
   function saved(result?: AgentDetail) {
@@ -87,8 +88,10 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
         <TabsList aria-label='智能体类型'>
           <TabsTrigger value='private'>个人</TabsTrigger>
           <TabsTrigger value='team'>团队</TabsTrigger>
+          <TabsTrigger value='group'>群聊</TabsTrigger>
         </TabsList>
       </Tabs>
+      {group === 'group' ? <GroupAgentsSection scope={scope} /> : <>
       <div className='flex flex-wrap items-center gap-2'>
         <Input value={search} maxLength={128} onChange={(event) => setSearch(event.target.value)} aria-label='搜索智能体' placeholder='搜索名称或标签' className='h-8 w-44' />
         <TableFilter label='按状态筛选' allLabel='全部状态' options={agentPublicationFilterOptions} value={status} onChange={setStatus} />
@@ -134,6 +137,7 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
         <AgentConfigSheet mode={mode} scope={scope} canWrite={canWrite}
           tagOptions={(list.data?.items ?? []).flatMap((row) => row.tags)} onClose={() => setMode(null)} onSaved={saved} />
       )}
+      </>}
     </section>
   )
 }
