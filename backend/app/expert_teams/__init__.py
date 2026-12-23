@@ -36,7 +36,6 @@ class TeamInput(Payload):
     description: str = Field(default="", max_length=4096)
     tags: list[Reference] = Field(default_factory=list, max_length=100)
     visibility: Literal["private", "tenant"] = "private"
-    concurrency: int = Field(default=1, ge=1, le=100)
     members: list[Reference] = Field(min_length=1, max_length=100)
     status: Literal["draft", "published"] = "published"
 
@@ -44,7 +43,7 @@ class TeamInput(Payload):
     @classmethod
     def drop_legacy_fields(cls, value):
         if isinstance(value, dict):
-            return {key: item for key, item in value.items() if key not in ("category", "badge", "auto_dispatch")}
+            return {key: item for key, item in value.items() if key not in ("category", "badge", "auto_dispatch", "concurrency")}
         return value
 
 

@@ -95,7 +95,7 @@ def prepare(state, board_id, claim_id):
         row = db.scalar(select(Board).where(Board.id == board_id, Board.claim_id == claim_id).with_for_update())
         if row is None or row.state == "paused":
             return None
-        actor, agents, team = authorized_board(db, row)
+        actor, agents, _ = authorized_board(db, row)
         definition, tasks = row.definition, row.steps
         context = context_defaults(db, actor)
         shared = "\n\n".join(f"{label}\n{definition[key]}" for key, label in (
@@ -111,8 +111,7 @@ def prepare(state, board_id, claim_id):
             assignments = [(-1, definition["coordinator_id"], shared + "\n\n分工配置\n" +
                             json.dumps(allocation, ensure_ascii=False))]
         else:
-            team_limit = team.definition.get("concurrency", definition["max_parallel"]) if team else definition["max_parallel"]
-            limit = min(definition["max_parallel"], team_limit)
+            limit = definition["max_parallel"]
             assignments = []
             ready = ready_steps(tasks, ("queued",))
             if not ready and row.phase != "single":

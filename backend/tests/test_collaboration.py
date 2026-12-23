@@ -96,6 +96,10 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
             team_response = api.post("/api/v1/expert-teams", json={"name": "测试专家团", "concurrency": 2, "members": list(agents.values())})
             assert team_response.status_code == 201, team_response.text
             team = team_response.json()["id"]
+            assert "concurrency" not in team_response.json()
+            with app.state.db.session() as db, db.begin():
+                legacy = db.get(Team, team)
+                legacy.definition = {**legacy.definition, "concurrency": 1}
             options = api.get(PATH + "/options").json()
             assert options["teams"][0]["id"] == team
             candidate = next(item for item in options["agents"] if item["id"] == agents["specialist"])

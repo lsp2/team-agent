@@ -17,7 +17,6 @@ import { Button } from '@/components/ui/button'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { Textarea } from '@/components/ui/textarea'
 import { Input } from '@/components/ui/input'
-import { NumberInput } from '@/components/ui/number-input'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { RequiredMark } from '@/components/required-mark'
 import { AgentTagPicker } from '@/features/agents/tag-picker'
@@ -33,7 +32,6 @@ type TeamInput = {
   description: string
   tags: string[]
   visibility: 'private' | 'tenant'
-  concurrency: number
   members: string[]
   status: 'published'
 }
@@ -48,7 +46,7 @@ const path = '/expert-teams'
 const visibilityLabels = { private: '个人', tenant: '团队' }
 const blank: TeamInput = {
   name: '', description: '', tags: [], visibility: 'private', status: 'published',
-  concurrency: 1, members: [],
+  members: [],
 }
 
 export function ExpertTeamsPage({ scope, canWrite }: {
@@ -123,7 +121,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
         <Table aria-label='专家团列表'>
           <TableHeader><TableRow>
             <TableHead>名称</TableHead><TableHead>创建者</TableHead><TableHead>可见性</TableHead><TableHead>状态</TableHead>
-            <TableHead>标签</TableHead><TableHead>成员专家</TableHead><TableHead>最大并发成员数</TableHead><TableHead className='text-right'>操作</TableHead>
+            <TableHead>标签</TableHead><TableHead>成员专家</TableHead><TableHead className='text-right'>操作</TableHead>
           </TableRow></TableHeader>
           <TableBody>
             {rows.map((team) => (
@@ -139,9 +137,6 @@ export function ExpertTeamsPage({ scope, canWrite }: {
                   : <StatusBadge tone={publicationTones[team.status]}>{publicationLabels[team.status]}</StatusBadge>}</TableCell>
                 <TableCell>{team.tags.length ? <div className='flex flex-wrap gap-1'>{team.tags.map((tag) => <Badge key={tag} variant='outline'>{tag}</Badge>)}</div> : <span className='text-muted-foreground'>—</span>}</TableCell>
                 <TableCell>{team.members.length} 位专家</TableCell>
-                <TableCell className='text-sm text-muted-foreground'>
-                  {team.concurrency}
-                </TableCell>
                 <TableCell className='text-right'>
                   <TableRowActions name={team.name} configure={() => setSelected(team)}
                     actions={[
@@ -201,7 +196,7 @@ function TeamForm({ team, experts, tagOptions, loadingExperts, expertsError, ret
 }) {
   const [input, setInput] = useState<TeamInput>(() => team ? {
     name: team.name, description: team.description,
-    tags: team.tags, visibility: sharing ? 'tenant' : team.visibility, concurrency: team.concurrency,
+    tags: team.tags, visibility: sharing ? 'tenant' : team.visibility,
     status: 'published',
     members: team.members,
   } : blank)
@@ -210,7 +205,6 @@ function TeamForm({ team, experts, tagOptions, loadingExperts, expertsError, ret
   const eligibleIds = new Set(eligible.map((agent) => agent.id))
   const unavailable = input.members.filter((id) => !eligibleIds.has(id))
   const validName = Boolean(input.name.trim())
-  const validConcurrency = Number.isInteger(input.concurrency) && input.concurrency >= 1 && input.concurrency <= 100
 
   function update<K extends keyof TeamInput>(key: K, value: TeamInput[K]) {
     setInput((current) => ({ ...current, [key]: value }))
@@ -218,7 +212,7 @@ function TeamForm({ team, experts, tagOptions, loadingExperts, expertsError, ret
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (validName && validConcurrency && input.members.length && !unavailable.length && !loadingExperts && !readOnly && !busy) onSave({ ...input, name: input.name.trim() })
+    if (validName && input.members.length && !unavailable.length && !loadingExperts && !readOnly && !busy) onSave({ ...input, name: input.name.trim() })
   }
 
   return (
@@ -236,12 +230,6 @@ function TeamForm({ team, experts, tagOptions, loadingExperts, expertsError, ret
           <FieldLabel htmlFor={formId + '-description'}>描述</FieldLabel>
           <Textarea id={formId + '-description'} rows={3} maxLength={4096} value={input.description} onChange={(event) => update('description', event.target.value)} />
         </Field>
-        <Field className='min-w-0 gap-1.5'>
-          <FieldLabel htmlFor={formId + '-concurrency'} className='gap-0'>最大并发成员数<RequiredMark /></FieldLabel>
-          <NumberInput id={formId + '-concurrency'} name='concurrency' min={1} max={100} step={1} smallStep={1}
-            snapOnStep format={{ maximumFractionDigits: 0 }} required value={input.concurrency || null}
-            disabled={readOnly || busy} onValueChange={(value) => update('concurrency', value ?? 0)} />
-        </Field>
         <div className='min-w-0 sm:col-span-2'>
           <AgentMemberPicker id={formId + '-members'} label='成员专家' agents={experts} eligible={eligible}
             value={input.members} onChange={(members) => update('members', members)}
@@ -253,7 +241,7 @@ function TeamForm({ team, experts, tagOptions, loadingExperts, expertsError, ret
     </ScrollArea>
     <SheetFooter className='shrink-0 flex-row flex-wrap justify-end border-t'>
       <Button type='button' variant='outline' disabled={busy} onClick={onClose}>{readOnly ? '关闭' : '取消'}</Button>
-      {!readOnly && <Button type='submit' form={formId} disabled={busy || unavailable.length > 0 || loadingExperts || input.members.length === 0 || !validName || !validConcurrency}>{busy ? '正在保存…' : sharing ? '发布团队版' : team?.status === 'draft' ? '发布个人版' : '保存'}</Button>}
+      {!readOnly && <Button type='submit' form={formId} disabled={busy || unavailable.length > 0 || loadingExperts || input.members.length === 0 || !validName}>{busy ? '正在保存…' : sharing ? '发布团队版' : team?.status === 'draft' ? '发布个人版' : '保存'}</Button>}
     </SheetFooter>
     </>
   )

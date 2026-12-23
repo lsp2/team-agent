@@ -109,7 +109,8 @@ def test_team_accepts_only_published_visible_members_and_valid_fields(client):
                                              visibility="tenant")).status_code == 422
     assert api.post(TEAMS, json=team_payload("draft member", [draft["id"]])).status_code == 422
     assert api.post(TEAMS, json=team_payload("duplicate", [team_visible["id"], team_visible["id"]])).status_code == 422
-    assert api.post(TEAMS, json=team_payload("invalid concurrency", [team_visible["id"]], concurrency=0)).status_code == 422
+    legacy = api.post(TEAMS, json=team_payload("legacy concurrency", [team_visible["id"]], concurrency=0))
+    assert legacy.status_code == 201 and "concurrency" not in legacy.json()
     assert api.post(TEAMS, json=team_payload("unknown field", [team_visible["id"]], ignored=True)).status_code == 422
     assert api.post(TEAMS, json=team_payload("no members", [])).status_code == 422
 

@@ -215,7 +215,6 @@ def read_approval(approval_id: str, request: Request,
                 result["details"] = {
                     "可见范围": ["个人" if definition["visibility"] == "private" else "团队"],
                     "成员专家": names(AgentRecord, definition["members"]),
-                    "最大并发成员数": [str(definition["concurrency"])],
                 }
         else:
             target = db.get(Library, row.target_id)
