@@ -8,6 +8,7 @@ from uuid import uuid4
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.messenger.membership import lock_memberships, sync_memberships
 from .models import BrowserPublishDefault, Department, LoginSession, Role, RoleRevision, Tenant, User
 
 
@@ -90,6 +91,7 @@ def create_tenant(
 
 
 def create_user(db: Session, tenant_id: str, username: str, display_name: str, password: str, role: str, department_id: str | None = None) -> User:
+    lock_memberships(db, tenant_id)
     username = normalize_username(username)
     if not username or len(username) > 254 or not display_name.strip() or len(display_name) > 128:
         raise ValueError("用户名或显示名长度无效")
@@ -109,6 +111,7 @@ def create_user(db: Session, tenant_id: str, username: str, display_name: str, p
     )
     db.add(user)
     db.flush()
+    sync_memberships(db, tenant_id, [user.id])
     return user
 
 

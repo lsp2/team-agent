@@ -20,6 +20,7 @@ export type Conversation = {
   kind: 'group' | 'direct'
   name: string
   manager_id?: string
+  joined_at?: string
   peer_id?: string
   active?: boolean
   unread: number
@@ -62,7 +63,7 @@ export const messengerApi = {
   addMember: (id: string, user_id: string) => request<void>(conversationPath(id) + '/members', post({ user_id })),
   removeMember: (id: string, userId: string) => request<void>(conversationPath(id) + '/members/' + encodeURIComponent(userId), { method: 'DELETE' }),
   messages: (id: string, before?: number, signal?: AbortSignal) =>
-    request<MessagePage>(conversationPath(id) + '/messages' + (before ? '?before=' + before : ''), { signal }),
+    request<MessagePage>(conversationPath(id) + '/messages?' + new URLSearchParams({ limit: '20', ...(before ? { before: String(before) } : {}) }), { signal }),
   send: (id: string, data: { client_id: string; text: string; share?: ShareSelection }) =>
     request<ChatMessage>(conversationPath(id) + '/messages', post(data)),
   read: (id: string, message_id: number) => request<void>(conversationPath(id) + '/read', post({ message_id })),

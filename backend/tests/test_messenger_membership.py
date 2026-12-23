@@ -1,0 +1,100 @@
+from contextlib import contextmanager
+from types import SimpleNamespace
+from uuid import uuid4
+
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.db import Base
+from app.identity import Principal, get_principal
+from app.identity.models import Department, Tenant
+from app.identity.service import create_tenant, create_user
+from app.messenger.membership import sync_memberships
+from app.messenger.models import Message
+from app.messenger.routes import router
+
+
+def test_group_history_starts_at_membership_and_paginates(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'messenger.db'}")
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(engine, expire_on_commit=False)
+
+    @contextmanager
+    def session():
+        with sessions() as db:
+            yield db
+
+    app = FastAPI()
+    app.state.db = SimpleNamespace(available=True, session=session)
+    app.include_router(router, prefix="/api/v1")
+    with sessions.begin() as db:
+        create_tenant(db, "workspace", "Workspace")
+        from sqlalchemy import select
+        root = db.scalar(select(Department).where(Department.tenant_id == "workspace"))
+        admin = create_user(db, "workspace", "admin", "Admin", "password123", "admin", root.id)
+        root.manager_user_id = admin.id
+        one = Department(id=uuid4().hex, tenant_id="workspace", name="One", code="one", parent_id=root.id)
+        two = Department(id=uuid4().hex, tenant_id="workspace", name="Two", code="two", parent_id=root.id)
+        db.add_all([one, two])
+        db.flush()
+        old = Message(tenant_id="workspace", conversation_id="group:" + root.id, sender_id=admin.id,
+                      sender_name="Admin", client_id=str(uuid4()), text="old", share_kind="file", share_name="old.txt")
+        db.add(old)
+        db.flush()
+        old_id = old.id
+        member = create_user(db, "workspace", "member", "Member", "password123", "owner", one.id)
+        guest = create_user(db, "workspace", "guest", "Guest", "password123", "owner", two.id)
+        one.manager_user_id = admin.id
+        sync_memberships(db, "workspace")
+        root_id, one_id, two_id = root.id, one.id, two.id
+        admin_id, member_id, guest_id = admin.id, member.id, guest.id
+
+    def principal(request: Request):
+        return Principal(tenant_id="workspace", user_id=request.headers.get("x-test-user", admin_id),
+                         role="admin", display_name="Test", session_id="fixture", permissions=frozenset({"*"}))
+
+    app.dependency_overrides[get_principal] = principal
+    base = "/api/v1/messenger"
+    root_path = base + "/conversations/group:" + root_id
+    one_path = base + "/conversations/group:" + one_id
+    member_headers = {"x-test-user": member_id}
+    guest_headers = {"x-test-user": guest_id}
+    try:
+        with TestClient(app) as api:
+            listing = api.get(base + "/conversations", headers=member_headers).json()
+            assert listing["unread"] == 0
+            assert listing["items"][0]["last"] is None
+            assert api.get(root_path + "/messages", headers=member_headers).json()["items"] == []
+            assert api.post(base + f"/messages/{old_id}/save", json={}, headers=member_headers).status_code == 404
+            for index in range(25):
+                response = api.post(root_path + "/messages", json={"client_id": str(uuid4()), "text": str(index)})
+                assert response.status_code == 201, response.text
+            page = api.get(root_path + "/messages", headers=member_headers).json()
+            assert [item["text"] for item in page["items"]] == [str(index) for index in range(5, 25)]
+            older = api.get(root_path + "/messages", params={"before": page["before"]}, headers=member_headers).json()
+            assert [item["text"] for item in older["items"]] == [str(index) for index in range(5)]
+            assert older["before"] is None
+            listing = api.get(base + "/conversations", headers=member_headers).json()
+            assert listing["unread"] == 25
+
+            assert api.post(one_path + "/messages", json={"client_id": str(uuid4()), "text": "before invite"}).status_code == 201
+            assert api.post(one_path + "/members", json={"user_id": guest_id}).status_code == 204
+            assert api.get(one_path + "/messages", headers=guest_headers).json()["items"] == []
+            assert api.post(one_path + "/messages", json={"client_id": str(uuid4()), "text": "during invite"}).status_code == 201
+            assert len(api.get(one_path + "/messages", headers=guest_headers).json()["items"]) == 1
+            assert api.delete(one_path + "/members/" + guest_id).status_code == 204
+            assert api.get(one_path + "/messages", headers=guest_headers).status_code == 404
+            assert api.post(one_path + "/members", json={"user_id": guest_id}).status_code == 204
+            assert api.get(one_path + "/messages", headers=guest_headers).json()["items"] == []
+
+            with sessions.begin() as db:
+                from app.identity.models import User
+                current = db.get(User, member_id)
+                current.department_id = two_id
+                sync_memberships(db, "workspace", [member_id])
+            assert api.get(one_path + "/messages", headers=member_headers).status_code == 404
+            assert api.get(root_path + "/messages", headers=member_headers).json()["items"] == page["items"]
+    finally:
+        engine.dispose()

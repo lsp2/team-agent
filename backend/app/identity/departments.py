@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 
 from .audit import record
 from app.messenger.events import publish as publish_messenger
+from app.messenger.membership import lock_memberships, sync_memberships
 from .governance import manages_identity
 from .http import DatabaseSession, Principal, require
 from .models import Department, User
@@ -133,6 +134,7 @@ def manager_options(actor: DirectoryPrincipal, db: DatabaseSession,
 @router.post("", response_model=DepartmentView, status_code=201)
 def create_department(payload: DepartmentFields, request: Request,
                       actor: MutationPrincipal, db: DatabaseSession):
+    lock_memberships(db, actor.tenant_id)
     name = normalized_name(payload.name)
     if payload.parent_id is None:
         raise HTTPException(422, "新部门必须选择上级部门")
@@ -154,6 +156,7 @@ def create_department(payload: DepartmentFields, request: Request,
                target_id=row.id, target_name=name,
                changes={"parent_id": row.parent_id, "code": row.code, "manager_user_id": row.manager_user_id})
         result = next(item for item in make_views(db, rows_for(db, actor.tenant_id), actor.tenant_id) if item.id == row.id)
+        sync_memberships(db, actor.tenant_id, [row.manager_user_id])
         publish_messenger(db, actor.tenant_id, "membership")
         db.commit()
         return result
@@ -165,6 +168,7 @@ def create_department(payload: DepartmentFields, request: Request,
 @router.patch("/{department_id}", response_model=DepartmentView)
 def update_department(department_id: str, payload: DepartmentEdit, request: Request,
                       actor: MutationPrincipal, db: DatabaseSession):
+    lock_memberships(db, actor.tenant_id)
     row = db.scalar(select(Department).where(
         Department.tenant_id == actor.tenant_id, Department.id == department_id,
     ).with_for_update())
@@ -206,6 +210,8 @@ def update_department(department_id: str, payload: DepartmentEdit, request: Requ
            target_id=row.id, target_name=row.name, changes={"from": old, "to": {
                "name": row.name, "code": row.code, "parent_id": row.parent_id, "manager_user_id": row.manager_user_id}})
     result = next(item for item in make_views(db, rows_for(db, actor.tenant_id), actor.tenant_id) if item.id == row.id)
+    if old["parent_id"] != row.parent_id or old["manager_user_id"] != row.manager_user_id:
+        sync_memberships(db, actor.tenant_id)
     publish_messenger(db, actor.tenant_id, "membership")
     db.commit()
     return result
@@ -214,6 +220,7 @@ def update_department(department_id: str, payload: DepartmentEdit, request: Requ
 @router.delete("/{department_id}", status_code=204)
 def delete_department(department_id: str, request: Request, actor: UserStatusPrincipal,
                       db: DatabaseSession):
+    lock_memberships(db, actor.tenant_id)
     row = db.scalar(select(Department).where(
         Department.tenant_id == actor.tenant_id, Department.id == department_id,
     ))
@@ -232,5 +239,6 @@ def delete_department(department_id: str, request: Request, actor: UserStatusPri
     record(db, request, action="department.delete", kind="删除", target_type="department",
            target_id=row.id, target_name=row.name, changes={"parent_id": row.parent_id, "code": row.code})
     db.delete(row)
+    sync_memberships(db, actor.tenant_id)
     publish_messenger(db, actor.tenant_id, "membership")
     db.commit()

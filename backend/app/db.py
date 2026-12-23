@@ -64,7 +64,11 @@ class Database:
             with engine.begin() as connection:
                 if engine.dialect.name == "postgresql":
                     connection.exec_driver_sql("SELECT pg_advisory_xact_lock(7305173)")
+                new_group_memberships = not inspect(connection).has_table("messenger_group_memberships")
                 Base.metadata.create_all(connection)
+                if inspect(connection).has_table("messenger_messages"):
+                    connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_messenger_conversation_time "
+                                               "ON messenger_messages (tenant_id, conversation_id, created_at, id)")
                 if inspect(connection).has_table("skills") and not any(
                     column["name"] == "copied_from" for column in inspect(connection).get_columns("skills")
                 ):
@@ -164,6 +168,13 @@ class Database:
                             department_name=initial_department_name, department_code=initial_department_code,
                         )
                         session.flush()
+                    if inspect(connection).has_table("messenger_group_memberships"):
+                        from app.identity.models import Tenant
+                        from app.messenger.membership import sync_memberships
+                        from app.messenger.models import GroupMembership
+                        if new_group_memberships or session.scalar(select(GroupMembership.user_id).limit(1)) is None:
+                            for tenant_id in session.scalars(select(Tenant.id)).all():
+                                sync_memberships(session, tenant_id, legacy=True)
                     if inspect(connection).has_table("skills") and inspect(connection).has_table("identity_tenants"):
                         sync_builtin_skills(session)
                         session.flush()

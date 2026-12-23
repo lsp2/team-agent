@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Download, File, MessageCircle, Plus, Send, Share2, UsersRound } from 'lucide-react'
+import { Check, Download, File, Loader2, MessageCircle, Plus, Send, Share2, UsersRound } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { FloatingChat } from '@/components/floating-chat'
@@ -71,8 +71,8 @@ export function Messenger(props: Props) {
   }
   return <FloatingChat title='消息' count={conversations.data?.unread ?? 0} width={960} height={640}
     open={open} onOpenChange={setOpen} scrollable={false} clickThrough bodyClassName="-mx-3 -mb-3 -mt-2">
-    <MessengerWorkspace {...props} live={live} items={items} active={active} error={conversations.error?.message}
-      loading={conversations.isPending} select={setSelected} onDirect={selectDirect} />
+    {open && <MessengerWorkspace {...props} live={live} items={items} active={active} error={conversations.error?.message}
+      loading={conversations.isPending} select={setSelected} onDirect={selectDirect} />}
   </FloatingChat>
 }
 
@@ -134,7 +134,7 @@ function MessengerWorkspace({ items, active, error, loading, select, onDirect, .
       </ResizablePanel>
       <ResizableHandle aria-label='调整会话列表宽度' className='shrink-0 hover:bg-primary/40 focus-visible:bg-primary/40' />
       <ResizablePanel id='messenger-content' minSize='52%' className='min-h-0 min-w-0'>
-        {active ? <ConversationPanel key={active.id} {...props} conversation={active} onDirect={onDirect} />
+        {active ? <ConversationPanel key={active.id + (active.joined_at ?? "")} {...props} conversation={active} onDirect={onDirect} />
           : <Empty><EmptyHeader><EmptyMedia variant='icon'><MessageCircle /></EmptyMedia><EmptyTitle>暂无会话</EmptyTitle></EmptyHeader></Empty>}
       </ResizablePanel>
     </ResizablePanelGroup>
@@ -161,12 +161,13 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
   const [history, setHistory] = useState<ChatMessage[]>([])
   const [before, setBefore] = useState<number | null | undefined>(undefined)
   const [loadingOlder, setLoadingOlder] = useState(false)
+  const olderRequest = useRef(false)
   const scrollRoot = useRef<HTMLDivElement>(null)
   const lastRead = useRef(0)
   const followLatest = useRef(true)
   const pendingRequest = useRef<{ id: string; text: string; shareKey: string } | null>(null)
   const prevScroll = useRef<{ top: number; height: number } | null>(null)
-  const queryKey = ['messenger', 'messages', scope, conversation.id]
+  const queryKey = ['messenger', 'messages', scope, conversation.id, conversation.joined_at ?? 'direct']
   const messages = useQuery({
     // Preserve the in-flight request for this conversation across StrictMode remounts and rapid switches.
     queryKey, queryFn: () => messengerApi.messages(conversation.id),
@@ -211,20 +212,30 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
   }, [latest, client, conversation.id, scope, live])
 
   async function loadOlder() {
-    if (!nextBefore || loadingOlder) return
+    if (!nextBefore || olderRequest.current) return
+    olderRequest.current = true
     setLoadingOlder(true)
+    const started = performance.now()
     const viewport = scrollRoot.current?.querySelector<HTMLElement>('[data-slot=scroll-area-viewport]')
     try {
       const page = await messengerApi.messages(conversation.id, nextBefore)
+      await new Promise(resolve => window.setTimeout(resolve, Math.max(0, 200 - (performance.now() - started))))
       if (viewport) prevScroll.current = { top: viewport.scrollTop, height: viewport.scrollHeight }
       setHistory(previous => [...page.items, ...previous])
       setBefore(page.before)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '读取历史消息失败')
     } finally {
+      olderRequest.current = false
       setLoadingOlder(false)
     }
   }
+
+  // Short message pages may not overflow the viewport at first.
+  useEffect(() => {
+    const viewport = scrollRoot.current?.querySelector<HTMLElement>('[data-slot=scroll-area-viewport]')
+    if (nextBefore && viewport && viewport.scrollHeight <= viewport.clientHeight + 1) void loadOlder()
+  }, [nextBefore, items.length])
 
   const send = useMutation({
     mutationFn: (share?: ShareSelection) => {
@@ -289,11 +300,16 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
       const target = event.target as HTMLElement
       if (target.getAttribute('data-slot') === 'scroll-area-viewport') {
         followLatest.current = target.scrollHeight - target.scrollTop - target.clientHeight < 80
+        if (target.scrollTop <= 24 && !followLatest.current) void loadOlder()
       }
     }}>
-      <ScrollArea className='h-full min-h-0 min-w-0' viewportClassName='px-4 py-3'>
+      <ScrollArea className='h-full min-h-0 min-w-0' viewportClassName='px-4 py-3 [overflow-anchor:none]'>
         {messages.isError && <p className='text-sm text-destructive'>{messages.error.message}</p>}
-        {nextBefore && <div className='pb-3 text-center'><Button variant='ghost' size='sm' disabled={loadingOlder} onClick={() => void loadOlder()}>{loadingOlder ? '正在加载…' : '查看历史消息'}</Button></div>}
+        {(nextBefore || loadingOlder) && <div className='flex h-7 items-center justify-center'>
+          {loadingOlder ? <Loader2 className='size-4 animate-spin text-muted-foreground' role='status' aria-label='正在加载历史消息' />
+            : <Button variant='ghost' size='sm' className='sr-only focus:not-sr-only' onClick={() => void loadOlder()}>加载历史消息</Button>}
+        </div>}
+        {messages.isPending && <div className='flex justify-center py-4'><Loader2 className='size-5 animate-spin text-muted-foreground' role='status' aria-label='正在加载消息' /></div>}
         {!messages.isPending && !items.length && !messages.isError && <p className='py-10 text-center text-sm text-muted-foreground'>暂无消息</p>}
         <MessageGroup>
           {items.map((row, index) => <Fragment key={row.id}>

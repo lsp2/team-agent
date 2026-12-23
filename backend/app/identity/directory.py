@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 
 from .audit import record
 from app.messenger.events import publish as publish_messenger
+from app.messenger.membership import lock_memberships, sync_memberships
 from .governance import ensure_manager, manages_identity
 from .http import DatabaseSession, NewPassword, Principal, principal_in_session, require
 from .models import Department, Role, Tenant, User
@@ -204,6 +205,7 @@ def existing_user(db: DatabaseSession, actor: Principal, user_id: str) -> User:
 @router.patch("/{user_id}", response_model=UserView)
 def edit_user(user_id: str, payload: UserEdit, request: Request, actor: UserStatusPrincipal,
               db: DatabaseSession):
+    lock_memberships(db, actor.tenant_id)
     user = existing_user(db, actor, user_id)
     if payload.enabled is False:
         user = lock_user(db, actor.tenant_id, user_id)
@@ -251,6 +253,8 @@ def edit_user(user_id: str, payload: UserEdit, request: Request, actor: UserStat
             record(db, request, action="user.department", kind="变更", target_type="user", target_id=user.id,
                    target_name=user.username, changes={"from": previous_department, "to": user.department_id})
         result = view(user, role, actor, department_names(db, actor.tenant_id))
+        if previous_department != user.department_id:
+            sync_memberships(db, actor.tenant_id, [user.id])
         if previous_department != user.department_id or previous_status != user.enabled:
             publish_messenger(db, actor.tenant_id, "membership")
         db.commit()
@@ -272,6 +276,7 @@ def reset_user_password(user_id: str, payload: NewPassword, actor: UserStatusPri
 
 @router.delete("/{user_id}", status_code=204)
 def delete_user(user_id: str, request: Request, actor: UserStatusPrincipal, db: DatabaseSession):
+    lock_memberships(db, actor.tenant_id)
     user = lock_user(db, actor.tenant_id, user_id)
     if user is None:
         raise HTTPException(404, "用户不存在")
@@ -287,5 +292,6 @@ def delete_user(user_id: str, request: Request, actor: UserStatusPrincipal, db: 
     user.archived_role = role.slug
     user.role = None
     user.deleted_at = now()
+    sync_memberships(db, actor.tenant_id, [user.id])
     publish_messenger(db, actor.tenant_id, "membership")
     db.commit()
