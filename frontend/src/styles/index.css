@@ -129,12 +129,9 @@
     radial-gradient(ellipse at 100% 0%,
       transparent 39.8%, #eef1f6 40%, transparent 40.3%,
       transparent 56.8%, #f0f2f6 57%, transparent 57.3%,
-      transparent 73.8%, #f3f5f8 74%, transparent 74.3%),
-    radial-gradient(ellipse at 0% 100%,
-      transparent 49.7%, #f1f3f7 50%, transparent 50.3%,
-      transparent 72.7%, #f4f5f8 73%, transparent 73.3%);
-  background-size: 34rem 23rem, 27rem 19rem;
-  background-position: top right, bottom left;
+      transparent 73.8%, #f3f5f8 74%, transparent 74.3%);
+  background-size: 34rem 23rem;
+  background-position: top right;
   background-repeat: no-repeat;
 }
 
