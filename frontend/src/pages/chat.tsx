@@ -652,8 +652,9 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
         </section>
       ) : undefined}
     >
-      <section aria-label='智能体对话' className='flex h-full min-h-0 min-w-0 flex-col'>
-        <div className='flex min-h-14 shrink-0 items-center justify-between gap-3 border-b px-4 py-2'>
+      <section aria-label='智能体对话' className={'flex h-full min-h-0 min-w-0 flex-col bg-background ' +
+        (sessionId ? 'chat-conversation-backdrop' : 'chat-new-backdrop')}>
+        <div className='flex min-h-14 shrink-0 items-center justify-between gap-3 border-b bg-background px-4 py-2'>
           <div className='flex min-w-0 items-center gap-1'>
             <Button type='button' size='icon' variant='ghost' aria-label={showSessions ? '收起会话列表' : '打开会话列表'}
               title={showSessions ? '收起会话列表' : '打开会话列表'} aria-expanded={showSessions} aria-controls={showSessions ? 'chat-session-list' : undefined}
