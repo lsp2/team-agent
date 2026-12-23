@@ -102,19 +102,19 @@
 .chat-new-backdrop {
   background-image:
     radial-gradient(ellipse 53% 66% at 100% 0%,
-      transparent 76%, rgba(113, 146, 190, 0.12) 76.2%, transparent 76.6%,
-      transparent 93%, rgba(113, 146, 190, 0.08) 93.2%, transparent 93.6%),
+      transparent 76%, rgba(113, 138, 186, 0.08) 76.2%, transparent 76.6%,
+      transparent 93%, rgba(113, 138, 186, 0.05) 93.2%, transparent 93.6%),
     radial-gradient(ellipse at 0% 0%, #fff 0%, rgba(255, 255, 255, 0.75) 18%, transparent 48%),
-    radial-gradient(ellipse at 18% 26%, #edf3ff 0%, transparent 49%),
-    radial-gradient(ellipse at 98% 36%, #e7f5f2 0%, transparent 46%),
-    radial-gradient(ellipse at 45% 83%, #f1effb 0%, transparent 43%),
+    radial-gradient(ellipse at 18% 26%, #eef2fa 0%, transparent 49%),
+    radial-gradient(ellipse at 98% 36%, #f0f3f9 0%, transparent 46%),
+    radial-gradient(ellipse at 45% 83%, #f5f4fa 0%, transparent 43%),
     linear-gradient(180deg, #fcfdff 0%, #fff 78%);
 }
 
 .chat-conversation-backdrop {
   background-image:
     radial-gradient(ellipse 40% 42% at 0% 0%, #f0f5fd 0%, transparent 100%),
-    radial-gradient(ellipse 33% 43% at 100% 0%, #f1f8f6 0%, transparent 100%);
+    radial-gradient(ellipse 33% 43% at 100% 0%, #f5f7fb 0%, transparent 100%);
 }
 
 .dark .chat-new-backdrop,
