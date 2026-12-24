@@ -8,7 +8,7 @@ import { matchNames } from './skill-match'
 
 const groups = [
   { visibility: 'private', label: '个人' },
-  { visibility: 'team', label: '团队' },
+  { visibility: 'team', label: '平台' },
 ] as const
 
 export function ChatAgentPicker({ agents, value, unavailableName, loading, disabled, onOpen, onSelect }: {
@@ -35,7 +35,7 @@ export function ChatAgentPicker({ agents, value, unavailableName, loading, disab
 
   return (
     <CommandDialog open={open && !disabled && !loading} onOpenChange={changeOpen}
-      title='选择智能体' description='按名称搜索个人或团队智能体' className='sm:max-w-sm'
+      title='选择智能体' description='按名称搜索个人或平台智能体' className='sm:max-w-sm'
       trigger={
         <Button type='button' variant='ghost' disabled={disabled || loading}
           aria-label={active || unavailableName ? '选择智能体，当前为 ' + label : '选择智能体'}

@@ -64,7 +64,7 @@ def require_manager(db, principal, item, *, submitter=False):
         return
     if submitter and item.owner_id == principal.user_id and principal.allows("agents.share"):
         return
-    raise HTTPException(403, "没有团队经验审核权限")
+    raise HTTPException(403, "没有平台经验审核权限")
 
 
 def experience_agent(db, principal, item):
@@ -85,11 +85,17 @@ def target(db, principal, payload, *, team=False, allow_group=False):
     else:
         agent = get_agent(db, principal, payload.agent_id)
     if team and agent.visibility != "team":
-        raise HTTPException(422, "团队经验须绑定已发布的团队智能体")
+        raise HTTPException(422, "平台经验须绑定已发布的平台智能体")
     direction = db.get(Direction, payload.direction_id) if payload.direction_id else None
     if payload.direction_id and (not direction or direction.tenant_id != principal.tenant_id):
         raise HTTPException(404, "学习方向不存在")
     return agent, direction
+
+
+def display_source(source):
+    if source and source.get("kind") == "release" and source.get("name") == "团队发布申请":
+        return {**source, "name": "平台发布申请"}
+    return source
 
 
 def experience_view(item, revision, principal, *, review=False, agent_name=None, group_editable=False):
@@ -101,7 +107,7 @@ def experience_view(item, revision, principal, *, review=False, agent_name=None,
             "enabled": item.enabled, "version": item.version, "latest_version": item.latest_version,
             "pending_revision": see_draft and bool(item.draft), "editable": editable,
             "content": item.draft if is_candidate else revision.content if revision else None,
-            "source": item.draft_source if is_candidate else revision.source if revision else None,
+            "source": display_source(item.draft_source if is_candidate else revision.source if revision else None),
             "decision": item.decision if see_draft else None, "updated_at": item.updated_at}
 
 
@@ -172,7 +178,7 @@ def review(id_: str, payload: Decision, request: Request, principal: Writer):
         if payload.action == "approve":
             agent = experience_agent(db, principal, item)
             if item.scope == "team" and agent.visibility != "team":
-                raise HTTPException(409, "团队智能体已不可用")
+                raise HTTPException(409, "平台智能体已不可用")
             source_file(db, principal, item.draft_source or {})
             content = payload.content.model_dump() if payload.content else item.draft
             publish_revision(db, item, content, item.draft_source or {}, principal.user_id)
@@ -194,7 +200,7 @@ def revise(id_: str, payload: Content, request: Request, principal: Writer):
         item = experience(db, principal, id_, lock=True)
         require_manager(db, principal, item, submitter=True)
         if item.scope == "team" and item.version and not principal.allows("approvals.review"):
-            raise HTTPException(403, "没有团队经验编辑权限")
+            raise HTTPException(403, "没有平台经验编辑权限")
         if item.draft and not item.decision:
             raise HTTPException(409, "已有正在审核的版本")
         revision = db.get(Revision, (item.id, item.version)) if item.version else None
@@ -215,15 +221,15 @@ def revise(id_: str, payload: Content, request: Request, principal: Writer):
 @router.post("/experiences/{id_}/team", status_code=201)
 def release_team(id_: str, payload: Release, request: Request, principal: Writer):
     if not principal.allows("agents.share"):
-        raise HTTPException(403, "没有申请发布团队经验的权限")
+        raise HTTPException(403, "没有申请发布平台经验的权限")
     with _db(request).session() as db, db.begin():
         source = experience(db, principal, id_)
         if source.scope != "private" or source.status != "published":
-            raise HTTPException(409, "请从已发布的个人经验创建团队版")
+            raise HTTPException(409, "请从已发布的个人经验创建平台版")
         agent, direction = target(db, principal, payload, team=True)
         # Only the submitter's explicitly approved-for-sharing text crosses the boundary.
         result = candidate(db, principal, agent, direction, payload.content.model_dump(),
-                           {"kind": "release", "name": "团队发布申请", "note": payload.source_note}, scope="team")
+                           {"kind": "release", "name": "平台发布申请", "note": payload.source_note}, scope="team")
         record(db, request, action="evolution.update", kind="变更", target_type="evolution",
                target_id=result.id, target_name=payload.content.title, changes={"source_id": source.id})
         return {"id": result.id}
@@ -263,7 +269,7 @@ def versions(id_: str, request: Request, principal: Reader):
         item = experience(db, principal, id_)
         rows = db.scalars(select(Revision).where(Revision.experience_id == item.id)
                           .order_by(Revision.version.desc()).limit(100))
-        return {"items": [{"version": row.version, "content": row.content, "source": row.source,
+        return {"items": [{"version": row.version, "content": row.content, "source": display_source(row.source),
                            "created_at": row.created_at, "active": row.version == item.version} for row in rows]}
 
 

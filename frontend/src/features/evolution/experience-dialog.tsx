@@ -12,7 +12,7 @@ export type Operation =
   | { type: 'correct' }
   | { type: 'detail' | 'review' | 'revise' | 'release'; row: Experience }
 
-const titles = { correct: '记录人工纠正', detail: '查看经验', review: '审核经验', revise: '提交新版本', release: '发布团队版' }
+const titles = { correct: '记录人工纠正', detail: '查看经验', review: '审核经验', revise: '提交新版本', release: '发布平台版' }
 
 export type Mutate = (path: string, body: unknown, label: string, method?: string) => Promise<boolean>
 
@@ -46,7 +46,7 @@ export function ExperienceDialog({ operation, agents, teamAgents, agentVisibilit
     let ok = false
     if (operation.type === 'correct') ok = await mutate('/corrections', { ...target, content }, '已提交审核')
     if (review) ok = await mutate(base + '/review', { action, content: action === 'approve' ? content : null, note }, '已保存审核结果')
-    if (release) ok = await mutate(base + '/team', { ...target, content, source_note: note }, '已提交团队发布申请')
+    if (release) ok = await mutate(base + '/team', { ...target, content, source_note: note }, '已提交平台发布申请')
     if (operation.type === 'revise') {
       const directlyPublished = row?.scope === 'private' && agentVisibilities.get(row.agent_id) === 'private'
       ok = await mutate(base + '/candidate', content, directlyPublished ? '已更新版本' : '已提交候选版本', 'PUT')
@@ -58,7 +58,7 @@ export function ExperienceDialog({ operation, agents, teamAgents, agentVisibilit
     <DialogContent className='sm:max-w-xl' showCloseButton={!busy}>
       <DialogHeader>
         <DialogTitle>{titles[operation.type]}</DialogTitle>
-        <DialogDescription>{release ? '请核对可共享的正文和证据，团队审核员将看到此表单内容。'
+        <DialogDescription>{release ? '请核对可共享的正文和证据，平台审核员将看到此表单内容。'
           : row?.content.title ?? '记录一个能在后续任务中复用的改进点。'}</DialogDescription>
       </DialogHeader>
       <ScrollArea viewportClassName='!h-auto max-h-[58vh] p-1.5'>
@@ -77,7 +77,7 @@ export function ExperienceDialog({ operation, agents, teamAgents, agentVisibilit
           </DetailList>
         </div> : <form id={form} className='grid gap-4' onSubmit={(event) => { event.preventDefault(); void submit() }}>
           {(operation.type === 'correct' || release) && <>
-            <Picker label={release ? '团队智能体' : '目标智能体'} value={agentId} set={setAgentId}
+            <Picker label={release ? '平台智能体' : '目标智能体'} value={agentId} set={setAgentId}
               items={release ? teamAgents : agents} required disabled={busy} />
             <Picker label='学习方向' value={direction} set={setDirection}
               items={[{ id: 'none', name: '未指定' }, ...directions.map((item) => ({

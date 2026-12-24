@@ -142,7 +142,7 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
       {expTab && <>
         <Input className='h-8 w-44' value={search} type='search' aria-label='搜索经验名称' placeholder='搜索经验名称'
           onChange={(event) => { setSearch(event.target.value); setOffset(0) }} />
-        <TableFilter label='按可见性筛选' allLabel='全部可见性' value={filter} options={{ private: '个人', team: '团队', group: '群聊' }}
+        <TableFilter label='按可见性筛选' allLabel='全部可见性' value={filter} options={{ private: '个人', team: '平台', group: '群聊' }}
           onChange={(value) => { setFilter(value); setOffset(0) }} />
         <TableFilter label='按状态筛选' allLabel='全部状态' value={status} options={statusFilters[tab]}
           onChange={(value) => { setStatus(value); setOffset(0) }} />
@@ -228,7 +228,7 @@ function ExperienceTable({ rows, review, canWrite, canShare, busy, mutate, open,
         ...(canWrite && (review ? Boolean(row.decision) && (row.editable || canShare) : row.editable && !row.pending_revision)
           ? [{ label: review ? '编辑并重新提交' : '提交新版本', run: () => open({ type: 'revise', row }) }] : []),
         ...(!review && canWrite && canShare && row.scope === 'private'
-          ? [{ label: '发布团队版', run: () => open({ type: 'release', row }) }] : []),
+          ? [{ label: '发布平台版', run: () => open({ type: 'release', row }) }] : []),
         ...(!review ? [{ label: '查看调用记录', run: () => openUsage(row) }] : []),
         ...(!review && canWrite && row.editable ? [{ label: '删除', variant: 'destructive' as const, run: () => onDelete(row) }] : []),
       ]

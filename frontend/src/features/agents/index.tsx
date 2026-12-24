@@ -87,7 +87,7 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
       <Tabs value={group} onValueChange={value => { setGroup(value); setStatus('all') }}>
         <TabsList aria-label='智能体类型'>
           <TabsTrigger value='private'>个人</TabsTrigger>
-          <TabsTrigger value='team'>团队</TabsTrigger>
+          <TabsTrigger value='team'>平台</TabsTrigger>
           <TabsTrigger value='group'>群聊</TabsTrigger>
         </TabsList>
       </Tabs>
@@ -118,7 +118,7 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
       )}
       {list.isSuccess && (
         rows.length ? (
-          <CardGrid label={group === 'private' ? '个人智能体' : '团队智能体'}>
+          <CardGrid label={group === 'private' ? '个人智能体' : '平台智能体'}>
             {rows.map((row) => <AgentCard key={row.id} row={row} canWrite={canWrite} canShare={canShare}
               canCreateTeam={canCreateTeam} onOpen={setMode} onRemove={setConfirming} />)}
           </CardGrid>
@@ -130,7 +130,7 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
       {confirming && !confirming.withdraw_approval_id && <DeleteConfirmation
         title={isTemplate(confirming.visibility) ? '删除草稿' : '删除智能体'}
         name={confirming.name}
-        consequence={(confirming.delete_mode === 'approval' ? '管理员通过审核后删除此团队版。' : '删除后无法恢复。') +
+        consequence={(confirming.delete_mode === 'approval' ? '管理员通过审核后删除此平台版。' : '删除后无法恢复。') +
           (isTemplate(confirming.visibility) ? '' : '该智能体的长期记忆也会一并删除。')}
         close={() => setConfirming(undefined)} remove={() => remove(confirming)} />}
       {mode && (
@@ -156,16 +156,16 @@ function AgentCard({ row, canWrite, canShare, canCreateTeam, onOpen, onRemove }:
   const actions = [
     ...(canWrite && template && !row.status ? [{ label: '从草稿创建个人智能体', run: () => onOpen({ kind: 'copy', id: row.id, visibility: 'private' }) }] : []),
     ...(canWrite && (canCreateTeam || canShare) && template && !row.status ? [{
-      label: '从草稿创建团队智能体',
+      label: '从草稿创建平台智能体',
       run: () => onOpen({ kind: 'copy', id: row.id, visibility: 'team', direct: canCreateTeam }),
     }] : []),
     ...(canWrite && !template ? [{ label: '存为草稿', run: () => onOpen({ kind: 'save-template', id: row.id }) }] : []),
     ...(row.can_create_team || row.can_share ? [{
-      label: '发布团队版',
+      label: '发布平台版',
       run: () => onOpen({ kind: 'share', id: row.id, direct: row.can_create_team }),
     }] : []),
     ...(row.can_create_team_template || row.can_request_team_template ? [{
-      label: '发布团队版',
+      label: '发布平台版',
       run: () => onOpen({ kind: 'publish-template', id: row.id, direct: row.can_create_team_template }),
     }] : []),
   ]
@@ -287,15 +287,15 @@ function AgentConfigSheet({ mode, scope, canWrite, tagOptions, onClose, onSaved 
     },
     onSuccess: onSaved,
   })
-  const title = mode.kind === 'share' ? '发布团队智能体' :
-    mode.kind === 'copy' ? mode.visibility === 'team' ? '从草稿创建团队智能体' : '从草稿创建个人智能体' :
-    mode.kind === 'save-template' ? '存为个人草稿' : mode.kind === 'publish-template' ? '发布团队草稿' :
+  const title = mode.kind === 'share' ? '发布平台智能体' :
+    mode.kind === 'copy' ? mode.visibility === 'team' ? '从草稿创建平台智能体' : '从草稿创建个人智能体' :
+    mode.kind === 'save-template' ? '存为个人草稿' : mode.kind === 'publish-template' ? '发布平台草稿' :
     mode.kind === 'new' ? isTemplate(mode.visibility) ? '新建草稿' : '新建智能体' : '配置详情'
   const [trigger] = useState(() => document.activeElement)
   const [conflict, setConflict] = useState<{ blocking: boolean; items: HubConflict[] }>()
   const [pendingSave, setPendingSave] = useState<{ input: AgentInput; version?: number }>()
   const [overwriting, setOverwriting] = useState(false)
-  const description = mode.kind === 'share' || mode.kind === 'publish-template' ? '创建独立的团队副本。' :
+  const description = mode.kind === 'share' || mode.kind === 'publish-template' ? '创建独立的平台副本。' :
     mode.kind === 'copy' ? '基于此草稿配置新智能体。' :
     '配置模型、能力和运行参数。'
   const ready = newAgent || (detail.isSuccess && !reloading)
@@ -377,11 +377,11 @@ function AgentConfigSheet({ mode, scope, canWrite, tagOptions, onClose, onSaved 
         {conflict && <AlertDialog open onOpenChange={(open) => { if (!open && !overwriting) { setConflict(undefined); setPendingSave(undefined) } }}>
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>{conflict.blocking ? '无法共享到团队版' : '覆盖 SkillHub 同名技能'}</AlertDialogTitle>
+              <AlertDialogTitle>{conflict.blocking ? '无法共享到平台版' : '覆盖 SkillHub 同名技能'}</AlertDialogTitle>
               <AlertDialogDescription>
                 {conflict.blocking
                   ? '当前绑定的个人技能存在和 SkillHub 的同名技能，无法共享：'
-                  : '以下个人技能与你在 SkillHub 发布的技能同名，发布团队版将用个人版本覆盖 SkillHub 中的现有技能：'}
+                  : '以下个人技能与你在 SkillHub 发布的技能同名，发布平台版将用个人版本覆盖 SkillHub 中的现有技能：'}
                 {conflict.items.map((item) => item.name).join('、')}
               </AlertDialogDescription>
             </AlertDialogHeader>
@@ -418,8 +418,8 @@ function VersionedEditor({ detail, mode, canWrite, onSave, ...props }: {
     detail={snapshot}
     newVisibility={mode.kind === 'new' ? mode.visibility : mode.kind === 'copy' ? mode.visibility : mode.kind === 'share' ? 'team' :
       mode.kind === 'save-template' ? 'private_template' : mode.kind === 'publish-template' ? 'template' : undefined}
-    submitLabel={mode.kind === 'publish-template' || mode.kind === 'share' ? '发布团队版' :
-      mode.kind === 'copy' ? mode.visibility === 'team' ? '发布团队版' : '创建个人智能体' :
+    submitLabel={mode.kind === 'publish-template' || mode.kind === 'share' ? '发布平台版' :
+      mode.kind === 'copy' ? mode.visibility === 'team' ? '发布平台版' : '创建个人智能体' :
       mode.kind === 'view' && snapshot?.status === 'draft' && snapshot.visibility === 'private' ? '发布个人版' : undefined}
     copying={mode.kind === 'copy'}
     requireProvider={mode.kind === 'new'}

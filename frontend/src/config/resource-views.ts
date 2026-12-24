@@ -10,7 +10,7 @@ const view = (name: string, columns: string[], empty: string): ListView => ({ na
 export const resourceViews: Record<string, ListView[]> = {
   agents: [
     view('个人', ['名称', '创建者', '状态', '创建日期', '最后编辑日期'], '个人智能体目录尚未接入'),
-    view('团队', ['名称', '创建者', '状态', '创建日期', '最后编辑日期'], '团队智能体目录尚未接入'),
+    view('平台', ['名称', '创建者', '状态', '创建日期', '最后编辑日期'], '平台智能体目录尚未接入'),
   ],
   teams: [view('专家团', ['名称', '分类', '成员', '并发上限', '可见性'], '专家团目录尚未接入')],
   skills: [

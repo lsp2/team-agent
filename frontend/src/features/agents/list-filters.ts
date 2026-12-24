@@ -1,6 +1,6 @@
 import type { Visibility } from './api'
 
-export const visibilityOptions = { private: '个人', team: '团队' }
+export const visibilityOptions = { private: '个人', team: '平台' }
 
 export function visibilityGroup(visibility: Visibility): keyof typeof visibilityOptions {
   return visibility === 'team' || visibility === 'template' ? 'team' : 'private'

@@ -340,7 +340,7 @@ class Database:
         connection.execute(update(Approval).where(
             Approval.kind.in_(("agent", "team")), Approval.action == "unshare", Approval.status == "pending",
         ).values(
-            status="withdrawn", note="团队版取消共享已并入删除，请重新提交删除申请。",
+            status="withdrawn", note="平台版取消共享已并入删除，请重新提交删除申请。",
             version=Approval.version + 1, updated_at=datetime.now(timezone.utc),
         ))
         roles = connection.execute(select(Role.tenant_id, Role.slug, Role.permissions).where(or_(*(

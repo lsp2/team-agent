@@ -19,7 +19,7 @@ def lock_selectable_skill_ids(session, principal, references):
 
 
 def hub_conflict(session, skill, owner_id):
-    """返回与个人技能同名的团队技能，同一来源的副本优先。"""
+    """返回与个人技能同名的平台技能，同一来源的副本优先。"""
     same_copy = and_(SkillRecord.owner_id == owner_id, SkillRecord.copied_from == skill.id)
     return session.scalar(select(SkillRecord).where(
         SkillRecord.tenant_id == skill.tenant_id, SkillRecord.visibility == "team",
@@ -96,14 +96,14 @@ def team_skill_ids(session, tenant_id, owner_id, references, *, publish, request
         or_(SkillRecord.visibility == "team", SkillRecord.owner_id == owner_id, SkillRecord.source == "builtin"),
     ).order_by(SkillRecord.id).with_for_update())}
     if rows.keys() != set(references):
-        raise HTTPException(422, "团队版包含当前无法共享的技能")
+        raise HTTPException(422, "平台版包含当前无法共享的技能")
     hub_sources = {skill.copied_from for skill in rows.values() if skill.from_skillhub}
     if hub_sources:
         available = set(session.scalars(select(SkillRecord.id).where(
             SkillRecord.tenant_id == tenant_id, SkillRecord.visibility == "team", SkillRecord.id.in_(hub_sources),
         )))
         if available != hub_sources:
-            raise HTTPException(422, "团队版绑定的部分技能已从 SkillHub 移除，请替换后再发布")
+            raise HTTPException(422, "平台版绑定的部分技能已从 SkillHub 移除，请替换后再发布")
 
     result = []
     pending_names = set()
@@ -119,7 +119,7 @@ def team_skill_ids(session, tenant_id, owner_id, references, *, publish, request
             if check_hub_publish(session, skill, owner_id) is None:
                 name = skill.name.strip().lower()
                 if name in pending_names:
-                    raise HTTPException(409, f"团队版包含多个同名技能「{skill.name}」，请选择其中一个")
+                    raise HTTPException(409, f"平台版包含多个同名技能「{skill.name}」，请选择其中一个")
                 pending_names.add(name)
             result.append(skill.id)
     return list(dict.fromkeys(result))

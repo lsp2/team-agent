@@ -121,13 +121,16 @@ def view(db, row, users=None):
         users = identities_by_id(db, row.tenant_id, [user for user in (row.applicant_id, row.reviewer_id) if user])
     applicant = users.get(row.applicant_id)
     reviewer = users.get(row.reviewer_id)
+    note = row.note
+    if row.status == "withdrawn" and note == "团队版取消共享已并入删除，请重新提交删除申请。":
+        note = "平台版取消共享已并入删除，请重新提交删除申请。"
     return {
         "id": row.id, "kind": row.kind, "target_id": row.target_id, "name": row.name,
         "action": row.action, "status": row.status, "version": row.version,
         "applicant": applicant.username if applicant else None, "reviewer": reviewer.username if reviewer else None,
         "applicant_user": applicant.model_dump() if applicant else None,
         "reviewer_user": reviewer.model_dump() if reviewer else None,
-        "created_at": row.created_at, "updated_at": row.updated_at, "note": row.note,
+        "created_at": row.created_at, "updated_at": row.updated_at, "note": note,
     }
 
 
@@ -194,7 +197,7 @@ def read_approval(approval_id: str, request: Request,
             if target is not None and target.tenant_id == row.tenant_id:
                 result["description"] = target.description
                 result["details"] = {
-                    "可见范围": [{"team": "团队", "template": "团队草稿", "private_template": "个人草稿", "private": "个人"}[target.visibility]],
+                    "可见范围": [{"team": "平台", "template": "平台草稿", "private_template": "个人草稿", "private": "个人"}[target.visibility]],
                 }
                 if row.action == "publish" or permits(actor, REVIEW_PERMISSION):
                     provider_id = target.model.get("provider_id")
@@ -213,7 +216,7 @@ def read_approval(approval_id: str, request: Request,
                 result["description"] = target.definition["description"]
                 definition = target.definition
                 result["details"] = {
-                    "可见范围": ["个人" if definition["visibility"] == "private" else "团队"],
+                    "可见范围": ["个人" if definition["visibility"] == "private" else "平台"],
                     "成员专家": names(AgentRecord, definition["members"]),
                 }
         else:

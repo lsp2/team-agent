@@ -165,7 +165,7 @@ def _members(session, principal, payload):
     if any(request.action == "delete" for request in actions.values()):
         raise HTTPException(422, "不能添加待审核删除的智能体")
     if payload.visibility != "private" and any(row.visibility == "private" for row in rows):
-        raise HTTPException(422, "共享专家团的成员须对团队可见")
+        raise HTTPException(422, "共享专家团的成员须对平台可见")
 
 
 def _check_version(row, version):
@@ -175,7 +175,7 @@ def _check_version(row, version):
 
 def _insert(session, principal, payload, *, request: Request, audit_action: str, direct=False):
     if direct and payload.visibility != "tenant":
-        raise HTTPException(422, "直接创建权限只用于团队版")
+        raise HTTPException(422, "直接创建权限只用于平台版")
     if payload.visibility == "tenant":
         require_permission(principal, "teams.create_team" if direct else "teams.share")
     _members(session, principal, payload)
@@ -326,12 +326,12 @@ def apply_team_decision(session, approval, approved):
                 AgentRecord.visibility == "team", AgentRecord.status == "published",
             )).all())
             if count != len(row.definition["members"]):
-                raise HTTPException(422, "共享专家团的成员须为已发布的团队智能体")
+                raise HTTPException(422, "共享专家团的成员须为已发布的平台智能体")
         row.definition = {**row.definition, "status": "published" if approved else "rejected"}
     elif approval.action == "delete":
         if approved:
             session.delete(row)
         return
     else:
-        raise HTTPException(409, "团队版取消共享已并入删除，请重新提交删除申请")
+        raise HTTPException(409, "平台版取消共享已并入删除，请重新提交删除申请")
     row.version += 1

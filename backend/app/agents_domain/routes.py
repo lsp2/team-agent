@@ -287,7 +287,7 @@ def _insert(session, principal, values, payload, *, request: Request, audit_acti
 
     validate_bindings(session, row.tenant_id, row.capabilities)
     if direct and row.visibility not in sharing_permissions:
-        raise HTTPException(422, "直接创建权限只用于团队版")
+        raise HTTPException(422, "直接创建权限只用于平台版")
     if row.visibility == "private_template":
         row.status = "draft"
     elif row.visibility in sharing_permissions:
@@ -483,7 +483,7 @@ def publish_team_template(agent_id: str, request: Request, payload: PublishTempl
         lock_sharing(session, principal.tenant_id)
         source = _record(session, principal, agent_id, lock=True)
         if source.visibility != "private_template" or source.owner_id != principal.user_id:
-            raise HTTPException(409, "只能从自己的个人草稿创建团队版")
+            raise HTTPException(409, "只能从自己的个人草稿创建平台版")
         return _copy_agent(session, principal, source, payload, "template", request=request,
                            audit_action="agent.publish_template", direct=payload.direct)
 
@@ -523,5 +523,5 @@ def apply_agent_decision(session, approval, approved, *, request=None):
             session.delete(row)
         return
     else:
-        raise HTTPException(409, "团队版取消共享已并入删除，请重新提交删除申请")
+        raise HTTPException(409, "平台版取消共享已并入删除，请重新提交删除申请")
     row.version += 1

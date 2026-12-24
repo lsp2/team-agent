@@ -43,7 +43,7 @@ type Team = Omit<TeamInput, 'status'> & {
   withdraw_approval_id: string | null
 }
 const path = '/expert-teams'
-const visibilityLabels = { private: '个人', tenant: '团队' }
+const visibilityLabels = { private: '个人', tenant: '平台' }
 const blank: TeamInput = {
   name: '', description: '', tags: [], visibility: 'private', status: 'published',
   members: [],
@@ -141,7 +141,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
                   <TableRowActions name={team.name} configure={() => setSelected(team)}
                     actions={[
                       ...(team.can_create_team || team.can_share ? [{
-                        label: '发布团队版',
+                        label: '发布平台版',
                         run: () => { setTeamCreation(team.can_create_team ? 'direct' : 'request'); setSelected(team) },
                       }] : []),
                     ]}
@@ -157,8 +157,8 @@ export function ExpertTeamsPage({ scope, canWrite }: {
         <Sheet open onOpenChange={(open) => { if (!open) close() }}>
           <SheetContent side='right' className='w-full gap-0 overflow-hidden sm:max-w-3xl' showCloseButton={!mutation.isPending}>
             <SheetHeader className='shrink-0 border-b pe-12'>
-              <SheetTitle>{sharing ? '发布团队专家团' : selected === 'create' ? '新建专家团' : selected.can_edit && canWrite ? '编辑专家团' : '查看专家团'}</SheetTitle>
-              <SheetDescription>{sharing ? '为团队副本配置专家成员及协作方式。' : '配置已发布的专家成员及协作方式。'}</SheetDescription>
+              <SheetTitle>{sharing ? '发布平台专家团' : selected === 'create' ? '新建专家团' : selected.can_edit && canWrite ? '编辑专家团' : '查看专家团'}</SheetTitle>
+              <SheetDescription>{sharing ? '为平台副本配置专家成员及协作方式。' : '配置已发布的专家成员及协作方式。'}</SheetDescription>
             </SheetHeader>
             <TeamForm key={selected === 'create' ? 'create' : selected.id} team={selected === 'create' ? undefined : selected} experts={experts} tagOptions={rows.flatMap((row) => row.tags)}
               loadingExperts={agents.isPending} expertsError={agents.error} retryExperts={() => void agents.refetch()}
@@ -173,7 +173,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
       <TablePagination {...paging} pageCount={tablePageCount(teams.data?.total, paging.pageSize)} pending={teams.isFetching} />
       {confirming && !confirming.withdraw_approval_id && <DeleteConfirmation title='删除专家团' name={confirming.name}
         consequence={confirming.delete_mode === 'approval'
-          ? '管理员通过审核后删除此团队版。' : '成员智能体将保留。'}
+          ? '管理员通过审核后删除此平台版。' : '成员智能体将保留。'}
         close={() => setConfirming(undefined)} remove={() => remove(confirming)} />}
     </section>
   )
@@ -241,7 +241,7 @@ function TeamForm({ team, experts, tagOptions, loadingExperts, expertsError, ret
     </ScrollArea>
     <SheetFooter className='shrink-0 flex-row flex-wrap justify-end border-t'>
       <Button type='button' variant='outline' disabled={busy} onClick={onClose}>{readOnly ? '关闭' : '取消'}</Button>
-      {!readOnly && <Button type='submit' form={formId} disabled={busy || unavailable.length > 0 || loadingExperts || input.members.length === 0 || !validName}>{busy ? '正在保存…' : sharing ? '发布团队版' : team?.status === 'draft' ? '发布个人版' : '保存'}</Button>}
+      {!readOnly && <Button type='submit' form={formId} disabled={busy || unavailable.length > 0 || loadingExperts || input.members.length === 0 || !validName}>{busy ? '正在保存…' : sharing ? '发布平台版' : team?.status === 'draft' ? '发布个人版' : '保存'}</Button>}
     </SheetFooter>
     </>
   )
