@@ -83,6 +83,11 @@ def test_group_history_starts_at_membership_and_paginates(tmp_path):
             assert older["before"] is None
             listing = api.get(base + "/conversations", headers=member_headers).json()
             assert listing["unread"] == 25
+            previous_id, latest_id = [item["id"] for item in page["items"][-2:]]
+            for message_id, unread in ((previous_id, 1), (latest_id, 0), (previous_id, 0)):
+                assert api.post(root_path + "/read", json={"message_id": message_id}, headers=member_headers).status_code == 204
+                listing = api.get(base + "/conversations", headers=member_headers).json()
+                assert listing["items"][0]["unread"] == listing["unread"] == unread
 
             assert api.post(one_path + "/messages", json={"client_id": str(uuid4()), "text": "before invite"}).status_code == 201
             assert api.post(one_path + "/members", json={"user_id": guest_id}).status_code == 204

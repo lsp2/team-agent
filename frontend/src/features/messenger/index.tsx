@@ -23,7 +23,7 @@ import { ChatMessageAction } from '@/features/chat/message-actions'
 import { formatTableDate } from '@/lib/table-date'
 import { GroupMembers, ResourceIcon, SaveFileDialog, SharePicker, UserPicker } from './dialogs'
 import { GroupSkillManagement, GroupAgentPicker, GroupTasks, GroupFiles, useGroupAgents } from './group-agents'
-import { messengerApi, type ChatMessage, type MessagePage, type Conversation, type ResourceKind, type ShareSelection } from './api'
+import { messengerApi, type ChatMessage, type MessagePage, type Conversation, type ConversationList, type ResourceKind, type ShareSelection } from './api'
 
 type Props = {
   scope: string
@@ -52,7 +52,9 @@ export function Messenger(props: Props) {
         const update: { kind: string; conversation_id?: string } = JSON.parse(event.data)
         if (update.kind === 'disconnected') { setLive(false); return }
         if (update.kind === 'ready') setLive(true)
-        invalidate(['messenger', 'conversations', props.scope])
+        void client.invalidateQueries({
+          queryKey: ['messenger', 'conversations', props.scope], exact: true,
+        }, { cancelRefetch: update.kind === 'read' })
         if (['ready', 'resync', 'membership', 'message'].includes(update.kind)) {
           invalidate(['messenger', 'messages', props.scope, ...(update.conversation_id ? [update.conversation_id] : [])])
         }
@@ -69,7 +71,7 @@ export function Messenger(props: Props) {
   const key = ['messenger', 'conversations', props.scope]
   const conversations = useQuery({
     queryKey: key, queryFn: ({ signal }) => messengerApi.conversations(signal),
-    refetchInterval: live ? false : open ? 4000 : 30000, refetchOnWindowFocus: !live, staleTime: 1000,
+    refetchInterval: live ? false : open ? 4000 : 30000, refetchOnWindowFocus: true, staleTime: 1000,
   })
   const items = conversations.data?.items ?? []
   const active = items.find(row => row.id === selected) ?? items[0]
@@ -214,7 +216,7 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
   const [loadingOlder, setLoadingOlder] = useState(false)
   const olderRequest = useRef(false)
   const scrollRoot = useRef<HTMLDivElement>(null)
-  const lastRead = useRef(0)
+  const requestedRead = useRef(0)
   const followLatest = useRef(true)
   const pendingRequest = useRef<{ id: string; text: string; shareKey: string } | null>(null)
   const prevScroll = useRef<{ top: number; height: number } | null>(null)
@@ -259,13 +261,33 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
     }
   }, [latest, history.length])
 
+  const { mutate: markRead } = useMutation({
+    mutationFn: (messageId: number) => messengerApi.read(conversation.id, messageId),
+    retry: 2,
+    onSuccess: async (_, messageId) => {
+      const listKey = ['messenger', 'conversations', scope]
+      // A list request started before the commit can still contain the previous unread count.
+      await client.cancelQueries({ queryKey: listKey, exact: true })
+      client.setQueryData<ConversationList>(listKey, current => {
+        const row = current?.items.find(item => item.id === conversation.id && item.joined_at === conversation.joined_at)
+        if (!current || !row?.unread || row.last_id > messageId) return current
+        return {
+          items: current.items.map(item => item === row ? { ...item, unread: 0 } : item),
+          unread: current.unread - row.unread,
+        }
+      })
+      void client.invalidateQueries({ queryKey: listKey, exact: true }, { cancelRefetch: false })
+    },
+    onError: (_, messageId) => {
+      if (requestedRead.current === messageId) requestedRead.current = 0
+    },
+  })
+
   useEffect(() => {
-    if (!latest || latest <= lastRead.current) return
-    lastRead.current = latest
-    void messengerApi.read(conversation.id, latest).then(() => {
-      if (!live) void client.invalidateQueries({ queryKey: ['messenger', 'conversations', scope] })
-    }).catch(() => { lastRead.current = 0 })
-  }, [latest, client, conversation.id, scope, live])
+    if (!conversation.unread || !latest || latest <= requestedRead.current) return
+    requestedRead.current = latest
+    markRead(latest)
+  }, [conversation.unread, latest, markRead, messages.dataUpdatedAt])
 
   async function loadOlder() {
     if (!nextBefore || olderRequest.current) return

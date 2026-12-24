@@ -28,6 +28,7 @@ export type Conversation = {
   last: ChatMessage | null
   last_id: number
 }
+export type ConversationList = { items: Conversation[]; unread: number }
 export type Member = {
   id: string
   username: string
@@ -58,7 +59,7 @@ const conversationPath = (id: string) => '/conversations/' + encodeURIComponent(
 
 export const messengerApi = {
   groupedAgents: (signal?: AbortSignal) => request<{ groups: {id: string; name: string; items: {id: string; name: string}[]}[] }>('/groups/agents', {signal}),
-  conversations: (signal?: AbortSignal) => request<{ items: Conversation[]; unread: number }>('/conversations', { signal }),
+  conversations: (signal?: AbortSignal) => request<ConversationList>('/conversations', { signal, cache: 'no-store' }),
   users: (query: string, signal?: AbortSignal) => request<{ items: Member[] }>('/users?' + new URLSearchParams({ q: query }), { signal }),
   direct: (user_id: string) => request<{ id: string }>('/direct', post({ user_id })),
   members: (id: string, signal?: AbortSignal) => request<{ items: Member[]; can_manage: boolean }>(conversationPath(id) + '/members', { signal }),
