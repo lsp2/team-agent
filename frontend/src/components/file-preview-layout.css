@@ -1,0 +1,53 @@
+/*
+ * The Office renderers measure clientWidth while rebuilding pages. Reserve the
+ * scrollbar before their first layout so a rebuild cannot alternately add and
+ * remove the scrollbar and resize the document. Chrome 109 supports both
+ * scrollbar-gutter and :has().
+ */
+.agent-file-preview .ofv-viewport:has(> .ofv-office),
+.agent-file-preview .ofv-pptx-viewer {
+  scrollbar-gutter: stable;
+}
+
+/* PDF has its own scroll container. A second outer scroller can change its
+ * available height and width, particularly while pages are being constructed. */
+.agent-file-preview .ofv-viewport:has(> .ofv-pdf-viewer) {
+  overflow: hidden;
+}
+
+.agent-file-preview .ofv-pdf-pages {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  row-gap: 16px;
+  scrollbar-gutter: stable;
+}
+
+.agent-file-preview .ofv-pdf-pages > .ofv-pdf-page-wrapper {
+  flex: 0 0 auto;
+  margin: 0 auto;
+}
+
+/* The normal DOCX renderer uses scaled page frames. The gap must be between
+ * those frames, not between the unscaled, transformed section elements. */
+.agent-file-preview .ofv-docx-document .ofv-docx-wrapper {
+  row-gap: 24px;
+}
+
+.agent-file-preview .ofv-docx-wrapper > .ofv-docx-page-frame {
+  flex: 0 0 auto;
+  margin-block: 0;
+}
+
+/* Some DOCX pages have no authored width. Avoid measuring the width of the
+ * scaled frame as their natural width during the next ResizeObserver pass.
+ * Authored inline widths still take precedence. */
+.agent-file-preview .ofv-docx-page-frame > section.ofv-docx {
+  width: var(--ofv-docx-page-width, 794px);
+}
+
+/* Rich-textbox fallback renders independent article elements, without the
+ * usual page frames. The library gives those articles zero vertical margins. */
+.agent-file-preview .ofv-docx-document > .ofv-docx-textbox-page + .ofv-docx-textbox-page {
+  margin-top: 24px;
+}

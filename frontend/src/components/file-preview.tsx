@@ -1,5 +1,6 @@
 import { imagePlugin, officePlugin, pdfPlugin, textPlugin, type PreviewToolbarRenderContext } from '@open-file-viewer/core'
 import '@open-file-viewer/core/style.css'
+import './file-preview-layout.css'
 import { FileViewer } from '@open-file-viewer/react'
 import { useQuery } from '@tanstack/react-query'
 import { AlertCircle, Download, FileCode2, FileQuestion, Maximize, Minimize, Minus, Plus, RotateCcw, RotateCw, Search } from 'lucide-react'
@@ -162,10 +163,12 @@ function DocumentPreview({ file, downloadUrl }: { file: File; downloadUrl?: stri
           setFailure(false)
         }} />
       ) : (
-        <FileViewer key={attempt} file={file} fileName={file.name} mimeType={file.type} width='100%' height='100%'
-          className='h-full min-h-0 [&.ofv-root]:border-0 [&_.ofv-toolbar]:block [&_.ofv-toolbar]:min-h-0 [&_.ofv-toolbar]:bg-background [&_.ofv-toolbar]:p-1'
-          fit='contain' theme='light' locale='zh-CN' plugins={plugins} toolbar={toolbar}
-          renderToolbar={renderToolbar} onError={onError} onUnsupported={onError} />
+        <div className='relative h-full min-h-40 min-w-0'>
+          <FileViewer key={attempt} file={file} fileName={file.name} mimeType={file.type} width='100%' height='100%'
+            className='agent-file-preview absolute inset-0 h-full min-h-0 [&.ofv-root]:border-0 [&_.ofv-toolbar]:block [&_.ofv-toolbar]:min-h-0 [&_.ofv-toolbar]:bg-background [&_.ofv-toolbar]:p-1'
+            fit='contain' theme='light' locale='zh-CN' plugins={plugins} toolbar={toolbar}
+            renderToolbar={renderToolbar} onError={onError} onUnsupported={onError} />
+        </div>
       )}
     </FilePreviewFrame>
   )
