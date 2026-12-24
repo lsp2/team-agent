@@ -51,3 +51,35 @@
 .agent-file-preview .ofv-docx-document > .ofv-docx-textbox-page + .ofv-docx-textbox-page {
   margin-top: 24px;
 }
+
+/* The preview library uses color-mix() for these colors. Older Chromium
+ * ignores the entire declarations, including the scrollbar thumb color.
+ * Keep the light theme's original mixed colors usable on Chromium 109. */
+@supports not (color: color-mix(in srgb, black, white)) {
+  .agent-file-preview :is(.ofv-viewport, .ofv-panel, .ofv-table-scroll,
+    .ofv-docx-document, .ofv-pptx-viewer, .ofv-markdown-body, .ofv-code-body,
+    .ofv-text-block, .ofv-office-package-list)::-webkit-scrollbar-thumb {
+    background-color: rgba(91, 100, 120, 0.42);
+  }
+
+  .agent-file-preview .ofv-pdf::-webkit-scrollbar-thumb {
+    background-color: rgba(255, 255, 255, 0.45);
+  }
+
+  .agent-file-preview .ofv-pdf-error {
+    background-color: #fef0f0;
+  }
+
+  .agent-file-preview .ofv-pdf-empty {
+    border: 1px solid #e9cea1;
+    background-color: rgba(254, 243, 199, 0.86);
+  }
+
+  .agent-file-preview .ofv-ppt-binary-viewer {
+    background-color: #dbdee2;
+  }
+
+  .agent-file-preview .ofv-ppt-binary-slide {
+    border: 1px solid rgba(227, 231, 239, 0.72);
+  }
+}
