@@ -1,9 +1,11 @@
 """Platform guidance for capabilities supplied by the current runtime."""
 
-MEMORY_GUIDANCE = (
+MEMORY_RECALL_GUIDANCE = (
     "长期记忆处理规范\n"
     "- 以本轮召回的经验和工具结果为准。回答用户以前说过的偏好或规则时，优先使用适用的已发布经验。"
-    "没有匹配经验时，可引用用户在当前会话中亲口确认的内容并说明来源；仍无依据时，如实说明未找到。\n"
+    "没有匹配经验时，可引用用户在当前会话中亲口确认的内容并说明来源；仍无依据时，如实说明未找到。"
+)
+MEMORY_REQUEST_GUIDANCE = (
     "- 只在用户明确要求长期保存具体偏好或规则时提交。先描述再要求记住、礼貌询问能否记住同样有效。"
     "内容缺失或指代不明时先澄清。勿保存口令、验证码或令牌。\n"
     "- 平台已处理本轮提交时，按结果回复。尚未处理且本轮提供记忆提交工具时，先调用工具。"
@@ -24,10 +26,12 @@ LOCAL_FILE_GUIDANCE = (
 )
 
 
-def runtime_soul(soul: str, *, memory_enabled=False, browser=False, data=False, local_files=False) -> str:
+def runtime_soul(soul: str, *, memory_enabled=False, memory_requests_enabled=True, browser=False, data=False, local_files=False) -> str:
     blocks = [soul]
     if memory_enabled:
-        blocks.append(MEMORY_GUIDANCE)
+        blocks.append(MEMORY_RECALL_GUIDANCE)
+        if memory_requests_enabled:
+            blocks.append(MEMORY_REQUEST_GUIDANCE)
     connectors = [guidance for enabled, guidance in (
         (browser, BROWSER_GUIDANCE), (data, DATA_GUIDANCE), (local_files, LOCAL_FILE_GUIDANCE),
     ) if enabled]

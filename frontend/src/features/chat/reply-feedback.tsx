@@ -32,7 +32,7 @@ export function ReplyFeedback({ feedback, submit }: {
       const result = await submit(selected, reason.trim())
       setSaved(result.rating)
       setSelected(undefined)
-      toast.success('已提交反馈，正在提炼经验')
+      toast.success(result.job_id ? '已提交反馈，正在提炼经验' : '已提交反馈')
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '反馈提交失败，请重试')
     } finally {
@@ -52,7 +52,7 @@ export function ReplyFeedback({ feedback, submit }: {
       <DialogContent showCloseButton={!pending}>
         <DialogHeader>
           <DialogTitle>{action.label}</DialogTitle>
-          <DialogDescription>反馈将用于从本轮问答中提炼个人候选经验，提交到进化中心审核。</DialogDescription>
+          <DialogDescription>启用用户反馈记忆来源时，系统将从本轮问答中提炼经验。</DialogDescription>
         </DialogHeader>
         <form id={id} onSubmit={(event) => { event.preventDefault(); void send() }}>
           <Field>

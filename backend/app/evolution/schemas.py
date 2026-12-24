@@ -49,6 +49,10 @@ class Release(Target):
     source_note: str = Field(min_length=1, max_length=500)
 
 
+class ReviewDelete(Payload):
+    ids: list[str] = Field(min_length=1, max_length=100)
+
+
 class Toggle(Payload):
     enabled: bool
 

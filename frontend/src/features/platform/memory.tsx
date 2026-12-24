@@ -1,33 +1,71 @@
+import { useId } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from '@/components/ui/item'
 import { Switch } from '@/components/ui/switch'
-import { memoryApi } from './api'
+import { memoryApi, type MemorySource } from './api'
+import { Card, CardContent } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
+
+const sources: {id: MemorySource; label: string; description: string}[] = [
+  {id: 'explicit', label: '主动记忆', description: '用户明确要求长期记住的规则与偏好。'},
+  {id: 'feedback', label: '用户反馈', description: '对智能体回答的好评、差评及改进原因。'},
+  {id: 'task', label: '任务经验', description: '群任务执行、协作反馈与自我纠正产生的经验。'},
+  {id: 'correction', label: '人工纠正', description: '在进化中心手动记录的纠正经验。'},
+  {id: 'learning', label: '学习资料', description: '在进化中心指定资料进行学习。'},
+]
 
 export function PlatformMemory({ scope, canWrite }: { scope: string; canWrite: boolean }) {
   const client = useQueryClient()
+  const id = useId()
   const serviceKey = ['platform', scope, 'memory'] as const
   const service = useQuery({ queryKey: serviceKey, queryFn: memoryApi.service })
 
   const updateService = useMutation({
     mutationFn: memoryApi.updateService,
-    onSuccess: (value) => { client.setQueryData(serviceKey, value); toast.success(value.enabled ? '租户记忆服务已开启' : '租户记忆服务已关闭') },
+    onSuccess: (value) => { client.setQueryData(serviceKey, value); toast.success('记忆服务配置已保存') },
     onError: (error) => { toast.error(error.message); void service.refetch() },
   })
   const current = service.data
+  const disabled = !canWrite || !current || updateService.isPending
   return <div className='space-y-4'>
     <Item variant='outline'>
       <ItemContent>
-        <ItemTitle>租户记忆服务</ItemTitle>
+        <ItemTitle>平台智能体记忆服务</ItemTitle>
         <ItemDescription>开启后，仅为已开启长期记忆的智能体读取和记录记忆。关闭后保留已有经验及智能体开关设置。</ItemDescription>
       </ItemContent>
       <ItemActions>
-        <Switch aria-label='租户记忆服务' checked={current?.enabled ?? false}
-          disabled={!canWrite || !current || updateService.isPending}
-          onCheckedChange={(enabled) => { if (current) updateService.mutate({ enabled, version: current.version }) }} />
+        <Switch aria-label='平台智能体记忆服务' checked={current?.enabled ?? false}
+          disabled={disabled}
+          onCheckedChange={(enabled) => { if (current) updateService.mutate({ ...current, enabled }) }} />
       </ItemActions>
     </Item>
-    {service.isError && <Alert variant='destructive'><AlertDescription>无法加载租户记忆服务设置。</AlertDescription></Alert>}
+    <Card>
+      <CardContent>
+        <FieldSet disabled={disabled || !current?.enabled}>
+          <FieldLegend>记忆来源</FieldLegend>
+          <FieldDescription>控制新的经验从哪些来源产生。已保存经验仍由经验库中的启用状态管理。</FieldDescription>
+          <FieldGroup data-slot='checkbox-group'>
+            {sources.map(source => <Field key={source.id} orientation='horizontal' data-disabled={disabled || !current?.enabled}>
+              <Checkbox id={id + source.id} checked={current?.sources.includes(source.id) ?? false}
+                disabled={disabled || !current?.enabled}
+                onCheckedChange={checked => {
+                  if (!current) return
+                  const selected = checked === true
+                    ? [...current.sources, source.id] : current.sources.filter(item => item !== source.id)
+                  updateService.mutate({ ...current, sources: selected })
+                }} />
+              <div className='min-w-0 space-y-1'>
+                <FieldLabel htmlFor={id + source.id}>{source.label}</FieldLabel>
+                <FieldDescription>{source.description}</FieldDescription>
+              </div>
+            </Field>)}
+          </FieldGroup>
+        </FieldSet>
+      </CardContent>
+    </Card>
+    {service.isError && <Alert variant='destructive'><AlertDescription>无法加载平台智能体记忆服务设置。</AlertDescription></Alert>}
   </div>
 }

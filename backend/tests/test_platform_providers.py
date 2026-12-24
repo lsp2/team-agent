@@ -356,12 +356,14 @@ def test_platform_memory_switches_are_tenant_scoped_and_versioned(tmp_path):
                                    name=id_, description="", status="published", runtime="agent", tags=[],
                                    model={"provider_id": None, "long_term_memory": False}, profiles={}, capabilities={}))
         with TestClient(app) as api:
-            assert api.get(path).json() == {"enabled": True, "version": 0}
-            disable = {"enabled": False, "version": 0}
+            from app.platform_domain import MEMORY_SOURCES, agent_memory_source_enabled, memory_source_enabled
+            defaults = list(MEMORY_SOURCES)
+            assert api.get(path).json() == {"enabled": True, "version": 0, "sources": defaults}
+            disable = {"enabled": False, "version": 0, "sources": ["feedback", "task"]}
             assert api.put(path, json=disable, headers={"x-test-user": "reader"}).status_code == 403
-            assert api.put(path, json=disable).json() == {"enabled": False, "version": 1}
+            assert api.put(path, json=disable).json() == {"enabled": False, "version": 1, "sources": ["feedback", "task"]}
             assert api.put(path, json=disable).status_code == 409
-            assert api.get(path, headers=outsider).json() == {"enabled": True, "version": 0}
+            assert api.get(path, headers=outsider).json() == {"enabled": True, "version": 0, "sources": defaults}
             agents = api.get(path + "/agents", params={"q": "a", "limit": 1, "offset": 0}).json()
             assert agents["total"] == 1 and [item["id"] for item in agents["items"]] == ["a"]
             enable = {"enabled": True, "version": agents["items"][0]["version"]}
@@ -374,5 +376,18 @@ def test_platform_memory_switches_are_tenant_scoped_and_versioned(tmp_path):
             assert api.get(path).json()["enabled"] is False
             assert api.get(path + "/agents", params={"enabled": False}).json()["total"] == 0
             assert api.get(path + "/agents", params={"visibility": "team"}).json()["total"] == 0
+            # Legacy switch-only clients preserve the source selection.
+            assert api.put(path, json={"enabled": True, "version": 1}).json() == {
+                "enabled": True, "version": 2, "sources": ["feedback", "task"]}
+            assert api.put(path, json={"enabled": True, "sources": ["unknown"], "version": 2}).status_code == 422
+            with app.state.db.session() as db:
+                agent = db.get(AgentRecord, "a")
+                assert agent_memory_source_enabled(db, agent, "feedback")
+                assert not agent_memory_source_enabled(db, agent, "explicit")
+                assert memory_source_enabled(db, "tenant-b", "explicit")
+            assert api.put(path, json={"enabled": False, "version": 2}).status_code == 200
+            with app.state.db.session() as db:
+                assert not memory_source_enabled(db, "tenant-a", "feedback")
+
     finally:
         engine.dispose()

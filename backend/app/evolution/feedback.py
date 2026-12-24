@@ -46,6 +46,7 @@ def feedback_material(db, actor, source, *, include_text=False):
 
 def queue_feedback(db, actor, session_id, turn_id, payload):
     from app.chat import ChatTurn, get_agent, owned_session
+    from app.platform_domain import agent_memory_source_enabled
 
     session = owned_session(db, actor, session_id, lock=True)
     turn = db.scalar(select(ChatTurn).where(ChatTurn.id == turn_id,
@@ -56,13 +57,18 @@ def queue_feedback(db, actor, session_id, turn_id, payload):
         raise HTTPException(409, "回复完成后才能提交反馈")
     source = feedback_source(session.id, turn.id, payload)
     if turn.feedback:
-        task = db.get(LearningJob, turn.feedback["job_id"])
-        if task and task.source == source:
+        job_id = turn.feedback.get("job_id")
+        task = db.get(LearningJob, job_id) if job_id else None
+        if (task and task.source == source) or (not job_id and turn.feedback.get("rating") == payload.rating
+                                                and turn.feedback.get("reason") == payload.reason):
             return turn.feedback
         raise HTTPException(409, "此回答已有反馈")
     agent = get_agent(db, actor, session.agent_id)
-    task = LearningJob(id=uuid4().hex, tenant_id=actor.tenant_id, owner_id=actor.user_id, agent_id=agent.id,
-                       request_key="chat-feedback:" + turn.id, source=source)
-    db.add(task)
-    turn.feedback = {"rating": payload.rating, "job_id": task.id}
+    if agent_memory_source_enabled(db, agent, "feedback"):
+        task = LearningJob(id=uuid4().hex, tenant_id=actor.tenant_id, owner_id=actor.user_id, agent_id=agent.id,
+                           request_key="chat-feedback:" + turn.id, source=source)
+        db.add(task)
+        turn.feedback = {"rating": payload.rating, "job_id": task.id}
+    else:
+        turn.feedback = {"rating": payload.rating, "reason": payload.reason, "job_id": None}
     return turn.feedback

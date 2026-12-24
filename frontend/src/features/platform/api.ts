@@ -26,7 +26,8 @@ export const saveUserContext = (input: UserContextInput) =>
 export const saveSoulContext = (input: SoulContextInput) =>
   platformRequest<ContextDefaults>(contextPath + '/soul', 'PUT', input)
 
-export type MemorySetting = { enabled: boolean; version: number }
+export type MemorySource = 'explicit' | 'feedback' | 'task' | 'correction' | 'learning'
+export type MemorySetting = { enabled: boolean; sources: MemorySource[]; version: number }
 
 const memoryPath = '/platform/memory'
 export const memoryApi = {

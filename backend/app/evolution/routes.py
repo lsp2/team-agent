@@ -12,10 +12,10 @@ from app.automation.tasks import AutomationTask
 from app.chat import ChatSession, get_agent
 from app.identity.audit import record
 from app.pagination import Page
-from app.platform_domain import PlatformRecord
+from app.platform_domain import PlatformRecord, memory_source_enabled
 
 from .models import Direction, Experience, LearningJob, Revision, Term, Usage
-from .schemas import Content, Correction, Decision, DirectionInput, Learn, Release, SettingsInput, Toggle
+from .schemas import Content, Correction, Decision, DirectionInput, Learn, Release, SettingsInput, Toggle, ReviewDelete
 from .service import candidate, SETTINGS_KEY, publish_revision, settings, source_file
 
 router = APIRouter(prefix="/evolution", tags=["evolution"])
@@ -157,12 +157,14 @@ def list_experiences(request: Request, principal: Reader,
 @router.post("/corrections", status_code=201)
 def corrections(payload: Correction, request: Request, principal: Writer):
     with _db(request).session() as db, db.begin():
+        if not memory_source_enabled(db, principal.tenant_id, "correction"):
+            raise HTTPException(403, "人工纠正记忆来源已停用")
         agent, direction = target(db, principal, payload, allow_group=True)
         scope = "group" if agent.visibility == "group" else "private"
         item = candidate(db, principal, agent, direction, payload.content.model_dump(),
                          {"kind": "correction", "name": "人工纠正"}, scope=scope)
         record(db, request, action="evolution.correct", kind="新增", target_type="evolution",
-               target_id=item.id, target_name=item.draft["title"], changes={"agent_id": item.agent_id})
+               target_id=item.id, target_name=payload.content.title, changes={"agent_id": item.agent_id})
         return {"id": item.id}
 
 
@@ -248,19 +250,47 @@ def toggle(id_: str, payload: Toggle, request: Request, principal: Writer):
         return {"id": item.id}
 
 
+def remove_experience(db, request, item, *, draft_only=False):
+    if draft_only:
+        if not item.draft:
+            raise HTTPException(409, "经验已退出待审核区，请刷新列表")
+        title = item.draft.get("title", item.id)
+    else:
+        revision = db.get(Revision, (item.id, item.version)) if item.version else None
+        title = (revision.content if revision else item.draft or {}).get("title", item.id)
+    record(db, request, action="evolution.delete", kind="删除", target_type="evolution",
+           target_id=item.id, target_name=title, changes={"scope": item.scope, "draft_only": draft_only})
+    if draft_only and item.version:
+        item.draft, item.draft_source, item.decision, item.updated_at = None, None, None, now()
+        return
+    db.execute(delete(Usage).where(Usage.experience_id == item.id))
+    db.execute(delete(Term).where(Term.experience_id == item.id))
+    db.execute(delete(Revision).where(Revision.experience_id == item.id))
+    db.delete(item)
+
+
+@router.post("/experiences/review/batch-delete", status_code=204)
+def delete_review_candidates(payload: ReviewDelete, request: Request, principal: Writer):
+    with _db(request).session() as db, db.begin():
+        ids = set(payload.ids)
+        rows = db.scalars(select(Experience).where(Experience.id.in_(ids), *allowed_experiences(db, principal))
+                          .order_by(Experience.id).with_for_update()).all()
+        if len(rows) != len(ids):
+            raise HTTPException(404, "部分经验不存在或不可访问")
+        for item in rows:
+            require_manager(db, principal, item)
+            if item.draft is None:
+                raise HTTPException(409, "部分经验已退出待审核区，请刷新列表")
+        for item in rows:
+            remove_experience(db, request, item, draft_only=True)
+
+
 @router.delete("/experiences/{id_}", status_code=204)
 def delete_experience(id_: str, request: Request, principal: Writer):
     with _db(request).session() as db, db.begin():
         item = experience(db, principal, id_, lock=True)
         require_manager(db, principal, item)
-        revision = db.get(Revision, (item.id, item.version)) if item.version else None
-        title = (revision.content if revision else item.draft or {}).get("title", item.id)
-        record(db, request, action="evolution.delete", kind="删除", target_type="evolution",
-               target_id=item.id, target_name=title, changes={"scope": item.scope})
-        db.execute(delete(Usage).where(Usage.experience_id == item.id))
-        db.execute(delete(Term).where(Term.experience_id == item.id))
-        db.execute(delete(Revision).where(Revision.experience_id == item.id))
-        db.delete(item)
+        remove_experience(db, request, item)
 
 
 @router.get("/experiences/{id_}/versions")
@@ -335,6 +365,8 @@ def list_learning(request: Request, principal: Reader, offset: int = Query(defau
 @router.post("/learning", status_code=202)
 def learn(payload: Learn, request: Request, principal: Writer):
     with _db(request).session() as db, db.begin():
+        if not memory_source_enabled(db, principal.tenant_id, "learning"):
+            raise HTTPException(403, "学习资料记忆来源已停用")
         agent, direction = target(db, principal, payload)
         source = {"kind": payload.kind, "id": str(payload.source_id) if payload.kind == "upload" else payload.source_id.hex}
         if payload.library_id:
@@ -372,8 +404,8 @@ def retry(id_: str, request: Request, principal: Writer):
             raise HTTPException(404, "学习任务不存在")
         if row.status != "failed":
             raise HTTPException(409, "只有失败的任务可重试")
-        get_agent(db, principal, row.agent_id)
-        source_file(db, principal, row.source)
+        from .worker import authorize
+        authorize(db, row)
         row.status, row.error, row.attempts = "queued", None, 0
         record(db, request, action="evolution.learning", kind="变更", target_type="evolution",
                target_id=row.id, target_name=row.source["name"], changes={"status": "queued"})

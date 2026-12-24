@@ -75,7 +75,7 @@ export type ChatContextUsage = {
   source: 'provider' | 'estimated'
 }
 export type FeedbackRating = 'good' | 'bad'
-export type Feedback = { rating: FeedbackRating; job_id: string }
+export type Feedback = { rating: FeedbackRating; job_id: string | null }
 export type TurnSupplement = { id: string; text: string; answer_offset?: number; sent_ms?: number }
 export type Turn = {
   id: string

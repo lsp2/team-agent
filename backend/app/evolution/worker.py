@@ -21,7 +21,7 @@ from app.knowledge.bm25 import Passage
 from app.knowledge.ocr import IMAGE_SUFFIXES, MAX_OCR_BYTES, OCRLimitExceeded, extract_ocr_text
 from app.office_tools import execute_office_tool, extract_pdf_index_text
 from app.model_usage import ModelUsageMeter
-from app.platform_domain import PlatformRecord, model_service, resolve_agent_model_for_state
+from app.platform_domain import PlatformRecord, model_service, resolve_agent_model_for_state, agent_memory_source_enabled, memory_source_enabled
 from app.schemas import Chat
 
 from .models import Direction, LearningJob
@@ -85,16 +85,21 @@ def claim(database, allow_files=True):
 
 def authorize(db, job, *, include_feedback=False):
     actor = principal_for_account(db, job.tenant_id, job.owner_id)
-    if job.source.get("kind") == "group_feedback":
+    kind = job.source.get("kind")
+    if kind == "group_feedback":
         from .group_learning import group_agent
-        from app.platform_domain import agent_memory_enabled
         agent = group_agent(db, actor, job.agent_id)
-        if agent.owner_id != job.source.get("group_id") or not agent_memory_enabled(db, agent):
-            raise HTTPException(403, "群智能体长期记忆不可用")
+        if agent.owner_id != job.source.get("group_id") or not agent_memory_source_enabled(db, agent, job.source.get("memory_source", "task")):
+            raise HTTPException(403, "群智能体或记忆来源已停用")
     else:
         if not all(actor.allows(key) for key in ("agents.read", "agents.write")):
             raise HTTPException(403, "学习任务发起者已失去权限")
         agent = get_agent(db, actor, job.agent_id)
+        if kind == "feedback":
+            if not agent_memory_source_enabled(db, agent, "feedback"):
+                raise HTTPException(403, "用户反馈记忆来源已停用")
+        elif not memory_source_enabled(db, job.tenant_id, "learning"):
+            raise HTTPException(403, "学习资料记忆来源已停用")
     direction = db.get(Direction, job.direction_id) if job.direction_id else None
     return actor, agent, direction, source_file(db, actor, job.source, include_feedback=include_feedback)
 

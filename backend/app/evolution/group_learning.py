@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from app.agents_domain.models import AgentRecord
 from app.messenger.access import group_access
 from app.messenger.membership import group_cutoffs, utc
-from app.platform_domain import agent_memory_enabled
+from app.platform_domain import agent_memory_source_enabled
 from app.chat_tool_markup import strip_tool_markup
 from .models import Experience, LearningJob, Revision
 from .schemas import Content
@@ -21,12 +21,17 @@ def group_agent(db, actor, agent_id):
     return row
 
 
+def group_memory_source(task):
+    from .memory import requests_rule
+    return "explicit" if requests_rule(task.instruction) else "task"
+
+
 def submit_group_experience(db, actor, task, agent, content):
     from .memory import SENSITIVE_RULE
     if (agent.id, agent.tenant_id, agent.owner_id) != (task.agent_id, task.tenant_id, task.group_id):
         raise HTTPException(403, "群任务与智能体不匹配")
-    if not agent_memory_enabled(db, agent):
-        raise HTTPException(403, "长期记忆已停用")
+    if not agent_memory_source_enabled(db, agent, group_memory_source(task)):
+        raise HTTPException(403, "当前记忆来源或智能体长期记忆已停用")
     parsed = Content.model_validate(content).model_dump()
     if any(SENSITIVE_RULE.search(value) for value in parsed.values()):
         raise HTTPException(422, "长期记忆不能保存凭据")
@@ -45,12 +50,12 @@ def submit_group_experience(db, actor, task, agent, content):
     if existing:
         return existing
     return candidate(db, actor, agent, None, parsed, {
-        "kind": "group_feedback", "name": "群任务经验", "group_id": task.group_id, "task_id": task.id,
+        "kind": "group_feedback", "name": "群任务经验", "memory_source": group_memory_source(task), "group_id": task.group_id, "task_id": task.id,
     }, scope="group")
 
 
 def queue_group_learning(db, task, agent):
-    if not agent_memory_enabled(db, agent):
+    if not agent_memory_source_enabled(db, agent, group_memory_source(task)):
         return
     request_key = "group-learning:" + task.id
     if db.scalar(select(LearningJob.id).where(LearningJob.tenant_id == task.tenant_id,
@@ -58,7 +63,7 @@ def queue_group_learning(db, task, agent):
         return
     db.add(LearningJob(id=uuid4().hex, tenant_id=task.tenant_id, owner_id=task.initiator,
         agent_id=agent.id, request_key=request_key,
-        source={"kind": "group_feedback", "name": "群任务反馈", "group_id": task.group_id, "task_id": task.id}))
+        source={"kind": "group_feedback", "name": "群任务反馈", "memory_source": group_memory_source(task), "group_id": task.group_id, "task_id": task.id}))
 
 
 def group_material(db, actor, source, *, include_text=False):

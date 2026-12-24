@@ -199,8 +199,18 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         monkeypatch.setattr(learning_worker, "resolve_agent_model_for_state", lambda *_: (LearningModel(), "fake"))
         app.state.store = SimpleNamespace(available=True)
         assert asyncio.run(learning_worker.run_next(app.state))
-        assert any(item["content"]["title"] == "协作结果核实" for item in api.get(review_path,
-            params={"scope": "group", "view": "review"}).json()["items"])
+        pending = api.get(review_path, params={"scope": "group", "view": "review"}).json()["items"]
+        learned = next(item for item in pending if item["content"]["title"] == "协作结果核实")
+        assert api.put(review_path + "/" + experience_id + "/candidate", json={
+            "title": "待审核的新版本", "trigger": "报告时", "guidance": "核对内容"}).status_code == 200
+        batch = review_path + "/review/batch-delete"
+        assert api.post(batch, json={"ids": [experience_id, learned["id"]]}, headers=member_headers).status_code == 403
+        assert api.post(batch, json={"ids": [experience_id, learned["id"]]}).status_code == 204
+        with sessions() as db:
+            assert db.get(Experience, learned["id"]) is None
+            published = db.get(Experience, experience_id)
+            assert published.version == 1 and published.enabled and published.draft is None
+            assert db.get(Revision, (experience_id, 1)) is not None
         assert api.delete(review_path + "/" + experience_id).status_code == 204
         with sessions() as db:
             assert db.get(Experience, experience_id) is None
@@ -356,6 +366,46 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         asyncio.run(group_worker.execute(app.state, parent_id))
         detail = api.get(base + "/tasks/" + parent_id, headers=headers).json()
         assert detail["status"] == "completed" and "协调者汇总完成" in detail["answer"]
+        # Switching off feedback and task sources leaves ordinary feedback usable and blocks extraction.
+        from app.chat import ChatSession, ChatTurn
+        from app.evolution.feedback import FeedbackInput, queue_feedback
+        from app.evolution.group_learning import queue_group_learning, submit_group_experience
+        from fastapi import HTTPException
+        import pytest
+        with sessions.begin() as db:
+            member_actor = principal_for_account(db, "workspace", member_id)
+            personal = AgentRecord(id=uuid4().hex, tenant_id="workspace", owner_id=member_id,
+                visibility="private", name="个人助手", description="", runtime="agent", tags=[], status="published",
+                model={"long_term_memory": True}, capabilities={}, profiles={})
+            db.add(personal)
+            session_id = uuid4().hex
+            conversation = ChatSession(id=session_id, tenant_id="workspace", owner_id=member_id,
+                agent_id=personal.id, agent_name=personal.name, title="反馈测试")
+            db.add(conversation)
+            turn_ids = [uuid4().hex, uuid4().hex]
+            for turn_id in turn_ids:
+                db.add(ChatTurn(id=turn_id, conversation_id=session_id, request_id=str(uuid4()), text="问题",
+                    answer="已完成", status="completed", model="test", max_steps=8, skills=[], attachments=[]))
+            db.flush()
+            feedback = FeedbackInput(rating="good", reason="准确说明步骤")
+            job_id = queue_feedback(db, member_actor, session_id, turn_ids[0], feedback)["job_id"]
+            assert job_id
+            db.add(PlatformRecord(tenant_id="workspace", kind="memory", id="service",
+                data={"enabled": True, "sources": ["explicit", "correction", "learning"]}))
+            db.flush()
+            saved = queue_feedback(db, member_actor, session_id, turn_ids[1], feedback)
+            assert saved["job_id"] is None and saved["rating"] == "good"
+            assert queue_feedback(db, member_actor, session_id, turn_ids[1], feedback) == saved
+            with pytest.raises(HTTPException, match="用户反馈记忆来源已停用"):
+                learning_worker.authorize(db, db.get(LearningJob, job_id))
+            group_task = db.get(GroupTask, parent_id)
+            lead_agent = db.get(AgentRecord, lead)
+            task_count = db.query(LearningJob).count()
+            queue_group_learning(db, group_task, lead_agent)
+            assert db.query(LearningJob).count() == task_count
+            with pytest.raises(HTTPException, match="当前记忆来源"):
+                submit_group_experience(db, member_actor, group_task, lead_agent, {
+                    "title": "停用测试", "trigger": "测试", "guidance": "不应写入"})
         assert api.delete(base + "/skills/" + copied).status_code == 204
         assert api.get(base + "/skills").json()["items"] == []
     engine.dispose()

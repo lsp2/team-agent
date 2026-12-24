@@ -502,6 +502,8 @@ def save_audit_policy(payload: AuditPolicyInput, request: Request, principal: Wr
 
 
 MEMORY_SERVICE = ("memory", "service")
+MemorySource = Literal["explicit", "feedback", "task", "correction", "learning"]
+MEMORY_SOURCES = ("explicit", "feedback", "task", "correction", "learning")
 
 
 class MemorySwitch(Payload):
@@ -509,27 +511,49 @@ class MemorySwitch(Payload):
     version: int = Field(ge=0)
 
 
-def tenant_memory_state(session, tenant_id: str) -> MemorySwitch:
+class MemoryService(MemorySwitch):
+    sources: list[MemorySource] = Field(default_factory=lambda: list(MEMORY_SOURCES))
+
+
+class MemoryServiceInput(MemorySwitch):
+    sources: list[MemorySource] | None = None
+
+
+def tenant_memory_state(session, tenant_id: str) -> MemoryService:
     row = session.get(PlatformRecord, (tenant_id, *MEMORY_SERVICE))
-    return MemorySwitch(enabled=row.data["enabled"], version=row.version) if row else MemorySwitch(enabled=True, version=0)
+    if row is None:
+        return MemoryService(enabled=True, version=0)
+    return MemoryService(enabled=row.data["enabled"], version=row.version,
+                         sources=row.data.get("sources", list(MEMORY_SOURCES)))
+
+
+def memory_source_enabled(session, tenant_id: str, source: MemorySource) -> bool:
+    policy = tenant_memory_state(session, tenant_id)
+    return policy.enabled and source in policy.sources
 
 
 def agent_memory_enabled(session, agent: AgentRecord) -> bool:
     return bool((agent.model or {}).get("long_term_memory", False)) and tenant_memory_state(session, agent.tenant_id).enabled
 
 
+def agent_memory_source_enabled(session, agent: AgentRecord, source: MemorySource) -> bool:
+    return bool((agent.model or {}).get("long_term_memory", False)) and memory_source_enabled(session, agent.tenant_id, source)
+
+
 @router.get("/memory")
-def read_memory(request: Request, principal: Reader) -> MemorySwitch:
+def read_memory(request: Request, principal: Reader) -> MemoryService:
     with _db(request).session() as session:
         return tenant_memory_state(session, principal.tenant_id)
 
 
 @router.put("/memory")
-def save_memory(request: Request, payload: MemorySwitch, principal: Writer) -> MemorySwitch:
+def save_memory(request: Request, payload: MemoryServiceInput, principal: Writer) -> MemoryService:
     with _db(request).session() as session:
         kind, id_ = MEMORY_SERVICE
         row = _find(session, principal, kind, id_)
-        data = {"enabled": payload.enabled}
+        selected = (payload.sources if payload.sources is not None else
+                    tenant_memory_state(session, principal.tenant_id).sources)
+        data = {"enabled": payload.enabled, "sources": [source for source in MEMORY_SOURCES if source in selected]}
         if row:
             row = _save(session, row, principal, payload.version, data, None)
         elif payload.version == 0:
@@ -543,7 +567,7 @@ def save_memory(request: Request, payload: MemorySwitch, principal: Writer) -> M
             raise HTTPException(409, "配置已更新，请重新加载后再试")
         record(session, request, action="platform.memory", kind="变更", target_type="platform",
                target_id=id_, target_name="长期记忆", changes=data)
-        result = MemorySwitch(enabled=payload.enabled, version=row.version)
+        result = MemoryService(**data, version=row.version)
         session.commit()
         return result
 

@@ -134,7 +134,7 @@ def prepare_run(state, job):
         memory_on = agent_memory_enabled(db, agent)
         memory = recall(db, principal, agent, f"{job.name}\n{job.description}", "automation", job.run_id, job.task_id) if memory_on else ""
         use_browser = browser_connector_enabled(agent.capabilities)
-        soul = runtime_soul(context.soul, memory_enabled=memory_on, browser=use_browser)
+        soul = runtime_soul(context.soul, memory_enabled=memory_on, memory_requests_enabled=False, browser=use_browser)
         skill_packages = attachment_manifest(db, [skill.id for skill in skills])
         instructions = system_prompt(agent, skills, soul=soul, user=context.user, memory=memory, skill_files=skill_packages)
         instructions += "\n这是后台定时任务。请根据任务描述完成工作，并在最终答复中给出结果。"

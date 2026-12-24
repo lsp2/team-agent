@@ -50,7 +50,7 @@ from .office_writes import OFFICE_WRITE_INPUTS, build_office_file
 from .personal_files.entries import Entry, get_entry, origin_entry, lock_tree, read_file_references, visible as visible_entries
 from .personal_files.sources import chat_origin, conversation_folder
 from .personal_files.tools import FILE_TOOLSETS, execute_personal_tool
-from .platform_domain import PlatformRecord, _model_service, agent_memory_enabled, context_defaults, default_agent_model
+from .platform_domain import PlatformRecord, _model_service, agent_memory_enabled, agent_memory_source_enabled, context_defaults, default_agent_model
 from .skills_domain.builtins import CONNECTOR_SKILL_DESCRIPTION, CONNECTOR_SKILL_NAME, connector_skill, connector_skill_id
 from .schemas import Chat
 from .skills_domain.models import SkillBinding, SkillRecord
@@ -1160,6 +1160,8 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
         memory_denial = None
         if not memory_on:
             memory_denial = "当前智能体的长期记忆未启用"
+        elif not agent_memory_source_enabled(db, agent, "explicit"):
+            memory_denial = "平台未启用主动记忆来源"
         elif not principal.allows("agents.write"):
             memory_denial = "当前账号没有提交个人经验的权限"
         reference_digest = authorization_digest
@@ -1183,7 +1185,8 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
         memory = recall(db, principal, agent, payload.text, "chat", turn.id, session_id) if memory_on else ""
         tools_available = payload.initial_steps != 1
         soul = runtime_soul(
-            context.soul, memory_enabled=memory_on, browser=tools_available and browser_enabled,
+            context.soul, memory_enabled=memory_on, memory_requests_enabled=memory_denial is None,
+            browser=tools_available and browser_enabled,
             data=tools_available and data_connector_enabled, local_files=tools_available and local_file_connector_enabled,
         )
         instructions = system_prompt(agent, skill_rows, soul=soul, user=context.user, memory=memory, skill_files=skill_packages)

@@ -1,6 +1,6 @@
 import { TablePagination, TABLE_PAGE_SIZE } from '@/components/table-pagination'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus } from 'lucide-react'
+import { Plus, Trash2 } from 'lucide-react'
 import { useDeferredValue, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { StatusBadge } from '@/components/status-badge'
@@ -12,6 +12,7 @@ import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { messengerApi } from '@/features/messenger/api'
 import { ScopeBadge } from '@/components/scope-badge'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -56,6 +57,8 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
   const [learning, setLearning] = useState(false)
   const [used, setUsed] = useState<Usage>()
   const [deleting, setDeleting] = useState<Experience>()
+  const [selection, setSelection] = useState<{ key: string; ids: string[] }>({ key: '', ids: [] })
+  const [batchRemoving, setBatchRemoving] = useState<string[]>()
   const q = useDeferredValue(search.trim())
   const expTab = tab === 'review' || tab === 'library'
 
@@ -72,6 +75,13 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
     enabled: expTab,
     refetchInterval: tab === 'review' ? 6000 : false,
   })
+  const selectionKey = JSON.stringify([scope, tab, q, filter, status, offset, pageSize])
+  const selectable = (experience.data?.items ?? []).filter(row => row.editable).map(row => row.id)
+  const selected = tab === 'review' && canWrite && selection.key === selectionKey
+    ? selection.ids.filter(id => selectable.includes(id)) : []
+  function setSelected(ids: string[]) {
+    setSelection({ key: selectionKey, ids })
+  }
   const jobs = useQuery({
     queryKey: [...root, 'learning', offset, pageSize], queryFn: ({ signal }) => get<Page<Job>>('/learning?' + new URLSearchParams({ offset: String(offset), limit: String(pageSize) }), signal),
     enabled: tab === 'learning' || (tab === 'records' && records === 'jobs'),
@@ -151,6 +161,8 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
         onChange={(value) => { setRecords(value); setOffset(0); setExperienceFilter('') }} />}
       {experienceFilter && <Button size='sm' variant='outline' onClick={() => { setExperienceFilter(''); setOffset(0) }}>清除经验筛选</Button>}
       <TableRefresh busy={active.isFetching} refresh={() => void client.invalidateQueries({ queryKey: root })} />
+      {canWrite && tab === 'review' && selected.length > 0 && <Button size='sm' variant='destructive'
+        disabled={mutation.isPending} onClick={() => setBatchRemoving(selected)}><Trash2 />删除（{selected.length}）</Button>}
       {canWrite && tab === 'review' && <Button size='sm' className='ms-auto' onClick={() => setOperation({ type: 'correct' })}><Plus />记录人工纠正</Button>}
       {canWrite && tab === 'learning' && (canUpload || canReadFiles || canReadKnowledge) &&
         <Button size='sm' className='ms-auto' onClick={() => setLearning(true)}><Plus />新建学习任务</Button>}
@@ -163,7 +175,7 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
       </Alert>
       : active.isPending ? <Skeleton className='h-32 w-full' />
       : expTab ? <ExperienceTable rows={experience.data?.items ?? []} review={tab === 'review'} canWrite={canWrite}
-        canShare={canShare} mutate={mutate} busy={mutation.isPending} open={setOperation} openUsage={openUsage} onDelete={setDeleting} />
+        canShare={canShare} mutate={mutate} busy={mutation.isPending} open={setOperation} openUsage={openUsage} onDelete={setDeleting} selected={selected} onSelect={setSelected} />
       : tab === 'settings' ? config.data && <SettingsPanel scope={scope}
         key={[config.data.provider_id, config.data.model, config.data.strategy].join(':')} config={config.data}
         providers={providers.data?.items ?? []}
@@ -176,6 +188,13 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
     {operation && <ExperienceDialog operation={operation} agents={allAgents} agentVisibilities={agentVisibilities}
       teamAgents={agentList.filter((agent) => agent.visibility === 'team')} directions={directions.data?.items ?? []}
       mutate={mutate} busy={mutation.isPending} close={() => setOperation(undefined)} />}
+    {batchRemoving && <DeleteConfirmation title='删除待审核经验' name={batchRemoving.length + ' 条经验'}
+      consequence='已发布经验仅删除待审核版本。' close={() => setBatchRemoving(undefined)} remove={async () => {
+        await mutation.mutateAsync({path: '/experiences/review/batch-delete', body: {ids: batchRemoving}})
+        setSelected([])
+        if (offset > 0 && batchRemoving.length === experience.data?.items.length) setOffset(Math.max(0, offset - pageSize))
+        toast.success('已删除所选待审核经验')
+      }} />}
     {deleting && <DeleteConfirmation title='删除经验' name={deleting.content.title} consequence='经验及其历史版本将一并删除。' close={() => setDeleting(undefined)} remove={async () => {
       await mutation.mutateAsync({path: '/experiences/' + deleting.id, body: {}, method: 'DELETE'}); toast.success('已删除经验')
     }} />}
@@ -207,19 +226,25 @@ function Filter({ label, value, options, onChange }: {
   </Select>
 }
 
-function DataTable({ label, columns, children }: { label: string; columns: string[]; children: ReactNode }) {
+function DataTable({ label, columns, children, leading }: { label: string; columns: string[]; children: ReactNode; leading?: ReactNode }) {
   return <Table aria-label={label}>
-    <TableHeader><TableRow>{columns.map((name) => <TableHead key={name} className={name === '操作' ? 'text-right' : undefined}>{name}</TableHead>)}</TableRow></TableHeader>
+    <TableHeader><TableRow>{leading && <TableHead className='w-10'>{leading}</TableHead>}{columns.map((name) => <TableHead key={name} className={name === '操作' ? 'text-right' : undefined}>{name}</TableHead>)}</TableRow></TableHeader>
     <TableBody>{children}</TableBody>
   </Table>
 }
 
-function ExperienceTable({ rows, review, canWrite, canShare, busy, mutate, open, openUsage, onDelete }: {
+function ExperienceTable({ rows, review, canWrite, canShare, busy, mutate, open, openUsage, onDelete, selected, onSelect }: {
   rows: Experience[]; review: boolean; canWrite: boolean; canShare: boolean; busy: boolean
-  mutate: Mutate; open: (operation: Operation) => void; openUsage: (row: Experience) => void; onDelete: (row: Experience) => void
+  mutate: Mutate; open: (operation: Operation) => void; openUsage: (row: Experience) => void; onDelete: (row: Experience) => void; selected: string[]; onSelect: (ids: string[]) => void
 }) {
   if (!rows.length) return <TableEmptyState />
-  return <DataTable label={review ? '待审核经验' : '经验库'} columns={['经验名称', '可见性', '智能体', '来源', '状态', '更新时间', '操作']}>
+  const selectable = review && canWrite ? rows.filter(row => row.editable).map(row => row.id) : []
+  const showSelection = review && canWrite
+  const allSelected = selectable.length > 0 && selectable.every(id => selected.includes(id))
+  return <DataTable label={review ? '待审核经验' : '经验库'}
+    leading={showSelection ? <Checkbox aria-label='选择本页待审核经验' checked={allSelected ? true : selected.length ? 'indeterminate' : false}
+      disabled={!selectable.length || busy} onCheckedChange={checked => onSelect(checked === true ? selectable : [])} /> : undefined}
+    columns={['经验名称', '可见性', '智能体', '来源', '状态', '更新时间', '操作']}>
     {rows.map((row) => {
       const reviewable = review && !row.decision && row.status !== 'rejected' && canWrite && row.editable
       const detail = () => open({ type: 'detail', row: review ? { ...row, version: 0 } : row })
@@ -232,7 +257,10 @@ function ExperienceTable({ rows, review, canWrite, canShare, busy, mutate, open,
         ...(!review ? [{ label: '查看调用记录', run: () => openUsage(row) }] : []),
         ...(!review && canWrite && row.editable ? [{ label: '删除', variant: 'destructive' as const, run: () => onDelete(row) }] : []),
       ]
-      return <TableRow key={row.id}>
+      return <TableRow key={row.id} data-state={showSelection && selected.includes(row.id) ? 'selected' : undefined}>
+        {showSelection && <TableCell><Checkbox aria-label={'选择 ' + row.content.title} checked={selected.includes(row.id)}
+          disabled={!row.editable || busy} onCheckedChange={checked => onSelect(checked === true
+            ? [...selected, row.id] : selected.filter(id => id !== row.id))} /></TableCell>}
         <TableCell className='min-w-36 max-w-md'><span className='block break-words font-medium'>{row.content.title}</span></TableCell>
         <TableCell className='whitespace-nowrap'><ScopeBadge scope={row.scope} /></TableCell>
         <TableCell>{row.agent_name || '智能体不可用'}</TableCell><TableCell>{row.source.name}</TableCell>
