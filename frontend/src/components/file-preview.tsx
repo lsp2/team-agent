@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { Input } from '@/components/ui/input'
+import { Slider } from '@/components/ui/slider'
 import { FilePreviewFrame, FilePreviewSkeleton } from './file-preview-feedback'
 
 const pdfAssets = import.meta.env.BASE_URL + 'file-viewer/pdf/'
@@ -174,13 +175,62 @@ function DocumentPreview({ file, downloadUrl }: { file: File; downloadUrl?: stri
   )
 }
 
-const zoomControls = [
-  { command: 'zoom-out', label: '缩小', icon: Minus },
-  { command: 'zoom-reset', label: '重置缩放', icon: null },
-  { command: 'zoom-in', label: '放大', icon: Plus },
+const rotationControls = [
   { command: 'rotate-left', label: '向左旋转', icon: RotateCcw },
   { command: 'rotate-right', label: '向右旋转', icon: RotateCw },
 ] as const
+
+function zoomRange(context: PreviewToolbarRenderContext): {min: number; max: number; step: number} | {min: number; max: number; factor: number} {
+  // These are the native limits and increments of the installed preview plugins.
+  if (context.file?.mimeType.startsWith('image/')) return { min: 10, max: 800, step: 25 }
+  if (context.viewport.querySelector('.ofv-pdf-viewer')) return { min: 25, max: 400, step: 15 }
+  if (context.viewport.querySelector('.ofv-office')) return { min: 50, max: 300, step: 12 }
+  return { min: 50, max: 300, factor: 1.15 }
+}
+
+function PreviewZoom({ context }: { context: PreviewToolbarRenderContext }) {
+  const [draft, setDraft] = useState<number | null>(null)
+  const current = Math.round((context.zoom ?? 1) * 100)
+  const range = zoomRange(context)
+  const canOut = context.canCommand('zoom-out')
+  const canIn = context.canCommand('zoom-in')
+  const canReset = context.canCommand('zoom-reset')
+
+  function commit(target: number, keyboard: boolean) {
+    setDraft(null)
+    if (target === current) return
+    const command = target > current ? 'zoom-in' : 'zoom-out'
+    if (!context.canCommand(command)) return
+    const distance = "factor" in range
+      ? Math.abs(Math.log(target / current) / Math.log(range.factor))
+      : Math.abs(target - current) / range.step
+    const boundary = target === range.min || target === range.max
+    // The toolbar's setZoom only updates its label. Use the renderer commands
+    // to keep scaling, scrolling, page rendering and rotation behavior intact.
+    // Commit once after the drag, snapping to the closest native zoom level.
+    const count = Math.min(32, boundary ? Math.ceil(distance - 0.0001) : Math.max(keyboard ? 1 : 0, Math.round(distance)))
+    for (let index = 0; index < count; index++) {
+      if (context.command(command) === false) break
+    }
+  }
+
+  if (!canOut && !canIn && !canReset) return null
+  return <div className='flex shrink-0 items-center gap-1'>
+    {canOut && <Button type='button' variant='ghost' size='icon-sm' aria-label='缩小' title='缩小'
+      disabled={current <= range.min} onClick={() => context.command('zoom-out')}><Minus /></Button>}
+    {canOut && canIn && <div className='w-24 shrink-0'>
+      <Slider min={range.min} max={range.max} step={1} largeStep={'step' in range ? range.step : 15}
+        value={[draft ?? Math.min(range.max, Math.max(range.min, current))]} thumbLabel='文件缩放'
+        onValueChange={value => setDraft(typeof value === 'number' ? value : value[0])}
+        onValueCommitted={(value, details) => commit(typeof value === 'number' ? value : value[0], details.reason === 'keyboard')} />
+    </div>}
+
+    {canIn && <Button type='button' variant='ghost' size='icon-sm' aria-label='放大' title='放大'
+      disabled={current >= range.max} onClick={() => context.command('zoom-in')}><Plus /></Button>}
+    {canReset && <Button type='button' variant='ghost' size='sm' aria-label='重置缩放' title='重置缩放'
+      onClick={() => context.command('zoom-reset')}><span className='inline-block w-10 text-center tabular-nums'>{draft === null ? context.zoomLabel || '100%' : draft + '%'}</span></Button>}
+  </div>
+}
 
 function PreviewToolbar({ context, downloadUrl }: { context: PreviewToolbarRenderContext; downloadUrl?: string }) {
   const [query, setQuery] = useState('')
@@ -189,11 +239,10 @@ function PreviewToolbar({ context, downloadUrl }: { context: PreviewToolbarRende
   const canSearch = !context.file.mimeType.startsWith('image/')
   return (
     <div className='flex w-full flex-wrap items-center gap-1 rounded-md bg-background p-1 text-foreground'>
-      {zoomControls.map(({ command, label, icon: Icon }) => context.canCommand(command) && (
-        <Button key={command} type='button' variant='ghost' size={Icon ? 'icon-sm' : 'sm'}
-          aria-label={label} title={label} onClick={() => context.command(command)}>
-          {Icon ? <Icon /> : <span className='tabular-nums'>{context.zoomLabel || '100%'}</span>}
-        </Button>
+      <PreviewZoom context={context} />
+      {rotationControls.map(({ command, label, icon: Icon }) => context.canCommand(command) && (
+        <Button key={command} type='button' variant='ghost' size='icon-sm'
+          aria-label={label} title={label} onClick={() => context.command(command)}><Icon /></Button>
       ))}
       {canSearch && (
         <form role='search' className='flex min-w-0 flex-1 basis-32 items-center gap-1' onSubmit={(event) => {
