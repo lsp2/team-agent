@@ -464,7 +464,7 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
       <GroupAgentPicker agents={groupAgents.data?.items ?? []} selected={selectedAgents} onSelect={chooseAgents}
         open={pickerOpen && canSend && !send.isPending} onOpenChange={open => {if (!open) closePicker()}} query={mention?.query ?? ''}>
       <InputGroup>
-        <InputGroupTextarea ref={textareaRef} value={text} onChange={event => handleTextChange(event.target.value, event.target.selectionStart)} placeholder={canSend ? '输入消息…' : '对方账号已停用'}
+        <InputGroupTextarea ref={textareaRef} value={text} onChange={event => handleTextChange(event.target.value, event.target.selectionStart)} placeholder={!canSend ? '对方账号已停用' : conversation.kind === 'group' ? '输入消息或@智能体' : '输入消息…'}
           className='min-h-16 resize-none' disabled={!canSend} maxLength={12000}
           onKeyDown={event => {
             if (event.key === 'Escape' && pickerOpen) {
