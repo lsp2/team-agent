@@ -87,7 +87,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "file.delete": ("删除个人文件", "文件"),
     "platform.provider": ("调整模型供应商", "平台"),
     "platform.config": ("修改平台配置", "平台"),
-    "platform.context": ("修改智能体上下文", "平台"),
+    "platform.context": ("修改通用上下文", "平台"),
     "platform.memory": ("调整租户记忆服务", "平台"),
     "platform.memory.agent": ("调整智能体长期记忆", "平台"),
     POLICY_ACTION: ("调整审计记录策略", "平台"),
