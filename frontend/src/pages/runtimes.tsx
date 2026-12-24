@@ -41,7 +41,7 @@ export function RuntimesPage({ scope }: { scope: string }) {
   return (
     <div className='space-y-4'>
       <div className='flex flex-wrap items-center justify-between gap-3'>
-        <p className='text-sm text-muted-foreground'>每 10 秒更新。CPU 和内存按进程采集，Token 为本租户的对话累计用量。</p>
+        <p className='text-sm text-muted-foreground'>每 10 秒更新。CPU 和内存按进程采集，Token 和模型请求按实例累计，仅统计当前平台的用量。</p>
         <Button variant='outline' size='sm' disabled={query.isFetching} onClick={() => void query.refetch()}>
           <RefreshCw />刷新
         </Button>

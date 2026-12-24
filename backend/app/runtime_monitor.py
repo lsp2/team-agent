@@ -64,9 +64,9 @@ class RuntimeMonitor:
     def record_usage(self, tenant_id, sample):
         usage = self.usage.setdefault(tenant_id, Counter())
         for key in ("input_tokens", "output_tokens", "total_tokens"):
-            usage[key] += sample[key]
+            usage[key] += sample.get(key, 0)
         usage["requests"] += 1
-        usage["estimated_requests"] += int(sample["source"] == "estimated")
+        usage["estimated_requests"] += int(sample.get("source") == "estimated")
 
     def sample(self, stopped=False):
         cpu, clock = time.process_time(), time.monotonic()

@@ -77,7 +77,7 @@ export function PlatformAuditPolicy({ scope, canWrite }: { scope: string; canWri
     <Item variant='outline'>
       <ItemContent>
         <ItemTitle>启用审计记录</ItemTitle>
-        <ItemDescription>只记录当前租户符合所选类型和操作域的后续操作。历史记录保留，审计配置的修改始终留痕。</ItemDescription>
+        <ItemDescription>只记录当前平台符合所选类型和操作域的后续操作。历史记录保留，审计配置的修改始终留痕。</ItemDescription>
       </ItemContent>
       <ItemActions><Switch aria-label='启用审计记录' checked={current.enabled} disabled={disabled}
         onCheckedChange={(enabled) => setDraft({ ...current, enabled })} /></ItemActions>

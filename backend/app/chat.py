@@ -1207,7 +1207,8 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
         db.flush()
         view = turn_view(turn)
         db.commit()
-        service.usage_meter = ModelUsageMeter(_db(request), principal.tenant_id, principal.user_id, turn_id=turn.id)
+        service.usage_meter = ModelUsageMeter(_db(request), principal.tenant_id, principal.user_id, turn_id=turn.id,
+                                             runtime=getattr(request.app.state, "runtime_monitor", None))
         supplement_base = len((continuation.supplements or {}).get("messages", [])) if continuation else 0
         return payload, (service, model, files, [{"role": "system", "content": instructions}, *history], view,
                 selected.get("context_window"), bool(selected.get("multimodal")), tools_enabled, session_files, skill_names,

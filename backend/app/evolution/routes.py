@@ -116,6 +116,7 @@ def list_experiences(request: Request, principal: Reader,
                      view: Literal["review", "library"] = "library",
                      scope: Literal["all", "private", "team", "group"] = "all",
                      status: Literal["all", "enabled", "disabled", "pending", "rejected", "returned"] = "all",
+                     agent_id: str = Query(default="", max_length=32),
                      q: str = Query(default="", max_length=128), offset: int = Query(default=0, ge=0),
                      limit: int = Query(default=PAGE_SIZE, ge=1, le=100)):
     with _db(request).session() as db:
@@ -144,6 +145,8 @@ def list_experiences(request: Request, principal: Reader,
             if status in ("enabled", "disabled"):
                 query = query.where(Experience.enabled.is_(status == "enabled"))
             title = Revision.content["title"].as_string()
+        if agent_id:
+            query = query.where(Experience.agent_id == agent_id)
         if scope != "all":
             query = query.where(Experience.scope == scope)
         if q.strip():

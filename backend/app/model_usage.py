@@ -29,11 +29,12 @@ class ModelUsageEvent(Base):
 
 
 class ModelUsageMeter:
-    def __init__(self, database, tenant_id, user_id, *, turn_id=None):
+    def __init__(self, database, tenant_id, user_id, *, turn_id=None, runtime=None):
         self.database = database
         self.tenant_id = tenant_id
         self.user_id = user_id
         self.turn_id = turn_id
+        self.runtime = runtime
 
     def _save(self, row):
         with self.database.session() as db, db.begin():
@@ -47,6 +48,8 @@ class ModelUsageMeter:
             output_tokens=counts.get("output_tokens", 0), total_tokens=counts.get("total_tokens", 0),
             estimated=counts.get("source") == "estimated",
         )
+        if self.runtime is not None:
+            self.runtime.record_usage(self.tenant_id, counts)
         try:
             await anyio.to_thread.run_sync(self._save, row)
         except Exception:

@@ -1,10 +1,11 @@
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from '@/components/ui/item'
+import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
-import { memoryApi, type MemorySource } from './api'
+import { memoryApi, type MemorySetting, type MemorySource } from './api'
 import { Card, CardContent } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
@@ -20,17 +21,21 @@ const sources: {id: MemorySource; label: string; description: string}[] = [
 export function PlatformMemory({ scope, canWrite }: { scope: string; canWrite: boolean }) {
   const client = useQueryClient()
   const id = useId()
+  const [draft, setDraft] = useState<MemorySetting>()
   const serviceKey = ['platform', scope, 'memory'] as const
   const service = useQuery({ queryKey: serviceKey, queryFn: memoryApi.service })
 
   const updateService = useMutation({
     mutationFn: memoryApi.updateService,
-    onSuccess: (value) => { client.setQueryData(serviceKey, value); toast.success('记忆服务配置已保存') },
+    onSuccess: (value) => { client.setQueryData(serviceKey, value); setDraft(undefined); toast.success('记忆服务配置已保存') },
     onError: (error) => { toast.error(error.message); void service.refetch() },
   })
-  const current = service.data
+  const current = draft ?? service.data
   const disabled = !canWrite || !current || updateService.isPending
-  return <div className='space-y-4'>
+  return <form aria-label='长期记忆' className='space-y-4' onSubmit={event => {
+    event.preventDefault()
+    if (!disabled && draft) updateService.mutate(draft)
+  }}>
     <Item variant='outline'>
       <ItemContent>
         <ItemTitle>平台智能体记忆服务</ItemTitle>
@@ -39,7 +44,7 @@ export function PlatformMemory({ scope, canWrite }: { scope: string; canWrite: b
       <ItemActions>
         <Switch aria-label='平台智能体记忆服务' checked={current?.enabled ?? false}
           disabled={disabled}
-          onCheckedChange={(enabled) => { if (current) updateService.mutate({ ...current, enabled }) }} />
+          onCheckedChange={(enabled) => { if (current) setDraft({ ...current, enabled }) }} />
       </ItemActions>
     </Item>
     <Card>
@@ -55,7 +60,7 @@ export function PlatformMemory({ scope, canWrite }: { scope: string; canWrite: b
                   if (!current) return
                   const selected = checked === true
                     ? [...current.sources, source.id] : current.sources.filter(item => item !== source.id)
-                  updateService.mutate({ ...current, sources: selected })
+                  setDraft({ ...current, sources: selected })
                 }} />
               <div className='min-w-0 space-y-1'>
                 <FieldLabel htmlFor={id + source.id}>{source.label}</FieldLabel>
@@ -67,5 +72,10 @@ export function PlatformMemory({ scope, canWrite }: { scope: string; canWrite: b
       </CardContent>
     </Card>
     {service.isError && <Alert variant='destructive'><AlertDescription>无法加载平台智能体记忆服务设置。</AlertDescription></Alert>}
-  </div>
+    {canWrite && <div className='flex justify-end gap-2'>
+      {updateService.isError && <Button type='button' variant='outline' disabled={service.isFetching}
+        onClick={() => { updateService.reset(); setDraft(undefined); void service.refetch() }}>放弃更改并重新加载</Button>}
+      <Button type='submit' disabled={disabled || !draft}>{updateService.isPending ? '保存中…' : '保存配置'}</Button>
+    </div>}
+  </form>
 }

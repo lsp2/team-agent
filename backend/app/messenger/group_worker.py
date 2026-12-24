@@ -229,7 +229,8 @@ def prepare(state, task_id):
     with state.db.session() as db, db.begin():
         task, agent = live(db, task_id)
         service, model = resolve_agent_model_for_state(state, db, agent)
-        service.usage_meter = ModelUsageMeter(state.db, task.tenant_id, task.initiator, turn_id=task.id)
+        service.usage_meter = ModelUsageMeter(state.db, task.tenant_id, task.initiator, turn_id=task.id,
+                                             runtime=getattr(state, "runtime_monitor", None))
         actor = principal_for_account(db, task.tenant_id, task.initiator)
         cutoff = group_cutoffs(db, actor, [task.group_id])[task.group_id]
         history = list(reversed(db.scalars(select(Message).where(Message.tenant_id == task.tenant_id,

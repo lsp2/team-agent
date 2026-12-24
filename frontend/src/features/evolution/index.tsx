@@ -48,6 +48,7 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
   const [tab, setTab] = useState<Tab>('review')
   const [records, setRecords] = useState('usage')
   const [filter, setFilter] = useState('all')
+  const [agentFilter, setAgentFilter] = useState('all')
   const [status, setStatus] = useState('all')
   const [search, setSearch] = useState('')
   const [pageSize, setPageSize] = useState<number>(TABLE_PAGE_SIZE)
@@ -68,8 +69,9 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
     queryKey: [...root, 'directions'], queryFn: ({ signal }) => get<{ items: Direction[] }>('/directions', signal),
   })
   const experience = useQuery({
-    queryKey: [...root, 'experiences', tab, q, filter, status, offset, pageSize],
+    queryKey: [...root, 'experiences', tab, q, filter, status, agentFilter, offset, pageSize],
     queryFn: ({ signal }) => get<Page<Experience>>('/experiences?' + new URLSearchParams({
+      ...(tab === 'library' && agentFilter !== 'all' ? { agent_id: agentFilter } : {}),
       view: tab, q, scope: filter, status, offset: String(offset), limit: String(pageSize),
     }), signal),
     enabled: expTab,
@@ -120,6 +122,7 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
     setTab(next)
     setOffset(0)
     setFilter('all')
+    setAgentFilter('all')
     setStatus('all')
     setSearch('')
     setExperienceFilter('')
@@ -154,6 +157,8 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
           onChange={(event) => { setSearch(event.target.value); setOffset(0) }} />
         <TableFilter label='按可见性筛选' allLabel='全部可见性' value={filter} options={{ private: '个人', team: '平台', group: '群聊' }}
           onChange={(value) => { setFilter(value); setOffset(0) }} />
+        {tab === 'library' && <TableFilter label='按智能体筛选' allLabel='全部智能体' value={agentFilter}
+          options={Object.fromEntries(agentNames)} onChange={value => { setAgentFilter(value); setOffset(0) }} />}
         <TableFilter label='按状态筛选' allLabel='全部状态' value={status} options={statusFilters[tab]}
           onChange={(value) => { setStatus(value); setOffset(0) }} />
       </>}

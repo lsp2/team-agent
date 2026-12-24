@@ -147,7 +147,7 @@ async def worker(app, monitor):
         turn_id = job[0]
         try:
             payload, reservation, tenant_id = await anyio.to_thread.run_sync(prepare_job, app, *job)
-            feed = TurnFeed(on_context=lambda sample: monitor.record_usage(tenant_id, sample))
+            feed = TurnFeed()
             feed.listening = False
             monitor.active[tenant_id] += 1
             try:
@@ -182,7 +182,7 @@ async def maintain_chat_queue(app):
         yield
         return
     await anyio.to_thread.run_sync(discard_expired, app.state.db)
-    monitor = RuntimeMonitor(role, slots)
+    monitor = app.state.runtime_monitor = RuntimeMonitor(role, slots)
     tasks = [asyncio.create_task(worker(app, monitor)) for _ in range(slots)]
     tasks.append(asyncio.create_task(monitor.heartbeat(app.state.db)))
     try:

@@ -45,7 +45,8 @@ def prepare_plan(state, task_id):
         agents, selected = member_candidates(db, task, coordinator)
         actor = principal_for_account(db, task.tenant_id, task.initiator)
         service, model = resolve_agent_model_for_state(state, db, coordinator)
-        service.usage_meter = ModelUsageMeter(state.db, task.tenant_id, task.initiator, turn_id=task.id)
+        service.usage_meter = ModelUsageMeter(state.db, task.tenant_id, task.initiator, turn_id=task.id,
+                                             runtime=getattr(state, "runtime_monitor", None))
         prompt = system_prompt(coordinator, [], soul=context_defaults(db, actor).soul, user="")
         prompt += "\n你是群任务编排者。分解为实际可执行的工作、合理分配候选专家，依赖前序成果的步骤必须写 parent。各被明确点名的成员都应当承担有价值的工作。最后由编排者汇总各步骤成果，请勿在计划中添加无意义的汇总步骤。"
         allocation = {"任务目标": task.instruction, "编排者": task.agent_id, "明确指定成员": selected,
