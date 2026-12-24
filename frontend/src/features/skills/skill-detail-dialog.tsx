@@ -5,15 +5,16 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { formatTableDate } from '@/lib/table-date'
-import { skillsApi, type SkillSummary, type SkillPackageFile } from './api'
+import { skillsApi, type SkillSummary, type SkillPackageFile, type Skill } from './api'
 import { Badge } from '@/components/ui/badge'
 
-export function SkillDetailDialog({ scope, skill, open, onOpenChange, restoreFocus }: {
+export function SkillDetailDialog({ scope, skill, open, onOpenChange, restoreFocus, loadDetail }: {
   scope: string
   skill: Pick<SkillSummary, 'id' | 'name' | 'description' | 'created_at' | 'is_builtin'>
   open: boolean
   onOpenChange: (open: boolean) => void
   restoreFocus: () => void
+  loadDetail?: (id: string) => Promise<Skill>
 }) {
   return <Dialog open={open} onOpenChange={onOpenChange}>
     <DialogContent className='max-h-[85dvh] grid-rows-[auto_minmax(0,1fr)] overflow-hidden sm:max-w-3xl'
@@ -28,17 +29,17 @@ export function SkillDetailDialog({ scope, skill, open, onOpenChange, restoreFoc
       <ScrollArea type='auto' className='min-h-0 min-w-0' viewportClassName='p-1.5 [&>div]:!block'>
         <div className='space-y-3'>
           <DialogDescription className='whitespace-pre-wrap [overflow-wrap:anywhere]'>{skill.description || '技能正文'}</DialogDescription>
-          <SkillBody scope={scope} id={skill.id} />
+          <SkillBody scope={scope} id={skill.id} loadDetail={loadDetail} />
         </div>
       </ScrollArea>
     </DialogContent>
   </Dialog>
 }
 
-function SkillBody({ scope, id }: { scope: string; id: string }) {
+function SkillBody({ scope, id, loadDetail = skillsApi.detail }: { scope: string; id: string; loadDetail?: (id: string) => Promise<Skill> }) {
   const detail = useQuery({
     queryKey: ['skill-detail', scope, id],
-    queryFn: () => skillsApi.detail(id),
+    queryFn: () => loadDetail(id),
   })
 
   if (detail.isPending) return <p role='status' className='text-sm text-muted-foreground'>正在加载技能正文…</p>

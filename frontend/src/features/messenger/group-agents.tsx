@@ -1,6 +1,6 @@
 import { Fragment, lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, Ellipsis, Folder, FolderPlus, Inbox, Loader2, Plus, Trash2 } from 'lucide-react'
+import { Bot, Ellipsis, Folder, FolderPlus, Inbox, Loader2, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
@@ -18,7 +18,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { Item, ItemContent, ItemTitle, ItemDescription, ItemActions } from '@/components/ui/item'
+import { Item, ItemContent, ItemTitle, ItemDescription } from '@/components/ui/item'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { SharePicker, SaveFileDialog, useDebouncedSearch } from './dialogs'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -27,7 +27,7 @@ import { Label } from '@/components/ui/label'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import type { ReactNode } from 'react'
 import { MessengerFilePreview } from './file-preview-dialog'
-import { TablePagination, useServerTablePage } from '@/components/table-pagination'
+import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb'
 import { FileTypeIcon } from '@/components/file-type-icon'
@@ -35,6 +35,8 @@ import { formatTableDate } from '@/lib/table-date'
 import { createRequestId } from '@/features/uploads/upload-api'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import type { Folder as FolderEntry } from './api'
+import { SkillCard } from '@/features/skills/skill-card'
+import type { Skill, SkillSummary } from '@/features/skills/api'
 import { Progress } from '@/components/ui/progress'
 import type { BoardStep } from '@/features/collaboration/api'
 import { RunTrace } from '@/features/chat/run-trace'
@@ -47,7 +49,6 @@ const RelationshipGraph = lazy(() => import('@/features/collaboration/relations'
 
 type Named = { id: string; name: string; description?: string }
 export type GroupAgent = Named & { tags?: string[]; version?: number; provider_id?: string; profile?: string; tools?: string[]; knowledge_bases?: string[]; mcp?: string[]; memory_enabled?: boolean }
-type Skill = Named & { source_id?: string }
 type CollaborationNode = { id: string; parent_id?: string | null; dependency_id?: string | null; agent_id: string; agent_name: string; title: string; instruction: string; status: string; answer?: string; error?: string; phase?: string; plan_index?: number }
 type TaskSummary = {
   id: string; phase?: string; parent_id?: string | null; root_id: string; agent_id: string; agent_name: string; initiator_name: string
@@ -195,25 +196,62 @@ export function GroupAgentsSection({scope}: {scope: string}) {
   </>
 }
 
-export function GroupSkillManagement({ groupId, close }: { groupId: string; close: () => void }) {
+export function GroupSkillManagement({ groupId, scope, close }: { groupId: string; scope: string; close: () => void }) {
   const client = useQueryClient()
   const agents = useGroupAgents(groupId)
+  const canManage = !!agents.data?.can_manage
   const [hub, setHub] = useState(false)
   const [search, setSearch] = useState('')
-  const [remove, setRemove] = useState<Skill | null>(null)
-  const skills = useQuery({queryKey: ['messenger-group', groupId, 'skills'], queryFn: () => request<{items: Skill[]}>(groupId, '/skills')})
-  const term = useDebouncedSearch(search)
-  const hubSkills = useQuery({queryKey: ['messenger-group', groupId, 'hub', term], queryFn: () => request<{items: Skill[]}>(groupId, '/skills?' + new URLSearchParams({hub: 'true', q: term})), enabled: hub && !!agents.data?.can_manage})
-  const change = useMutation({mutationFn: ({id, method}: {id: string; method: string}) => request(groupId, '/skills/' + id, method),
-    onSuccess: () => {setRemove(null); void client.invalidateQueries({queryKey: ['messenger-group', groupId, 'skills']}); toast.success('操作成功')}, onError: e => toast.error(e.message)})
-  const rows = hub ? hubSkills.data?.items ?? [] : (skills.data?.items ?? []).filter(s => s.name.toLowerCase().includes(search.toLowerCase()))
-  return <Dialog open onOpenChange={open => {if (!open) close()}}><DialogContent expandable className='sm:max-w-3xl h-[75dvh] grid-rows-[auto_auto_minmax(0,1fr)]'>
-    <DialogHeader><DialogTitle>群技能</DialogTitle><DialogDescription className='sr-only'>群智能体共享技能库</DialogDescription></DialogHeader>
-    <div className='flex items-center gap-2'><Input className='h-8' value={search} onChange={e => setSearch(e.target.value)} placeholder='搜索技能' />{agents.data?.can_manage && <Button variant='outline' size='sm' onClick={() => {setHub(!hub); setSearch('')}}>{hub ? '返回群技能库' : '从 SkillHub 添加'}</Button>}</div>
-    <ScrollArea className='min-h-0' viewportClassName='p-1.5'><div className='space-y-2'>{rows.map(skill => <Item key={skill.id} variant='outline' size='sm'><ItemContent><ItemTitle>{skill.name}</ItemTitle><ItemDescription>{skill.description || '无描述'}</ItemDescription></ItemContent>
-      {agents.data?.can_manage && <ItemActions>{hub ? <Button size='sm' variant='outline' disabled={change.isPending || skills.data?.items.some(s => s.source_id === skill.id)} onClick={() => change.mutate({id: skill.id, method: 'POST'})}>{skills.data?.items.some(s => s.source_id === skill.id) ? '已在库中' : '添加'}</Button> : <Button size='icon-sm' variant='destructive' onClick={() => setRemove(skill)} title='删除'><Trash2 /></Button>}</ItemActions>}</Item>)}{!rows.length && <EmptyView text='暂无结果' />}</div></ScrollArea>
-    <AlertDialog open={!!remove} onOpenChange={open => {if (!open) setRemove(null)}}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>删除{remove?.name}？</AlertDialogTitle><AlertDialogDescription>群智能体将无法继续使用该技能。</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>取消</AlertDialogCancel><AlertDialogAction onClick={() => remove && change.mutate({id: remove.id, method: 'DELETE'})}>删除</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
-  </DialogContent></Dialog>
+  const [remove, setRemove] = useState<SkillSummary | null>(null)
+  const term = useDebouncedSearch(search.trim())
+  const paging = useServerTablePage(JSON.stringify([hub, term]))
+  const skills = useQuery({
+    queryKey: ['messenger-group', groupId, 'skills', hub, term, paging.offset, paging.pageSize],
+    queryFn: () => request<{items: SkillSummary[]; total: number}>(groupId, '/skills?' + new URLSearchParams({
+      hub: String(hub), q: term, offset: String(paging.offset), limit: String(paging.pageSize),
+    })),
+    enabled: !hub || canManage,
+  })
+  const change = useMutation({
+    mutationFn: ({id, method}: {id: string; method: 'POST' | 'DELETE'}) => request(groupId, '/skills/' + id, method),
+    onSuccess: (_, variables) => {
+      setRemove(null)
+      void client.invalidateQueries({queryKey: ['messenger-group', groupId, 'skills']})
+      toast.success(variables.method === 'POST' ? '已添加到群技能库' : '已删除技能')
+    },
+    onError: error => toast.error(error.message),
+  })
+  const rows = skills.data?.items ?? []
+  const loadDetail = (id: string) => request<Skill>(groupId, '/skills/' + encodeURIComponent(id) + '?' + new URLSearchParams({hub: String(hub)}))
+  return (
+    <Dialog open onOpenChange={open => { if (!open) close() }}>
+      <DialogContent expandable className='sm:max-w-5xl h-[75dvh] grid-rows-[auto_auto_minmax(0,1fr)_auto]'>
+        <DialogHeader><DialogTitle>群技能</DialogTitle><DialogDescription className='sr-only'>群智能体共享技能库</DialogDescription></DialogHeader>
+        <div className='flex flex-wrap items-center gap-2'>
+          <Input className='h-8 w-64' value={search} onChange={event => setSearch(event.target.value)} placeholder='搜索技能' aria-label='搜索技能' />
+          <TableRefresh busy={skills.isFetching} refresh={() => void skills.refetch()} />
+          {canManage && <Button className='ml-auto' variant='outline' size='sm' onClick={() => {setHub(!hub); setSearch('')}}>
+            {hub ? '返回群技能库' : <><Plus />从 SkillHub 添加</>}
+          </Button>}
+        </div>
+        <ScrollArea className='min-h-0' viewportClassName='p-1.5 [&>div]:!block'>
+          {skills.isPending && <div className='flex justify-center py-4'><Loader2 className='size-5 animate-spin text-muted-foreground' role='status' aria-label='加载技能' /></div>}
+          {skills.isError && <Button size='sm' variant='outline' onClick={() => void skills.refetch()}>重新加载</Button>}
+          {skills.isSuccess && (rows.length ? <CardGrid label={hub ? 'SkillHub' : '群技能库'}>
+            {rows.map(skill => <SkillCard key={skill.id} scope={scope + ':group:' + groupId + ':' + hub} skill={skill} hub={hub} showAdded={hub}
+              busy={change.isPending} canAdd={hub && canManage && !skill.is_added} addLabel='添加到群技能库'
+              canShare={false} canDelete={!hub && skill.can_delete && canManage}
+              usageLabel={hub ? '绑定智能体' : '可用智能体'} loadDetail={loadDetail}
+              onAdd={() => change.mutate({id: skill.id, method: 'POST'})} onRemove={() => setRemove(skill)} />)}
+          </CardGrid> : <EmptyView text='暂无结果' />)}
+        </ScrollArea>
+        <div className='pt-2'><TablePagination {...paging} pageCount={tablePageCount(skills.data?.total, paging.pageSize)} pending={skills.isFetching} /></div>
+
+        {remove && <DeleteConfirmation title='删除技能' name={remove.name} consequence='群智能体将无法继续使用该技能。'
+          close={() => setRemove(null)} remove={() => change.mutateAsync({id: remove.id, method: 'DELETE'}).then(() => undefined)} />}
+      </DialogContent>
+    </Dialog>
+  )
 }
 
 const statuses: Record<string, string> = {

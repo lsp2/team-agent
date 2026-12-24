@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, ConfigDict, StringConstraints
 from sqlalchemy import DateTime, ForeignKey, Index, JSON, String, Text, delete, func, select, update
-from sqlalchemy.orm import Mapped, mapped_column, load_only
+from sqlalchemy.orm import Mapped, mapped_column, load_only, defer
 
 from app.db import Base
 from app.agents_domain.models import AgentRecord, now
@@ -16,11 +16,15 @@ from app.agents_domain.routes import _bound_model, _db
 from app.identity import Principal, require
 from app.identity.models import Department
 from app.identity.audit import record
-from .models import Message
+from .models import Message, SharedSkill
 from app.knowledge.models import Library, LibraryGrant
 from app.knowledge.routes import active_agent_grant, agent_grant
 from app.platform_domain import PlatformRecord
-from app.skills_domain.models import SkillRecord
+from app.skills_domain.models import SkillRecord, SkillBinding
+from app.skills_domain.routes import _skill_summary
+from app.skills_domain.package import package_manifest
+from app.identity.creator_names import UserIdentity, identities_by_id
+from app.pagination import Page
 from app.skills_domain.bindings import copy_package_files
 from app.personal_files.entries import get_entry, list_entries
 from app.personal_files.tools import OperateFiles, file_tool_operation
@@ -272,15 +276,76 @@ def skill_view(row):
     return {"id": row.id, "name": row.name, "description": row.description, "source_id": row.copied_from}
 
 
+def group_skill_cards(db, actor, department, rows, *, hub):
+    ids = [row.id for row in rows]
+    if not ids:
+        return []
+    can_manage = department.manager_user_id == actor.user_id or actor.allows("platform.write")
+    if hub:
+        creators = identities_by_id(db, actor.tenant_id, [row.owner_id for row in rows])
+        bound = dict(db.execute(select(SkillBinding.skill_id, func.count()).where(
+            SkillBinding.tenant_id == actor.tenant_id, SkillBinding.skill_id.in_(ids)
+        ).group_by(SkillBinding.skill_id)).all())
+        added = set(db.scalars(skills_query(actor.tenant_id, department.id).with_only_columns(
+            SkillRecord.copied_from).where(SkillRecord.copied_from.in_(ids))))
+        return [_skill_summary(row, actor, bound.get(row.id, 0), creators.get(row.owner_id),
+                               added=row.id in added).model_dump() for row in rows]
+
+    source_ids = [row.copied_from for row in rows if row.copied_from]
+    source_owners = dict(db.execute(select(SkillRecord.id, SkillRecord.owner_id).where(
+        SkillRecord.tenant_id == actor.tenant_id, SkillRecord.id.in_(source_ids))).all())
+    creators = identities_by_id(db, actor.tenant_id, source_owners.values())
+    # Generated group skills have an immutable author in the original sharing message.
+    bot_creators = {}
+    for skill_id, sender_name in db.execute(select(SharedSkill.source_id, Message.sender_name)
+        .join(Message, Message.id == SharedSkill.message_id).where(
+            SharedSkill.source_id.in_(ids), Message.tenant_id == actor.tenant_id,
+            Message.conversation_id == "group:" + department.id, Message.sender_is_agent.is_(True))
+        .order_by(Message.id)):
+        bot_creators.setdefault(skill_id, UserIdentity(username="", display_name=sender_name, role=None))
+    available = db.scalar(select(func.count()).select_from(agents_query(actor.tenant_id, department.id).subquery())) or 0
+    items = []
+    for row in rows:
+        creator = creators.get(source_owners.get(row.copied_from)) if row.copied_from else bot_creators.get(row.id)
+        summary = _skill_summary(row, actor, available, creator).model_dump()
+        summary.update(source_id=row.copied_from, from_skillhub=bool(row.copied_from),
+                       can_delete=can_manage, can_edit=can_manage)
+        items.append(summary)
+    return items
+
+
+def group_skill_query(actor, group_id, hub):
+    if hub:
+        return select(SkillRecord).where(SkillRecord.tenant_id == actor.tenant_id, SkillRecord.visibility == "team")
+    return skills_query(actor.tenant_id, group_id)
+
+
 @router.get("/{group_id}/skills")
-def list_skills(group_id: str, request: Request, actor: Actor, q: str = "", hub: bool = False):
+def list_skills(group_id: str, request: Request, actor: Actor, q: str = "", hub: bool = False, page: Page = Depends()):
     with _db(request).session() as db:
-        group(db, actor, group_id, manage=hub)
-        stmt = (select(SkillRecord).where(SkillRecord.tenant_id == actor.tenant_id, SkillRecord.visibility == "team")
-                if hub else skills_query(actor.tenant_id, group_id))
-        if q.strip():
-            stmt = stmt.where(SkillRecord.name.icontains(q.strip(), autoescape=True))
-        return {"items": [skill_view(row) for row in db.scalars(stmt.order_by(SkillRecord.name).limit(200))]}
+        department = group(db, actor, group_id, manage=hub)
+        stmt = group_skill_query(actor, group_id, hub)
+        if term := q.strip():
+            stmt = stmt.where(SkillRecord.name.icontains(term, autoescape=True) |
+                              SkillRecord.description.icontains(term, autoescape=True))
+        stmt, total = page.apply(db, stmt.order_by(SkillRecord.name, SkillRecord.id))
+        if page.limit is None:
+            stmt = stmt.limit(200)
+        rows = db.scalars(stmt.options(defer(SkillRecord.content))).all()
+        return {"items": group_skill_cards(db, actor, department, rows, hub=hub),
+                "total": total if total is not None else len(rows)}
+
+
+@router.get("/{group_id}/skills/{skill_id}")
+
+def group_skill_detail(group_id: str, skill_id: str, request: Request, actor: Actor, hub: bool = False):
+    with _db(request).session() as db:
+        department = group(db, actor, group_id, manage=hub)
+        row = db.scalar(group_skill_query(actor, group_id, hub).where(SkillRecord.id == skill_id))
+        if not row:
+            raise HTTPException(404, "技能不存在")
+        return {**group_skill_cards(db, actor, department, [row], hub=hub)[0],
+                "content": row.content, "files": package_manifest(db, row)}
 
 
 @router.post("/{group_id}/skills/{skill_id}")

@@ -429,7 +429,7 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
       </GroupAgentPicker>
     </div>
     {previewFile?.share && <MessengerFilePreview source={{name: previewFile.share.name, size: previewFile.share.size ?? 0, url: messengerApi.fileUrl(previewFile.id)}} close={() => setPreviewFile(null)} />}
-    {groupPanel === 'agents' && <GroupSkillManagement groupId={conversation.id} close={() => setGroupPanel(null)} />}
+    {groupPanel === 'agents' && <GroupSkillManagement groupId={conversation.id} scope={scope} close={() => setGroupPanel(null)} />}
     {groupPanel === 'tasks' && <GroupTasks groupId={conversation.id} close={() => setGroupPanel(null)} />}
     {groupPanel === 'files' && <GroupFiles groupId={conversation.id} scope={scope} canReadFiles={canReadFiles} canWriteFiles={canWriteFiles} close={() => setGroupPanel(null)} />}
     {showMembers && <GroupMembers scope={scope} conversationId={conversation.id} userId={userId}

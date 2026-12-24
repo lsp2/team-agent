@@ -82,6 +82,20 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         assert copy.status_code == 200, copy.text
         copied = copy.json()["id"]
         assert api.post(base + "/skills/" + skill_id).json()["id"] == copied
+        group_skills = api.get(base + "/skills?limit=12", headers=member_headers).json()
+        assert group_skills["total"] == 1
+        card = group_skills["items"][0]
+        assert card["id"] == copied and card["from_skillhub"] and card["creator"]["display_name"] == "Admin"
+        assert not card["can_delete"] and card["created_at"]
+        detail = api.get(base + "/skills/" + copied, headers=member_headers).json()
+        assert detail["content"] == "skill"
+        assert {file["path"] for file in detail["files"]} == {"SKILL.md", "scripts/test.py"}
+        hub_card = api.get(base + "/skills?hub=true&limit=12").json()["items"][0]
+        assert hub_card["id"] == skill_id and hub_card["is_added"]
+        assert api.get(base + "/skills?hub=true", headers=member_headers).status_code == 403
+        assert api.get(base + "/skills/" + skill_id + "?hub=true", headers=member_headers).status_code == 403
+        assert api.get(base + "/skills/" + skill_id, headers=member_headers).status_code == 404
+
         with sessions() as db:
             assert db.get(SkillFile, (copied, "scripts/test.py")).data == b"print(1)"
         parent = api.put(base + "/agents/new", json={"name": "协调者", "provider_id": "model", "tools": ["agents.delegate"], "tags": ["协调"]})

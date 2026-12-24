@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ItemMedia } from '@/components/ui/item'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import type { SkillSummary } from './api'
+import type { SkillSummary, Skill } from './api'
 import { SkillDetailDialog } from './skill-detail-dialog'
 
 type SkillCardProps = {
@@ -20,12 +20,15 @@ type SkillCardProps = {
   canShare: boolean
   canDelete: boolean
   onAdd: () => void
-  onShare: (button: HTMLButtonElement) => void
+  onShare?: (button: HTMLButtonElement) => void
+  addLabel?: string
+  usageLabel?: string
+  loadDetail?: (id: string) => Promise<Skill>
   onRemove: () => void
 }
 
 export function SkillCard({ scope, skill, hub, showAdded, busy, canAdd, canShare, canDelete,
-  onAdd, onShare, onRemove }: SkillCardProps) {
+  onAdd, onShare, onRemove, addLabel = '添加到个人库', usageLabel = '绑定智能体', loadDetail }: SkillCardProps) {
   const [open, setOpen] = useState(false)
   const cardRef = useRef<HTMLDivElement>(null)
   return (
@@ -69,13 +72,13 @@ export function SkillCard({ scope, skill, hub, showAdded, busy, canAdd, canShare
         </div>
         <div className='mt-auto flex min-w-0 items-center justify-between gap-2 border-t pt-3'>
           <span className='flex min-w-0 items-center gap-1.5 truncate text-xs text-muted-foreground'
-            title={'绑定智能体 ' + skill.bound_agents}>
+            title={usageLabel + ' ' + skill.bound_agents}>
             <Bot className='size-4 shrink-0' aria-hidden='true' />
-            <span className='truncate'>绑定智能体 {skill.bound_agents}</span>
+            <span className='truncate'>{usageLabel} {skill.bound_agents}</span>
           </span>
           <div className='flex h-6 shrink-0 items-center gap-1'>
-            {canAdd && <Button size='xs' variant='outline' disabled={busy} onClick={onAdd}><Plus />添加到个人库</Button>}
-            {canShare && <Tooltip>
+            {canAdd && <Button size='xs' variant='outline' disabled={busy} onClick={onAdd}><Plus />{addLabel}</Button>}
+            {canShare && onShare && <Tooltip>
               <TooltipTrigger asChild>
                 <Button size='xs' variant='ghost' className='rounded-full' aria-label={'共享 ' + skill.name}
                   disabled={busy} onClick={event => onShare(event.currentTarget)}><Share2 /></Button>
@@ -92,7 +95,7 @@ export function SkillCard({ scope, skill, hub, showAdded, busy, canAdd, canShare
           </div>
         </div>
       </CardContent>
-      <SkillDetailDialog scope={scope} skill={skill} open={open} onOpenChange={setOpen}
+      <SkillDetailDialog scope={scope} skill={skill} open={open} onOpenChange={setOpen} loadDetail={loadDetail}
         restoreFocus={() => cardRef.current?.focus({ preventScroll: true })} />
     </Card>
   )
