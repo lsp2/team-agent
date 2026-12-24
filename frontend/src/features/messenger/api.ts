@@ -66,7 +66,7 @@ export const messengerApi = {
   addMember: (id: string, user_id: string) => request<void>(conversationPath(id) + '/members', post({ user_id })),
   removeMember: (id: string, userId: string) => request<void>(conversationPath(id) + '/members/' + encodeURIComponent(userId), { method: 'DELETE' }),
   messages: (id: string, before?: number, signal?: AbortSignal) =>
-    request<MessagePage>(conversationPath(id) + '/messages?' + new URLSearchParams({ limit: '20', ...(before ? { before: String(before) } : {}) }), { signal }),
+    request<MessagePage>(conversationPath(id) + '/messages?' + new URLSearchParams({ limit: '20', ...(before ? { before: String(before) } : {}) }), { signal, cache: 'no-store' }),
   send: (id: string, data: { client_id: string; text: string; share?: ShareSelection; agent_ids?: string[]; browser_client_id?: string; data_client_id?: string; local_file_client_id?: string; custom_client_id?: string; private_data_catalog?: import('@/features/data-extension/api').PrivateDataCatalog }) =>
     request<ChatMessage>(conversationPath(id) + '/messages', post(data)),
   read: (id: string, message_id: number) => request<void>(conversationPath(id) + '/read', post({ message_id })),

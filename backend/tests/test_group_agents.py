@@ -203,7 +203,8 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         assert all(t["status"] == "completed" for t in response), response
         assert response[0]["parent_id"] == task_id
         messages = api.get(msg_path, headers=member_headers).json()["items"]
-        assert [m["text"] for m in messages[1:]] == ["开始协作", "专家结果", "已汇总"]
+        assert [m["text"] for m in messages[1:]] == ["开始协作", "@专家 分析数据", "专家结果", "已汇总"]
+        assert messages[2]["sender_id"] == lead and messages[2]["sender_is_agent"]
         assert api.get(base + "/tasks/" + task_id, headers=member_headers).json()["trace"][0]["status"] == "completed"
         assert api.get(base + "/tasks/" + task_id, headers=member_headers).json()["answer"].endswith("已汇总")
         review_path = "/api/v1/evolution/experiences"
@@ -303,6 +304,8 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         asyncio.run(group_worker.execute(app.state, root_id2))
         graph = api.get(base + "/tasks/" + root_id2, headers=member_headers).json()
         assert graph["status"] == "waiting"
+        assignment = api.get(msg_path, headers=member_headers).json()["items"][-1]
+        assert assignment["text"] == "@专家 分析材料" and assignment["sender_id"] == lead
         nodes = {row["title"]: row for row in graph["collaboration"]}
         assert nodes["专业分析"]["status"] == nodes["整理提纲"]["status"] == "queued"
         assert nodes["核验结果"]["status"] == "pending"

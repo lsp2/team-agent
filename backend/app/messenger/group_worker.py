@@ -172,6 +172,11 @@ def bot_message(db, task, text="", **fields):
     return message
 
 
+def announce_assignment(db, parent, child):
+    if child.agent_id != parent.agent_id:
+        bot_message(db, parent, f"@{child.agent_name} {child.instruction.strip()}")
+
+
 def stage(database, task_id, text):
     if not text.strip():
         return
@@ -369,11 +374,13 @@ def child_task(database, parent_id, agent_id, instruction):
         if db.scalar(select(GroupTask.id).where(GroupTask.agent_id == agent_id, GroupTask.status == "running").limit(1)):
             return None
         id_ = uuid4().hex
-        db.add(GroupTask(id=id_, root_id=parent.root_id, parent_id=parent.id, group_id=parent.group_id,
+        child = GroupTask(id=id_, root_id=parent.root_id, parent_id=parent.id, group_id=parent.group_id,
             tenant_id=parent.tenant_id, agent_id=target.id, agent_name=target.name, initiator=parent.initiator,
             initiator_name=parent.initiator_name, message_id=parent.message_id, instruction=instruction,
             status="running", started_at=now(), lease_until=now() + timedelta(seconds=LEASE),
-            run_input={**connection_inputs(parent.run_input), "phase": "delegate", "selected_agents": (parent.run_input or {}).get("selected_agents", [])}, authorization_digest=parent.authorization_digest))
+            run_input={**connection_inputs(parent.run_input), "phase": "delegate", "selected_agents": (parent.run_input or {}).get("selected_agents", [])}, authorization_digest=parent.authorization_digest)
+        db.add(child)
+        announce_assignment(db, parent, child)
         return id_
 
 

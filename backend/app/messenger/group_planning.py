@@ -103,6 +103,8 @@ def derive_steps(plan, rows):
 
 
 def advance_locked(db, root):
+    from .group_worker import announce_assignment
+
     if root.status != "waiting":
         return
     plan, rows = plan_rows(db, root)
@@ -118,7 +120,9 @@ def advance_locked(db, root):
     active = sum(item["state"] in ("queued", "running") for item in steps)
     limit = int((root.run_input or {}).get("max_parallel", PLAN_PARALLEL))
     for index in ready_steps(steps)[:max(0, limit - active)]:
-        rows[steps[index]["task_id"]].status = "queued"
+        child = rows[steps[index]["task_id"]]
+        child.status = "queued"
+        announce_assignment(db, root, child)
         steps[index]["state"] = "queued"
     if all(item["state"] in TERMINAL for item in steps):
         root.status = "queued"

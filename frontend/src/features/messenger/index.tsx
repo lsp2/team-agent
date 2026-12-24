@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { Bot, Puzzle, ListTodo, FolderOpen, Check, Download, File, Loader2, MessageCircle, Plus, Send, Share2, UsersRound } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -38,6 +38,49 @@ type Props = {
   customClientId?: string
 }
 
+function liveRefresh(client: QueryClient) {
+  const pending = new Map<string, { queued: boolean }>()
+  let stopped = false
+
+  async function refresh(queryKey: string[]) {
+    const key = JSON.stringify(queryKey)
+    const running = pending.get(key)
+    if (running) {
+      running.queued = true
+      return
+    }
+    const state = { queued: true }
+    pending.set(key, state)
+    try {
+      while (state.queued && !stopped) {
+        const requests = client.getQueryCache().findAll({ queryKey, fetchStatus: 'fetching' })
+        await Promise.allSettled(requests.map(query => query.promise))
+        if (stopped) return
+        state.queued = false
+        await client.invalidateQueries({ queryKey }, { cancelRefetch: false })
+      }
+    } finally {
+      pending.delete(key)
+    }
+  }
+
+  return { refresh, stop: () => { stopped = true } }
+}
+
+async function refreshMessages(conversationId: string, previous?: MessagePage): Promise<MessagePage> {
+  let page = await messengerApi.messages(conversationId)
+  const lastSeen = previous?.items[previous.items.length - 1]?.id
+  if (!lastSeen || !previous) return page
+
+  const merged = new Map(previous.items.map(message => [message.id, message]))
+  while (true) {
+    page.items.forEach(message => merged.set(message.id, message))
+    if (!page.before || page.before <= lastSeen) break
+    page = await messengerApi.messages(conversationId, page.before)
+  }
+  return { items: [...merged.values()].sort((a, b) => a.id - b.id), before: previous.before }
+}
+
 export function Messenger(props: Props) {
   const [open, setOpen] = useState(false)
   const [selected, setSelected] = useState('')
@@ -46,27 +89,25 @@ export function Messenger(props: Props) {
   useEffect(() => {
     if (typeof EventSource === 'undefined') return
     const source = new EventSource('/api/v1/messenger/events')
-    const invalidate = (key: string[]) => void client.invalidateQueries({ queryKey: key }, { cancelRefetch: false })
+    const { refresh, stop } = liveRefresh(client)
     source.onmessage = event => {
       try {
         const update: { kind: string; conversation_id?: string } = JSON.parse(event.data)
         if (update.kind === 'disconnected') { setLive(false); return }
         if (update.kind === 'ready') setLive(true)
-        void client.invalidateQueries({
-          queryKey: ['messenger', 'conversations', props.scope], exact: true,
-        }, { cancelRefetch: update.kind === 'read' })
+        void refresh(['messenger', 'conversations', props.scope])
         if (['ready', 'resync', 'membership', 'message'].includes(update.kind)) {
-          invalidate(['messenger', 'messages', props.scope, ...(update.conversation_id ? [update.conversation_id] : [])])
+          void refresh(['messenger', 'messages', props.scope, ...(update.conversation_id ? [update.conversation_id] : [])])
         }
         if (['membership', 'ready', 'resync'].includes(update.kind)) {
-          invalidate(['messenger', 'members', props.scope, ...(update.conversation_id ? [update.conversation_id] : [])])
+          void refresh(['messenger', 'members', props.scope, ...(update.conversation_id ? [update.conversation_id] : [])])
         }
       } catch {
         setLive(false)
       }
     }
     source.onerror = () => setLive(false)
-    return () => source.close()
+    return () => { stop(); source.close() }
   }, [client, props.scope])
   const key = ['messenger', 'conversations', props.scope]
   const conversations = useQuery({
@@ -223,7 +264,7 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
   const queryKey = ['messenger', 'messages', scope, conversation.id, conversation.joined_at ?? 'direct']
   const messages = useQuery({
     // Preserve the in-flight request for this conversation across StrictMode remounts and rapid switches.
-    queryKey, queryFn: () => messengerApi.messages(conversation.id),
+    queryKey, queryFn: () => refreshMessages(conversation.id, client.getQueryData<MessagePage>(queryKey)),
     staleTime: 1000,
     refetchInterval: live ? 10000 : 3000, refetchOnWindowFocus: true,
   })
@@ -284,10 +325,12 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
   })
 
   useEffect(() => {
-    if (!conversation.unread || !latest || latest <= requestedRead.current) return
-    requestedRead.current = latest
-    markRead(latest)
-  }, [conversation.unread, latest, markRead, messages.dataUpdatedAt])
+    const delivered = messages.data?.items
+    const through = delivered?.[delivered.length - 1]?.id ?? 0
+    if (!conversation.unread || !through || through <= requestedRead.current) return
+    requestedRead.current = through
+    markRead(through)
+  }, [conversation.unread, markRead, messages.data, messages.dataUpdatedAt])
 
   async function loadOlder() {
     if (!nextBefore || olderRequest.current) return
@@ -340,10 +383,6 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
       setSelectedAgents([])
       closePicker()
       setHistory(previous => [...previous, row])
-      client.setQueryData<MessagePage>(queryKey, previous => ({
-        items: [...new Map([...(previous?.items ?? []), row].map(item => [item.id, item])).values()],
-        before: previous?.before ?? null,
-      }))
       void client.invalidateQueries({ queryKey, exact: true }, { cancelRefetch: false })
       void client.invalidateQueries({ queryKey: ['messenger', 'conversations', scope] }, { cancelRefetch: false })
     },
