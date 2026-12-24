@@ -18,7 +18,7 @@ import { AgentTagPicker } from './tag-picker'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { LEGACY_DELIVERY_ID, TOOLSETS, GROUP_TOOLSETS, GROUP_UNAVAILABLE_TOOLSETS } from './toolsets'
+import { LEGACY_DELIVERY_ID, TOOLSETS, GROUP_TOOLSETS } from './toolsets'
 import { agentApi, AgentRequestError, isTemplate, type AgentDetail, type AgentInput, type Visibility } from './api'
 
 const emptyModel = { provider_id: null, provider: '', name: '', url: null, multimodal: false, long_term_memory: false }
@@ -89,7 +89,7 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
 
   const [toolsTab, setToolsTab] = useState('tools')
   const [selectedTools, setSelectedTools] = useState(() => [...new Set(input.capabilities.tools
-    .filter((id) => id !== legacyBrowserToolset)
+    .filter((id) => id !== legacyBrowserToolset && (!groupMode || id !== 'automation.tasks'))
     .map((id) => id === legacyDocumentToolset ? 'platform.files' : id))])
   const [selectedConnectors, setSelectedConnectors] = useState(() => [...new Set([
     ...input.capabilities.mcp,
@@ -244,8 +244,8 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
               <p className='text-xs text-muted-foreground'>按智能体选择可用工具组。{groupMode ? 'Office 工具集可读取和编辑群文件。' : 'Office 工具集可读取和编辑有权限的对话附件。'}</p>
               <div className='grid min-w-0 gap-3 sm:grid-cols-2'>
                 {(groupMode ? GROUP_TOOLSETS : TOOLSETS).map((toolset) => (
-                  <CapabilityCard key={toolset.id} title={toolset.name} description={groupMode && GROUP_UNAVAILABLE_TOOLSETS.has(toolset.id) ? '群聊暂未开放此工具集。' : toolset.description}
-                    checked={selectedTools.includes(toolset.id)} disabled={readOnly || busy || groupMode && GROUP_UNAVAILABLE_TOOLSETS.has(toolset.id)}
+                  <CapabilityCard key={toolset.id} title={toolset.name} description={toolset.description}
+                    checked={selectedTools.includes(toolset.id)} disabled={readOnly || busy}
                     onCheckedChange={(checked) => setSelectedTools((current) => checked
                       ? [...new Set([...current, toolset.id])]
                       : current.filter((id) => id !== toolset.id))}>
