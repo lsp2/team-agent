@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, File, Folder, LoaderCircle, MessageCircle, Plus, Puzzle, Search, UserPlus, X } from 'lucide-react'
+import { Bot, File, Folder, LoaderCircle, MessageCircle, Plus, Hammer, Search, UserPlus, X } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { FileTree, FileTreeFolder } from '@/components/ai-elements/file-tree'
@@ -18,7 +18,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { messengerApi, type Folder as FolderEntry, type Member, type ResourceKind, type ShareSelection } from './api'
 
 const kindLabels: Record<ResourceKind, string> = { agent: '智能体', skill: '技能', file: '平台文件' }
-export const ResourceIcon = { agent: Bot, skill: Puzzle, file: File }
+export const ResourceIcon = { agent: Bot, skill: Hammer, file: File }
 
 export function useDebouncedSearch(value: string) {
   const [term, setTerm] = useState(value)

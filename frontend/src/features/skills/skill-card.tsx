@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Bot, Plus, Puzzle, Share2, Trash2 } from 'lucide-react'
+import { Bot, Hammer, Plus, Share2, Trash2 } from 'lucide-react'
 import { formatTableDate } from '@/lib/table-date'
 import { UserDisplay } from '@/components/user-display'
 import { Badge } from '@/components/ui/badge'
@@ -45,7 +45,7 @@ export function SkillCard({ scope, skill, hub, showAdded, busy, canAdd, canShare
         setOpen(true)
       }}>
       <CardHeader className='flex min-w-0 flex-row items-center gap-3 px-5'>
-        <ItemMedia variant='icon' className='size-11' aria-hidden='true'><Puzzle className='size-5' /></ItemMedia>
+        <ItemMedia variant='icon' className='size-11' aria-hidden='true'><Hammer className='size-5' /></ItemMedia>
         <div className='min-w-0 flex-1 space-y-1'>
           <CardTitle className='flex min-w-0 items-center gap-1.5 leading-snug'>
             <span className='min-w-0 truncate' title={skill.name}>{skill.name}</span>

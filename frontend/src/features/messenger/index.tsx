@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { Bot, Puzzle, ListTodo, FolderOpen, Check, Download, File, Loader2, MessageCircle, Plus, Send, Share2, UsersRound } from 'lucide-react'
+import { Bot, Hammer, ListTodo, FolderOpen, Check, Download, File, Loader2, MessageCircle, Plus, Send, Share2, UsersRound } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { readPrivateDataCatalog } from '@/features/data-extension/api'
@@ -424,7 +424,7 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
     <header className='flex h-12 min-w-0 shrink-0 items-center justify-between gap-2 border-b px-4'>
       <div className='min-w-0 truncate font-medium' title={conversation.name}>{conversation.name}</div>
       {conversation.kind === 'group' && <div className='flex shrink-0 items-center gap-1'>
-        <Button variant='ghost' size='icon-sm' title='群技能' aria-label='群技能' onClick={() => setGroupPanel('agents')}><Puzzle /></Button>
+        <Button variant='ghost' size='icon-sm' title='群技能' aria-label='群技能' onClick={() => setGroupPanel('agents')}><Hammer /></Button>
         <Button variant='ghost' size='icon-sm' title='群任务' aria-label='群任务' onClick={() => setGroupPanel('tasks')}><ListTodo /></Button>
         <Button variant='ghost' size='icon-sm' title='群文件' aria-label='群文件' onClick={() => setGroupPanel('files')}><FolderOpen /></Button>
         <Button variant='ghost' size='icon-sm' title='群成员' aria-label='群成员' onClick={() => setShowMembers(true)}><UsersRound /></Button>

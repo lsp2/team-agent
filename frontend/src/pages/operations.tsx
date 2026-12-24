@@ -95,7 +95,7 @@ export function OperationsPage({ scope, canWrite }: Props) {
   const removal = rows.find((row) => row.id === confirm?.id && row.version > confirm.version) ?? confirm
 
   return (
-    <section aria-label='任务看板' className='flex w-full min-w-0 flex-col gap-4'>
+    <section aria-label='协作任务' className='flex w-full min-w-0 flex-col gap-4'>
       <div className='flex flex-wrap items-center gap-2'>
         <Input type='search' size={20} maxLength={128} value={search} onChange={(event) => setSearch(event.target.value)}
           className='h-8 w-52 max-w-full' aria-label='搜索任务名称' placeholder='搜索任务名称' />

@@ -6,14 +6,14 @@ import {
   Building2,
   Cable,
   ClipboardCheck,
-  Columns3,
+  ChartNoAxesCombined,
   Folder,
   House,
   // KeyRound,
-  LayoutGrid,
+  ListTodo,
   // ListChecks,
   // Network,
-  Puzzle,
+  Hammer,
   ScrollText,
   Server,
   ShieldCheck,
@@ -21,7 +21,7 @@ import {
   Sparkles,
   Timer,
   UserRound,
-  Users,
+  UsersRound,
   // Workflow,
 } from 'lucide-react'
 import type { NavGroup } from '@/components/layout/types'
@@ -32,21 +32,21 @@ export const navGroups: NavGroup[] = [
     items: [
       { title: '首页', url: '/chat', icon: House },
       { title: '个人网盘', url: '/personal-files', icon: Folder },
-      { title: '概览', url: '/overview', icon: LayoutGrid },
+      { title: '概览', url: '/overview', icon: ChartNoAxesCombined },
     ],
   },
   {
     title: '智能体',
     items: [
       { title: '智能体', url: '/agents', icon: Bot },
-      { title: '专家团', url: '/teams', icon: Users },
+      { title: '专家团', url: '/teams', icon: UsersRound },
       { title: '进化中心', url: '/evolution', icon: Sparkles },
     ],
   },
   {
     title: '能力中心',
     items: [
-      { title: '技能库', url: '/skills', icon: Puzzle },
+      { title: '技能库', url: '/skills', icon: Hammer },
       { title: '连接器', url: '/connectors', icon: Cable },
       { title: '知识库', url: '/knowledge', icon: BookOpen },
     ],
@@ -54,7 +54,7 @@ export const navGroups: NavGroup[] = [
   {
     title: '任务运营',
     items: [
-      { title: '任务看板', url: '/collaboration', icon: Columns3 },
+      { title: '协作任务', url: '/collaboration', icon: ListTodo },
       { title: '自动化', url: '/automation', icon: Timer },
       // { title: '工作流', url: '/workflow', icon: Workflow },
       // { title: '业务中心', url: '/business', icon: BriefcaseBusiness },

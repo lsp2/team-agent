@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { personalFiles } from '@/features/personal-files/api'
 import { personalUploadAccept } from '@/lib/file-formats'
-import { ArrowUp, BookOpen, ChevronDown, FileText, Plus, RotateCw, Sparkles, Square, Upload, X } from 'lucide-react'
+import { ArrowUp, BookOpen, ChevronDown, FileText, Plus, Hammer, RotateCw, Square, Upload, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment'
@@ -260,7 +260,7 @@ export function ChatComposer({ options, activeModel, draft, onDraftChange, attac
                 }
               }} />
           <InputGroupAddon align='block-end'>
-            {([{ mode: 'reference', label: '添加文件或知识库', icon: Plus }, { mode: 'skill', label: '选择技能', icon: Sparkles }] as const).map(({ mode, label, icon: Icon }) => (
+            {([{ mode: 'reference', label: '添加文件或知识库', icon: Plus }, { mode: 'skill', label: '选择技能', icon: Hammer }] as const).map(({ mode, label, icon: Icon }) => (
               <Popover key={mode} open={open && pickerMode === mode} onOpenChange={(next) => changePicker(mode, next)}>
                 <PopoverTrigger asChild>
                   <InputGroupButton size='icon-sm' variant='outline' className='rounded-full'
@@ -286,7 +286,7 @@ export function ChatComposer({ options, activeModel, draft, onDraftChange, attac
                         <CommandGroup key={kind} heading={choicesLabel[kind]}>
                           {items.map((item) => (
                             <CommandItem key={choiceKey(item)} value={choiceKey(item)} onSelect={() => choose(item)}>
-                              {item.kind === 'file' ? <FileTypeIcon file={item} /> : item.kind === 'library' ? <BookOpen /> : <Sparkles />}
+                              {item.kind === 'file' ? <FileTypeIcon file={item} /> : item.kind === 'library' ? <BookOpen /> : <Hammer />}
                               <span className='grid min-w-0'>
                                 <span className='truncate'>{item.name}</span>
                                 {item.kind === 'file' && item.location && <span className='truncate text-xs text-muted-foreground'>{item.location}</span>}

@@ -209,7 +209,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
       : <Alert><AlertDescription>当前角色无法查看进化中心</AlertDescription></Alert>
     if (route === 'collaboration') return can('agents.read')
       ? <OperationsPage scope={scope} canWrite={can('agents.write')} />
-      : <Alert><AlertDescription>当前角色无法访问任务看板</AlertDescription></Alert>
+      : <Alert><AlertDescription>当前角色无法访问协作任务</AlertDescription></Alert>
     if (route === 'knowledge') {
       return <KnowledgePage scope={scope} canWrite={can('knowledge.write')} canShare={can('knowledge.share')}
         canUpload={can('uploads.write') && can('uploads.read')} />
