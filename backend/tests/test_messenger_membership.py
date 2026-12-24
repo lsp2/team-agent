@@ -12,7 +12,7 @@ from app.identity import Principal, get_principal
 from app.identity.models import Department, Tenant
 from app.identity.service import create_tenant, create_user
 from app.messenger.membership import sync_memberships
-from app.messenger.models import Message
+from app.messenger.models import Message, ShareSnapshot
 from app.messenger.routes import router
 
 
@@ -29,6 +29,10 @@ def test_group_history_starts_at_membership_and_paginates(tmp_path):
     app = FastAPI()
     app.state.db = SimpleNamespace(available=True, session=session)
     app.include_router(router, prefix="/api/v1")
+    def get_object(bucket, key, length=0):
+        assert key == "message-shares/preview"
+        return SimpleNamespace(stream=lambda _: iter([b"file content"]), close=lambda: None, release_conn=lambda: None)
+    app.state.store = SimpleNamespace(available=True, bucket="test", _client=SimpleNamespace(get_object=get_object))
     with sessions.begin() as db:
         create_tenant(db, "workspace", "Workspace")
         from sqlalchemy import select
@@ -68,6 +72,7 @@ def test_group_history_starts_at_membership_and_paginates(tmp_path):
             assert listing["items"][0]["last"] is None
             assert api.get(root_path + "/messages", headers=member_headers).json()["items"] == []
             assert api.post(base + f"/messages/{old_id}/save", json={}, headers=member_headers).status_code == 404
+            assert api.get(base + f"/messages/{old_id}/file", headers=member_headers).status_code == 404
             for index in range(25):
                 response = api.post(root_path + "/messages", json={"client_id": str(uuid4()), "text": str(index)})
                 assert response.status_code == 201, response.text
@@ -84,7 +89,20 @@ def test_group_history_starts_at_membership_and_paginates(tmp_path):
             assert api.get(one_path + "/messages", headers=guest_headers).json()["items"] == []
             assert api.post(one_path + "/messages", json={"client_id": str(uuid4()), "text": "during invite"}).status_code == 201
             assert len(api.get(one_path + "/messages", headers=guest_headers).json()["items"]) == 1
+            with sessions.begin() as db:
+                file_message = Message(tenant_id="workspace", conversation_id="group:" + one_id,
+                    sender_id=uuid4().hex, sender_name="Agent", sender_is_agent=True, client_id=str(uuid4()),
+                    share_kind="file", share_name="preview.txt", share_size=12, share_content_type="text/plain")
+                db.add(file_message)
+                db.flush()
+                shared_id = file_message.id
+                db.add(ShareSnapshot(message_id=shared_id, data={"key": "message-shares/preview", "name": "preview.txt", "size": 12, "content_type": "text/plain"}))
+            last = api.get(one_path + "/messages", headers=guest_headers).json()["items"][-1]
+            assert last["sender_is_agent"] and last["share"]["kind"] == "file"
+            preview = api.get(base + f"/messages/{shared_id}/file", headers=guest_headers)
+            assert preview.status_code == 200 and preview.content == b"file content"
             assert api.delete(one_path + "/members/" + guest_id).status_code == 204
+            assert api.get(base + f"/messages/{shared_id}/file", headers=guest_headers).status_code == 404
             assert api.get(one_path + "/messages", headers=guest_headers).status_code == 404
             assert api.post(one_path + "/members", json={"user_id": guest_id}).status_code == 204
             assert api.get(one_path + "/messages", headers=guest_headers).json()["items"] == []

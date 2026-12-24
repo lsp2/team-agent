@@ -20,7 +20,7 @@ from .access import (active_users, ancestors, department_path, departments, dire
                      group_members, require_conversation, user_view)
 from .events import publish
 from .membership import group_cutoffs, lock_memberships, sync_memberships, utc
-from .models import ConversationRead, DepartmentGuest, DirectConversation, Message, ShareSave
+from .models import ConversationRead, DepartmentGuest, DirectConversation, Message, ShareSave, ShareSnapshot
 from .shares import options, prepare_share, save_resource
 from app.data_extension.jobs import PrivateDataCatalog
 
@@ -75,7 +75,7 @@ def message_view(row, saved=False):
     if row.share_kind:
         share = {"kind": row.share_kind, "name": row.share_name, "description": row.share_description,
                  "size": row.share_size, "content_type": row.share_content_type, "saved": saved}
-    return {"id": row.id, "sender_id": row.sender_id, "sender_name": row.sender_name,
+    return {"id": row.id, "sender_id": row.sender_id, "sender_name": row.sender_name, "sender_is_agent": row.sender_is_agent,
             "text": row.text, "created_at": row.created_at, "share": share}
 
 
@@ -337,6 +337,21 @@ def share_options(request: Request, actor: Actor, kind: ResourceKind, q: Annotat
         return {"items": []}
     with _db(request).session() as db:
         return {"items": options(db, actor, kind, q.strip())}
+
+
+@router.get("/messages/{message_id}/file")
+def shared_file(message_id: int, request: Request, actor: Actor):
+    from app.personal_files.downloads import download_object
+    with _db(request).session() as db:
+        row = db.scalar(select(Message).where(Message.id == message_id, Message.tenant_id == actor.tenant_id))
+        if row is None or row.share_kind != "file":
+            raise HTTPException(404, "分享文件不存在")
+        require_message_access(db, actor, row)
+        snapshot = db.get(ShareSnapshot, row.id)
+        if snapshot is None or not snapshot.data.get("key"):
+            raise HTTPException(404, "分享文件不存在")
+        data = snapshot.data
+        return download_object(request.app.state.store, data["key"], data["size"], data["name"])
 
 
 @router.post("/messages/{message_id}/save")

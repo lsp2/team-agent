@@ -1,12 +1,14 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Puzzle, ListTodo, FolderOpen, Check, Download, File, Loader2, MessageCircle, Plus, Send, Share2, UsersRound } from 'lucide-react'
+import { Bot, Puzzle, ListTodo, FolderOpen, Check, Download, File, Loader2, MessageCircle, Plus, Send, Share2, UsersRound } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { readPrivateDataCatalog } from '@/features/data-extension/api'
 import { FloatingChat } from '@/components/floating-chat'
 import { UsernameAvatar } from '@/components/username-avatar'
 import { Badge } from '@/components/ui/badge'
+import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import { MessengerFilePreview } from './file-preview-dialog'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardFooter, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
@@ -75,7 +77,7 @@ export function Messenger(props: Props) {
     await client.invalidateQueries({ queryKey: key }, { cancelRefetch: false })
     setSelected(id)
   }
-  return <FloatingChat title='消息' count={conversations.data?.unread ?? 0} width={960} height={640}
+  return <FloatingChat title='智能群聊' count={conversations.data?.unread ?? 0} width={960} height={640}
     open={open} onOpenChange={setOpen} scrollable={false} clickThrough bodyClassName="-mx-3 -mb-3 -mt-2">
     {open && <MessengerWorkspace {...props} live={live} items={items} active={active} error={conversations.error?.message}
       loading={conversations.isPending} select={setSelected} onDirect={selectDirect} />}
@@ -158,7 +160,47 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
   const [sharing, setSharing] = useState(false)
   const [groupPanel, setGroupPanel] = useState<'agents' | 'tasks' | 'files' | null>(null)
   const [selectedAgents, setSelectedAgents] = useState<string[]>([])
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [mention, setMention] = useState<{ start: number; end: number; query: string } | null>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const [previewFile, setPreviewFile] = useState<ChatMessage | null>(null)
   const groupAgents = useGroupAgents(conversation.id, conversation.kind === 'group')
+  function closePicker() {
+    setPickerOpen(false)
+    setMention(null)
+  }
+
+  function handleTextChange(value: string, cursor: number) {
+    setText(value)
+    if (conversation.kind !== 'group') return
+    if (value[cursor - 1] === '@' && value.length > text.length) {
+      setMention({ start: cursor - 1, end: cursor, query: '' })
+      setPickerOpen(true)
+      if (!groupAgents.isFetching && groupAgents.isStale) void groupAgents.refetch()
+      return
+    }
+    if (mention && value[mention.start] === '@' && cursor > mention.start) {
+      const query = value.slice(mention.start + 1, cursor)
+      if (!/[@\r\n]/.test(query)) {
+        setMention({ ...mention, end: cursor, query })
+        return
+      }
+    }
+    closePicker()
+  }
+
+  function chooseAgents(ids: string[]) {
+    setSelectedAgents(ids)
+    if (mention && ids.some(id => !selectedAgents.includes(id))) {
+      const { start, end } = mention
+      setText(value => value.slice(0, start) + value.slice(end))
+      setMention(null)
+      requestAnimationFrame(() => {
+        textareaRef.current?.focus()
+        textareaRef.current?.setSelectionRange(start, start)
+      })
+    }
+  }
   const [savingFile, setSavingFile] = useState<ChatMessage | null>(null)
   const [recentlySaved, setRecentlySaved] = useState(new Set<number>())
   const savedTimers = useRef(new Map<number, number>())
@@ -274,6 +316,7 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
       followLatest.current = true
       setSharing(false)
       setSelectedAgents([])
+      closePicker()
       setHistory(previous => [...previous, row])
       client.setQueryData<MessagePage>(queryKey, previous => ({
         items: [...new Map([...(previous?.items ?? []), row].map(item => [item.id, item])).values()],
@@ -348,7 +391,7 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
             </time>}
             <ChatMessageRow row={row} mine={row.sender_id === userId} showSender={conversation.kind === 'group'}
               canSave={row.share?.kind === 'file' ? canReadFiles && canWriteFiles : canReadAgents && canWriteAgents}
-              busy={save.isPending} recentlySaved={recentlySaved.has(row.id)} onSave={() => {
+              busy={save.isPending} recentlySaved={recentlySaved.has(row.id)} onPreview={() => setPreviewFile(row)} onSave={() => {
                 if (row.share?.kind === 'file') setSavingFile(row)
                 else save.mutate({ message: row })
               }} />
@@ -357,10 +400,18 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
       </ScrollArea>
     </div>
     <div className='p-3'>
+      <GroupAgentPicker agents={groupAgents.data?.items ?? []} selected={selectedAgents} onSelect={chooseAgents}
+        open={pickerOpen && canSend && !send.isPending} onOpenChange={open => {if (!open) closePicker()}} query={mention?.query ?? ''}>
       <InputGroup>
-        <InputGroupTextarea value={text} onChange={event => setText(event.target.value)} placeholder={canSend ? '输入消息…' : '对方账号已停用'}
+        <InputGroupTextarea ref={textareaRef} value={text} onChange={event => handleTextChange(event.target.value, event.target.selectionStart)} placeholder={canSend ? '输入消息…' : '对方账号已停用'}
           className='min-h-16 resize-none' disabled={!canSend} maxLength={12000}
           onKeyDown={event => {
+            if (event.key === 'Escape' && pickerOpen) {
+              event.preventDefault()
+              event.stopPropagation()
+              closePicker()
+              return
+            }
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault()
               if (text.trim() && !send.isPending) send.mutate(undefined)
@@ -370,13 +421,14 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
           <div className='flex min-w-0 items-center gap-1'>
           <InputGroupButton variant='ghost' size='icon-sm' title='分享资源' aria-label='分享资源' disabled={!canSend || !kinds.length || send.isPending}
             onClick={() => setSharing(true)}><Share2 /></InputGroupButton>
-          {conversation.kind === 'group' && <GroupAgentPicker agents={groupAgents.data?.items ?? []} selected={selectedAgents} onSelect={setSelectedAgents} disabled={send.isPending || !canSend} onOpen={() => {if (!groupAgents.isFetching) void groupAgents.refetch()}} />}
           {selectedAgents.length > 0 && <div className='flex min-w-0 flex-wrap gap-1'>{selectedAgents.map(id => <Badge key={id} variant='secondary' asChild><button type='button' title='取消选择' onClick={() => setSelectedAgents(ids => ids.filter(value => value !== id))}>@{groupAgents.data?.items.find(a => a.id === id)?.name ?? id}</button></Badge>)}</div>}
           </div>
           <InputGroupButton variant='default' size='sm' disabled={!canSend || !text.trim() || send.isPending} onClick={() => send.mutate(undefined)}><Send />发送</InputGroupButton>
         </InputGroupAddon>
       </InputGroup>
+      </GroupAgentPicker>
     </div>
+    {previewFile?.share && <MessengerFilePreview source={{name: previewFile.share.name, size: previewFile.share.size ?? 0, url: messengerApi.fileUrl(previewFile.id)}} close={() => setPreviewFile(null)} />}
     {groupPanel === 'agents' && <GroupSkillManagement groupId={conversation.id} close={() => setGroupPanel(null)} />}
     {groupPanel === 'tasks' && <GroupTasks groupId={conversation.id} close={() => setGroupPanel(null)} />}
     {groupPanel === 'files' && <GroupFiles groupId={conversation.id} scope={scope} canReadFiles={canReadFiles} canWriteFiles={canWriteFiles} close={() => setGroupPanel(null)} />}
@@ -423,28 +475,28 @@ function messageTimeLabel(value: string) {
   return formatted
 }
 
-function ChatMessageRow({ row, mine, showSender, canSave, busy, recentlySaved, onSave }: {
-  row: ChatMessage; mine: boolean; showSender: boolean; canSave: boolean; busy: boolean; recentlySaved: boolean; onSave: () => void
+function ChatMessageRow({ row, mine, showSender, canSave, busy, recentlySaved, onPreview, onSave }: {
+  row: ChatMessage; mine: boolean; showSender: boolean; canSave: boolean; busy: boolean; recentlySaved: boolean; onPreview: () => void; onSave: () => void
 }) {
   const share = row.share
   const Icon = share ? ResourceIcon[share.kind] : File
   return <Message align={mine ? 'end' : 'start'}>
     <MessageAvatar className='self-start'>
-      <UsernameAvatar username={row.sender_name} />
+      {row.sender_is_agent ? <Avatar className='size-7'><AvatarFallback><Bot className='size-4' /></AvatarFallback></Avatar> : <UsernameAvatar username={row.sender_name} />}
     </MessageAvatar>
     <MessageContent>
-      {showSender && <MessageHeader className='px-0'>{row.sender_name}</MessageHeader>}
+      {showSender && <MessageHeader className='gap-1 px-0'>{row.sender_name}{row.sender_is_agent && <Badge variant='outline'>智能体</Badge>}</MessageHeader>}
       {row.text && <div data-slot='message-bubble' className={'w-fit max-w-[90%] whitespace-pre-wrap break-words rounded-lg px-3 py-2 text-sm ' + (mine ? 'bg-primary text-primary-foreground' : 'bg-muted')}>{row.text}</div>}
-      {share && <Card className='w-64 max-w-full gap-2 py-3'>
+      {share && <Card className={'w-64 max-w-full gap-2 py-3' + (share.kind === 'file' ? ' cursor-pointer' : '')} onClick={share.kind === 'file' ? onPreview : undefined}>
         <CardHeader className='flex flex-row items-start gap-2 px-3'>
           <Icon className='mt-0.5 size-5 shrink-0 text-muted-foreground' />
-          <div className='min-w-0'><CardTitle className='break-words text-sm'>{share.name}</CardTitle>
+          <div className='min-w-0'><CardTitle className='break-words text-sm'>{share.kind === 'file' ? <button type='button' className='cursor-pointer text-left hover:underline' onClick={event => {event.stopPropagation(); onPreview()}}>{share.name}</button> : share.name}</CardTitle>
             <CardDescription>{share.kind === 'agent' ? '智能体' : share.kind === 'skill' ? '技能' : '文件'}</CardDescription></div>
         </CardHeader>
         {share.description && <CardContent className='px-3'>
           <p className='line-clamp-2 text-xs text-muted-foreground'>{share.description}</p>
         </CardContent>}
-        {!mine && canSave && <CardFooter className='justify-end px-3'>
+        {!mine && canSave && <CardFooter className='justify-end px-3' onClick={event => event.stopPropagation()}>
           <ChatMessageAction label={recentlySaved ? '已保存' : share.kind === 'file' ? '保存到个人网盘' : '保存到个人库'}
             disabled={busy || recentlySaved} onClick={onSave}>
             {recentlySaved ? <Check aria-hidden='true' /> : <Download aria-hidden='true' />}

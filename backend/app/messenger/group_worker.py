@@ -165,7 +165,7 @@ def claim(database):
 
 def bot_message(db, task, text="", **fields):
     message = Message(tenant_id=task.tenant_id, conversation_id="group:" + task.group_id,
-                      sender_id=task.agent_id, sender_name=task.agent_name, client_id=str(uuid4()), text=text, **fields)
+                      sender_id=task.agent_id, sender_name=task.agent_name, sender_is_agent=True, client_id=str(uuid4()), text=text, **fields)
     db.add(message)
     db.flush()
     publish(db, task.tenant_id, "message", conversation_id=message.conversation_id)

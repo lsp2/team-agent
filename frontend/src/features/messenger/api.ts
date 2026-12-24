@@ -11,6 +11,7 @@ export type ChatMessage = {
   id: number
   sender_id: string
   sender_name: string
+  sender_is_agent?: boolean
   text: string
   created_at: string
   share: SharedResource | null
@@ -71,6 +72,7 @@ export const messengerApi = {
   shareOptions: (kind: ResourceKind, query: string, signal?: AbortSignal) =>
     request<{ items: ResourceOption[] }>('/share-options?' + new URLSearchParams({ kind, q: query }), { signal }),
   folders: (signal?: AbortSignal) => request<{ items: Folder[] }>('/tree', { signal }, '/api/v1/personal-files'),
+  fileUrl: (id: number) => "/api/v1/messenger/messages/" + id + "/file",
   save: (id: number, data: { folder_id?: string | null; new_folder?: string | null; request_id?: string } = {}) =>
     request<{ id: string; already_saved?: boolean; skipped_knowledge_bases?: number }>('/messages/' + id + '/save', post(data)),
 }

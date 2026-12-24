@@ -67,6 +67,12 @@ class Database:
                 new_group_memberships = not inspect(connection).has_table("messenger_group_memberships")
                 Base.metadata.create_all(connection)
                 if inspect(connection).has_table("messenger_messages"):
+                    if "sender_is_agent" not in {column["name"] for column in inspect(connection).get_columns("messenger_messages")}:
+                        connection.exec_driver_sql("ALTER TABLE messenger_messages ADD COLUMN sender_is_agent BOOLEAN NOT NULL DEFAULT false")
+                        connection.exec_driver_sql(
+                            "UPDATE messenger_messages SET sender_is_agent = true WHERE EXISTS ("
+                            "SELECT 1 FROM messenger_group_tasks t WHERE t.tenant_id = messenger_messages.tenant_id "
+                            "AND t.agent_id = messenger_messages.sender_id AND messenger_messages.conversation_id = 'group:' || t.group_id)")
                     connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_messenger_conversation_time "
                                                "ON messenger_messages (tenant_id, conversation_id, created_at, id)")
                 if inspect(connection).has_table("skills") and not any(

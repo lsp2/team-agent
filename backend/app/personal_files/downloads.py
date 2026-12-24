@@ -23,7 +23,11 @@ def download_headers(name):
 
 
 def download_upload(store, upload, name):
-    response = open_attachment(store, upload.object_key)
+    return download_object(store, upload.object_key, upload.size, name)
+
+
+def download_object(store, key, size, name):
+    response = open_attachment(store, key)
 
     def chunks():
         try:
@@ -33,7 +37,7 @@ def download_upload(store, upload, name):
             response.release_conn()
 
     return StreamingResponse(chunks(), media_type="application/octet-stream",
-                             headers={**download_headers(name), "Content-Length": str(upload.size)})
+                             headers={**download_headers(name), "Content-Length": str(size)})
 
 
 def archive_manifest(db, actor, ids):

@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Integer, JSON, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, BigInteger, DateTime, false, ForeignKey, Index, Integer, JSON, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -48,6 +48,7 @@ class Message(Base):
     conversation_id: Mapped[str] = mapped_column(String(80))
     sender_id: Mapped[str] = mapped_column(String(32))
     sender_name: Mapped[str] = mapped_column(String(128))
+    sender_is_agent: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     client_id: Mapped[str] = mapped_column(String(36))
     text: Mapped[str] = mapped_column(Text, default="")
     share_kind: Mapped[str | None] = mapped_column(String(16))

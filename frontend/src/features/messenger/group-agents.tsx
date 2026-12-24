@@ -10,7 +10,7 @@ import { AgentRequestError, type AgentInput } from '@/features/agents/api'
 import type { Resource } from '@/features/agents/resource-picker'
 import { CardGrid } from '@/components/card-grid'
 import { TableRefresh } from '@/components/table-filter'
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuCheckboxItem, DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent } from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent } from '@/components/ui/dropdown-menu'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
@@ -18,11 +18,14 @@ import { Input } from '@/components/ui/input'
 import { Item, ItemContent, ItemTitle, ItemDescription, ItemActions } from '@/components/ui/item'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { SharePicker, SaveFileDialog, useDebouncedSearch } from './dialogs'
-import { InputGroupButton } from '@/components/ui/input-group'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Label } from '@/components/ui/label'
+import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
+import type { ReactNode } from 'react'
+import { MessengerFilePreview } from './file-preview-dialog'
 import { TablePagination, useServerTablePage } from '@/components/table-pagination'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb'
-import { FilePreviewSkeleton } from '@/components/file-preview-feedback'
 import { FileTypeIcon } from '@/components/file-type-icon'
 import { formatTableDate } from '@/lib/table-date'
 import { createRequestId } from '@/features/uploads/upload-api'
@@ -36,7 +39,6 @@ import { EmptyView } from '@/components/empty-view'
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@/components/ui/alert-dialog'
 
 const RelationshipGraph = lazy(() => import('@/features/collaboration/relations').then(module => ({default: module.RelationshipGraph})))
-const FilePreview = lazy(() => import('@/components/file-preview').then(module => ({default: module.FilePreview})))
 
 type Named = { id: string; name: string; description?: string }
 export type GroupAgent = Named & { tags?: string[]; version?: number; provider_id?: string; profile?: string; tools?: string[]; knowledge_bases?: string[]; mcp?: string[]; memory_enabled?: boolean }
@@ -104,20 +106,40 @@ function GroupAgentEditor({ groupId, agent, scope, tagOptions, close }: {groupId
   </Sheet>
 }
 
-export function GroupAgentPicker({ agents, selected, onSelect, disabled, onOpen }: {
-  agents: GroupAgent[]; selected: string[]; onSelect: (ids: string[]) => void; disabled: boolean; onOpen: () => void
+export function GroupAgentPicker({ agents, selected, onSelect, open, onOpenChange, query, children }: {
+  agents: GroupAgent[]; selected: string[]; onSelect: (ids: string[]) => void
+  open: boolean; onOpenChange: (open: boolean) => void; query: string; children: ReactNode
 }) {
-  return <DropdownMenu onOpenChange={open => {if (open) onOpen()}}>
-    <DropdownMenuTrigger asChild><InputGroupButton size='icon-sm' variant='ghost' title='选择智能体' aria-label='选择智能体' disabled={disabled}><Bot /></InputGroupButton></DropdownMenuTrigger>
-    <DropdownMenuContent side='top' align='start' className='min-w-40 max-w-72'>
-      {agents.map(agent => <DropdownMenuCheckboxItem key={agent.id} checked={selected.includes(agent.id)}
-        disabled={!selected.includes(agent.id) && selected.length >= 8} onSelect={event => event.preventDefault()}
-        onCheckedChange={checked => onSelect(checked ? [...selected, agent.id] : selected.filter(id => id !== agent.id))}>
-        <span className='truncate'>{agent.name}</span>
-      </DropdownMenuCheckboxItem>)}
-      {!agents.length && <DropdownMenuItem disabled>暂无智能体</DropdownMenuItem>}
-    </DropdownMenuContent>
-  </DropdownMenu>
+  const anchorId = useId()
+  const id = useId()
+  const term = query.trim().toLowerCase()
+  const rows = agents.filter(agent => selected.includes(agent.id) || agent.name.toLowerCase().includes(term))
+  return (
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverAnchor asChild><div id={anchorId}>{children}</div></PopoverAnchor>
+      <PopoverContent side='top' align='start' className='w-64 p-2'
+        onOpenAutoFocus={event => event.preventDefault()}
+        onCloseAutoFocus={event => event.preventDefault()}
+        onInteractOutside={event => {
+          if (event.target instanceof Node && document.getElementById(anchorId)?.contains(event.target)) event.preventDefault()
+        }}>
+        <ScrollArea className='max-h-60' viewportClassName='max-h-60 p-1'>
+          <div className='space-y-2'>
+            {rows.map(agent => {
+              const checked = selected.includes(agent.id)
+              const checkboxId = id + agent.id
+              return <div key={agent.id} className='flex items-center gap-2'>
+                <Checkbox id={checkboxId} checked={checked} disabled={!checked && selected.length >= 8}
+                  onCheckedChange={value => onSelect(value === true ? [...selected, agent.id] : selected.filter(item => item !== agent.id))} />
+                <Label htmlFor={checkboxId} className='min-w-0 flex-1 cursor-pointer'><span className='truncate' title={agent.name}>{agent.name}</span></Label>
+              </div>
+            })}
+            {!rows.length && <EmptyView text='暂无结果' />}
+          </div>
+        </ScrollArea>
+      </PopoverContent>
+    </Popover>
+  )
 }
 
 export function GroupAgentsSection({scope}: {scope: string}) {
@@ -362,10 +384,7 @@ export function GroupFiles({ groupId, scope, canReadFiles, canWriteFiles, close 
         {!files.isPending && !files.data?.items.length && <EmptyView text='暂无结果' />}
       </ScrollArea>
       <div className='pt-2'><TablePagination {...paging} hasNext={files.data?.next_offset != null} pending={files.isFetching} /></div>
-      {preview && <Dialog open onOpenChange={open => {if (!open) setPreview(null)}}><DialogContent expandable className='sm:max-w-4xl h-[75dvh] grid-rows-[auto_minmax(0,1fr)]'>
-        <DialogHeader><DialogTitle className='truncate'>{preview.name}</DialogTitle><DialogDescription className='sr-only'>文件预览</DialogDescription></DialogHeader>
-        <div className='min-h-0 min-w-0 overflow-hidden'><Suspense fallback={<FilePreviewSkeleton />}><FilePreview key={preview.id} source={{name: preview.name, size: preview.size ?? 0, url: path(groupId) + '/files/' + preview.id + '/download'}} /></Suspense></div>
-      </DialogContent></Dialog>}
+      {preview && <MessengerFilePreview source={{name: preview.name, size: preview.size ?? 0, url: path(groupId) + '/files/' + preview.id + '/download'}} close={() => setPreview(null)} />}
       {importing && <SharePicker scope={scope} kinds={['file']} title='添加个人网盘文件' action='添加' pending={change.isPending} close={() => setImporting(false)} onSend={share => change.mutate({suffix: '/files/import', body: {entry_id: share.resource_id, parent_id: parent?.id ?? ''}})} />}
       {exporting && <SaveFileDialog scope={scope} name={exporting.file.name} pending={save.isPending} close={() => setExporting(null)} onSave={folder => save.mutate(folder)} />}
       {move && <SaveFileDialog scope={scope} name={move.name} title='移动到群目录' action='移动' allowCreate={false} folderSource={{
