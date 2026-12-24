@@ -22,6 +22,7 @@ import { Item, ItemContent, ItemTitle, ItemDescription, ItemActions } from '@/co
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { SharePicker, SaveFileDialog, useDebouncedSearch } from './dialogs'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Switch } from '@/components/ui/switch'
 import { Label } from '@/components/ui/label'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import type { ReactNode } from 'react'
@@ -304,13 +305,25 @@ function AgentTaskHistory({ groupId, agent, selected, choose }: {
   </div>
 }
 
-function AgentTaskQueue({ groupId, agents, showFinished, selected, choose }: {
-  groupId: string; agents: AgentTasks[]; showFinished: boolean; selected: string | null; choose: (id: string) => void
+function AgentTaskQueue({ groupId, agents, selected, choose }: {
+  groupId: string; agents: AgentTasks[]; selected: string | null; choose: (id: string) => void
 }) {
+  const [historyAgents, setHistoryAgents] = useState<Set<string>>(() => new Set())
+  const historyId = useId()
+  function toggleHistory(agentId: string, checked: boolean) {
+    setHistoryAgents(previous => {
+      const next = new Set(previous)
+      if (checked) next.add(agentId)
+      else next.delete(agentId)
+      return next
+    })
+  }
   return <Accordion multiple defaultValue={agents.filter(agent => agent.tasks.length).map(agent => agent.id)}>
     {agents.map(agent => {
       const running = agent.tasks.filter(task => task.status === 'running')
       const waiting = agent.tasks.filter(task => task.status !== 'running')
+      const showFinished = historyAgents.has(agent.id)
+      const switchId = historyId + agent.id
       return <AccordionItem key={agent.id} value={agent.id}>
         <AccordionTrigger className='items-center gap-2'>
           <span className='flex min-w-0 flex-1 items-center gap-2'>
@@ -329,7 +342,11 @@ function AgentTaskQueue({ groupId, agents, showFinished, selected, choose }: {
             {running.map(task => <TaskRow key={task.id} task={task} selected={selected === task.id} choose={choose} />)}
             {waiting.length > 0 && <div className='px-2 text-xs font-medium text-muted-foreground'>待执行及等待</div>}
             {waiting.map(task => <TaskRow key={task.id} task={task} selected={selected === task.id} choose={choose} />)}
-            {!agent.tasks.length && !showFinished && <p className='px-2 py-2 text-xs text-muted-foreground'>暂无任务</p>}
+            {!agent.tasks.length && <p className='px-2 py-2 text-xs text-muted-foreground'>暂无任务</p>}
+            <div className='flex items-center gap-2 px-2 py-2'>
+              <Switch id={switchId} checked={showFinished} onCheckedChange={checked => toggleHistory(agent.id, checked)} />
+              <Label htmlFor={switchId}>显示已结束任务</Label>
+            </div>
             {showFinished && <AgentTaskHistory groupId={groupId} agent={agent} selected={selected} choose={choose} />}
           </div>
         </AccordionContent>
@@ -393,8 +410,6 @@ function GroupTaskDetails({ task, choose, stop, stopping }: {
 export function GroupTasks({ groupId, close }: {groupId: string; close: () => void}) {
   const client = useQueryClient()
   const [selected, setSelected] = useState<string | null>(null)
-  const [showFinished, setShowFinished] = useState(false)
-  const finishedId = useId()
   const query = useQuery({
     queryKey: ['messenger-group', groupId, 'task-queue'],
     queryFn: () => request<{agents: AgentTasks[]}>(groupId, '/task-queue'),
@@ -419,15 +434,11 @@ export function GroupTasks({ groupId, close }: {groupId: string; close: () => vo
       <DialogHeader><DialogTitle>群任务</DialogTitle><DialogDescription className='sr-only'>智能体任务队列与执行详情</DialogDescription></DialogHeader>
       <div className='grid min-h-0 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-3'>
         <div className='flex min-h-0 min-w-0 flex-col gap-2'>
-          <div className='flex items-center gap-2 px-1'>
-            <Checkbox id={finishedId} checked={showFinished} onCheckedChange={checked => setShowFinished(checked === true)} />
-            <Label htmlFor={finishedId}>显示已结束任务</Label>
-          </div>
           <ScrollArea className='min-h-0 flex-1' viewportClassName='p-1.5'>
             {query.isPending && <div className='space-y-3 px-2 py-2'>{[1, 2, 3].map(id => <Skeleton key={id} className='h-5 w-40' />)}</div>}
             {query.isError && <Button variant='outline' size='sm' onClick={() => void query.refetch()}>重新加载</Button>}
             {query.data && (query.data.agents.length
-              ? <AgentTaskQueue groupId={groupId} agents={query.data.agents} showFinished={showFinished} selected={selected} choose={setSelected} />
+              ? <AgentTaskQueue groupId={groupId} agents={query.data.agents} selected={selected} choose={setSelected} />
               : <EmptyView text='暂无结果' />)}
           </ScrollArea>
         </div>
