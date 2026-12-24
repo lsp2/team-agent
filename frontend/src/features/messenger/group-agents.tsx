@@ -28,17 +28,21 @@ import { formatTableDate } from '@/lib/table-date'
 import { createRequestId } from '@/features/uploads/upload-api'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import type { Folder as FolderEntry } from './api'
+import { Progress } from '@/components/ui/progress'
+import type { BoardStep } from '@/features/collaboration/api'
 import { RunTrace } from '@/features/chat/run-trace'
 import type { RunStep } from '@/features/chat/api'
 import { EmptyView } from '@/components/empty-view'
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@/components/ui/alert-dialog'
 
+const RelationshipGraph = lazy(() => import('@/features/collaboration/relations').then(module => ({default: module.RelationshipGraph})))
 const FilePreview = lazy(() => import('@/components/file-preview').then(module => ({default: module.FilePreview})))
 
 type Named = { id: string; name: string; description?: string }
 export type GroupAgent = Named & { tags?: string[]; version?: number; provider_id?: string; profile?: string; tools?: string[]; knowledge_bases?: string[]; mcp?: string[]; memory_enabled?: boolean }
 type Skill = Named & { source_id?: string }
-type Task = { id: string; parent_id?: string | null; root_id: string; agent_name: string; initiator_name: string; instruction: string; status: string; answer?: string; error?: string; trace?: RunStep[]; can_stop: boolean }
+type CollaborationNode = { id: string; parent_id?: string | null; dependency_id?: string | null; agent_id: string; agent_name: string; title: string; instruction: string; status: string; answer?: string; error?: string; phase?: string; plan_index?: number }
+type Task = { id: string; phase?: string; question?: string; waiting_until?: string; collaboration?: CollaborationNode[]; parent_id?: string | null; root_id: string; agent_name: string; initiator_name: string; instruction: string; status: string; answer?: string; error?: string; trace?: RunStep[]; can_stop: boolean }
 type GroupFile = { id: string; name: string; kind: 'file' | 'folder'; size: number | null; parent_id?: string; content_type: string | null; updated_at: string }
 
 function path(id: string) { return '/api/v1/messenger/groups/' + encodeURIComponent(id.replace(/^group:/, '')) }
@@ -178,26 +182,91 @@ export function GroupSkillManagement({ groupId, close }: { groupId: string; clos
   </DialogContent></Dialog>
 }
 
-const statuses: Record<string, string> = {queued: '等待执行', running: '执行中', completed: '已完成', failed: '失败', stopped: '已停止'}
+const statuses: Record<string, string> = {
+  pending: '待执行', queued: '等待执行', running: '执行中', waiting: '等待协作', waiting_child: '等待子智能体', awaiting_reply: '等待答复', timed_out: '等待超时', completed: '已完成', failed: '失败', stopped: '已停止',
+}
+const terminal = new Set(['completed', 'failed', 'stopped'])
+function taskStatus(task: { status: string; phase?: string }) {
+  if (task.status === 'running' && task.phase === 'planning') return '规划中'
+  if (task.status === 'running' && task.phase === 'synthesis') return '汇总中'
+  return statuses[task.status] ?? task.status
+}
+
+function buildGroupGraph(rows: CollaborationNode[], rootId: string) {
+  const byId = new Map(rows.map(row => [row.id, row]))
+  const ordered: CollaborationNode[] = []
+  const visited = new Set<string>()
+  function visit(row: CollaborationNode) {
+    if (visited.has(row.id)) return
+    visited.add(row.id)
+    const dependency = row.dependency_id ? byId.get(row.dependency_id) : undefined
+    if (dependency) visit(dependency)
+    ordered.push(row)
+  }
+  rows.forEach(visit)
+  const indices = new Map(ordered.map((row, index) => [row.id, index]))
+  const names = Object.fromEntries(ordered.map(row => [row.agent_id, row.agent_name]))
+  const steps: BoardStep[] = ordered.map(row => {
+    const state: BoardStep['state'] = row.status === 'waiting' ? 'running' : ['stopped', 'waiting_child', 'awaiting_reply', 'timed_out'].includes(row.status) ? 'paused' :
+      ['pending', 'queued', 'running', 'completed', 'failed'].includes(row.status) ? row.status as BoardStep['state'] : 'pending'
+    const parent = row.dependency_id ? indices.get(row.dependency_id) ?? null : null
+    return {title: row.title, instruction: row.instruction, agent_id: row.agent_id, state, parent,
+      status_label: ['waiting', 'waiting_child', 'awaiting_reply', 'timed_out', 'stopped'].includes(row.status) || row.status === 'running' && ['planning', 'synthesis'].includes(row.phase ?? '') ? taskStatus(row) : undefined,
+      blocked: !!row.dependency_id && row.dependency_id !== rootId && byId.get(row.dependency_id)?.status !== 'completed',
+      output: row.answer, error: row.error}
+  })
+  return {ordered, board: {steps, candidate_names: names, definition: {member_names: names}}}
+}
+
 export function GroupTasks({ groupId, close }: {groupId: string; close: () => void}) {
   const client = useQueryClient()
   const [selected, setSelected] = useState('')
-  const query = useQuery({queryKey: ['messenger-group', groupId, 'tasks'], queryFn: () => request<{items: Task[]}>(groupId, '/tasks'), refetchInterval: 2000})
+  const [selectedNode, setSelectedNode] = useState<string | null>(null)
+  const [selectedAgent, setSelectedAgent] = useState<string | null>(null)
+  const query = useQuery({queryKey: ['messenger-group', groupId, 'tasks'], queryFn: () => request<{items: Task[]}>(groupId, '/tasks?roots_only=true'), refetchInterval: 2000})
   const current = query.data?.items.find(t => t.id === selected) ?? query.data?.items[0]
-  const detail = useQuery({queryKey: ['messenger-group', groupId, 'task', current?.id, current?.status], queryFn: () => request<Task>(groupId, '/tasks/' + current?.id), enabled: !!current, refetchInterval: current && ['queued', 'running'].includes(current.status) ? 2000 : false})
-  const stop = useMutation({mutationFn: (id: string) => request(groupId, '/tasks/' + id + '/stop', 'POST'), onSuccess: () => void client.invalidateQueries({queryKey: ['messenger-group', groupId, 'tasks']}), onError: e => toast.error(e.message)})
-  return <Dialog open onOpenChange={open => {if (!open) close()}}><DialogContent expandable className='sm:max-w-4xl h-[75dvh] grid-rows-[auto_minmax(0,1fr)]'>
+  const detail = useQuery({queryKey: ['messenger-group', groupId, 'task', current?.id, current?.status],
+    queryFn: () => request<Task>(groupId, '/tasks/' + current?.id), enabled: !!current,
+    refetchInterval: current && !terminal.has(current.status) ? 1500 : false})
+  const rows = detail.data?.collaboration ?? []
+  const graph = buildGroupGraph(rows, current?.id ?? '')
+  const node = rows.find(row => row.id === selectedNode)
+  const nodeDetail = useQuery({queryKey: ['messenger-group', groupId, 'task-node', node?.id, node?.status],
+    queryFn: () => request<Task>(groupId, '/tasks/' + node?.id + '?include_collaboration=false'),
+    enabled: !!node && node.id !== current?.id, refetchInterval: node && !terminal.has(node.status) ? 1500 : false})
+  const inspected = node && node.id !== current?.id ? nodeDetail.data : detail.data
+  const stop = useMutation({mutationFn: (id: string) => request(groupId, '/tasks/' + id + '/stop', 'POST'),
+    onSuccess: () => void client.invalidateQueries({queryKey: ['messenger-group', groupId]}), onError: e => toast.error(e.message)})
+  const work = rows.filter(row => row.id !== current?.id)
+  const completed = work.filter(row => row.status === 'completed').length
+  const failed = work.filter(row => row.status === 'failed' || row.status === 'stopped').length
+  const finish = work.filter(row => terminal.has(row.status)).length
+  const percent = work.length ? Math.round(finish / work.length * 100) : current && terminal.has(current.status) ? 100 : 0
+  function chooseRoot(id: string) {setSelected(id); setSelectedNode(null); setSelectedAgent(null)}
+  return <Dialog open onOpenChange={open => {if (!open) close()}}><DialogContent expandable className='sm:max-w-6xl h-[80dvh] grid-rows-[auto_minmax(0,1fr)]'>
     <DialogHeader><DialogTitle>群任务</DialogTitle><DialogDescription className='sr-only'>任务执行与协作详情</DialogDescription></DialogHeader>
-    <div className='grid min-h-0 grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-3'>
-      <ScrollArea className='min-h-0' viewportClassName='p-1.5'><div className='space-y-2'>{query.data?.items.map(t => <Button key={t.id} variant={current?.id === t.id ? 'secondary' : 'outline'} className='h-auto w-full flex-col items-start whitespace-normal' onClick={() => setSelected(t.id)}><span>{t.agent_name} <Badge variant='outline'>{statuses[t.status]}</Badge></span><span className='line-clamp-2 text-xs text-muted-foreground'>{t.instruction}</span></Button>)}{!query.data?.items.length && <EmptyView text='暂无结果' />}</div></ScrollArea>
+    <div className='grid min-h-0 grid-cols-[minmax(12rem,1fr)_minmax(0,3fr)] gap-3'>
+      <ScrollArea className='min-h-0' viewportClassName='p-1.5'><div className='space-y-2'>{query.data?.items.map(t => <Button key={t.id} variant={current?.id === t.id ? 'secondary' : 'outline'} className='h-auto w-full flex-col items-start whitespace-normal' onClick={() => chooseRoot(t.id)}>
+        <span>{t.agent_name} <Badge variant='outline'>{taskStatus(t)}</Badge></span><span className='line-clamp-2 text-xs text-muted-foreground'>{t.instruction}</span></Button>)}
+        {!query.isPending && !query.data?.items.length && <EmptyView text='暂无结果' />}</div></ScrollArea>
       <ScrollArea className='min-h-0 border-l' viewportClassName='p-2'>{current && <div className='space-y-4'>
-        <div className='flex items-center justify-between'><div><div className='font-medium'>{current.agent_name}</div><div className='text-xs text-muted-foreground'>{current.initiator_name}</div></div>{current.can_stop && ['queued', 'running'].includes(current.status) && <Button variant='outline' size='sm' onClick={() => stop.mutate(current.id)}>停止</Button>}</div>
+        <div className='flex items-center justify-between gap-2'><div className='min-w-0'><div className='font-medium truncate'>{current.agent_name} <Badge variant='outline'>{taskStatus(current)}</Badge></div><div className='text-xs text-muted-foreground'>{current.initiator_name}</div></div>{current.can_stop && !terminal.has(current.status) && <Button variant='outline' size='sm' onClick={() => stop.mutate(current.id)}>停止</Button>}</div>
         <p className='whitespace-pre-wrap text-sm'>{current.instruction}</p>
-        <div className='font-medium text-sm'>协作详情</div>
-        {query.data?.items.filter(t => t.root_id === current.root_id).map(t => <Item size='sm' variant='outline' key={t.id}><Bot /><ItemContent><ItemTitle>{t.agent_name}</ItemTitle><ItemDescription>{t.parent_id ? '子任务' : '主任务'} · {t.instruction}</ItemDescription></ItemContent><Badge variant='outline'>{statuses[t.status]}</Badge></Item>)}
-        <div className='font-medium text-sm'>执行详情</div>
-        <RunTrace steps={detail.data?.trace ?? []} />
-        {current.error && <p className='text-sm text-destructive'>{current.error}</p>}{detail.data?.answer && <p className='whitespace-pre-wrap break-words text-sm'>{detail.data.answer}</p>}
+        <div className='space-y-2'><div className='flex items-center justify-between gap-2 text-sm'><span>任务进度</span><span className='text-muted-foreground'>{work.length ? '完成 ' + completed + '/' + work.length + ' · 失败或停止 ' + failed : taskStatus(current)}</span></div><Progress value={percent} /></div>
+        <div className='font-medium text-sm'>任务规划与协作关系</div>
+        {graph.board.steps.length > 0 && <Card className='min-w-0 overflow-hidden p-0'><Suspense fallback={<div className='h-96' />}><RelationshipGraph key={current.id} board={graph.board} selectedAgent={selectedAgent} onInspect={index => setSelectedNode(graph.ordered[index]?.id ?? null)} /></Suspense></Card>}
+        <div className='flex flex-wrap gap-2'>{Object.entries(graph.board.candidate_names).map(([id, name]) => <Button key={id} size='sm' variant={selectedAgent === id ? 'secondary' : 'outline'} onClick={() => setSelectedAgent(value => value === id ? null : id)}>{name}</Button>)}</div>
+        <div className='space-y-2'>{graph.ordered.map(row => <Item key={row.id} size='sm' variant={(selectedNode ?? current.id) === row.id ? 'muted' : 'outline'} asChild>
+          <button type='button' className='w-full cursor-pointer text-left' onClick={() => setSelectedNode(row.id)}><Bot /><ItemContent><ItemTitle>{row.agent_name} · {row.title}</ItemTitle><ItemDescription>{row.instruction}</ItemDescription></ItemContent><Badge variant='outline'>{taskStatus(row)}</Badge></button>
+        </Item>)}</div>
+        <div className='font-medium text-sm'>执行详情{node ? ' · ' + node.agent_name : ''}</div>
+        {inspected?.question && <div className='space-y-1 text-sm'>
+          <Badge variant='outline'>{taskStatus(inspected)}</Badge>
+          <p className='whitespace-pre-wrap break-words'>{inspected.question}</p>
+          <p className='text-muted-foreground'>发起者可再次 @{inspected.agent_name} 回复继续任务。{inspected.waiting_until ? '等待截止 ' + formatTableDate(inspected.waiting_until) : ''}</p>
+        </div>}
+        <RunTrace steps={inspected?.trace ?? []} />
+        {inspected?.error && <p className='text-sm text-destructive'>{inspected.error}</p>}{inspected?.answer && <p className='whitespace-pre-wrap break-words text-sm'>{inspected.answer}</p>}
       </div>}</ScrollArea>
     </div>
   </DialogContent></Dialog>

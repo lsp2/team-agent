@@ -21,7 +21,7 @@ import { ChatMessageAction } from '@/features/chat/message-actions'
 import { formatTableDate } from '@/lib/table-date'
 import { GroupMembers, ResourceIcon, SaveFileDialog, SharePicker, UserPicker } from './dialogs'
 import { GroupSkillManagement, GroupAgentPicker, GroupTasks, GroupFiles, useGroupAgents } from './group-agents'
-import { messengerApi, type ChatMessage, type Conversation, type ResourceKind, type ShareSelection } from './api'
+import { messengerApi, type ChatMessage, type MessagePage, type Conversation, type ResourceKind, type ShareSelection } from './api'
 
 type Props = {
   scope: string
@@ -180,8 +180,8 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
   const messages = useQuery({
     // Preserve the in-flight request for this conversation across StrictMode remounts and rapid switches.
     queryKey, queryFn: () => messengerApi.messages(conversation.id),
-    staleTime: live ? Infinity : 1000,
-    refetchInterval: live ? false : 3000, refetchOnWindowFocus: !live,
+    staleTime: 1000,
+    refetchInterval: live ? 10000 : 3000, refetchOnWindowFocus: true,
   })
   const items = useMemo(() => {
     const merged = new Map(history.map(row => [row.id, row]))
@@ -189,6 +189,11 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
     return [...merged.values()].sort((a, b) => a.id - b.id)
   }, [history, messages.data])
   const latest = items[items.length - 1]?.id ?? 0
+  useEffect(() => {
+    if (conversation.last_id > latest && !messages.isFetching) {
+      void client.invalidateQueries({ queryKey, exact: true }, { cancelRefetch: false })
+    }
+  }, [conversation.last_id, latest])
   const nextBefore = before === undefined ? messages.data?.before : before
   const kinds: ResourceKind[] = [...(canReadAgents ? ['agent', 'skill'] as const : []), ...(canReadFiles && conversation.kind === 'direct' ? ['file'] as const : [])]
 
@@ -270,10 +275,12 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
       setSharing(false)
       setSelectedAgents([])
       setHistory(previous => [...previous, row])
-      if (!live) {
-        void client.invalidateQueries({ queryKey })
-        void client.invalidateQueries({ queryKey: ['messenger', 'conversations', scope] })
-      }
+      client.setQueryData<MessagePage>(queryKey, previous => ({
+        items: [...new Map([...(previous?.items ?? []), row].map(item => [item.id, item])).values()],
+        before: previous?.before ?? null,
+      }))
+      void client.invalidateQueries({ queryKey, exact: true }, { cancelRefetch: false })
+      void client.invalidateQueries({ queryKey: ['messenger', 'conversations', scope] }, { cancelRefetch: false })
     },
     onError: error => toast.error(error.message),
   })

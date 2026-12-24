@@ -23,6 +23,8 @@ export type BoardStep = {
   agent_id: string
   parent: number | null
   state: 'pending' | 'queued' | 'running' | 'paused' | 'completed' | 'failed'
+  blocked?: boolean
+  status_label?: string
   output?: string | null
   error?: string | null
 }

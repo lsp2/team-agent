@@ -29,7 +29,7 @@ from .access import require_conversation, group_access, departments
 
 router = APIRouter(prefix="/messenger/groups", tags=["group-agents"])
 Actor = Annotated[Principal, Depends(require())]
-TOOLS = {"platform.files", "office.read", "knowledge.search", "terminal.access", "skills.manage", "agents.delegate"}
+TOOLS = {"platform.files", "office.read", "knowledge.search", "terminal.access", "skills.manage", "agents.delegate", "tasks.planning"}
 
 
 class GroupTask(Base):
@@ -259,7 +259,7 @@ def delete_agent(group_id: str, agent_id: str, request: Request, actor: Actor):
         row = db.scalar(agents_query(actor.tenant_id, group_id).where(AgentRecord.id == agent_id).with_for_update())
         if not row:
             raise HTTPException(404, "群智能体不存在")
-        if db.scalar(select(GroupTask.id).where(GroupTask.agent_id == row.id, GroupTask.status.in_(("queued", "running"))).limit(1)):
+        if db.scalar(select(GroupTask.id).where(GroupTask.agent_id == row.id, GroupTask.status.in_(("pending", "queued", "running", "waiting", "waiting_child", "awaiting_reply", "timed_out"))).limit(1)):
             raise HTTPException(409, "请先结束智能体的任务")
         from app.evolution.service import delete_agent_data
         delete_agent_data(db, actor.tenant_id, row.id)
@@ -325,25 +325,48 @@ def enqueue(db, actor, message, ids, run_input=None, digest=None):
     rows = {a.id: a for a in db.scalars(agents_query(actor.tenant_id, group_id).where(AgentRecord.id.in_(ids)))}
     if set(rows) != set(ids):
         raise HTTPException(422, "部分群智能体不可用")
+    instruction = message.text
+    selected = list(dict.fromkeys(ids))
+    message.text = " ".join("@" + rows[id_].name for id_ in selected) + " " + instruction
+    from .membership import group_cutoffs
+    cutoff = group_cutoffs(db, actor, [group_id])[group_id]
+    waiting = db.scalars(select(GroupTask).join(Message, Message.id == GroupTask.message_id).where(
+        GroupTask.tenant_id == actor.tenant_id, GroupTask.group_id == group_id,
+        GroupTask.initiator == actor.user_id, GroupTask.agent_id.in_(selected),
+        GroupTask.status.in_(("awaiting_reply", "timed_out")), Message.created_at >= cutoff
+    ).order_by(GroupTask.created_at.desc()).with_for_update(of=GroupTask)).all()
+    for task in waiting:
+        if task.agent_id not in selected:
+            continue
+        inputs = dict(task.run_input or {})
+        inputs["replies"] = [*inputs.get("replies", []), {"question": inputs.pop("question", None), "answer": instruction, "message_id": message.id}]
+        from .group_planning import connection_inputs
+        inputs = {**{key: value for key, value in inputs.items() if key not in connection_inputs(inputs)}, **connection_inputs(run_input)}
+        task.run_input, task.authorization_digest = inputs, digest
+        task.status, task.error, task.lease_until = "queued", None, None
+        selected.remove(task.agent_id)
+    if not selected:
+        return
     queued = db.scalar(select(func.count()).select_from(GroupTask).where(GroupTask.tenant_id == actor.tenant_id,
-        GroupTask.initiator == actor.user_id, GroupTask.status == "queued"))
-    if queued + len(rows) > 8:
+        GroupTask.initiator == actor.user_id, GroupTask.parent_id.is_(None), GroupTask.status.in_(("queued", "running", "waiting", "waiting_child", "awaiting_reply", "timed_out"))))
+    if queued >= 8:
         raise HTTPException(429, "待执行群任务过多")
     root_id = uuid4().hex
-    instruction = message.text
-    message.text = " ".join("@" + rows[id_].name for id_ in dict.fromkeys(ids)) + " " + instruction
-    for index, agent_id in enumerate(dict.fromkeys(ids)):
-        agent = rows[agent_id]
-        id_ = root_id if index == 0 else uuid4().hex
-        db.add(GroupTask(id=id_, root_id=root_id, tenant_id=actor.tenant_id, group_id=group_id,
-            agent_id=agent.id, agent_name=agent.name, initiator=actor.user_id, initiator_name=actor.display_name,
-            message_id=message.id, instruction=instruction, run_input=run_input or {}, authorization_digest=digest))
+    coordinator = rows[selected[0]]
+    inputs = {**(run_input or {}), "selected_agents": selected,
+              "phase": "planning" if len(selected) > 1 or "tasks.planning" in coordinator.capabilities.get("tools", []) else "execute"}
+    db.add(GroupTask(id=root_id, root_id=root_id, tenant_id=actor.tenant_id, group_id=group_id,
+        agent_id=coordinator.id, agent_name=coordinator.name, initiator=actor.user_id, initiator_name=actor.display_name,
+        message_id=message.id, instruction=instruction, run_input=inputs, authorization_digest=digest))
 
 
 def task_view(row, actor, department, *, detail=False):
     keys = ("id", "root_id", "parent_id", "agent_id", "agent_name", "initiator_name",
             "instruction", "status", "error", "created_at", "started_at", "finished_at")
     result = {key: getattr(row, key) for key in keys}
+    result["phase"] = (row.run_input or {}).get("phase")
+    result["question"] = (row.run_input or {}).get("question")
+    result["waiting_until"] = row.lease_until if row.status == "awaiting_reply" else None
     result["can_stop"] = row.initiator == actor.user_id or actor.user_id == department.manager_user_id or actor.allows("platform.write")
     if detail:
         result.update(answer=row.answer, trace=row.trace)
@@ -358,21 +381,28 @@ def visible_tasks(db, actor, group_id):
 
 
 @router.get("/{group_id}/tasks")
-def tasks(group_id: str, request: Request, actor: Actor):
+def tasks(group_id: str, request: Request, actor: Actor, roots_only: bool = False):
     with _db(request).session() as db:
         department = group(db, actor, group_id)
-        rows = db.scalars(visible_tasks(db, actor, group_id).order_by(GroupTask.created_at.desc()).limit(100))
+        query = visible_tasks(db, actor, group_id)
+        if roots_only:
+            query = query.where(GroupTask.parent_id.is_(None), GroupTask.id == GroupTask.root_id)
+        rows = db.scalars(query.order_by(GroupTask.created_at.desc()).limit(100))
         return {"items": [task_view(row, actor, department) for row in rows]}
 
 
 @router.get("/{group_id}/tasks/{task_id}")
-def task_detail(group_id: str, task_id: str, request: Request, actor: Actor):
+def task_detail(group_id: str, task_id: str, request: Request, actor: Actor, include_collaboration: bool = True):
     with _db(request).session() as db:
         department = group(db, actor, group_id)
         row = db.scalar(visible_tasks(db, actor, group_id).where(GroupTask.id == task_id))
         if not row:
             raise HTTPException(404, "任务不存在")
-        return task_view(row, actor, department, detail=True)
+        from .group_planning import collaboration_rows
+        result = task_view(row, actor, department, detail=True)
+        if include_collaboration:
+            result["collaboration"] = collaboration_rows(db, row)
+        return result
 
 
 @router.post("/{group_id}/tasks/{task_id}/stop", status_code=204)
@@ -382,7 +412,7 @@ def stop_task(group_id: str, task_id: str, request: Request, actor: Actor):
         row = db.scalar(visible_tasks(db, actor, group_id).where(GroupTask.id == task_id).with_for_update(of=GroupTask))
         if not row or not (row.initiator == actor.user_id or department.manager_user_id == actor.user_id or actor.allows("platform.write")):
             raise HTTPException(403, "无权停止该任务")
-        db.execute(update(GroupTask).where(GroupTask.root_id == row.root_id, GroupTask.status.in_(("queued", "running")))
+        db.execute(update(GroupTask).where(GroupTask.root_id == row.root_id, GroupTask.status.in_(("pending", "queued", "running", "waiting", "waiting_child", "awaiting_reply", "timed_out")))
                    .values(status="stopped", finished_at=now(), lease_until=None))
 
 

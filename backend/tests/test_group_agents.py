@@ -17,7 +17,7 @@ from app.messenger.membership import sync_memberships
 from app.messenger.models import Message
 from app.messenger.routes import router
 from app.messenger.group_agents import router as groups, GroupTask
-from app.messenger import group_worker, shares
+from app.messenger import group_worker, group_planning, shares
 from app.evolution.routes import router as evolution
 from app.evolution import worker as learning_worker
 from app.evolution.models import LearningJob, Experience, Revision, Usage
@@ -216,6 +216,116 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
             child_file = db.scalar(select(Entry).where(Entry.parent_id == root.id))
             assert child_file.name == "报告.md" and db.get(Upload, child_file.upload_id).user_id == member_id
 
+        # Explicit multi-agent mentions create one coordinator plan, not duplicate independent answers.
+        multi = api.post(msg_path, json={"client_id": str(uuid4()), "text": "共同完成报告", "agent_ids": [lead, expert]}, headers=headers)
+        assert multi.status_code == 201, multi.text
+        root = api.get(base + "/tasks?roots_only=true", headers=member_headers).json()["items"][0]
+        assert root["phase"] == "planning"
+        root_id2 = root["id"]
+
+        async def fake_plan(*args):
+            return -1, json.dumps([
+                {"title": "专业分析", "instruction": "分析材料", "agent_id": expert, "parent": None},
+                {"title": "整理提纲", "instruction": "制作提纲", "agent_id": lead, "parent": None},
+                {"title": "核验结果", "instruction": "核验专家结论", "agent_id": lead, "parent": 0},
+            ], ensure_ascii=False), None
+        monkeypatch.setattr(group_planning, "prepare_plan", lambda state, id_: (SimpleNamespace(), "fake", "", "", [lead, expert], [lead, expert], lead))
+        monkeypatch.setattr(group_planning, "ask_model", fake_plan)
+
+        async def fake_step(service, model, messages, attachments, tools_enabled, *args, **kwargs):
+            prompt = messages[-1]["content"]
+            if "前置步骤实际成果" in prompt:
+                assert "专家分析成果" in prompt
+                yield "delta", "核验成果"
+            elif "计划步骤已全部结束" in prompt:
+                assert "专家分析成果" in prompt and "提纲成果" in prompt and "核验成果" in prompt
+                yield "delta", "综合报告"
+            elif "本步骤：分析材料" in prompt:
+                yield "delta", "专家分析成果"
+            else:
+                yield "delta", "提纲成果"
+        monkeypatch.setattr(group_worker, "run_agent", fake_step)
+        assert group_worker.claim(app.state.db)[0] == root_id2
+        asyncio.run(group_worker.execute(app.state, root_id2))
+        graph = api.get(base + "/tasks/" + root_id2, headers=member_headers).json()
+        assert graph["status"] == "waiting"
+        nodes = {row["title"]: row for row in graph["collaboration"]}
+        assert nodes["专业分析"]["status"] == nodes["整理提纲"]["status"] == "queued"
+        assert nodes["核验结果"]["status"] == "pending"
+        assert nodes["核验结果"]["dependency_id"] == nodes["专业分析"]["id"]
+
+        first = group_worker.claim(app.state.db)[0]
+        second = group_worker.claim(app.state.db)[0]
+        assert {first, second} == {nodes["专业分析"]["id"], nodes["整理提纲"]["id"]}
+        assert group_worker.claim(app.state.db) is None
+        asyncio.run(group_worker.execute(app.state, nodes["专业分析"]["id"]))
+        # The dependent step is ready but cannot run while its assigned agent is busy.
+        assert group_worker.claim(app.state.db) is None
+        asyncio.run(group_worker.execute(app.state, nodes["整理提纲"]["id"]))
+        assert group_worker.claim(app.state.db)[0] == nodes["核验结果"]["id"]
+        asyncio.run(group_worker.execute(app.state, nodes["核验结果"]["id"]))
+        assert group_worker.claim(app.state.db)[0] == root_id2
+        asyncio.run(group_worker.execute(app.state, root_id2))
+        graph = api.get(base + "/tasks/" + root_id2, headers=member_headers).json()
+        assert graph["status"] == "completed" and "综合报告" in graph["answer"]
+        assert all(row["status"] == "completed" for row in graph["collaboration"])
+        # Questions are normal group messages; waiting releases the worker and late replies resume the same task.
+        async def fake_question(service, model, messages, attachments, tools_enabled, *args, **kwargs):
+            if "用户答复" in messages[-1]["content"]:
+                assert "B" in messages[-1]["content"]
+                yield "delta", "根据答复已完成"
+            else:
+                yield "trace", {"id": "ask", "kind": "tool", "name": "ask_user", "title": "提问", "status": "running"}
+                await kwargs["ask_user"]([SimpleNamespace(prompt="请选择范围", options=["A", "B"], multiple=False, allow_text=True)])
+        monkeypatch.setattr(group_worker, "run_agent", fake_question)
+        asked = api.post(msg_path, json={"client_id": str(uuid4()), "text": "需要确认", "agent_ids": [expert]}, headers=headers)
+        assert asked.status_code == 201
+        question_id = group_worker.claim(app.state.db)[0]
+        asyncio.run(group_worker.execute(app.state, question_id))
+        waiting = api.get(base + "/tasks/" + question_id, headers=headers).json()
+        assert waiting["status"] == "awaiting_reply" and "请选择范围" in waiting["question"]
+        assert group_worker.claim(app.state.db) is None
+        page = api.get(msg_path, headers=headers).json()["items"]
+        assert any("请选择范围" in row["text"] for row in page)
+        with sessions.begin() as db:
+            db.get(GroupTask, question_id).lease_until = now() - UPLOAD_TTL
+        group_worker.recover_waiting(app.state.db)
+        assert api.get(base + "/tasks/" + question_id, headers=headers).json()["status"] == "timed_out"
+        answer = api.post(msg_path, json={"client_id": str(uuid4()), "text": "B", "agent_ids": [expert]}, headers=headers)
+        assert answer.status_code == 201, answer.text
+        assert group_worker.claim(app.state.db)[0] == question_id
+        asyncio.run(group_worker.execute(app.state, question_id))
+        final = api.get(base + "/tasks/" + question_id, headers=headers).json()
+        assert final["status"] == "completed" and "根据答复已完成" in final["answer"]
+        assert api.get(msg_path, headers=headers).json()["items"][-1]["text"] == "根据答复已完成"
+        assert group_worker.claim(app.state.db) is None
+        # A delegated member can also ask; its caller waits without occupying a worker slot.
+        async def delegated_question(service, model, messages, attachments, tools_enabled, *args, **kwargs):
+            if "子任务成果" in messages[-1]["content"] and "专家确认完成" in messages[-1]["content"]:
+                yield "delta", "协调者汇总完成"
+            elif kwargs.get("mcp_tools", {}).get("delegate_group_agent"):
+                yield "trace", {"id": "delegate-question", "kind": "tool", "name": "delegate_group_agent", "title": "委托", "status": "running"}
+                await kwargs["invoke_mcp"](kwargs["mcp_tools"]["delegate_group_agent"], {"agent_id": expert, "instruction": "询问具体范围"})
+            elif "用户答复" in messages[-1]["content"]:
+                yield "delta", "专家确认完成"
+            else:
+                await kwargs["ask_user"]([SimpleNamespace(prompt="确认目标", options=[], multiple=False, allow_text=True)])
+        monkeypatch.setattr(group_worker, "run_agent", delegated_question)
+        assert api.post(msg_path, json={"client_id": str(uuid4()), "text": "请协调完成", "agent_ids": [lead]}, headers=headers).status_code == 201
+        parent_id = group_worker.claim(app.state.db)[0]
+        asyncio.run(group_worker.execute(app.state, parent_id))
+        detail = api.get(base + "/tasks/" + parent_id, headers=headers).json()
+        assert detail["status"] == "waiting_child"
+        child = next(row for row in detail["collaboration"] if row["id"] != parent_id)
+        assert child["status"] == "awaiting_reply"
+        assert group_worker.claim(app.state.db) is None
+        assert api.post(msg_path, json={"client_id": str(uuid4()), "text": "目标已确认", "agent_ids": [expert]}, headers=headers).status_code == 201
+        assert group_worker.claim(app.state.db)[0] == child["id"]
+        asyncio.run(group_worker.execute(app.state, child["id"]))
+        assert group_worker.claim(app.state.db)[0] == parent_id
+        asyncio.run(group_worker.execute(app.state, parent_id))
+        detail = api.get(base + "/tasks/" + parent_id, headers=headers).json()
+        assert detail["status"] == "completed" and "协调者汇总完成" in detail["answer"]
         assert api.delete(base + "/skills/" + copied).status_code == 204
         assert api.get(base + "/skills").json()["items"] == []
     engine.dispose()

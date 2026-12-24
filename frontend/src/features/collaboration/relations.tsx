@@ -31,7 +31,7 @@ type StepNode = FlowNode<{
 function RelationshipNode({ id, data }: NodeProps<StepNode>) {
   const { step, agent, index, blocked, highlighted, hasChildren, onInspect } = data
   const { label, tone, Icon, color } = stepStates[step.state]
-  const state = blocked && step.state === 'pending' ? '等待前置步骤' : label
+  const state = step.status_label ?? (blocked && step.state === 'pending' ? '等待前置步骤' : label)
   return <Node handles={{ target: step.parent !== null, source: hasChildren }}
     className={cn('w-max min-w-36 max-w-72', highlighted && 'ring-2 ring-primary ring-offset-2')}>
     <HoverCard>
@@ -120,7 +120,7 @@ function layoutSteps(steps: BoardStep[], sizes: Record<string, Dimensions>) {
 }
 
 export function RelationshipGraph({ board, selectedAgent, onInspect }: {
-  board: Board; selectedAgent: string | null; onInspect: (index: number) => void
+  board: Pick<Board, 'steps' | 'candidate_names'> & { definition: Pick<Board['definition'], 'member_names'> }; selectedAgent: string | null; onInspect: (index: number) => void
 }) {
   const [sizes, setSizes] = useState<Record<string, Dimensions>>({})
   const onNodesChange: OnNodesChange<StepNode> = useCallback(changes => {
@@ -157,7 +157,7 @@ export function RelationshipGraph({ board, selectedAgent, onInspect }: {
         step, index, onInspect, highlighted: step.agent_id === selectedAgent,
         agent: board.candidate_names?.[step.agent_id] ?? board.definition.member_names[step.agent_id] ?? '成员已变更',
         hasChildren: children[index].length > 0,
-        blocked: step.parent !== null && board.steps[step.parent]?.state !== 'completed',
+        blocked: step.blocked ?? (step.parent !== null && board.steps[step.parent]?.state !== 'completed'),
       },
     }
   })

@@ -2,6 +2,7 @@
 import asyncio
 import json
 import logging
+from time import monotonic
 from contextlib import aclosing
 from datetime import timedelta
 from pathlib import PurePath
@@ -39,6 +40,7 @@ from app.local_connectors import configured_connectors, discover_mcp_tools, call
 from app.evolution.service import recall
 from app.evolution.group_learning import queue_group_learning, submit_group_experience
 from app.evolution.schemas import Content
+from .group_planning import advance, connection_inputs, execute_plan, execution_context, collaboration_rows
 from .group_agents import GroupTask, agents_query, skills_query, group, group_scope, library_options, file_for_entry, skill_view
 from .membership import group_cutoffs, utc
 from .events import publish
@@ -47,6 +49,71 @@ from .shares import copy_object, snapshot_skill
 
 logger = logging.getLogger(__name__)
 LEASE = 30
+QUESTION_WAIT = timedelta(minutes=15)
+TERMINAL_TASKS = ("completed", "failed", "stopped")
+
+
+class GroupAwaitReply(BaseException):
+    """Unwind the current model invocation without failing the persisted task."""
+
+
+def suspend_question(database, task_id, questions):
+    with database.session() as db, db.begin():
+        task, _ = live(db, task_id)
+        lines = []
+        for index, question in enumerate(questions, 1):
+            lines.append(f"{index}. {question.prompt}" if len(questions) > 1 else question.prompt)
+            lines.extend(f"  {i}. {option}" for i, option in enumerate(question.options, 1))
+            if question.multiple:
+                lines.append("可多选。")
+            if question.allow_text:
+                lines.append("也可以直接填写你的答案。")
+        text = "\n".join(lines)
+        bot_message(db, task, text + "\n\n请再次 @" + task.agent_name + " 回复。")
+        task.run_input = {**(task.run_input or {}), "question": text}
+        task.status, task.lease_until = "awaiting_reply", now() + QUESTION_WAIT
+        task.trace = [{**item, "status": "completed", "detail": "已向发起者发送问题"}
+                      if item.get("name") == "ask_user" and item.get("status") in ("running", "pending") else item
+                      for item in task.trace or []]
+
+
+def resume_parent_locked(db, parent, child):
+    if parent.status != "waiting_child" or (parent.run_input or {}).get("waiting_child") != child.id or child.status not in TERMINAL_TASKS:
+        return
+    inputs = dict(parent.run_input or {})
+    inputs.pop("waiting_child", None)
+    inputs["child_results"] = [*inputs.get("child_results", []), {
+        "agent": child.agent_name, "instruction": child.instruction, "status": child.status,
+        "answer": child.answer, "error": child.error, "files": child.artifact_ids or []}]
+    parent.run_input = inputs
+    parent.trace = [{**item, "status": "completed" if child.status == "completed" else "failed", "detail": child.answer[:500] or child.error}
+                    if item.get("name") == "delegate_group_agent" and item.get("status") == "running" else item
+                    for item in parent.trace or []]
+    parent.status, parent.lease_until = "queued", None
+
+
+def wait_for_child(database, parent_id, child_id):
+    with database.session() as db, db.begin():
+        parent = db.scalar(select(GroupTask).where(GroupTask.id == parent_id).with_for_update())
+        child = db.get(GroupTask, child_id)
+        if not parent or parent.status != "running" or not child:
+            raise HTTPException(409, "协作任务已结束")
+        if child.status in TERMINAL_TASKS:
+            return {"task_id": child.id, "status": child.status, "answer": child.answer, "error": child.error}
+        parent.run_input = {**(parent.run_input or {}), "waiting_child": child.id}
+        parent.status, parent.lease_until = "waiting_child", None
+        return None
+
+
+def recover_waiting(database):
+    with database.session() as db, db.begin():
+        db.execute(update(GroupTask).where(GroupTask.status == "awaiting_reply", GroupTask.lease_until < now())
+                   .values(status="timed_out", lease_until=None, error="等待答复超时，可再次 @ 智能体回复继续"))
+        parents = db.scalars(select(GroupTask).where(GroupTask.status == "waiting_child").limit(32).with_for_update(skip_locked=True))
+        for parent in parents:
+            child = db.get(GroupTask, (parent.run_input or {}).get("waiting_child"))
+            if child:
+                resume_parent_locked(db, parent, child)
 
 
 def live(db, task_id):
@@ -64,11 +131,24 @@ def live(db, task_id):
     return row, agent
 
 
+_next_plan_recovery = 0.0
+
+
 def claim(database):
+    global _next_plan_recovery
     other = aliased(GroupTask)
     with database.session() as db, db.begin():
-        db.execute(update(GroupTask).where(GroupTask.status == "running", GroupTask.lease_until < now())
-                   .values(status="failed", error="执行进程已断开", finished_at=now()))
+        expired = db.scalars(update(GroupTask).where(GroupTask.status == "running", GroupTask.lease_until < now())
+                   .values(status="failed", error="执行进程已断开", finished_at=now()).returning(GroupTask.root_id)).all()
+    if expired:
+        recover_waiting(database)
+        for root_id in set(expired):
+            advance(database, root_id)
+    if monotonic() >= _next_plan_recovery:
+        _next_plan_recovery = monotonic() + 2
+        recover_waiting(database)
+        advance(database)
+    with database.session() as db, db.begin():
         candidates = db.scalars(select(GroupTask).where(GroupTask.status == "queued",
             ~exists(select(other.id).where(other.agent_id == GroupTask.agent_id, other.status == "running")))
             .order_by(GroupTask.created_at).limit(1).with_for_update(skip_locked=True)).all()
@@ -78,7 +158,7 @@ def claim(database):
                 continue
             if db.scalar(select(GroupTask.id).where(GroupTask.agent_id == row.agent_id, GroupTask.status == "running").limit(1)):
                 continue
-            row.status, row.started_at, row.lease_until = "running", now(), now() + timedelta(seconds=LEASE)
+            row.status, row.started_at, row.lease_until = "running", row.started_at or now(), now() + timedelta(seconds=LEASE)
             return row.id, row.tenant_id
     return None
 
@@ -109,14 +189,21 @@ def persist_trace(database, task_id, trace):
 
 
 def finish(database, task_id, status, error=None):
+    root_id = None
     with database.session() as db, db.begin():
         task = db.scalar(select(GroupTask).where(GroupTask.id == task_id).with_for_update())
         if task and task.status == "running":
             task.status, task.error, task.finished_at, task.lease_until = status, error, now(), None
+            root_id = task.root_id if task.parent_id else None
+            if status == "failed" and not task.answer:
+                bot_message(db, task, "本次任务未完成，请在群任务中查看详情。")
             if status in ("completed", "failed") and (task.answer or task.trace):
                 agent = db.get(AgentRecord, task.agent_id)
                 if agent and agent.visibility == "group" and agent.owner_id == task.group_id:
                     queue_group_learning(db, task, agent)
+    if root_id:
+        recover_waiting(database)
+        advance(database, root_id)
 
 
 async def heartbeat(database, task_id, worker):
@@ -159,12 +246,17 @@ def prepare(state, task_id):
         if memory_write:
             prompt += "\n在执行过程中发现可复用的规则、收到用户纠正或协作智能体反馈、发现并解决问题时，可调用 submit_group_experience 提交经验到进化中心待审核区。只记录有证据且未来可复用的经验，不保存一次性任务数据或凭据。"
         prompt += "\n群内其他智能体：" + json.dumps(catalog, ensure_ascii=False)
-        prompt += "\n平台文件工具仅访问群文件；保存正式产物后自动分享。必要时使用 delegate_group_agent 分派同群独立子任务。"
+        prompt += "\n平台文件工具仅访问群文件；保存正式产物后自动分享。需要其他成员时先调用 list_group_agents 获取真实身份，再用 delegate_group_agent 分派独立子任务。若当前任务已处于规划步骤或汇总阶段，使用 list_group_plan 获得实际进度，不重复执行其他步骤。"
         messages = [{"role": "system", "content": prompt}]
         if history:
             messages.append({"role": "user", "content": "最近群聊消息：\n" + "\n".join(f"{m.sender_name}: {m.text[:2000]}" for m in history)})
-        messages.append({"role": "user", "content": task.instruction})
+        messages.append({"role": "user", "content": task.instruction + execution_context(db, task)})
         inputs = task.run_input or {}
+        if inputs.get("replies") or inputs.get("child_results"):
+            messages.append({"role": "user", "content": "继续同一任务。以下是之前已经完成的工作、提问答复和协作结果。不要重复已经完成的操作。\n"
+                + json.dumps({"之前回复": task.answer, "之前工具记录": (task.trace or [])[-30:],
+                              "用户答复": inputs.get("replies", []), "子任务成果": inputs.get("child_results", []),
+                              "已生成文件": task.artifact_ids or []}, ensure_ascii=False)[:40000]})
         enabled = set(agent.capabilities.get("mcp", []))
         connected = {}
         if "local.data" in enabled and inputs.get("data_client_id"):
@@ -246,23 +338,36 @@ def child_task(database, parent_id, agent_id, instruction):
         parent, agent = live(db, parent_id)
         if "agents.delegate" not in agent.capabilities.get("tools", []):
             raise HTTPException(403, "子智能体能力已停用")
-        if parent.parent_id:
-            raise HTTPException(422, "子任务不能再次分派")
+        ancestors = {parent.agent_id}
+        ancestor = parent
+        depth = 0
+        while ancestor.parent_id:
+            ancestor = db.get(GroupTask, ancestor.parent_id)
+            if ancestor is None:
+                raise HTTPException(409, "父任务已不存在")
+            ancestors.add(ancestor.agent_id)
+            depth += 1
+        if depth >= 3:
+            raise HTTPException(422, "已达到委派深度上限")
         if len(instruction) > 12000 or not instruction.strip():
             raise HTTPException(422, "子任务指令无效")
         target = db.scalar(agents_query(parent.tenant_id, parent.group_id).where(AgentRecord.id == agent_id).with_for_update())
-        if not target or target.id == parent.agent_id:
+        if not target or target.id in ancestors:
             raise HTTPException(422, "请选择同群其他智能体")
-        if db.scalar(select(func.count()).select_from(GroupTask).where(GroupTask.root_id == parent.root_id)) >= 9:
+        root = db.get(GroupTask, parent.root_id)
+        selected = (root.run_input or {}).get("selected_agents", []) if root else []
+        if root and (root.run_input or {}).get("plan") and target.id not in selected:
+            raise HTTPException(403, "目标智能体不在此次协作候选中")
+        if db.scalar(select(func.count()).select_from(GroupTask).where(GroupTask.root_id == parent.root_id)) >= 32:
             raise HTTPException(429, "已达到子任务数量上限")
         if db.scalar(select(GroupTask.id).where(GroupTask.agent_id == agent_id, GroupTask.status == "running").limit(1)):
-            raise HTTPException(409, "目标智能体正在执行任务，请稍后再试")
+            return None
         id_ = uuid4().hex
         db.add(GroupTask(id=id_, root_id=parent.root_id, parent_id=parent.id, group_id=parent.group_id,
             tenant_id=parent.tenant_id, agent_id=target.id, agent_name=target.name, initiator=parent.initiator,
             initiator_name=parent.initiator_name, message_id=parent.message_id, instruction=instruction,
             status="running", started_at=now(), lease_until=now() + timedelta(seconds=LEASE),
-            run_input=parent.run_input, authorization_digest=parent.authorization_digest))
+            run_input={**connection_inputs(parent.run_input), "phase": "delegate", "selected_agents": (parent.run_input or {}).get("selected_agents", [])}, authorization_digest=parent.authorization_digest))
         return id_
 
 
@@ -272,7 +377,17 @@ async def execute(state, task_id):
     monitor = asyncio.create_task(heartbeat(database, task_id, worker))
     trace, pending = {}, ""
     status, error = "failed", None
+    planning = False
+    suspended = False
     try:
+        with database.session() as db:
+            task = db.get(GroupTask, task_id)
+            planning = bool(task and (task.run_input or {}).get("phase") == "planning")
+            trace = {item["id"]: item for item in (task.trace or [])} if task else {}
+            trace_prefix = uuid4().hex[:8] + "-" if trace else ""
+        if planning:
+            await execute_plan(state, task_id)
+            return
         (service, model, messages, tools, skills, connected, server_connectors, enabled,
          inputs, digest, group_id, memory_write) = await anyio.to_thread.run_sync(prepare, state, task_id)
 
@@ -415,16 +530,43 @@ async def execute(state, task_id):
                 result = await call_mcp_tool(tool_, args)
                 allowed = await guarded(with_group_file, check)
                 return result if allowed is True else allowed
-            if tool_.definition["function"]["name"] == "delegate_group_agent":
+            name = tool_.definition["function"]["name"]
+            if name == "list_group_agents":
+                def catalog(db, scope, task, agent):
+                    if "agents.delegate" not in agent.capabilities.get("tools", []):
+                        raise HTTPException(403, "子智能体能力已停用")
+                    agents = db.scalars(agents_query(task.tenant_id, task.group_id)).all()
+                    active = set(db.scalars(select(GroupTask.agent_id).where(GroupTask.group_id == task.group_id,
+                        GroupTask.status == "running", GroupTask.tenant_id == task.tenant_id)))
+                    return {"agents": [{"id": item.id, "name": item.name, "description": item.description,
+                        "status": "running" if item.id in active else "idle"} for item in agents if item.id != agent.id]}
+                return await guarded(with_group_file, catalog)
+            if name == "list_group_plan":
+                def plan(db, scope, task, agent):
+                    if "tasks.planning" not in agent.capabilities.get("tools", []):
+                        raise HTTPException(403, "任务规划能力已停用")
+                    return {"steps": collaboration_rows(db, task)}
+                return await guarded(with_group_file, plan)
+            if name == "delegate_group_agent":
                 if not isinstance(args.get("agent_id"), str) or not isinstance(args.get("instruction"), str):
                     return {"error": "请选择智能体和任务内容"}
-                child = await guarded(child_task, database, task_id, args["agent_id"], args["instruction"])
+                child = None
+                for _ in range(6):
+                    child = await guarded(child_task, database, task_id, args["agent_id"], args["instruction"])
+                    if child is not None:
+                        break
+                    await asyncio.sleep(1)
+                if child is None:
+                    return {"error": "目标智能体正在处理其他任务，可稍后委派或等待规划调度"}
                 if isinstance(child, dict):
                     return child
                 await execute(state, child)
-                with database.session() as db:
-                    row = db.get(GroupTask, child)
-                    return {"task_id": child, "status": row.status, "answer": row.answer, "error": row.error}
+                result = await anyio.to_thread.run_sync(wait_for_child, database, task_id, child)
+                if result is not None:
+                    return result
+                nonlocal suspended
+                suspended = True
+                raise GroupAwaitReply()
             if tool_.definition["function"]["name"] == "submit_group_experience":
                 def remember(db, scope, task, agent):
                     actor = principal_for_account(db, task.tenant_id, task.initiator)
@@ -450,9 +592,12 @@ async def execute(state, task_id):
         mcp = dict(connected)
         for connector in server_connectors:
             mcp.update(await discover_mcp_tools(connector))
-        if "agents.delegate" in tools:
+        if "agents.delegate" in tools and inputs.get("phase") != "synthesis":
+            mcp["list_group_agents"] = tool("list_group_agents", "List current group agents and whether they are busy.", {}, [])
             mcp["delegate_group_agent"] = tool("delegate_group_agent", "Delegate one independent task to another agent in this group and await its answer.",
                 {"agent_id": {"type": "string"}, "instruction": {"type": "string"}}, ["agent_id", "instruction"])
+        if "tasks.planning" in tools:
+            mcp["list_group_plan"] = tool("list_group_plan", "Read the real collaborative task plan, dependency relationships, statuses and results.", {}, [])
         if memory_write:
             schema = Content.model_json_schema()
             mcp["submit_group_experience"] = tool("submit_group_experience", "Submit a reusable rule supported by user feedback, collaborator feedback or verified self-correction for human review.",
@@ -460,8 +605,16 @@ async def execute(state, task_id):
         if "skills.manage" in tools:
             mcp["publish_group_skill"] = tool("publish_group_skill", "Create and share a complete SKILL.md in the group skill library.",
                 {"name": {"type": "string"}, "description": {"type": "string"}, "content": {"type": "string"}}, ["name", "content"])
+        async def ask_user(questions):
+            nonlocal suspended
+            monitor.cancel()
+            await asyncio.gather(monitor, return_exceptions=True)
+            await anyio.to_thread.run_sync(suspend_question, database, task_id, questions)
+            suspended = True
+            raise GroupAwaitReply()
+
         async with asyncio.timeout(240) as deadline, aclosing(run_agent(service, model, messages, [], False, difficulty="medium",
-            remaining=lambda: deadline.when() - asyncio.get_running_loop().time(),
+            remaining=lambda: deadline.when() - asyncio.get_running_loop().time(), ask_user=ask_user,
             personal_files=files_tool if "platform.files" in tools or "office.read" in tools else None, group_files=True,
             save_file=save_file if "platform.files" in tools else None,
             read_office=read_office if "office.read" in tools else None,
@@ -480,6 +633,7 @@ async def execute(state, task_id):
                     if value.get("kind") == "tool" and value.get("status") == "running" and pending.strip():
                         await anyio.to_thread.run_sync(stage, database, task_id, pending)
                         pending = ""
+                    value = {**value, "id": trace_prefix + value["id"]}
                     trace[value["id"]] = value
                     await anyio.to_thread.run_sync(persist_trace, database, task_id, trace)
                 elif kind == "failure":
@@ -488,6 +642,8 @@ async def execute(state, task_id):
             await anyio.to_thread.run_sync(stage, database, task_id, pending)
         await anyio.to_thread.run_sync(publish_artifacts, database, store, task_id)
         status = "completed"
+    except GroupAwaitReply:
+        pass
     except asyncio.CancelledError:
         status = "stopped"
         raise
@@ -499,4 +655,5 @@ async def execute(state, task_id):
     finally:
         monitor.cancel()
         await asyncio.gather(monitor, return_exceptions=True)
-        await anyio.to_thread.run_sync(finish, database, task_id, status, error)
+        if not planning and not suspended:
+            await anyio.to_thread.run_sync(finish, database, task_id, status, error)
