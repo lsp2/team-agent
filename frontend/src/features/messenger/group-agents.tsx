@@ -25,7 +25,8 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Switch } from '@/components/ui/switch'
 import { Label } from '@/components/ui/label'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
-import type { ReactNode } from 'react'
+import type { KeyboardEvent, ReactNode } from 'react'
+import { Command, CommandEmpty, CommandGroup, CommandItem, CommandList } from '@/components/ui/command'
 import { MessengerFilePreview } from './file-preview-dialog'
 import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -124,32 +125,68 @@ export function GroupAgentPicker({ agents, selected, onSelect, open, onOpenChang
   open: boolean; onOpenChange: (open: boolean) => void; query: string; children: ReactNode
 }) {
   const anchorId = useId()
-  const id = useId()
+  const [highlight, setHighlight] = useState<{query: string; id: string}>({query: '', id: ''})
+  const listRef = useRef<HTMLDivElement>(null)
   const term = query.trim().toLowerCase()
   const rows = agents.filter(agent => selected.includes(agent.id) || agent.name.toLowerCase().includes(term))
+  const options = rows.filter(agent => selected.includes(agent.id) || selected.length < 8)
+  const first = options.find(agent => agent.name.toLowerCase().includes(term)) ?? options[0]
+  const active = highlight.query === term && options.some(agent => agent.id === highlight.id) ? highlight.id : first?.id ?? ''
+
+  useEffect(() => {
+    if (!open) setHighlight({query: '', id: ''})
+  }, [open])
+  useEffect(() => {
+    if (open && active) listRef.current?.querySelector('[data-slot=command-item][data-selected=true]')?.scrollIntoView({block: 'nearest'})
+  }, [open, active])
+
+  function toggle(id: string) {
+    if (selected.includes(id)) onSelect(selected.filter(item => item !== id))
+    else if (selected.length < 8) onSelect([...selected, id])
+  }
+
+  // The search text belongs to the message input, so keep its focus while navigating the command list.
+  function navigate(event: KeyboardEvent<HTMLDivElement>) {
+    if (!open || !(event.target instanceof HTMLTextAreaElement) || event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      event.preventDefault()
+      event.stopPropagation()
+      if (!options.length) return
+      const position = options.findIndex(agent => agent.id === active)
+      const next = (position + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length
+      setHighlight({query: term, id: options[next].id})
+    } else if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (active) toggle(active)
+    }
+  }
+
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverAnchor asChild><div id={anchorId}>{children}</div></PopoverAnchor>
-      <PopoverContent side='top' align='start' className='w-64 p-2'
+      <PopoverAnchor asChild><div id={anchorId} onKeyDownCapture={navigate}>{children}</div></PopoverAnchor>
+      <PopoverContent side='top' align='start' className='w-64 p-0' aria-label='召唤智能体'
         onOpenAutoFocus={event => event.preventDefault()}
         onCloseAutoFocus={event => event.preventDefault()}
         onInteractOutside={event => {
           if (event.target instanceof Node && document.getElementById(anchorId)?.contains(event.target)) event.preventDefault()
         }}>
-        <ScrollArea className='max-h-60' viewportClassName='max-h-60 p-1'>
-          <div className='space-y-2'>
-            {rows.map(agent => {
-              const checked = selected.includes(agent.id)
-              const checkboxId = id + agent.id
-              return <div key={agent.id} className='flex items-center gap-2'>
-                <Checkbox id={checkboxId} checked={checked} disabled={!checked && selected.length >= 8}
-                  onCheckedChange={value => onSelect(value === true ? [...selected, agent.id] : selected.filter(item => item !== agent.id))} />
-                <Label htmlFor={checkboxId} className='min-w-0 flex-1 cursor-pointer'><span className='truncate' title={agent.name}>{agent.name}</span></Label>
-              </div>
-            })}
-            {!rows.length && <EmptyView text='暂无结果' />}
-          </div>
-        </ScrollArea>
+        <Command shouldFilter={false} value={active} onValueChange={id => setHighlight({query: term, id})} loop label='召唤智能体'>
+          <CommandList ref={listRef}>
+            <CommandGroup heading='召唤智能体'>
+              {rows.map(agent => {
+                const checked = selected.includes(agent.id)
+                return <CommandItem key={agent.id} value={agent.id} disabled={!checked && selected.length >= 8}
+                  showIndicator={false} className='cursor-pointer' aria-label={agent.name + (checked ? '，已选中' : '，未选中')}
+                  onSelect={() => toggle(agent.id)} onMouseDown={event => event.preventDefault()}>
+                  <Checkbox checked={checked} tabIndex={-1} aria-hidden='true' className='pointer-events-none [&_svg]:!text-current' />
+                  <span className='min-w-0 truncate' title={agent.name}>{agent.name}</span>
+                </CommandItem>
+              })}
+              {!rows.length && <CommandEmpty className='py-0'><TaskQueueEmpty label='暂无智能体' /></CommandEmpty>}
+            </CommandGroup>
+          </CommandList>
+        </Command>
       </PopoverContent>
     </Popover>
   )
