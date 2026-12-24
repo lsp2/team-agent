@@ -416,6 +416,7 @@ function VersionedEditor({ detail, mode, canWrite, onSave, ...props }: {
   const [snapshot] = useState(detail)
   return <AgentEditor {...props}
     detail={snapshot}
+    agentId={mode.kind === 'view' ? snapshot?.id : undefined}
     newVisibility={mode.kind === 'new' ? mode.visibility : mode.kind === 'copy' ? mode.visibility : mode.kind === 'share' ? 'team' :
       mode.kind === 'save-template' ? 'private_template' : mode.kind === 'publish-template' ? 'template' : undefined}
     submitLabel={mode.kind === 'publish-template' || mode.kind === 'share' ? '发布平台版' :

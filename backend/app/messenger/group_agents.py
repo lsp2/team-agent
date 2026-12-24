@@ -18,7 +18,7 @@ from app.identity.models import Department
 from app.identity.audit import record
 from .models import Message, SharedSkill
 from app.knowledge.models import Library, LibraryGrant
-from app.knowledge.routes import active_agent_grant, agent_grant
+from app.knowledge.agent_bindings import prune_knowledge_bindings, selectable_libraries
 from app.platform_domain import PlatformRecord
 from app.skills_domain.models import SkillRecord, SkillBinding
 from app.skills_domain.routes import _skill_summary
@@ -99,10 +99,8 @@ def skills_query(tenant_id, group_id):
 
 
 def library_options(db, agent):
-    rows = db.scalars(select(Library).where(Library.tenant_id == agent.tenant_id, Library.status == "active",
-                                           Library.visibility.in_(("shared", "tenant"))))
-    return [{"id": row.id, "name": row.name} for row in rows if row.visibility == "tenant" or
-            active_agent_grant(agent_grant(db, row.id, agent.id))]
+    rows = db.scalars(selectable_libraries(agent.tenant_id, "", "group", agent.id))
+    return [{"id": row.id, "name": row.name} for row in rows]
 
 
 def agent_view(row, manage=True):
@@ -163,9 +161,7 @@ def group_libraries(group_id: str, request: Request, actor: Actor, agent_id: str
         if agent_id and agent is None:
             raise HTTPException(404, "群智能体不存在")
         agent = agent or SimpleNamespace(id="", tenant_id=actor.tenant_id)
-        allowed = {item["id"] for item in library_options(db, agent)}
-        rows = db.scalars(select(Library).where(Library.tenant_id == actor.tenant_id, Library.id.in_(allowed))
-                          .order_by(Library.name)).all()
+        rows = db.scalars(selectable_libraries(agent.tenant_id, "", "group", agent.id).order_by(Library.name)).all()
         creators = identities_by_id(db, actor.tenant_id, (row.created_by for row in rows))
         return {"items": [{"id": row.id, "name": row.name, "description": row.description, "visibility": row.visibility,
                            "created_at": row.created_at, "creator": creators.get(row.created_by),
@@ -180,7 +176,11 @@ def group_agent_detail(group_id: str, agent_id: str, request: Request, actor: Ac
         row = db.scalar(agents_query(actor.tenant_id, group_id).where(AgentRecord.id == agent_id))
         if not row:
             raise HTTPException(404, "群智能体不存在")
-        return agent_view(row)
+        result = agent_view(row)
+        result["knowledge_bases"] = prune_knowledge_bindings(
+            db, row.capabilities, row.tenant_id, row.owner_id, "group", row.id,
+        ).get("knowledge_bases", [])
+        return result
 
 
 @router.put("/{group_id}/agents/{agent_id}")
@@ -197,10 +197,6 @@ def save_agent(group_id: str, agent_id: str, payload: AgentInput, request: Reque
             raise HTTPException(409, "配置已更新，请重新加载后再试")
         if not payload.name.strip() or set(payload.tools) - TOOLS:
             raise HTTPException(422, "智能体名称或工具配置无效")
-        authorized = {item["id"] for item in library_options(db, row)}
-        existing = set((row.capabilities or {}).get("knowledge_bases", []))
-        if set(payload.knowledge_bases) - authorized - existing:
-            raise HTTPException(403, "部分知识库尚未授权给此群智能体")
         from app.agents_domain.routes import agent_local_connectors
         available = {item["id"] for item in agent_local_connectors(request, actor)["items"]}
         if set(payload.mcp) - available:
@@ -209,6 +205,7 @@ def save_agent(group_id: str, agent_id: str, payload: AgentInput, request: Reque
         row.model = _bound_model(db, actor.tenant_id, {"provider_id": payload.provider_id, "long_term_memory": payload.memory_enabled})
         row.profiles = {"agents": payload.profile}
         row.capabilities = {key: list(dict.fromkeys(getattr(payload, key))) for key in ("tools", "knowledge_bases", "mcp")}
+        row.capabilities = prune_knowledge_bindings(db, row.capabilities, row.tenant_id, row.owner_id, "group", row.id)
         if agent_id != "new":
             row.version += 1
         row.updated_at = now()
@@ -233,7 +230,6 @@ def copy_agent(group_id: str, agent_id: str, payload: GroupAgentCopy, request: R
         if not source:
             raise HTTPException(404, "群智能体不存在")
 
-        # Preserve capability references, while the new identity still needs its own grants.
         base = source.name[:125] + "-副本"
         names = set(db.scalars(agents_query(actor.tenant_id, target.id).with_only_columns(AgentRecord.name)))
         name = base
@@ -246,14 +242,15 @@ def copy_agent(group_id: str, agent_id: str, payload: GroupAgentCopy, request: R
                           name=name, description=source.description, visibility="group", status="published",
                           runtime=source.runtime, tags=deepcopy(source.tags), model=deepcopy(source.model),
                           profiles=deepcopy(source.profiles), capabilities=deepcopy(source.capabilities))
+        original_ids = set(row.capabilities.get("knowledge_bases", []))
+        row.capabilities = prune_knowledge_bindings(db, row.capabilities, row.tenant_id, row.owner_id, "group", row.id)
+        removed = len(original_ids - set(row.capabilities.get("knowledge_bases", [])))
         db.add(row)
         db.flush()
-        authorized = {item["id"] for item in library_options(db, row)}
-        pending = len(set(row.capabilities.get("knowledge_bases", [])) - authorized)
         record(db, request, action="agent.copy_group", kind="新增", target_type="group_agent",
                target_id=row.id, target_name=row.name, changes={"source_id": source.id,
                "source_group_id": group_id, "group_id": target.id})
-        return {"agent": agent_view(row), "pending_knowledge": pending}
+        return {"agent": agent_view(row), "removed_knowledge": removed}
 
 
 @router.delete("/{group_id}/agents/{agent_id}", status_code=204)

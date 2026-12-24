@@ -9,7 +9,9 @@ from app.identity import Principal, require
 from app.identity.audit import record
 from app.pagination import Page
 from app.identity.creator_names import UserIdentity, identities_by_id, identity_from_principal
+from app.knowledge.agent_bindings import prune_knowledge_bindings, selectable_libraries
 from app.knowledge.models import Library
+from app.knowledge.routes import library_read_scope
 from app.data_extension.config import CONNECTOR, CONNECTOR_NAME
 from app.data_extension.releases import catalog_from, latest
 from app.local_connectors import configured_connectors, connector_catalog
@@ -119,11 +121,12 @@ def _summary(row: AgentRecord, principal: Principal, creator: UserIdentity | Non
 
 
 def _detail(row: AgentRecord, principal: Principal, creator: UserIdentity | None = None,
-            pending_action=None) -> Detail:
+            pending_action=None, *, capabilities=None) -> Detail:
+    capabilities = row.capabilities if capabilities is None else capabilities
     return Detail(
         **_summary(row, principal, creator, pending_action),
         model={**row.model, "api_key_configured": bool(row.model_secret)},
-        capabilities={**row.capabilities, "skills": [
+        capabilities={**capabilities, "skills": [
             skill_id for skill_id in row.capabilities.get("skills", ()) if skill_id != connector_skill_id(row.tenant_id)
         ]},
         profiles={"agents": row.profiles.get("agents", "")},
@@ -246,20 +249,6 @@ def list_agents(request: Request, principal: Reader, page: Annotated[Page, Depen
         ], **({'total': total} if total is not None else {}))
 
 
-def validate_shared_capabilities(session, tenant_id, capabilities):
-    checks = (
-        ("knowledge_bases", Library, ("shared", "tenant"), "仅可绑定已共享或租户可见的知识库"),
-    )
-    for key, model, visibilities, message in checks:
-        ids = set(capabilities.get(key, []))
-        if ids:
-            found = set(session.scalars(select(model.id).where(
-                model.tenant_id == tenant_id, model.id.in_(ids), model.visibility.in_(visibilities),
-            )))
-            if found != ids:
-                raise HTTPException(422, message)
-
-
 def bind_team_skills(session, row, owner_id, *, publish, request):
     ids = team_skill_ids(session, row.tenant_id, owner_id, row.capabilities.get("skills", []), publish=publish, request=request)
     if ids != row.capabilities.get("skills", []):
@@ -279,6 +268,7 @@ def _insert(session, principal, values, payload, *, request: Request, audit_acti
     validate_agent_tags(values.get("tags", []))
     values["profiles"] = {"agents": values["profiles"].get("agents", "")}
     row = AgentRecord(id=uuid4().hex, tenant_id=principal.tenant_id, owner_id=principal.user_id, **values)
+    row.capabilities = prune_knowledge_bindings(session, row.capabilities, row.tenant_id, row.owner_id, row.visibility, row.id)
     sharing_permissions = {
         "template": ("agents.request_team_template", "agents.create_team_template"),
         "team": ("agents.share", "agents.create_team"),
@@ -293,7 +283,6 @@ def _insert(session, principal, values, payload, *, request: Request, audit_acti
     elif row.visibility in sharing_permissions:
         reviewed, immediate = sharing_permissions[row.visibility]
         require_permission(principal, immediate if direct else reviewed)
-        validate_shared_capabilities(session, row.tenant_id, row.capabilities)
         row.status = "published" if direct else "pending"
         bind_team_skills(session, row, principal.user_id, publish=direct, request=request)
 
@@ -330,13 +319,35 @@ def create_agent(request: Request, payload: Definition, principal: Writer):
                        audit_action="agent.create", direct=payload.direct)
 
 
+@router.get("/knowledge-options")
+def knowledge_options(request: Request, principal: Reader,
+                      visibility: Annotated[str, Query(pattern="^(private|team|private_template|template)$")],
+                      agent_id: str = ""):
+    if not principal.allows("knowledge.read"):
+        raise HTTPException(403, "当前角色无权查看知识库")
+    with _db(request).session() as session:
+        row = _record(session, principal, agent_id) if agent_id else None
+        owner_id = row.owner_id if row else principal.user_id
+        bound = row.capabilities.get("knowledge_bases", []) if row else []
+        _, user_scope = library_read_scope(principal)
+        query = selectable_libraries(principal.tenant_id, owner_id, row.visibility if row else visibility, agent_id)
+        libraries = session.scalars(query.where(or_(user_scope, Library.id.in_(bound))).order_by(Library.name)).all()
+        creators = identities_by_id(session, principal.tenant_id, (library.created_by for library in libraries))
+        return {"items": [{
+            "id": library.id, "name": library.name, "description": library.description, "visibility": library.visibility,
+            "creator": creators.get(library.created_by),
+            "creator_username": creators[library.created_by].username if library.created_by in creators else None,
+        } for library in libraries]}
+
+
 @router.get("/{agent_id}", response_model=Detail)
 def read_agent(agent_id: str, request: Request, principal: Reader):
     with _db(request).session() as session:
         row = _record(session, principal, agent_id)
         creators = identities_by_id(session, principal.tenant_id, [row.owner_id])
         actions = pending_requests(session, principal.tenant_id, "agent", [row.id])
-        return _detail(row, principal, creators.get(row.owner_id), actions.get(row.id))
+        capabilities = prune_knowledge_bindings(session, row.capabilities, row.tenant_id, row.owner_id, row.visibility, row.id)
+        return _detail(row, principal, creators.get(row.owner_id), actions.get(row.id), capabilities=capabilities)
 
 
 @router.put("/{agent_id}", response_model=Detail)
@@ -360,12 +371,14 @@ def edit_agent(agent_id: str, request: Request, payload: EditFields, principal: 
         publishing_draft = row.visibility == "private" and row.status == "draft" and visibility == "team"
         if visibility != row.visibility and not publishing_draft:
             raise HTTPException(409, "请使用发布共享、删除或存为草稿操作")
+        values["capabilities"] = prune_knowledge_bindings(
+            session, values.get("capabilities", row.capabilities), row.tenant_id, row.owner_id, visibility, row.id,
+        )
         status = values.get("status", row.status)
         action = None
         if visibility == "private_template":
             status = "draft"
         elif visibility == "template":
-            validate_shared_capabilities(session, row.tenant_id, values.get("capabilities", row.capabilities))
             if _published_template(row):
                 status = "published"
             else:
@@ -374,7 +387,6 @@ def edit_agent(agent_id: str, request: Request, payload: EditFields, principal: 
         elif visibility == "team":
             if row.status == "published" and status != "published":
                 raise HTTPException(409, "请提交删除申请")
-            validate_shared_capabilities(session, row.tenant_id, values.get("capabilities", row.capabilities))
             if row.status != "published":
                 require_permission(principal, "agents.share")
                 status, action = "pending", "publish"
@@ -510,7 +522,9 @@ def apply_agent_decision(session, approval, approved, *, request=None):
         if row.status != "pending":
             raise HTTPException(409, "智能体当前不等待发布")
         if approved and row.visibility in ("team", "template"):
-            validate_shared_capabilities(session, row.tenant_id, row.capabilities)
+            row.capabilities = prune_knowledge_bindings(
+                session, row.capabilities, row.tenant_id, row.owner_id, row.visibility, row.id,
+            )
             ids = bind_team_skills(session, row, approval.applicant_id, publish=True, request=request)
             sync_agent_skill_bindings(session, row, ids)
         row.status = "published" if approved else "rejected"

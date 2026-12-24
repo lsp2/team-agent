@@ -200,11 +200,11 @@ export function GroupAgentsSection({scope}: {scope: string}) {
   const [remove, setRemove] = useState<{groupId: string; agent: GroupAgent} | null>(null)
   const copying = useMutation({
     mutationFn: ({groupId, agentId, targetGroupId}: {groupId: string; agentId: string; targetGroupId: string}) =>
-      request<{agent: GroupAgent; pending_knowledge: number}>(groupId, '/agents/' + agentId + '/copy', 'POST', {target_group_id: targetGroupId}),
+      request<{agent: GroupAgent; removed_knowledge: number}>(groupId, '/agents/' + agentId + '/copy', 'POST', {target_group_id: targetGroupId}),
     onSuccess: data => {
       void client.invalidateQueries({queryKey: ['messenger-group']})
       setSearch('')
-      toast.success('已创建' + data.agent.name, {description: data.pending_knowledge ? data.pending_knowledge + ' 个知识库需单独授权后才能使用' : undefined})
+      toast.success('已创建' + data.agent.name, {description: data.removed_knowledge ? '已移除 ' + data.removed_knowledge + ' 个不可用的知识库绑定' : undefined})
     },
     onError: error => toast.error(error.message),
   })

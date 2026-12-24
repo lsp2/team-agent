@@ -61,9 +61,10 @@ function parseReferences(value: string) {
   return [...new Set(value.split(/[,，\n]/).map((item) => item.trim()).filter(Boolean))]
 }
 
-export function AgentEditor({ scope, detail, newVisibility, copying, requireProvider, tagOptions, submitLabel, readOnly, busy, error, onCancel, onSave, onReload, formId, groupLibraries }: {
+export function AgentEditor({ scope, detail, agentId, newVisibility, copying, requireProvider, tagOptions, submitLabel, readOnly, busy, error, onCancel, onSave, onReload, formId, groupLibraries }: {
   scope: string
   detail?: EditorDetail
+  agentId?: string
   newVisibility?: Visibility
   copying?: boolean
   requireProvider: boolean
@@ -80,6 +81,10 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
 }) {
   const groupMode = !!groupLibraries
   const [input, setInput] = useState(() => initialInput(detail, newVisibility, copying))
+  const librarySource = groupLibraries ?? {
+    key: ['agent-knowledge-options', scope, input.visibility, agentId ?? 'new'],
+    load: () => agentApi.knowledgeOptions(input.visibility, agentId ?? ''),
+  }
   const [step, setStep] = useState<EditorStep>('general')
   const providers = useQuery({
     queryKey: ['agent-model-providers'], queryFn: agentApi.modelProviders, enabled: step === 'model', staleTime: 0,
@@ -268,7 +273,7 @@ export function AgentEditor({ scope, detail, newVisibility, copying, requireProv
                 onToggle={(id, checked) => setReferences(current => ({...current, skills: (checked ? [...parseReferences(current.skills), id] : parseReferences(current.skills).filter(value => value !== id)).join('\n')}))} />
             </TabsContent>}
             <TabsContent value='knowledge_bases' className='mt-0'>
-              <ResourcePicker kind='knowledge_bases' librarySource={groupLibraries} selected={parseReferences(references.knowledge_bases)} disabled={!!readOnly || busy}
+              <ResourcePicker kind='knowledge_bases' visibility={groupMode ? 'group' : input.visibility} librarySource={librarySource} selected={parseReferences(references.knowledge_bases)} disabled={!!readOnly || busy}
                 onToggle={(id, checked) => setReferences(current => ({...current, knowledge_bases: (checked ? [...parseReferences(current.knowledge_bases), id] : parseReferences(current.knowledge_bases).filter(value => value !== id)).join('\n')}))} />
             </TabsContent>
             <TabsContent value='mcp' className='mt-0 space-y-3'>

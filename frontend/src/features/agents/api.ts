@@ -1,4 +1,5 @@
 import type { UserIdentity } from '@/components/user-display'
+import type { Resource } from './resource-picker'
 import type { StatusTone } from '@/components/status-badge'
 
 export const publicationLabels = { draft: '草稿', published: '已发布', pending: '待审核', rejected: '未通过' }
@@ -90,6 +91,8 @@ async function request<T>(path: string, method = 'GET', payload?: unknown): Prom
 }
 
 export const agentApi = {
+  knowledgeOptions: (visibility: Visibility, agentId: string) =>
+    request<{ items: Resource[] }>('/knowledge-options?' + new URLSearchParams({ visibility, agent_id: agentId })),
   localConnectors: () => request<{ items: LocalConnector[] }>('/local-connectors'),
   modelProviders: () => request<{ items: { id: string; display_name: string; default_model: string | null }[] }>('/model-providers'),
   list: () => request<{ items: AgentSummary[] }>(''),

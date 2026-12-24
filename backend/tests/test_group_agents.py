@@ -24,6 +24,7 @@ from app.evolution.models import LearningJob, Experience, Revision, Usage
 from app.evolution.service import recall
 from app.evolution.group_learning import group_material
 from app.agents_domain.models import AgentRecord, now
+from app.agents_domain.routes import router as agents
 from app.identity.http import principal_for_account
 from app.personal_files.entries import Entry, create_entry
 from app.uploads.service import Upload, UPLOAD_TTL
@@ -47,6 +48,7 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
     app.state.store = None
     app.include_router(router, prefix="/api/v1")
     app.include_router(groups, prefix="/api/v1")
+    app.include_router(agents, prefix="/api/v1")
     app.include_router(evolution, prefix="/api/v1")
     with sessions.begin() as db:
         create_tenant(db, "workspace", "Workspace")
@@ -116,13 +118,30 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         expert = child.json()["id"]
         from app.knowledge.models import Library, LibraryGrant
         from app.messenger.models import DepartmentGuest
-        library_id = uuid4().hex
+        library_id, public_id, private_id, missing_id = (uuid4().hex for _ in range(4))
         with sessions.begin() as db:
             db.add(Library(id=library_id, tenant_id="workspace", created_by=admin_id, name="受限库",
                 description="", visibility="shared", status="active"))
+            db.add(Library(id=public_id, tenant_id="workspace", created_by=admin_id, name="公共库",
+                description="", visibility="tenant", status="active"))
+            db.add(Library(id=private_id, tenant_id="workspace", created_by=admin_id, name="个人库",
+                description="", visibility="private", status="active"))
             db.add(LibraryGrant(library_id=library_id, subject_type="agent", subject_id=lead, permission="read", created_by=admin_id))
             original = db.get(AgentRecord, lead)
-            original.capabilities = {**original.capabilities, "knowledge_bases": [library_id]}
+            original.capabilities = {**original.capabilities, "knowledge_bases": [library_id, public_id, missing_id]}
+        assert api.get(base + "/agents/" + lead).json()["knowledge_bases"] == [library_id, public_id]
+        agents_path = "/api/v1/agents"
+        personal = api.post(agents_path, json={"name": "个人智能体", "visibility": "private",
+            "capabilities": {"knowledge_bases": [public_id, private_id, missing_id]}})
+        assert personal.status_code == 201, personal.text
+        personal_agent = personal.json()
+        assert personal_agent["capabilities"]["knowledge_bases"] == [public_id, private_id]
+        options = api.get(agents_path + "/knowledge-options", params={"visibility": "team"})
+        assert options.status_code == 200 and private_id not in {item["id"] for item in options.json()["items"]}
+        published = api.post(agents_path + "/" + personal_agent["id"] + "/share",
+            json={"name": personal_agent["name"], "version": personal_agent["version"]})
+        assert published.status_code == 201, published.text
+        assert published.json()["capabilities"]["knowledge_bases"] == [public_id]
         copy_path = base + "/agents/" + lead + "/copy"
         assert api.post(copy_path, json={"target_group_id": dept_id}).status_code == 404
         assert api.post(copy_path, json={"target_group_id": root_id}, headers=member_headers).status_code == 403
@@ -133,11 +152,22 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         assert agent_copy.status_code == 201, agent_copy.text
         duplicate = agent_copy.json()["agent"]
         assert duplicate["id"] != lead and duplicate["name"] == "协调者-副本"
-        assert duplicate["tags"] == ["协调", "报告"] and duplicate["knowledge_bases"] == [library_id]
-        assert duplicate["memory_enabled"] and agent_copy.json()["pending_knowledge"] == 1
+        assert duplicate["tags"] == ["协调", "报告"] and duplicate["knowledge_bases"] == [public_id]
+        assert duplicate["memory_enabled"] and agent_copy.json()["removed_knowledge"] == 2
         with sessions() as db:
             assert db.get(AgentRecord, duplicate["id"]).owner_id == dept_id
             assert db.get(LibraryGrant, (library_id, "agent", duplicate["id"])) is None
+        with sessions.begin() as db:
+            db.get(LibraryGrant, (library_id, "agent", lead)).permission = "revoked"
+        current = api.get(base + "/agents/" + lead).json()
+        assert current["knowledge_bases"] == [public_id]
+        saved = api.put(base + "/agents/" + lead, json={
+            "name": current["name"], "provider_id": "model", "tools": current["tools"], "tags": current["tags"],
+            "memory_enabled": True, "version": current["version"], "knowledge_bases": [library_id, public_id],
+        })
+        assert saved.status_code == 200, saved.text
+        with sessions() as db:
+            assert db.get(AgentRecord, lead).capabilities["knowledge_bases"] == [public_id]
         assert api.put(base + "/agents/new", json={"name": "禁止", "provider_id": "model"}, headers=member_headers).status_code == 403
         assert api.get("/api/v1/messenger/groups/" + dept_id + "/agents", headers=member_headers).status_code == 404
         request_id = str(uuid4())

@@ -6,7 +6,6 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { getLibraries } from '@/features/knowledge/api'
 import { skillsApi, type SkillSummary } from '@/features/skills/api'
 import { SkillSourceBadge, systemSkillCreator } from '@/features/skills/skill-source-badge'
 import { CapabilityCard } from './capability-card'
@@ -35,10 +34,11 @@ export function ResourcePicker({ kind, visibility, selected, disabled, onToggle,
   const isSkills = kind === 'skills'
   const skills = useQuery({ queryKey: ['skills', 'agent-directory'], queryFn: () => skillsApi.list('all'), enabled: isSkills })
   const libraries = useQuery({
-    queryKey: librarySource?.key ?? ['agent-library-directory'], queryFn: librarySource?.load ?? (() => getLibraries({ visibility: 'all', q: '' })), enabled: !isSkills,
+    queryKey: librarySource?.key ?? ['agent-library-directory'], queryFn: librarySource?.load, enabled: !isSkills && !!librarySource,
   })
   const current = isSkills ? skills : libraries
   const items: Resource[] = current.data?.items ?? []
+  const missing = current.isSuccess ? selected.filter((id) => !items.some((item) => item.id === id)) : []
   const term = query.trim().toLocaleLowerCase()
   const title = isSkills ? '技能' : '知识库'
   const scopeSource = isSkills && visibility ? (visibility === 'private' || visibility === 'private_template' ? 'personal' : 'team') : undefined
@@ -63,12 +63,12 @@ export function ResourcePicker({ kind, visibility, selected, disabled, onToggle,
           <SelectTrigger aria-label={'筛选' + title}><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value='all'>全部可见性</SelectItem>
-            {!librarySource && <SelectItem value='private'>个人</SelectItem>}
+            {(visibility === 'private' || visibility === 'private_template') && <SelectItem value='private'>个人</SelectItem>}
             <SelectItem value='tenant'>租户</SelectItem>
             <SelectItem value='shared'>共享</SelectItem>
           </SelectContent>
         </Select>}
-        <span className='text-xs text-muted-foreground'>已选 {selected.length}</span>
+        <span className='text-xs text-muted-foreground'>已选 {isSkills ? selected.length : selected.length - missing.length}</span>
       </div>
 
       {current.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载{title}…</p>}
@@ -94,7 +94,7 @@ export function ResourcePicker({ kind, visibility, selected, disabled, onToggle,
         {items.length ? '没有匹配的资源' : '目录中暂无资源'}
       </p>)}
 
-      {current.isSuccess && selected.filter((id) => !items.some((item) => item.id === id)).map((id) => (
+      {isSkills && missing.map((id) => (
         <div key={id} className='flex items-center justify-between gap-2 rounded-md border border-dashed p-2 text-sm'>
           <span className='min-w-0'><Badge variant='outline'>旧 / 不可见</Badge> <code className='break-all'>{id}</code></span>
           <Button type='button' size='sm' variant='ghost' disabled={disabled} onClick={() => onToggle(id, false)}>移除</Button>
