@@ -374,7 +374,6 @@ function GroupTaskDetails({ task, choose, stop, stopping }: {
       </div>
       {canStop && <Button variant='outline' size='sm' disabled={stopping} onClick={() => stop(task.id)}>{work.length ? '停止协作' : '停止任务'}</Button>}
     </div>
-    <p className='whitespace-pre-wrap break-words text-sm'>{task.instruction}</p>
     {work.length > 0 && <>
       <div className='space-y-2'>
         <div className='flex flex-wrap items-center justify-between gap-2 text-sm'><span>协作进度</span><span className='text-muted-foreground'>完成 {completed}/{work.length} · 失败或停止 {failed}</span></div>
