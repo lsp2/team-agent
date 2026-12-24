@@ -1,9 +1,4 @@
 TEAM_PERMISSIONS = {
-    "agents.request_team_template": ("智能体", "申请发布平台草稿"),
-    "agents.create_team_template": ("智能体", "直接创建平台草稿"),
-    "agents.edit_template": ("智能体", "编辑平台草稿"),
-    "agents.delete_template": ("智能体", "申请删除平台草稿"),
-    "agents.delete_template_direct": ("智能体", "直接删除平台草稿"),
     "agents.create_team": ("智能体", "直接创建平台智能体"),
     "agents.share": ("智能体", "申请发布平台智能体"),
     "agents.edit_team": ("智能体", "编辑平台智能体"),
@@ -21,12 +16,20 @@ TEAM_PERMISSIONS = {
     "knowledge.delete_team_direct": ("知识库", "直接删除共享知识库"),
     "knowledge.unshare_team": ("知识库", "申请取消共享知识库"),
 }
-DIRECT_CREATION_PERMISSIONS = {"agents.create_team_template", "agents.create_team", "teams.create_team"}
+DIRECT_CREATION_PERMISSIONS = {"agents.create_team", "teams.create_team"}
 DIRECT_TEAM_PERMISSIONS = DIRECT_CREATION_PERMISSIONS | {
-    "agents.delete_template_direct", "agents.delete_team_direct", "teams.delete_team_direct", "knowledge.delete_team_direct",
+    "agents.delete_team_direct", "teams.delete_team_direct", "knowledge.delete_team_direct",
 }
 REVIEW_PERMISSION = "approvals.review"
 
 RETIRED_DUPLICATE_SHARING_PERMISSIONS = {
     "agents.unshare_template", "agents.unshare_team", "teams.unshare_team",
+}
+
+PLATFORM_DRAFT_PERMISSION_ALIASES = {
+    "agents.request_team_template": "agents.share",
+    "agents.create_team_template": "agents.create_team",
+    "agents.edit_template": "agents.edit_team",
+    "agents.delete_template": "agents.delete_team",
+    "agents.delete_template_direct": "agents.delete_team_direct",
 }

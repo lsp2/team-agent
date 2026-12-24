@@ -104,6 +104,7 @@ def test_visibility_template_copy_and_secret(client):
     })
     assert template.status_code == 201, template.text
     source = template.json()
+    assert source["can_request_team_template"] and source["can_create_team_template"]
     assert source["model"]["api_key_configured"]
     assert "hidden-value" not in template.text
     with session() as conn:
@@ -130,7 +131,10 @@ def test_visibility_template_copy_and_secret(client):
     assert copied["capabilities"]["tools"] == ["calculator"]
     assert copied["status"] == "published" and copied["visibility"] == "private"
     assert not copied["model"]["api_key_configured"]
-    assert api.delete(f"{PREFIX}/{source['id']}", params={"version": 1}).status_code == 204
+    updated = api.put(f"{PREFIX}/{source['id']}", json={"version": 1, "description": "Updated draft"})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["delete_mode"] == "direct"
+    assert api.delete(f"{PREFIX}/{source['id']}", params={"version": updated.json()["version"]}).status_code == 204
     assert api.get(f"{PREFIX}/{source['id']}").status_code == 404
     assert api.get(f"{PREFIX}/{copied['id']}", headers=teammate).status_code == 200
 

@@ -20,8 +20,8 @@ DEFAULT_PERMISSIONS = {
         "agents.read", "documents.read", "knowledge.read", "platform.read", "uploads.read",
     },
     "developer": {
-        "agents.delete_team", "agents.delete_template", "agents.edit_team", "agents.edit_template",
-        "agents.read", "agents.request_team_template", "agents.share", "agents.write",
+        "agents.delete_team", "agents.edit_team",
+        "agents.read", "agents.share", "agents.write",
         "connectors.browser.publish", "documents.read", "documents.write",
         "knowledge.delete_team", "knowledge.edit_team", "knowledge.read", "knowledge.share",
         "knowledge.unshare_team", "knowledge.write", "platform.read", "skills.share",
@@ -29,7 +29,7 @@ DEFAULT_PERMISSIONS = {
     },
     "admin": {"*"},
     "owner": {
-        "agents.delete_team", "agents.delete_template", "agents.read", "agents.request_team_template",
+        "agents.delete_team", "agents.read",
         "agents.share", "agents.write", "documents.read", "documents.write",
         "knowledge.delete_team", "knowledge.edit_team", "knowledge.read", "knowledge.share",
         "knowledge.unshare_team", "knowledge.write", "skills.share", "teams.delete_team",

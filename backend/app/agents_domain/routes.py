@@ -66,7 +66,7 @@ def _can_edit(row: AgentRecord, principal: Principal) -> bool:
     if not principal.allows("agents.write"):
         return False
     if row.visibility == "template":
-        return permits(principal, "agents.edit_template")
+        return permits(principal, "agents.edit_team")
     if row.visibility == "team":
         return permits(principal, "agents.edit_team") and (row.owner_id == principal.user_id or row.status == "published" or permits(principal, "approvals.review"))
     return row.owner_id == principal.user_id
@@ -76,7 +76,7 @@ def _delete_mode(row: AgentRecord, principal: Principal) -> DeleteMode | None:
     if not principal.allows("agents.write"):
         return None
     if row.visibility == "template":
-        return team_delete_mode(principal, "agents.delete_template", published=_published_template(row))
+        return team_delete_mode(principal, "agents.delete_team", published=_published_template(row))
     if row.visibility == "team":
         published = row.status == "published"
         if published or row.owner_id == principal.user_id or permits(principal, "approvals.review"):
@@ -106,8 +106,8 @@ def _summary(row: AgentRecord, principal: Principal, creator: UserIdentity | Non
     return {
         **{key: getattr(row, key) for key in SUMMARY_FIELDS},
         "status": None if row.visibility == "private_template" or _published_template(row) else row.status,
-        "can_request_team_template": owns_personal_template and permits(principal, "agents.request_team_template"),
-        "can_create_team_template": owns_personal_template and permits(principal, "agents.create_team_template"),
+        "can_request_team_template": owns_personal_template and permits(principal, "agents.share"),
+        "can_create_team_template": owns_personal_template and permits(principal, "agents.create_team"),
         "can_edit": _can_edit(row, principal) and not pending,
         "can_delete": delete_mode is not None,
         "delete_mode": delete_mode,
@@ -269,20 +269,16 @@ def _insert(session, principal, values, payload, *, request: Request, audit_acti
     values["profiles"] = {"agents": values["profiles"].get("agents", "")}
     row = AgentRecord(id=uuid4().hex, tenant_id=principal.tenant_id, owner_id=principal.user_id, **values)
     row.capabilities = prune_knowledge_bindings(session, row.capabilities, row.tenant_id, row.owner_id, row.visibility, row.id)
-    sharing_permissions = {
-        "template": ("agents.request_team_template", "agents.create_team_template"),
-        "team": ("agents.share", "agents.create_team"),
-    }
+    platform_visibility = row.visibility in ("team", "template")
     from app.custom_connectors import validate_bindings
 
     validate_bindings(session, row.tenant_id, row.capabilities)
-    if direct and row.visibility not in sharing_permissions:
+    if direct and not platform_visibility:
         raise HTTPException(422, "直接创建权限只用于平台版")
     if row.visibility == "private_template":
         row.status = "draft"
-    elif row.visibility in sharing_permissions:
-        reviewed, immediate = sharing_permissions[row.visibility]
-        require_permission(principal, immediate if direct else reviewed)
+    elif platform_visibility:
+        require_permission(principal, "agents.create_team" if direct else "agents.share")
         row.status = "published" if direct else "pending"
         bind_team_skills(session, row, principal.user_id, publish=direct, request=request)
 
@@ -382,7 +378,7 @@ def edit_agent(agent_id: str, request: Request, payload: EditFields, principal: 
             if _published_template(row):
                 status = "published"
             else:
-                require_permission(principal, "agents.request_team_template")
+                require_permission(principal, "agents.share")
                 status, action = "pending", "publish"
         elif visibility == "team":
             if row.status == "published" and status != "published":

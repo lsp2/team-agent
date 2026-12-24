@@ -244,9 +244,45 @@ def test_upgrade_withdraws_obsolete_unshare_requests_and_retires_only_their_perm
         assert db.get(Approval, "knowledge").status == "pending"
 
 
+def test_platform_draft_permission_merge(database):
+    from app.db import Database
+    from app.identity.models import Role, RoleRevision
+    from app.identity.roles import PERMISSIONS
+    from app.sharing_permissions import PLATFORM_DRAFT_PERMISSION_ALIASES
+
+    aliases = PLATFORM_DRAFT_PERMISSION_ALIASES
+    assert aliases.keys().isdisjoint(PERMISSIONS)
+    assert set(aliases.values()) <= PERMISSIONS.keys()
+    if database.engine.dialect.name != "postgresql":
+        pytest.skip("Production role migration targets PostgreSQL")
+
+    with database.session() as db:
+        create_tenant(db, "legacy", "Legacy")
+        update_role(db, "legacy", "developer", set(aliases) | {"agents.share", "documents.read"})
+        update_role(db, "legacy", "owner", {"agents.read"})
+        previous = db.get(RoleRevision, ("legacy", "developer")).version
+        untouched = db.get(RoleRevision, ("legacy", "owner")).version
+        db.commit()
+
+    with database.engine.begin() as connection:
+        Database._merge_platform_draft_permissions(connection)
+    with database.session() as db:
+        assert set(db.get(Role, ("legacy", "developer")).permissions) == set(aliases.values()) | {"documents.read"}
+        assert db.get(Role, ("legacy", "owner")).permissions == ["agents.read"]
+        assert db.get(Role, ("legacy", "admin")).permissions == ["*"]
+        revision = db.get(RoleRevision, ("legacy", "developer")).version
+        assert revision != previous
+        assert db.get(RoleRevision, ("legacy", "owner")).version == untouched
+
+    with database.engine.begin() as connection:
+        Database._merge_platform_draft_permissions(connection)
+    with database.session() as db:
+        assert db.get(RoleRevision, ("legacy", "developer")).version == revision
+
+
 def test_direct_delete_permissions_are_assignable_and_live(workspace):
     admin, owner = workspace("admin"), workspace("owner")
-    direct = {"agents.delete_team_direct", "agents.delete_template_direct", "teams.delete_team_direct",
+    direct = {"agents.delete_team_direct", "teams.delete_team_direct",
               "knowledge.delete_team_direct"}
     catalog = {item["id"]: item for item in admin.get(ROLES + "/permissions").json()["items"]}
     assert all(catalog[permission]["can_grant"] for permission in direct)
