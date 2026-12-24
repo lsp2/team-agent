@@ -279,6 +279,7 @@ export function GroupSkillManagement({ groupId, scope, close }: { groupId: strin
               busy={change.isPending} canAdd={hub && canManage && !skill.is_added} addLabel='添加到群技能库'
               canShare={false} canDelete={!hub && skill.can_delete && canManage}
               usageLabel={hub ? '绑定智能体' : '可用智能体'} loadDetail={loadDetail}
+              downloadUrl={path(groupId) + '/skills/' + encodeURIComponent(skill.id) + '/download?' + new URLSearchParams({hub: String(hub)})}
               onAdd={() => change.mutate({id: skill.id, method: 'POST'})} onRemove={() => setRemove(skill)} />)}
           </CardGrid> : <EmptyView text='暂无结果' />)}
         </ScrollArea>
@@ -338,12 +339,12 @@ function taskTone(status: string): StatusTone {
 function TaskRow({ task, selected, choose }: { task: TaskSummary; selected: boolean; choose: (id: string) => void }) {
   return (
     <Item asChild size='sm' variant={selected ? 'muted' : 'default'}>
-      <button type='button' aria-pressed={selected} className='w-full min-w-0 cursor-pointer flex-nowrap text-start' onClick={() => choose(task.id)}>
+      <button type='button' aria-pressed={selected} className='w-full min-w-0 max-w-full cursor-pointer flex-nowrap overflow-hidden text-start' onClick={() => choose(task.id)}>
         <ItemContent className='min-w-0'>
           <ItemTitle className='block w-full truncate' title={task.title}>{task.title}</ItemTitle>
           <ItemDescription className='truncate'>{task.initiator_name} · {formatTableDate(task.created_at)}</ItemDescription>
         </ItemContent>
-        <StatusBadge tone={taskTone(task.status)}>{taskStatus(task)}</StatusBadge>
+        <span className='shrink-0'><StatusBadge tone={taskTone(task.status)}>{taskStatus(task)}</StatusBadge></span>
       </button>
     </Item>
   )
@@ -520,7 +521,7 @@ export function GroupTasks({ groupId, close }: {groupId: string; close: () => vo
       <DialogHeader><DialogTitle>群任务</DialogTitle><DialogDescription className='sr-only'>智能体任务队列与执行详情</DialogDescription></DialogHeader>
       <div className='grid min-h-0 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-3'>
         <div className='flex min-h-0 min-w-0 flex-col gap-2'>
-          <ScrollArea className='min-h-0 flex-1' viewportClassName='p-1.5'>
+          <ScrollArea className='min-h-0 min-w-0 flex-1' viewportClassName='p-1.5 [&>div]:!block'>
             {query.isPending && <div className='space-y-3 px-2 py-2'>{[1, 2, 3].map(id => <Skeleton key={id} className='h-5 w-40' />)}</div>}
             {query.isError && <Button variant='outline' size='sm' onClick={() => void query.refetch()}>重新加载</Button>}
             {query.data && (query.data.agents.length

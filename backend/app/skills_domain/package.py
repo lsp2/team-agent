@@ -1,10 +1,11 @@
 """Skill package validation and permission-scoped file access."""
 from io import BytesIO
+from urllib.parse import quote
 from pathlib import PurePosixPath
 import stat
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from sqlalchemy import select
 
 from .models import SkillFile
@@ -15,6 +16,19 @@ MAX_ZIP_EXPANDED_BYTES = 16 * 1024 * 1024
 MAX_PACKAGE_FILE_BYTES = 4 * 1024 * 1024
 MAX_SKILL_BYTES = 256 * 1024
 MAX_ZIP_RATIO = 100
+
+
+def download_package(db, skill):
+    buffer = BytesIO()
+    with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("SKILL.md", skill.content)
+        for path, data in db.execute(select(SkillFile.path, SkillFile.data)
+                                     .where(SkillFile.skill_id == skill.id).order_by(SkillFile.path)):
+            archive.writestr(validate_path(path), data)
+    filename = quote(f"{skill.name}.zip", safe="")
+    return Response(buffer.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+                             "Cache-Control": "private, no-store"})
 
 
 def validate_path(name: str) -> str:

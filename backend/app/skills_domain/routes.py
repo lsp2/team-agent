@@ -19,7 +19,7 @@ from app.identity.creator_names import UserIdentity, identities_by_id, identity_
 from .bindings import check_hub_publish, copy_skill, hub_conflict, team_skill_ids
 from .builtins import connector_skill_id
 from .models import SkillBinding, SkillFile, SkillRecord, now
-from .package import MAX_ZIP_BYTES, package_manifest, unpack_skill
+from .package import MAX_ZIP_BYTES, download_package, package_manifest, unpack_skill
 from .schemas import (AgentList, AgentSkills, BindingUpdate, HubConflict, HubConflictList, HubConflictQuery,
                       HubImport, PublishCheck, SkillList, SkillSummary, SkillView, UrlImport)
 
@@ -625,6 +625,12 @@ def set_binding(agent_id: str, skill_id: str, payload: BindingUpdate, request: R
                target_name=agent.name, changes={"skill": skill_id, "enabled": binding.enabled})
         session.commit()
         return {"agent_id": agent_id, "skill_id": skill_id, "enabled": binding.enabled}
+
+
+@router.get("/{skill_id}/download")
+def download_skill(skill_id: str, request: Request, principal: Principal = Reader):
+    with _session(_db(request)) as session:
+        return download_package(session, _visible_skill(session, principal, skill_id, include_builtin_connector=True))
 
 
 @router.get("/{skill_id}", response_model=SkillView)

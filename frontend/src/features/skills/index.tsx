@@ -33,7 +33,7 @@ export function SkillsPage({ scope, canWrite, canShare, canManage }: {
   const library = hub ? 'hub' : 'personal'
   const personal = useSkillSection(scope, '个人库', tab === 'personal', filter)
   const own = useSkillSection(scope, '我发布的', hub, 'all', 'mine', search)
-  const team = useSkillSection(scope, '平台发布的', hub, 'all', 'others', search)
+  const team = useSkillSection(scope, '他人发布的', hub, 'all', 'others', search)
   const sections = hub ? [own, team] : [personal]
   const mutation = useMutation({
     mutationFn: ({ run }: { run: () => Promise<unknown>; message: string }) => run(),

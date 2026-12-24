@@ -22,7 +22,7 @@ from app.knowledge.agent_bindings import prune_knowledge_bindings, selectable_li
 from app.platform_domain import PlatformRecord
 from app.skills_domain.models import SkillRecord, SkillBinding
 from app.skills_domain.routes import _skill_summary
-from app.skills_domain.package import package_manifest
+from app.skills_domain.package import download_package, package_manifest
 from app.identity.creator_names import UserIdentity, identities_by_id
 from app.pagination import Page
 from app.skills_domain.bindings import copy_package_files
@@ -343,6 +343,16 @@ def group_skill_detail(group_id: str, skill_id: str, request: Request, actor: Ac
             raise HTTPException(404, "技能不存在")
         return {**group_skill_cards(db, actor, department, [row], hub=hub)[0],
                 "content": row.content, "files": package_manifest(db, row)}
+
+
+@router.get("/{group_id}/skills/{skill_id}/download")
+def download_group_skill(group_id: str, skill_id: str, request: Request, actor: Actor, hub: bool = False):
+    with _db(request).session() as db:
+        group(db, actor, group_id, manage=hub)
+        row = db.scalar(group_skill_query(actor, group_id, hub).where(SkillRecord.id == skill_id))
+        if not row:
+            raise HTTPException(404, "技能不存在")
+        return download_package(db, row)
 
 
 @router.post("/{group_id}/skills/{skill_id}")

@@ -1,4 +1,6 @@
 from contextlib import contextmanager
+from io import BytesIO
+from zipfile import ZipFile
 from types import SimpleNamespace
 from uuid import uuid4
 import asyncio
@@ -25,6 +27,7 @@ from app.evolution.service import recall
 from app.evolution.group_learning import group_material
 from app.agents_domain.models import AgentRecord, now
 from app.agents_domain.routes import router as agents
+from app.skills_domain.routes import router as skill_routes
 from app.identity.http import principal_for_account
 from app.personal_files.entries import Entry, create_entry
 from app.uploads.service import Upload, UPLOAD_TTL
@@ -49,6 +52,7 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
     app.include_router(router, prefix="/api/v1")
     app.include_router(groups, prefix="/api/v1")
     app.include_router(agents, prefix="/api/v1")
+    app.include_router(skill_routes, prefix="/api/v1")
     app.include_router(evolution, prefix="/api/v1")
     with sessions.begin() as db:
         create_tenant(db, "workspace", "Workspace")
@@ -92,6 +96,18 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         detail = api.get(base + "/skills/" + copied, headers=member_headers).json()
         assert detail["content"] == "skill"
         assert {file["path"] for file in detail["files"]} == {"SKILL.md", "scripts/test.py"}
+        downloads = (
+            api.get(base + "/skills/" + copied + "/download", headers=member_headers),
+            api.get("/api/v1/skills/" + skill_id + "/download"),
+        )
+        for download in downloads:
+            assert download.status_code == 200, download.text
+            assert download.headers["content-type"] == "application/zip"
+            with ZipFile(BytesIO(download.content)) as package:
+                assert package.namelist() == ["SKILL.md", "scripts/test.py"]
+                assert package.read("SKILL.md") == b"skill"
+                assert package.read("scripts/test.py") == b"print(1)"
+        assert api.get(base + "/skills/" + skill_id + "/download?hub=true", headers=member_headers).status_code == 403
         hub_card = api.get(base + "/skills?hub=true&limit=12").json()["items"][0]
         assert hub_card["id"] == skill_id and hub_card["is_added"]
         assert api.get(base + "/skills?hub=true", headers=member_headers).status_code == 403

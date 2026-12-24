@@ -2,12 +2,15 @@ import { TablePagination, useServerTablePage } from '@/components/table-paginati
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, ChevronRight, Download, Ellipsis, Folder, FolderInput, FolderPlus, Home, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react'
 import { Fragment, lazy, Suspense, useEffect, useRef, useState, type DragEvent, type HTMLAttributes } from 'react'
+import { createPortal } from 'react-dom'
 import { toast } from 'sonner'
 import { FilePreviewSkeleton } from '@/components/file-preview-feedback'
 import { FileTypeIcon } from '@/components/file-type-icon'
 import { personalUploadAccept } from '@/lib/file-formats'
 import { TableEmptyState } from '@/components/table-empty-state'
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb'
+import { Badge } from '@/components/ui/badge'
+import { Separator } from '@/components/ui/separator'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
@@ -373,18 +376,24 @@ export function PersonalFilesPage({ selectedFolder, writable, canAddToKnowledge 
               <Button onClick={() => input.current?.click()} disabled={busy}><Upload />上传</Button>
             </div>}
           </div>
-          {selection.length > 0 && <div className='flex flex-wrap items-center gap-2'>
-            <span className='text-sm text-muted-foreground'>已选 {selection.length} 项</span>
+        </div>
+        {selection.length > 0 && createPortal(
+          <div role='toolbar' aria-label='文件批量操作'
+            className='fixed bottom-6 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl border bg-background/95 p-2 shadow-xl backdrop-blur-lg'
+            onKeyDown={event => { if (event.key === 'Escape') setSelection([]) }}>
+            <Button size='icon-sm' variant='outline' className='rounded-full' aria-label='取消选择' title='取消选择'
+              onClick={() => setSelection([])}><X /></Button>
+            <Separator orientation='vertical' className='h-5' />
+            <span className='flex items-center gap-1.5 whitespace-nowrap text-sm' aria-live='polite'>已选 <Badge>{selection.length}</Badge> 项</span>
+            <Separator orientation='vertical' className='h-5' />
             <Button asChild size='sm' variant='outline'><a href={personalFiles.archive(selection)} download><Download />打包下载</a></Button>
             {writable && <>
               <Button size='sm' variant='outline' disabled={busy} onClick={() => setOperation({ kind: 'move', ids: selection })}><FolderInput />移动</Button>
               <Button size='sm' variant='destructive' disabled={busy} onClick={() => setOperation({ kind: 'delete', ids: selection })}><Trash2 />删除</Button>
             </>}
-            <Button size='icon-sm' variant='ghost' aria-label='取消选择' onClick={() => setSelection([])}><X /></Button>
-          </div>}
-        </div>
+          </div>, document.body)}
         <ScrollArea className='min-h-0 flex-1' viewportClassName='p-1.5 [&>div]:!block'>
-          <div className='space-y-3 p-2'>
+          <div className={cn('space-y-3 p-2', selection.length > 0 && 'pb-20')}>
             <Table aria-label='当前目录内容' aria-busy={listing.isFetching}>
               <TableHeader><TableRow>
                 <TableHead className='w-10'>

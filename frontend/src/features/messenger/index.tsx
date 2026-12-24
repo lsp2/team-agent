@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { Bot, Hammer, ListTodo, FolderOpen, Check, Download, File, Loader2, MessageCircle, Plus, Send, Share2, UsersRound } from 'lucide-react'
+import { Bot, Hammer, ListTodo, FolderOpen, Check, Download, File, FolderInput, Loader2, MessageCircle, Plus, Send, Share2, UsersRound } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { readPrivateDataCatalog } from '@/features/data-extension/api'
@@ -560,7 +560,7 @@ function ChatMessageRow({ row, mine, showSender, canSave, busy, recentlySaved, o
         {!mine && canSave && <CardFooter className='justify-end px-3' onClick={event => event.stopPropagation()}>
           <ChatMessageAction label={recentlySaved ? '已保存' : share.kind === 'file' ? '保存到个人网盘' : '保存到个人库'}
             disabled={busy || recentlySaved} onClick={onSave}>
-            {recentlySaved ? <Check aria-hidden='true' /> : <Download aria-hidden='true' />}
+            {recentlySaved ? <Check aria-hidden='true' /> : share.kind === 'file' ? <FolderInput aria-hidden='true' /> : <Download aria-hidden='true' />}
           </ChatMessageAction>
         </CardFooter>}
       </Card>}

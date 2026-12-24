@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Bot, Hammer, Plus, Share2, Trash2 } from 'lucide-react'
+import { Bot, Download, Hammer, Plus, Share2, Trash2 } from 'lucide-react'
 import { formatTableDate } from '@/lib/table-date'
 import { UserDisplay } from '@/components/user-display'
 import { Badge } from '@/components/ui/badge'
@@ -23,12 +23,13 @@ type SkillCardProps = {
   onShare?: (button: HTMLButtonElement) => void
   addLabel?: string
   usageLabel?: string
+  downloadUrl?: string
   loadDetail?: (id: string) => Promise<Skill>
   onRemove: () => void
 }
 
 export function SkillCard({ scope, skill, hub, showAdded, busy, canAdd, canShare, canDelete,
-  onAdd, onShare, onRemove, addLabel = '添加到个人库', usageLabel = '绑定智能体', loadDetail }: SkillCardProps) {
+  onAdd, onShare, onRemove, addLabel = '添加到个人库', usageLabel = '绑定智能体', downloadUrl = '/api/v1/skills/' + encodeURIComponent(skill.id) + '/download', loadDetail }: SkillCardProps) {
   const [open, setOpen] = useState(false)
   const cardRef = useRef<HTMLDivElement>(null)
   return (
@@ -77,7 +78,21 @@ export function SkillCard({ scope, skill, hub, showAdded, busy, canAdd, canShare
             <span className='truncate'>{usageLabel} {skill.bound_agents}</span>
           </span>
           <div className='flex h-6 shrink-0 items-center gap-1'>
-            {canAdd && <Button size='xs' variant='outline' disabled={busy} onClick={onAdd}><Plus />{addLabel}</Button>}
+            {canAdd && <Tooltip>
+              <TooltipTrigger asChild>
+                <Button size='xs' variant='ghost' className='rounded-full' aria-label={addLabel}
+                  disabled={busy} onClick={onAdd}><Plus /></Button>
+              </TooltipTrigger>
+              <TooltipContent>{addLabel}</TooltipContent>
+            </Tooltip>}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button asChild size='xs' variant='ghost' className='rounded-full'>
+                  <a href={downloadUrl} download aria-label={'下载 ' + skill.name}><Download /></a>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>下载技能包</TooltipContent>
+            </Tooltip>
             {canShare && onShare && <Tooltip>
               <TooltipTrigger asChild>
                 <Button size='xs' variant='ghost' className='rounded-full' aria-label={'共享 ' + skill.name}
