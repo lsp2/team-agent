@@ -1,8 +1,11 @@
-import { Fragment, lazy, Suspense, useId, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, Ellipsis, Folder, FolderPlus, Plus, Trash2 } from 'lucide-react'
+import { Fragment, lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Bot, Ellipsis, Folder, FolderPlus, Loader2, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
+import { StatusBadge, type StatusTone } from '@/components/status-badge'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
 import { OverflowTags } from '@/components/overflow-tags'
 import { AgentEditor } from '@/features/agents/editor'
@@ -44,7 +47,14 @@ type Named = { id: string; name: string; description?: string }
 export type GroupAgent = Named & { tags?: string[]; version?: number; provider_id?: string; profile?: string; tools?: string[]; knowledge_bases?: string[]; mcp?: string[]; memory_enabled?: boolean }
 type Skill = Named & { source_id?: string }
 type CollaborationNode = { id: string; parent_id?: string | null; dependency_id?: string | null; agent_id: string; agent_name: string; title: string; instruction: string; status: string; answer?: string; error?: string; phase?: string; plan_index?: number }
-type Task = { id: string; phase?: string; question?: string; waiting_until?: string; collaboration?: CollaborationNode[]; parent_id?: string | null; root_id: string; agent_name: string; initiator_name: string; instruction: string; status: string; answer?: string; error?: string; trace?: RunStep[]; can_stop: boolean }
+type TaskSummary = {
+  id: string; phase?: string; parent_id?: string | null; root_id: string; agent_id: string; agent_name: string; initiator_name: string
+  title: string; status: string; created_at: string; started_at?: string | null; finished_at?: string | null; can_stop: boolean
+}
+type Task = TaskSummary & { instruction: string; question?: string; waiting_until?: string; collaboration?: CollaborationNode[]; answer?: string; error?: string; trace?: RunStep[] }
+type AgentTasks = { id: string; name: string; tasks: TaskSummary[] }
+type TaskHistory = { items: TaskSummary[]; next_offset: number | null }
+
 type GroupFile = { id: string; name: string; kind: 'file' | 'folder'; size: number | null; parent_id?: string; content_type: string | null; updated_at: string }
 
 function path(id: string) { return '/api/v1/messenger/groups/' + encodeURIComponent(id.replace(/^group:/, '')) }
@@ -240,58 +250,197 @@ function buildGroupGraph(rows: CollaborationNode[], rootId: string) {
   return {ordered, board: {steps, candidate_names: names, definition: {member_names: names}}}
 }
 
-export function GroupTasks({ groupId, close }: {groupId: string; close: () => void}) {
+function taskTone(status: string): StatusTone {
+  if (status === 'completed') return 'success'
+  if (status === 'failed') return 'danger'
+  if (status === 'running') return 'info'
+  if (['waiting', 'waiting_child', 'awaiting_reply', 'timed_out'].includes(status)) return 'warning'
+  return 'neutral'
+}
+
+function TaskRow({ task, selected, choose }: { task: TaskSummary; selected: boolean; choose: (id: string) => void }) {
+  return (
+    <Item asChild size='sm' variant={selected ? 'muted' : 'default'}>
+      <button type='button' aria-pressed={selected} className='w-full min-w-0 cursor-pointer flex-nowrap text-start' onClick={() => choose(task.id)}>
+        <ItemContent className='min-w-0'>
+          <ItemTitle className='block w-full truncate' title={task.title}>{task.title}</ItemTitle>
+          <ItemDescription className='truncate'>{task.initiator_name} · {formatTableDate(task.created_at)}</ItemDescription>
+        </ItemContent>
+        <StatusBadge tone={taskTone(task.status)}>{taskStatus(task)}</StatusBadge>
+      </button>
+    </Item>
+  )
+}
+
+function AgentTaskHistory({ groupId, agent, selected, choose }: {
+  groupId: string; agent: AgentTasks; selected: string | null; choose: (id: string) => void
+}) {
   const client = useQueryClient()
-  const [selected, setSelected] = useState('')
-  const [selectedNode, setSelectedNode] = useState<string | null>(null)
-  const [selectedAgent, setSelectedAgent] = useState<string | null>(null)
-  const query = useQuery({queryKey: ['messenger-group', groupId, 'tasks'], queryFn: () => request<{items: Task[]}>(groupId, '/tasks?roots_only=true'), refetchInterval: 2000})
-  const current = query.data?.items.find(t => t.id === selected) ?? query.data?.items[0]
-  const detail = useQuery({queryKey: ['messenger-group', groupId, 'task', current?.id, current?.status],
-    queryFn: () => request<Task>(groupId, '/tasks/' + current?.id), enabled: !!current,
-    refetchInterval: current && !terminal.has(current.status) ? 1500 : false})
-  const rows = detail.data?.collaboration ?? []
-  const graph = buildGroupGraph(rows, current?.id ?? '')
-  const node = rows.find(row => row.id === selectedNode)
-  const nodeDetail = useQuery({queryKey: ['messenger-group', groupId, 'task-node', node?.id, node?.status],
-    queryFn: () => request<Task>(groupId, '/tasks/' + node?.id + '?include_collaboration=false'),
-    enabled: !!node && node.id !== current?.id, refetchInterval: node && !terminal.has(node.status) ? 1500 : false})
-  const inspected = node && node.id !== current?.id ? nodeDetail.data : detail.data
-  const stop = useMutation({mutationFn: (id: string) => request(groupId, '/tasks/' + id + '/stop', 'POST'),
-    onSuccess: () => void client.invalidateQueries({queryKey: ['messenger-group', groupId]}), onError: e => toast.error(e.message)})
-  const work = rows.filter(row => row.id !== current?.id)
+  const key = ['messenger-group', groupId, 'task-history', agent.id]
+  const signature = agent.tasks.map(task => task.id).join(',')
+  const previous = useRef(signature)
+  const history = useInfiniteQuery({
+    queryKey: key,
+    queryFn: ({ pageParam }) => request<TaskHistory>(groupId, '/task-queue/' + encodeURIComponent(agent.id) + '/history?' + new URLSearchParams({ offset: String(pageParam), limit: '12' })),
+    initialPageParam: 0,
+    getNextPageParam: last => last.next_offset ?? undefined,
+    staleTime: 1000,
+  })
+  useEffect(() => {
+    if (signature !== previous.current) {
+      previous.current = signature
+      void client.invalidateQueries({queryKey: key}, {cancelRefetch: false})
+    }
+  }, [signature, client, groupId, agent.id])
+  const tasks = [...new Map((history.data?.pages.flatMap(page => page.items) ?? []).map(task => [task.id, task])).values()]
+  return <div className='space-y-1 border-t pt-2'>
+    <div className='px-2 text-xs font-medium text-muted-foreground'>已结束</div>
+    {history.isPending && <div className='px-2 py-2'><Skeleton className='h-4 w-32' /></div>}
+
+    {history.isError && <Button variant='outline' size='sm' onClick={() => void history.refetch()}>重新加载</Button>}
+    {tasks.map(task => <TaskRow key={task.id} task={task} selected={selected === task.id} choose={choose} />)}
+    {!history.isPending && !history.isError && !tasks.length && <p className='px-2 py-2 text-xs text-muted-foreground'>暂无结果</p>}
+    {history.hasNextPage && <Button variant='ghost' size='sm' disabled={history.isFetchingNextPage} onClick={() => void history.fetchNextPage()}>加载更多</Button>}
+  </div>
+}
+
+function AgentTaskQueue({ groupId, agents, showFinished, selected, choose }: {
+  groupId: string; agents: AgentTasks[]; showFinished: boolean; selected: string | null; choose: (id: string) => void
+}) {
+  return <Accordion multiple defaultValue={agents.filter(agent => agent.tasks.length).map(agent => agent.id)}>
+    {agents.map(agent => {
+      const running = agent.tasks.filter(task => task.status === 'running')
+      const waiting = agent.tasks.filter(task => task.status !== 'running')
+      return <AccordionItem key={agent.id} value={agent.id}>
+        <AccordionTrigger className='items-center gap-2'>
+          <span className='flex min-w-0 flex-1 items-center gap-2'>
+            <Bot className='size-4 shrink-0 text-muted-foreground' />
+            <span className='min-w-0 truncate' title={agent.name}>{agent.name}</span>
+          </span>
+          <span className='flex shrink-0 items-center gap-1'>
+            {running.length > 0 && <StatusBadge tone='info'>执行 {running.length}</StatusBadge>}
+            {waiting.length > 0 && <Badge variant='outline'>待处理 {waiting.length}</Badge>}
+            {!agent.tasks.length && <Badge variant='secondary'>空闲</Badge>}
+          </span>
+        </AccordionTrigger>
+        <AccordionContent>
+          <div className='space-y-1 p-1'>
+            {running.length > 0 && <div className='px-2 text-xs font-medium text-muted-foreground'>正在执行</div>}
+            {running.map(task => <TaskRow key={task.id} task={task} selected={selected === task.id} choose={choose} />)}
+            {waiting.length > 0 && <div className='px-2 text-xs font-medium text-muted-foreground'>待执行及等待</div>}
+            {waiting.map(task => <TaskRow key={task.id} task={task} selected={selected === task.id} choose={choose} />)}
+            {!agent.tasks.length && !showFinished && <p className='px-2 py-2 text-xs text-muted-foreground'>暂无任务</p>}
+            {showFinished && <AgentTaskHistory groupId={groupId} agent={agent} selected={selected} choose={choose} />}
+          </div>
+        </AccordionContent>
+      </AccordionItem>
+    })}
+  </Accordion>
+}
+
+function GroupTaskDetails({ task, choose, stop, stopping }: {
+  task: Task; choose: (id: string) => void; stop: (id: string) => void; stopping: boolean
+}) {
+  const rows = task.collaboration ?? []
+  const graph = buildGroupGraph(rows, task.root_id)
+  const work = rows.filter(row => row.id !== task.root_id)
   const completed = work.filter(row => row.status === 'completed').length
   const failed = work.filter(row => row.status === 'failed' || row.status === 'stopped').length
   const finish = work.filter(row => terminal.has(row.status)).length
-  const percent = work.length ? Math.round(finish / work.length * 100) : current && terminal.has(current.status) ? 100 : 0
-  function chooseRoot(id: string) {setSelected(id); setSelectedNode(null); setSelectedAgent(null)}
-  return <Dialog open onOpenChange={open => {if (!open) close()}}><DialogContent expandable className='sm:max-w-6xl h-[80dvh] grid-rows-[auto_minmax(0,1fr)]'>
-    <DialogHeader><DialogTitle>群任务</DialogTitle><DialogDescription className='sr-only'>任务执行与协作详情</DialogDescription></DialogHeader>
-    <div className='grid min-h-0 grid-cols-[minmax(12rem,1fr)_minmax(0,3fr)] gap-3'>
-      <ScrollArea className='min-h-0' viewportClassName='p-1.5'><div className='space-y-2'>{query.data?.items.map(t => <Button key={t.id} variant={current?.id === t.id ? 'secondary' : 'outline'} className='h-auto w-full flex-col items-start whitespace-normal' onClick={() => chooseRoot(t.id)}>
-        <span>{t.agent_name} <Badge variant='outline'>{taskStatus(t)}</Badge></span><span className='line-clamp-2 text-xs text-muted-foreground'>{t.instruction}</span></Button>)}
-        {!query.isPending && !query.data?.items.length && <EmptyView text='暂无结果' />}</div></ScrollArea>
-      <ScrollArea className='min-h-0 border-l' viewportClassName='p-2'>{current && <div className='space-y-4'>
-        <div className='flex items-center justify-between gap-2'><div className='min-w-0'><div className='font-medium truncate'>{current.agent_name} <Badge variant='outline'>{taskStatus(current)}</Badge></div><div className='text-xs text-muted-foreground'>{current.initiator_name}</div></div>{current.can_stop && !terminal.has(current.status) && <Button variant='outline' size='sm' onClick={() => stop.mutate(current.id)}>停止</Button>}</div>
-        <p className='whitespace-pre-wrap text-sm'>{current.instruction}</p>
-        <div className='space-y-2'><div className='flex items-center justify-between gap-2 text-sm'><span>任务进度</span><span className='text-muted-foreground'>{work.length ? '完成 ' + completed + '/' + work.length + ' · 失败或停止 ' + failed : taskStatus(current)}</span></div><Progress value={percent} /></div>
-        <div className='font-medium text-sm'>任务规划与协作关系</div>
-        {graph.board.steps.length > 0 && <Card className='min-w-0 overflow-hidden p-0'><Suspense fallback={<div className='h-96' />}><RelationshipGraph key={current.id} board={graph.board} selectedAgent={selectedAgent} onInspect={index => setSelectedNode(graph.ordered[index]?.id ?? null)} /></Suspense></Card>}
-        <div className='flex flex-wrap gap-2'>{Object.entries(graph.board.candidate_names).map(([id, name]) => <Button key={id} size='sm' variant={selectedAgent === id ? 'secondary' : 'outline'} onClick={() => setSelectedAgent(value => value === id ? null : id)}>{name}</Button>)}</div>
-        <div className='space-y-2'>{graph.ordered.map(row => <Item key={row.id} size='sm' variant={(selectedNode ?? current.id) === row.id ? 'muted' : 'outline'} asChild>
-          <button type='button' className='w-full cursor-pointer text-left' onClick={() => setSelectedNode(row.id)}><Bot /><ItemContent><ItemTitle>{row.agent_name} · {row.title}</ItemTitle><ItemDescription>{row.instruction}</ItemDescription></ItemContent><Badge variant='outline'>{taskStatus(row)}</Badge></button>
-        </Item>)}</div>
-        <div className='font-medium text-sm'>执行详情{node ? ' · ' + node.agent_name : ''}</div>
-        {inspected?.question && <div className='space-y-1 text-sm'>
-          <Badge variant='outline'>{taskStatus(inspected)}</Badge>
-          <p className='whitespace-pre-wrap break-words'>{inspected.question}</p>
-          <p className='text-muted-foreground'>发起者可再次 @{inspected.agent_name} 回复继续任务。{inspected.waiting_until ? '等待截止 ' + formatTableDate(inspected.waiting_until) : ''}</p>
-        </div>}
-        <RunTrace steps={inspected?.trace ?? []} />
-        {inspected?.error && <p className='text-sm text-destructive'>{inspected.error}</p>}{inspected?.answer && <p className='whitespace-pre-wrap break-words text-sm'>{inspected.answer}</p>}
-      </div>}</ScrollArea>
+  const percent = work.length ? Math.round(finish / work.length * 100) : terminal.has(task.status) ? 100 : 0
+  const canStop = task.can_stop && (!terminal.has(task.status) || rows.some(row => !terminal.has(row.status)))
+  return <div className='space-y-4'>
+    <div className='flex items-start justify-between gap-2'>
+      <div className='min-w-0 space-y-1'>
+        <div className='flex flex-wrap items-center gap-2'><h3 className='break-words font-medium'>{task.title}</h3><StatusBadge tone={taskTone(task.status)}>{taskStatus(task)}</StatusBadge></div>
+        <div className='text-xs text-muted-foreground'>{task.agent_name} · {task.initiator_name} · {formatTableDate(task.created_at)}</div>
+      </div>
+      {canStop && <Button variant='outline' size='sm' disabled={stopping} onClick={() => stop(task.id)}>{work.length ? '停止协作' : '停止任务'}</Button>}
     </div>
-  </DialogContent></Dialog>
+    <p className='whitespace-pre-wrap break-words text-sm'>{task.instruction}</p>
+    {work.length > 0 && <>
+      <div className='space-y-2'>
+        <div className='flex flex-wrap items-center justify-between gap-2 text-sm'><span>协作进度</span><span className='text-muted-foreground'>完成 {completed}/{work.length} · 失败或停止 {failed}</span></div>
+        <Progress value={percent} />
+      </div>
+
+      <Accordion>
+        <AccordionItem value='relations'>
+          <AccordionTrigger>协作关系</AccordionTrigger>
+          <AccordionContent>
+            <Card className='min-w-0 overflow-hidden p-0'>
+              <Suspense fallback={<div className='h-96' />}>
+                <RelationshipGraph key={task.root_id} board={graph.board} selectedAgent={task.agent_id}
+                  onInspect={index => {const id = graph.ordered[index]?.id; if (id) choose(id)}} />
+              </Suspense>
+            </Card>
+          </AccordionContent>
+        </AccordionItem>
+      </Accordion>
+    </>}
+    {task.question && <div className='space-y-1 text-sm'>
+      <Badge variant='outline'>{taskStatus(task)}</Badge>
+      <p className='whitespace-pre-wrap break-words'>{task.question}</p>
+      <p className='text-muted-foreground'>发起者可再次 @{task.agent_name} 回复继续任务。{task.waiting_until ? '等待截止 ' + formatTableDate(task.waiting_until) : ''}</p>
+    </div>}
+    <h3 className='text-sm font-medium'>执行详情</h3>
+    <RunTrace steps={task.trace ?? []} />
+    {task.error && <p className='text-sm text-destructive'>{task.error}</p>}
+    {task.answer && <p className='whitespace-pre-wrap break-words text-sm'>{task.answer}</p>}
+  </div>
+}
+
+export function GroupTasks({ groupId, close }: {groupId: string; close: () => void}) {
+  const client = useQueryClient()
+  const [selected, setSelected] = useState<string | null>(null)
+  const [showFinished, setShowFinished] = useState(false)
+  const finishedId = useId()
+  const query = useQuery({
+    queryKey: ['messenger-group', groupId, 'task-queue'],
+    queryFn: () => request<{agents: AgentTasks[]}>(groupId, '/task-queue'),
+    refetchInterval: state => state.state.data?.agents.some(agent => agent.tasks.length > 0) ? 2000 : 8000,
+  })
+  const detail = useQuery({
+    queryKey: ['messenger-group', groupId, 'task', selected],
+    queryFn: () => request<Task>(groupId, '/tasks/' + selected),
+    enabled: !!selected,
+    refetchInterval: state => {
+      const task = state.state.data
+      return task && (!terminal.has(task.status) || task.collaboration?.some(row => !terminal.has(row.status))) ? 2000 : false
+    },
+  })
+  const stop = useMutation({
+    mutationFn: (id: string) => request(groupId, '/tasks/' + id + '/stop', 'POST'),
+    onSuccess: () => void client.invalidateQueries({queryKey: ['messenger-group', groupId]}),
+    onError: error => toast.error(error.message),
+  })
+  return <Dialog open onOpenChange={open => {if (!open) close()}}>
+    <DialogContent expandable className='sm:max-w-6xl h-[80dvh] grid-rows-[auto_minmax(0,1fr)]'>
+      <DialogHeader><DialogTitle>群任务</DialogTitle><DialogDescription className='sr-only'>智能体任务队列与执行详情</DialogDescription></DialogHeader>
+      <div className='grid min-h-0 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-3'>
+        <div className='flex min-h-0 min-w-0 flex-col gap-2'>
+          <div className='flex items-center gap-2 px-1'>
+            <Checkbox id={finishedId} checked={showFinished} onCheckedChange={checked => setShowFinished(checked === true)} />
+            <Label htmlFor={finishedId}>显示已结束任务</Label>
+          </div>
+          <ScrollArea className='min-h-0 flex-1' viewportClassName='p-1.5'>
+            {query.isPending && <div className='space-y-3 px-2 py-2'>{[1, 2, 3].map(id => <Skeleton key={id} className='h-5 w-40' />)}</div>}
+            {query.isError && <Button variant='outline' size='sm' onClick={() => void query.refetch()}>重新加载</Button>}
+            {query.data && (query.data.agents.length
+              ? <AgentTaskQueue groupId={groupId} agents={query.data.agents} showFinished={showFinished} selected={selected} choose={setSelected} />
+              : <EmptyView text='暂无结果' />)}
+          </ScrollArea>
+        </div>
+        <ScrollArea className='min-h-0 min-w-0 border-l' viewportClassName='p-3'>
+          {!selected && <EmptyView text='选择任务查看详情' />}
+          {selected && detail.isPending && <div className='flex items-center justify-center py-6'><Loader2 className='size-5 animate-spin text-muted-foreground' role='status' aria-label='加载详情' /></div>}
+          {detail.isError && <Button variant='outline' size='sm' onClick={() => void detail.refetch()}>重新加载</Button>}
+
+          {detail.data && <GroupTaskDetails task={detail.data} choose={setSelected} stop={id => stop.mutate(id)} stopping={stop.isPending} />}
+        </ScrollArea>
+      </div>
+    </DialogContent>
+  </Dialog>
 }
 
 function fileSize(size: number | null) {

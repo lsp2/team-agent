@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, ConfigDict, StringConstraints
 from sqlalchemy import DateTime, ForeignKey, Index, JSON, String, Text, delete, func, select, update
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, load_only
 
 from app.db import Base
 from app.agents_domain.models import AgentRecord, now
@@ -365,6 +365,7 @@ def task_view(row, actor, department, *, detail=False):
             "instruction", "status", "error", "created_at", "started_at", "finished_at")
     result = {key: getattr(row, key) for key in keys}
     result["phase"] = (row.run_input or {}).get("phase")
+    result["title"] = (row.run_input or {}).get("title") or row.instruction[:120]
     result["question"] = (row.run_input or {}).get("question")
     result["waiting_until"] = row.lease_until if row.status == "awaiting_reply" else None
     result["can_stop"] = row.initiator == actor.user_id or actor.user_id == department.manager_user_id or actor.allows("platform.write")
@@ -378,6 +379,54 @@ def visible_tasks(db, actor, group_id):
     cutoff = group_cutoffs(db, actor, [group_id])[group_id]
     return select(GroupTask).join(Message, Message.id == GroupTask.message_id).where(
         GroupTask.tenant_id == actor.tenant_id, GroupTask.group_id == group_id, Message.created_at >= cutoff)
+
+
+FINISHED_GROUP_TASKS = ("completed", "failed", "stopped")
+
+
+def task_summary_query(db, actor, group_id):
+    return visible_tasks(db, actor, group_id).options(load_only(
+        GroupTask.id, GroupTask.root_id, GroupTask.parent_id, GroupTask.agent_id, GroupTask.agent_name,
+        GroupTask.initiator, GroupTask.initiator_name, GroupTask.instruction, GroupTask.status,
+        GroupTask.created_at, GroupTask.started_at, GroupTask.finished_at, GroupTask.run_input))
+
+
+def task_summary(row, actor, department):
+    inputs = row.run_input or {}
+    return {
+        "id": row.id, "root_id": row.root_id, "parent_id": row.parent_id,
+        "agent_id": row.agent_id, "agent_name": row.agent_name, "initiator_name": row.initiator_name,
+        "title": inputs.get("title") or row.instruction[:120], "status": row.status, "phase": inputs.get("phase"),
+        "created_at": row.created_at, "started_at": row.started_at, "finished_at": row.finished_at,
+        "can_stop": row.initiator == actor.user_id or actor.user_id == department.manager_user_id or actor.allows("platform.write"),
+    }
+
+
+@router.get("/{group_id}/task-queue")
+def task_queue(group_id: str, request: Request, actor: Actor):
+    with _db(request).session() as db:
+        department = group(db, actor, group_id)
+        agents = {id_: {"id": id_, "name": name, "tasks": []}
+            for id_, name in db.execute(agents_query(actor.tenant_id, group_id).with_only_columns(
+                AgentRecord.id, AgentRecord.name).order_by(AgentRecord.name, AgentRecord.id))}
+        rows = db.scalars(task_summary_query(db, actor, group_id).where(GroupTask.status.not_in(FINISHED_GROUP_TASKS))
+            .order_by(GroupTask.created_at, GroupTask.id))
+        for row in rows:
+            agent = agents.setdefault(row.agent_id, {"id": row.agent_id, "name": row.agent_name, "tasks": []})
+            agent["tasks"].append(task_summary(row, actor, department))
+        return {"agents": list(agents.values())}
+
+
+@router.get("/{group_id}/task-queue/{agent_id}/history")
+def task_history(group_id: str, agent_id: str, request: Request, actor: Actor,
+                 offset: int = Query(0, ge=0), limit: int = Query(12, ge=1, le=60)):
+    with _db(request).session() as db:
+        department = group(db, actor, group_id)
+        rows = db.scalars(task_summary_query(db, actor, group_id).where(
+            GroupTask.agent_id == agent_id, GroupTask.status.in_(FINISHED_GROUP_TASKS))
+            .order_by(GroupTask.created_at.desc(), GroupTask.id.desc()).offset(offset).limit(limit + 1)).all()
+        return {"items": [task_summary(row, actor, department) for row in rows[:limit]],
+                "next_offset": offset + limit if len(rows) > limit else None}
 
 
 @router.get("/{group_id}/tasks")

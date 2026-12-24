@@ -253,6 +253,13 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         assert nodes["专业分析"]["status"] == nodes["整理提纲"]["status"] == "queued"
         assert nodes["核验结果"]["status"] == "pending"
         assert nodes["核验结果"]["dependency_id"] == nodes["专业分析"]["id"]
+        queue = api.get(base + "/task-queue", headers=member_headers).json()["agents"]
+        by_agent = {agent["id"]: agent["tasks"] for agent in queue}
+        assert {task["id"] for task in by_agent[lead]} == {root_id2, nodes["整理提纲"]["id"], nodes["核验结果"]["id"]}
+        assert [task["id"] for task in by_agent[expert]] == [nodes["专业分析"]["id"]]
+        assert all("trace" not in task and "answer" not in task for agent in queue for task in agent["tasks"])
+        assert api.get(base + "/task-queue/" + lead + "/history", headers=member_headers).json()["items"][0]["id"] == task_id
+
 
         first = group_worker.claim(app.state.db)[0]
         second = group_worker.claim(app.state.db)[0]
@@ -269,6 +276,15 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         graph = api.get(base + "/tasks/" + root_id2, headers=member_headers).json()
         assert graph["status"] == "completed" and "综合报告" in graph["answer"]
         assert all(row["status"] == "completed" for row in graph["collaboration"])
+        queue = api.get(base + "/task-queue", headers=member_headers).json()["agents"]
+        assert all(not agent["tasks"] for agent in queue)
+        history = api.get(base + "/task-queue/" + lead + "/history?limit=1", headers=member_headers).json()
+        assert len(history["items"]) == 1 and history["next_offset"] == 1
+        next_history = api.get(base + "/task-queue/" + lead + "/history?limit=1&offset=1", headers=member_headers).json()
+        assert next_history["items"][0]["id"] != history["items"][0]["id"]
+        assert all(task["status"] == "completed" for task in [*history["items"], *next_history["items"]])
+        assert api.get("/api/v1/messenger/groups/" + dept_id + "/task-queue", headers=member_headers).status_code == 404
+
         # Questions are normal group messages; waiting releases the worker and late replies resume the same task.
         async def fake_question(service, model, messages, attachments, tools_enabled, *args, **kwargs):
             if "用户答复" in messages[-1]["content"]:
