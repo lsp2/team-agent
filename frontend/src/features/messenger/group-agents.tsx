@@ -1,6 +1,6 @@
 import { Fragment, lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, Ellipsis, Folder, FolderPlus, Loader2, Plus, Trash2 } from 'lucide-react'
+import { Bot, Ellipsis, Folder, FolderPlus, Inbox, Loader2, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
@@ -40,6 +40,7 @@ import type { BoardStep } from '@/features/collaboration/api'
 import { RunTrace } from '@/features/chat/run-trace'
 import type { RunStep } from '@/features/chat/api'
 import { EmptyView } from '@/components/empty-view'
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@/components/ui/alert-dialog'
 
 const RelationshipGraph = lazy(() => import('@/features/collaboration/relations').then(module => ({default: module.RelationshipGraph})))
@@ -273,6 +274,17 @@ function TaskRow({ task, selected, choose }: { task: TaskSummary; selected: bool
   )
 }
 
+function TaskQueueEmpty({ label }: { label: string }) {
+  return (
+    <Empty className='p-2 md:p-2' title={label}>
+      <EmptyHeader>
+        <EmptyMedia variant='icon'><Inbox /></EmptyMedia>
+        <EmptyTitle className='sr-only'>{label}</EmptyTitle>
+      </EmptyHeader>
+    </Empty>
+  )
+}
+
 function AgentTaskHistory({ groupId, agent, selected, choose }: {
   groupId: string; agent: AgentTasks; selected: string | null; choose: (id: string) => void
 }) {
@@ -300,7 +312,7 @@ function AgentTaskHistory({ groupId, agent, selected, choose }: {
 
     {history.isError && <Button variant='outline' size='sm' onClick={() => void history.refetch()}>重新加载</Button>}
     {tasks.map(task => <TaskRow key={task.id} task={task} selected={selected === task.id} choose={choose} />)}
-    {!history.isPending && !history.isError && !tasks.length && <p className='px-2 py-2 text-xs text-muted-foreground'>暂无结果</p>}
+    {!history.isPending && !history.isError && !tasks.length && <TaskQueueEmpty label='暂无已结束任务' />}
     {history.hasNextPage && <Button variant='ghost' size='sm' disabled={history.isFetchingNextPage} onClick={() => void history.fetchNextPage()}>加载更多</Button>}
   </div>
 }
@@ -342,7 +354,7 @@ function AgentTaskQueue({ groupId, agents, selected, choose }: {
             {running.map(task => <TaskRow key={task.id} task={task} selected={selected === task.id} choose={choose} />)}
             {waiting.length > 0 && <div className='px-2 text-xs font-medium text-muted-foreground'>待执行及等待</div>}
             {waiting.map(task => <TaskRow key={task.id} task={task} selected={selected === task.id} choose={choose} />)}
-            {!agent.tasks.length && <p className='px-2 py-2 text-xs text-muted-foreground'>暂无任务</p>}
+            {!agent.tasks.length && !showFinished && <TaskQueueEmpty label='暂无任务' />}
             <div className='flex items-center gap-2 px-2 py-2'>
               <Switch id={switchId} checked={showFinished} onCheckedChange={checked => toggleHistory(agent.id, checked)} />
               <Label htmlFor={switchId}>显示已结束任务</Label>

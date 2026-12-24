@@ -29,7 +29,7 @@
 | 页面与表面 | bg-background / bg-sidebar / bg-card #FFFFFF | 顶栏、左侧菜单和整块右侧内容统一使用白色。局部区域用边框、留白及语义强调色区分 |
 | 正文与次要信息 | text-foreground #1D2738；text-muted-foreground #59677B | 24–30px 页面标题，16px 区块标题，14px 正文，12px 分组和说明 |
 | 主操作与选中项 | text-primary / bg-primary #345AC8；bg-accent #EDF2FF | 主操作使用蓝色。选中导航同时有字重、底线或浅蓝底以及可访问状态 |
-| 分隔与空状态 | border-border #E1E5ED；bg-muted #F6F7FA | 各组件沿用官方边框和圆角。无数据时显示原因 |
+| 分隔与空状态 | border-border #E1E5ED；bg-muted #F6F7FA | 各组件沿用官方边框和圆角。无数据时使用官方 Empty 及语义图标，紧凑区优先用图标表示，保留可访问名称；必要时补充原因或操作入口 |
 | 错误与焦点 | text-destructive #B42336；outline-ring #345AC8 | 错误提供文字和可执行的恢复方式。键盘焦点使用可见轮廓 |
 
 颜色统一取自 frontend/tailwind.config.cjs。页面容器由 App.tsx 的外壳统一提供，最大宽度 1440px，水平内边距为 16、28、40px，主要区块间距 20px。组件内边距及内部控件间距使用官方定义。Header 单行显示，桌面左栏宽 208px，1280px 起为 228px。长内容只在所属容器内滚动。
