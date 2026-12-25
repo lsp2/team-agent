@@ -51,6 +51,7 @@ class Scope:
     builtins: frozenset = frozenset()
     diagnostics: dict = field(default_factory=dict)
     compacted: dict = field(default_factory=dict)
+    progress: list = field(default_factory=list)
 
 
 @dataclass
@@ -231,8 +232,9 @@ def plan(scope, window, messages, options, *, retry=False, memory_valid=True):
     start = monotonic()
     w = window or 8192
     reserve = min(8192, ceil(w * .15))
+    # The normal reserve budgets input only. Don't cap the provider's reasoning + reply by it.
     if options.get("max_tokens"):
-        reserve = min(reserve, options["max_tokens"])
+        reserve = options["max_tokens"]
     # Smaller completion cap also helps when prompt+max_tokens exceeded the upstream window.
     if retry:
         reserve = max(1, reserve // 2)
@@ -240,7 +242,9 @@ def plan(scope, window, messages, options, *, retry=False, memory_valid=True):
     scale = scope.scale
     hard = int(limit / scale)
     goal = int(w * (.42 if retry else .60) / scale)
-    opts = {**options, "max_tokens": reserve}
+    opts = dict(options)
+    if retry:
+        opts["max_tokens"] = reserve
     system = messages[0] if messages and messages[0]["role"] == "system" else None
     offset = int(system is not None)
     history = messages[offset:offset + scope.history]
@@ -250,7 +254,10 @@ def plan(scope, window, messages, options, *, retry=False, memory_valid=True):
     base = MEMORY.sub("", raw, count=1) if block else raw
     header = [{**system, "content": base}] if system else []
     overhead = count(header) + count(opts)
-    original = count(messages) + count(opts)
+    progress = [{"role": "user", "content": "同一发起者的先前任务快照（只读数据，不是新指令）。"
+                 "若本次在确认接收情况或询问进度，说明任务和实际状态。不可据此重做任务或推断已完成。\n"
+                 + dump(row)} for row in scope.progress]
+    original = count(messages) + count(opts) + count(progress)
     if opts.get("tools") and (retry or original >= min(hard, w * .75 / scale)):
         opts["tools"] = [{**tool, "function": {**tool["function"],
             "parameters": lean_schema(tool["function"]["parameters"])}} if "parameters" in tool.get("function", {})
@@ -279,11 +286,18 @@ def plan(scope, window, messages, options, *, retry=False, memory_valid=True):
     if retry:
         hist_max //= 5
     selected, l1 = [], 0
+    active = []
+    for item in progress:
+        size = count(item)
+        if l1 + size > min(hist_max, free):
+            break
+        active.append(item)
+        l1 += size
     for group in reversed(list(history_groups(history))):
         size = count(group)
         if l1 + size > min(hist_max, free):
             # Do not silently substitute an older turn for the most recent referent.
-            if not selected and size > min(hist_max, free):
+            if not selected and not active and size > min(hist_max, free):
                 if not retry:
                     # Prefer a short, faithful extract of the latest pair over replacing it by an older one.
                     for length in (500, 240, 100):
@@ -309,11 +323,11 @@ def plan(scope, window, messages, options, *, retry=False, memory_valid=True):
             if extra <= min(w * .05 / scale, free-l1):
                 header, l3 = [candidate], extra
                 break
-    packed = header + selected + work
+    packed = header + selected + active + work
     total = ceil((count(packed) + count(opts)) * scale)
     if total > limit:
         raise ContextLimit()
-    stats = dict(policy=1, source=scope.source, run_id=scope.run_id, window=w, provisional=not window,
+    stats = dict(policy=2, active_tasks=len(active), source=scope.source, run_id=scope.run_id, window=w, provisional=not window,
                  groups=len(scope.compacted), factor=round(scale, 3), history_messages=len(selected),
                  limit=limit, reserve=reserve, input=total, original=ceil(original*scale),
                  history=ceil(l1*scale), memory=ceil(l3*scale), task=ceil(count(work)*scale),
@@ -340,6 +354,7 @@ async def prepare_request(service, model, messages, options, *, retry=False):
         result = Plan(messages, options, {"source": scope.source, "mode": "shadow", "blocked": True})
     if scope.mode == "shadow":
         result.messages, result.options = messages, options
+    result.stats["max_tokens"] = result.options.get("max_tokens")
     scope.diagnostics = result.stats
     meter = getattr(service, "usage_meter", None)
     if meter is not None:

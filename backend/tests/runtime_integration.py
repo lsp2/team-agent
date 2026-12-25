@@ -133,6 +133,7 @@ def stats(inc):
 
 class Model(BaseHTTPRequestHandler):
     followups = []
+    progress_checks = []
 
     def log_message(self, *args):
         pass
@@ -140,6 +141,8 @@ class Model(BaseHTTPRequestHandler):
     def do_POST(self):
         req = json.loads(self.rfile.read(int(self.headers["content-length"])))
         msgs = req["messages"]
+        if "PROGRESS_CHECK" in str(msgs[-1]):
+            Model.progress_checks.append(msgs)
         if "FOLLOW_UP" in str(msgs[-1]):
             Model.followups.append(msgs)
         stats(1)
@@ -555,6 +558,21 @@ async def main():
         assert question["agent_id"] == bot
         assert (await api(path))["items"][-1]["question"] == question
         assert not (await users[1][1](path))["items"][-1].get("question")
+        check = await api(path, dict(client_id=str(uuid.uuid4()), text="PROGRESS_CHECK", agent_ids=[bot]))
+        async with asyncio.timeout(10):
+            while True:
+                with db.connect() as con:
+                    result = con.scalar(text("select status from messenger_group_tasks where message_id=:mid"),
+                                        {"mid": check["id"]})
+                if result == "completed":
+                    break
+                assert result not in ("failed", "stopped"), result
+                await asyncio.sleep(.1)
+        if env["AGENT_CONTEXT_MODE"] == "enforce":
+            assert len(Model.progress_checks) == 1
+            snapshot = str(Model.progress_checks[0][1:-1])
+            assert "QUESTION_DEMO" in snapshot and "等待发起人答复" in snapshot
+        assert (await api(group + "/tasks/" + question["task_id"]))["status"] == "awaiting_reply"
         await api(path, dict(client_id=str(uuid.uuid4()), text="blue", agent_ids=[bot],
                              reply_task_id=question["task_id"], reply_to=question["message_id"]))
         while (task := await api(group + "/tasks/" + question["task_id"]))["status"] in ("running", "queued"):

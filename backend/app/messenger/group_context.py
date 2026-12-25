@@ -56,6 +56,75 @@ def load_pairs(db, actor, task):
     return [(q, visible[q], a, visible[a]) for q, a in pairs]
 
 
+def visible_roots(db, actor, group_id, before):
+    from .group_agents import GroupTask as T
+    cutoff = group_cutoffs(db, actor, [group_id])[group_id]
+    return (select(T.id, T.message_id, T.agent_id, T.agent_name, T.instruction, T.status,
+                   T.started_at, T.run_input["phase"].as_string().label("phase"))
+            .join(Message, Message.id == T.message_id)
+            .where(T.tenant_id == actor.tenant_id, T.group_id == group_id,
+                   T.initiator == actor.user_id, T.parent_id.is_(None),
+                   Message.tenant_id == actor.tenant_id, Message.conversation_id == "group:" + group_id,
+                   Message.created_at >= cutoff, Message.id < before)
+            .order_by(T.message_id.desc()))
+
+
+def capture_active(db, actor, group_id, before, selected):
+    """Freeze just the IDs of prior assignments. The per-user queue is bounded at eight."""
+    from .group_agents import ACTIVE_STATES, GroupTask as T
+    query = visible_roots(db, actor, group_id, before).add_columns(T.run_input["selected_agents"].label("selected"))
+    roots = db.execute(query.where(T.status.in_(ACTIVE_STATES)).limit(8)).all()
+    if not roots:
+        return []
+    involved = set(db.scalars(select(T.root_id).where(
+        T.tenant_id == actor.tenant_id, T.group_id == group_id, T.initiator == actor.user_id,
+        T.root_id.in_([r.id for r in roots]), T.agent_id.in_(selected))))
+    # After planning, selected_agents can include candidates who never received an assignment.
+    return [r.id for r in roots if r.id in involved or
+            (r.phase == "planning" and set(selected).intersection(r.selected or []))][:3]
+
+
+STATUS = {"pending": "等待前置步骤", "queued": "已接收，排队中", "running": "执行中",
+          "waiting": "等待协作步骤", "waiting_child": "等待子任务", "awaiting_reply": "等待发起人答复",
+          "timed_out": "已超时", "stopped": "已停止", "failed": "未完成", "completed": "已完成"}
+
+
+def progress_snapshot(db, actor, task):
+    """Re-read status at request time. Never take traces, results, credentials or tool inputs."""
+    from .group_agents import GroupTask as T
+    ids = task.run_input.get("active_roots", [])
+    if task.parent_id or task.run_input.get("phase") == "synthesis" or not ids:
+        return []
+    query = visible_roots(db, actor, task.group_id, task.message_id)
+    roots = db.execute(query.where(T.id.in_(ids)).limit(3)).all()
+    if not roots:
+        return []
+    members = db.execute(select(T.root_id, T.agent_name, T.status, T.run_input["phase"].as_string().label("phase"),
+                                T.run_input["title"].as_string().label("title")).where(
+        T.tenant_id == actor.tenant_id, T.group_id == task.group_id, T.initiator == actor.user_id,
+        T.root_id.in_([r.id for r in roots]), T.parent_id.is_not(None)).order_by(T.created_at.desc())).all()
+    result = []
+    for root in roots:
+        state = STATUS.get(root.status, root.status)
+        if root.status == "running":
+            state = {"planning": "正在规划", "synthesis": "正在汇总"}.get(root.phase, state)
+        info = {"消息": root.message_id, "目标": excerpt(root.instruction, 160),
+                "负责人": root.agent_name, "状态": state}
+        if root.started_at:
+            info["开始时间"] = root.started_at.isoformat(timespec="seconds")
+        children = [c for c in members if c.root_id == root.id]
+        steps = [c for c in children if c.phase == "step"]
+        if steps:
+            info["已完成步骤/总数"] = f"{sum(c.status == 'completed' for c in steps)}/{len(steps)}"
+        if children:
+            info["参与者"] = list(dict.fromkeys(c.agent_name for c in children))[:8]
+            current = [c for c in children if c.status in ("running", "awaiting_reply", "waiting_child", "queued")]
+            info["当前分工"] = [{"成员": c.agent_name, "步骤": (c.title or "委派任务")[:48],
+                              "状态": STATUS[c.status]} for c in current[:4]]
+        result.append(info)
+    return result
+
+
 def prepare_dialog(db, state, task, agent, actor, service, memory):
     pairs = load_pairs(db, actor, task)
     rows = []
@@ -76,6 +145,7 @@ def prepare_dialog(db, state, task, agent, actor, service, memory):
         owner = principal_for_account(session, current.tenant_id, current.initiator)
         if pairs and load_pairs(session, owner, current) != pairs:
             raise HTTPException(409, "引用的历史消息已发生变化")
+        service.context.progress = progress_snapshot(session, owner, current)
         return owner, member
 
     bind(service, "group", task_id, state.db, authorize, agent, history=len(rows), memory=memory,

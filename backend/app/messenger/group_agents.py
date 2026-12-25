@@ -488,10 +488,11 @@ def enqueue(db, actor, message, ids, run_input=None, digest=None, *, reply_task_
                                instruction, message.id, run_input, digest)
     check_capacity(db, actor)
     root_id = uuid4().hex
-    from .group_context import capture
+    from .group_context import capture, capture_active
     coordinator = rows[selected[0]]
     inputs = {**(run_input or {}), "selected_agents": selected,
               "dialog_pairs": capture(db, actor, group_id, message, selected),
+              "active_roots": capture_active(db, actor, group_id, message.id, selected),
               "phase": "planning" if len(selected) > 1 or "tasks.planning" in coordinator.capabilities.get("tools", []) else "execute"}
     db.add(GroupTask(id=root_id, root_id=root_id, tenant_id=actor.tenant_id, group_id=group_id,
         agent_id=coordinator.id, agent_name=coordinator.name, initiator=actor.user_id, initiator_name=actor.display_name,

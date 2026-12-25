@@ -47,6 +47,8 @@ class ModelUsageMeter:
         plan, self.context_plan = self.context_plan, None
         if plan and counts.get("source") == "provider" and plan.get("input"):
             plan = {**plan, "estimate_error": plan["input"] - counts["input_tokens"]}
+            if "reasoning_tokens" in counts:
+                plan["reasoning_tokens"] = counts["reasoning_tokens"]
             # Learn conservatively within this one run only; never share state across providers/users.
             scope = getattr(self, "context_scope", None)
             if scope is not None and counts["input_tokens"] > plan["input"]:

@@ -311,6 +311,18 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         root = api.get(base + "/tasks?roots_only=true", headers=member_headers).json()["items"][0]
         assert root["phase"] == "planning"
         root_id2 = root["id"]
+        from app.messenger.group_context import capture_active, progress_snapshot
+        def progress_for(actor_id, target):
+            with sessions() as db:
+                actor = principal_for_account(db, "workspace", actor_id)
+                before = multi.json()["id"] + 1
+                ids = capture_active(db, actor, root_id, before, [target])
+                follow = SimpleNamespace(parent_id=None, group_id=root_id, message_id=before,
+                                         run_input={"active_roots": ids})
+                return progress_snapshot(db, actor, follow)
+
+        assert progress_for(member_id, expert)[0]["状态"] == "已接收，排队中"
+        assert not progress_for(admin_id, lead)
 
         async def fake_plan(*args):
             return -1, json.dumps([
@@ -337,7 +349,10 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
                 yield "delta", "提纲成果"
         monkeypatch.setattr(group_worker, "run_agent", fake_step)
         assert group_worker.claim(app.state.db)[0] == root_id2
+        assert progress_for(member_id, lead)[0]["状态"] == "正在规划"
         asyncio.run(group_worker.execute(app.state, root_id2))
+        progress = progress_for(member_id, expert)[0]
+        assert progress["已完成步骤/总数"] == "0/3" and progress["目标"] == "共同完成报告"
         graph = api.get(base + "/tasks/" + root_id2, headers=member_headers).json()
         assert graph["status"] == "waiting"
         assignment = api.get(msg_path, headers=member_headers).json()["items"][-1]
@@ -404,6 +419,21 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         assert group_worker.claim(app.state.db) is None
         page = api.get(msg_path, headers=headers).json()["items"]
         prompt = next(row for row in page if "请选择范围" in row["text"])
+        # An ordinary @ can see the prior task, but cannot answer it or inherit execution state.
+        from app.context_manager import prepare_request
+        for sender, visible in ((headers, True), ({"Authorization": headers["Authorization"]}, False)):
+            follow = api.post(msg_path, headers=sender, json={"client_id": str(uuid4()),
+                              "text": "你听见了吗", "agent_ids": [expert]})
+            assert follow.status_code == 201, follow.text
+            check = group_worker.claim(app.state.db)[0]
+            service, model, messages, *_ = group_worker.prepare(app.state, check)
+            request = asyncio.run(prepare_request(service, model, messages, {}))
+            assert ("需要确认" in str(request.messages)) == visible
+            assert ("等待发起人答复" in str(request.messages)) == visible
+            assert "请选择范围" not in str(request.messages)
+            assert request.messages[-1]["content"] == "你听见了吗"
+            assert request.stats["active_tasks"] == int(visible)
+            group_worker.finish(app.state.db, check, "completed")
         assert prompt["text"].startswith("@" + waiting["initiator_name"])
         assert prompt["question"]["task_id"] == question_id
         assert not api.get(msg_path).json()["items"][-1].get("question")

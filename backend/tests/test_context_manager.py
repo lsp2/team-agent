@@ -21,9 +21,9 @@ def test_layers_budget_and_current_instruction():
     small = plan(Scope("chat", history=4), 8192, messages, {})
     assert small.messages[-3:] == messages[-3:] and len(small.messages) == 4
     assert small.stats["history"] <= 2048 and small.stats["memory"] > 0
-    assert small.stats["input"] <= 6144 and small.options["max_tokens"] == 1229
+    assert small.stats["input"] <= 6144 and small.stats["reserve"] == 1229 and "max_tokens" not in small.options
     large = plan(Scope("chat", history=4), 32768, messages, {})
-    assert large.options["max_tokens"] == 4916 and messages[1]["content"].startswith("old")
+    assert large.stats["reserve"] == 4916 and messages[1]["content"].startswith("old")
     with pytest.raises(ContextLimit):
         plan(Scope("group"), 1024, [messages[0], msg("user", "不能丢" * 1000)], {})
 
@@ -90,7 +90,7 @@ def test_memory_rechecked_and_revoked_before_send(mode):
     result = asyncio.run(prepare_request(service, "m", messages, {}))
     assert result.messages[0]["content"] == "policy"
     assert "private" in messages[0]["content"] and result.stats["provisional"]
-    assert bool(result.options) == (mode == "enforce")
+    assert result.stats["mode"] == mode
 
 
 @pytest.mark.parametrize("code,expected", [("context_length_exceeded", 2), ("invalid_request", 1)])
@@ -108,3 +108,46 @@ def test_retry_ceiling(code, expected):
                 await service.chat(Chat(model="m", messages=[msg("user", "only once")]))
     asyncio.run(execute())
     assert len(sent) == expected
+
+def test_reserve_is_not_a_generation_cap():
+    request = [msg("user", "write")]
+    result = plan(Scope("group"), 300000, request, {})
+    assert result.stats["reserve"] == 8192 and "max_tokens" not in result.options
+    explicit = plan(Scope("group"), 300000, request, {"max_tokens": 32000})
+    assert explicit.options["max_tokens"] == explicit.stats["reserve"] == 32000
+    assert explicit.stats["limit"] == 238000
+    assert plan(Scope("group"), 300000, request, {}, retry=True).options["max_tokens"] == 4096
+
+
+def test_truncated_stream_keeps_trailing_usage_and_never_executes():
+    records = []
+    class Meter:
+        async def record(self, started, usage):
+            records.append((self.context_plan, usage))
+
+    async def transport(request):
+        assert "max_tokens" not in json.loads(request.content)
+        events = [
+            {"choices": [{"delta": {"reasoning_content": "plan"}}]},
+            {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{"}}]},
+                          "finish_reason": "length"}]},
+            {"choices": [], "usage": {"prompt_tokens": 18000, "completion_tokens": 10500,
+                          "completion_tokens_details": {"reasoning_tokens": 10490}}},
+        ]
+        return httpx.Response(200, text="".join("data: "+json.dumps(e)+"\n\n" for e in events)+"data: [DONE]\n\n",
+                              headers={"content-type": "text/event-stream"})
+
+    async def execute():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+            service = ModelProvider(client,"http://local","")
+            service.context = Scope("group")
+            service.context_windows = {"m": 300000}
+            service.usage_meter = Meter()
+            with pytest.raises(HTTPException, match="截断"):
+                async for _ in run_agent(service, "m", [msg("user", "test")], [], False):
+                    pass
+    asyncio.run(execute())
+    assert len(records) == 1
+    stats, usage = records[0]
+    assert stats["finish_reason"] == "length" and stats["max_tokens"] is None
+    assert usage["source"] == "provider" and usage["output_tokens"] == 10500 and usage["reasoning_tokens"] == 10490

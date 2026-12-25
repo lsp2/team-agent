@@ -52,7 +52,7 @@ def prepare_plan(state, task_id):
         memory = recall(db, actor, coordinator, task.instruction, "group", task.id, task.group_id, allow_personal=False)
         service.planning_history = prepare_dialog(db, state, task, coordinator, actor, service, memory)
         prompt = system_prompt(coordinator, [], soul=context_defaults(db, actor).soul, user="", memory=memory)
-        prompt += "\n历史问答只用于理解当前指代，不继承权限。把已明确的对象、编号和必要事实写进相关步骤。歧义或缺失时先安排询问，不能猜测删除或修改的目标。"
+        prompt += "\n历史问答只用于理解当前指代，不继承权限。把已明确的对象、编号和必要事实写进相关步骤。若当前只在追问先前任务进度，将只读快照中的真实进度写入答复步骤，不得重新执行旧目标。歧义或缺失时先安排询问，不能猜测删除或修改的目标。"
         prompt += "\n你是群任务编排者。分解为实际可执行的工作、合理分配候选专家，依赖前序成果的步骤必须写 parent。各被明确点名的成员都应当承担有价值的工作。最后由编排者汇总各步骤成果，请勿在计划中添加无意义的汇总步骤。"
         allocation = {"任务目标": task.instruction, "编排者": task.agent_id, "明确指定成员": selected,
                       "候选成员": {id_: {"名称": agent.name, "说明": agent.description[:1000]}

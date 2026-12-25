@@ -281,13 +281,26 @@ async def bounded_deltas(service, model, messages, options, attempt):
         emitted = False
         try:
             async with aclosing(model_deltas(service, model, request.messages, request.options)) as deltas:
+                truncated = False
                 async for delta, finish in deltas:
                     emitted = True
+                    if finish and request.stats and not truncated:
+                        request.stats["finish_reason"] = finish if finish in (
+                            "stop", "length", "max_tokens", "tool_calls", "content_filter") else "other"
+                    if truncated:
+                        # Some providers send usage in a separate SSE event after the final choice.
+                        if delta.get("context_usage"):
+                            yield {"context_usage": delta["context_usage"]}, ""
+                        continue
                     if finish in ("length", "max_tokens"):
-                        if delta.get("content"):
-                            yield {"content": delta["content"]}, ""
-                        raise OutputLimit()
+                        truncated = True
+                        safe = {key: delta[key] for key in ("content", "context_usage") if delta.get(key)}
+                        if safe:
+                            yield safe, ""
+                        continue
                     yield delta, finish
+                if truncated:
+                    raise OutputLimit()
             return
         except UpstreamLimit:
             if emitted or retry or not getattr(service, "context", None) or request.stats.get("mode") == "shadow":
