@@ -1,13 +1,13 @@
 """Group resources and durable group-agent tasks."""
 from copy import deepcopy
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, ConfigDict, StringConstraints
-from sqlalchemy import DateTime, ForeignKey, Index, JSON, String, Text, delete, func, select, update
+from sqlalchemy import DateTime, ForeignKey, Index, JSON, String, Text, delete, func, select
 from sqlalchemy.orm import Mapped, mapped_column, load_only, defer
 
 from app.db import Base
@@ -16,6 +16,7 @@ from app.agents_domain.routes import _bound_model, _db
 from app.identity import Principal, require
 from app.identity.models import Department
 from app.identity.audit import record
+from .events import publish
 from .models import Message, SharedSkill
 from app.knowledge.models import Library, LibraryGrant
 from app.knowledge.agent_bindings import prune_knowledge_bindings, selectable_libraries
@@ -398,7 +399,78 @@ def remove_skill(group_id: str, skill_id: str, request: Request, actor: Actor):
         db.delete(row)
 
 
-def enqueue(db, actor, message, ids, run_input=None, digest=None):
+QUESTION_WAIT = timedelta(minutes=15)
+QUESTION_STATES = ("awaiting_reply", "timed_out")
+ACTIVE_STATES = ("pending", "queued", "running", "waiting", "waiting_child", "awaiting_reply")
+
+
+def question_action(task, actor):
+    inputs = task.run_input or {}
+    if task.initiator == actor.user_id and task.status in QUESTION_STATES and inputs.get("question"):
+        return {"task_id": task.id, "message_id": inputs.get("question_message_id", task.message_id),
+                "agent_id": task.agent_id, "agent_name": task.agent_name, "timed_out": task.status == "timed_out"}
+
+
+def notify_question(db, task):
+    mid = (task.run_input or {}).get("question_message_id")
+    if mid:
+        publish(db, task.tenant_id, "question", conversation_id="group:" + task.group_id, message_id=mid)
+
+
+def lock_task_tree(db, root_id):
+    # All tree mutations lock the coordinator first, then children in stable order.
+    db.scalar(select(GroupTask.id).where(GroupTask.id == root_id).with_for_update())
+    return db.scalars(select(GroupTask).where(GroupTask.root_id == root_id)
+        .order_by(GroupTask.id)
+        .with_for_update().execution_options(populate_existing=True)).all()
+
+
+def resume_question(db, actor, group_id, task_id, question_id, agent_id, instruction, message_id, run_input, digest):
+    from .group_planning import connection_inputs
+    root_id = db.scalar(visible_tasks(db, actor, group_id).where(
+        GroupTask.id == task_id, GroupTask.initiator == actor.user_id,
+        GroupTask.agent_id == agent_id).with_only_columns(GroupTask.root_id))
+    tree = lock_task_tree(db, root_id) if root_id else []
+    task = next((row for row in tree if row.id == task_id), None)
+    action = question_action(task, actor) if task else None
+    if not action or action["message_id"] != question_id:
+        raise HTTPException(409, "该问题已失效或不属于当前用户")
+    if task.status == "timed_out":
+        if any(row.status == "running" for row in tree):
+            raise HTTPException(409, "请等待并行步骤完成后再恢复协作")
+        check_capacity(db, actor)
+    for row in tree:
+        if row.status == "running" or row.status not in (*ACTIVE_STATES, "timed_out"):
+            continue
+        inputs = dict(row.run_input or {})
+        if row.status == "timed_out":
+            row.status = inputs.pop("paused_status", "awaiting_reply")
+            row.finished_at, row.error = None, None
+            if row.status == "awaiting_reply":
+                row.lease_until = now() + QUESTION_WAIT
+                notify_question(db, row)
+        for key in connection_inputs(inputs):
+            inputs.pop(key)
+        row.run_input = {**inputs,
+                         **connection_inputs(run_input), "resumed_at_message": message_id}
+        row.authorization_digest = digest
+    notify_question(db, task)
+    inputs = dict(task.run_input)
+    inputs.pop("question_message_id", None)
+    inputs["replies"] = [*inputs.get("replies", []), {"question": inputs.pop("question"),
+                         "answer": instruction, "message_id": message_id}]
+    task.run_input = inputs
+    task.status, task.error, task.lease_until, task.finished_at = "queued", None, None, None
+
+
+def check_capacity(db, actor):
+    queued = db.scalar(select(func.count()).select_from(GroupTask).where(GroupTask.tenant_id == actor.tenant_id,
+        GroupTask.initiator == actor.user_id, GroupTask.parent_id.is_(None), GroupTask.status.in_(("queued", "running", "waiting", "waiting_child", "awaiting_reply"))))
+    if queued >= 8:
+        raise HTTPException(429, "待执行群任务过多")
+
+
+def enqueue(db, actor, message, ids, run_input=None, digest=None, *, reply_task_id=None, reply_to=None):
     if not ids:
         return
     if not message.conversation_id.startswith("group:") or not message.text.strip():
@@ -410,29 +482,10 @@ def enqueue(db, actor, message, ids, run_input=None, digest=None):
     instruction = message.text
     selected = list(dict.fromkeys(ids))
     message.text = " ".join("@" + rows[id_].name for id_ in selected) + " " + instruction
-    from .membership import group_cutoffs
-    cutoff = group_cutoffs(db, actor, [group_id])[group_id]
-    waiting = db.scalars(select(GroupTask).join(Message, Message.id == GroupTask.message_id).where(
-        GroupTask.tenant_id == actor.tenant_id, GroupTask.group_id == group_id,
-        GroupTask.initiator == actor.user_id, GroupTask.agent_id.in_(selected),
-        GroupTask.status.in_(("awaiting_reply", "timed_out")), Message.created_at >= cutoff
-    ).order_by(GroupTask.created_at.desc()).with_for_update(of=GroupTask)).all()
-    for task in waiting:
-        if task.agent_id not in selected:
-            continue
-        inputs = dict(task.run_input or {})
-        inputs["replies"] = [*inputs.get("replies", []), {"question": inputs.pop("question", None), "answer": instruction, "message_id": message.id}]
-        from .group_planning import connection_inputs
-        inputs = {**{key: value for key, value in inputs.items() if key not in connection_inputs(inputs)}, **connection_inputs(run_input)}
-        task.run_input, task.authorization_digest = inputs, digest
-        task.status, task.error, task.lease_until = "queued", None, None
-        selected.remove(task.agent_id)
-    if not selected:
-        return
-    queued = db.scalar(select(func.count()).select_from(GroupTask).where(GroupTask.tenant_id == actor.tenant_id,
-        GroupTask.initiator == actor.user_id, GroupTask.parent_id.is_(None), GroupTask.status.in_(("queued", "running", "waiting", "waiting_child", "awaiting_reply"))))
-    if queued >= 8:
-        raise HTTPException(429, "待执行群任务过多")
+    if reply_task_id:
+        return resume_question(db, actor, group_id, reply_task_id, reply_to, selected[0],
+                               instruction, message.id, run_input, digest)
+    check_capacity(db, actor)
     root_id = uuid4().hex
     coordinator = rows[selected[0]]
     inputs = {**(run_input or {}), "selected_agents": selected,
@@ -452,7 +505,7 @@ def task_view(row, actor, department, *, detail=False):
     result["waiting_until"] = row.lease_until if row.status == "awaiting_reply" else None
     result["can_stop"] = row.initiator == actor.user_id or actor.user_id == department.manager_user_id or actor.allows("platform.write")
     if detail:
-        result.update(answer=row.answer, trace=row.trace)
+        result.update(answer=row.answer, trace=row.trace, reply=question_action(row, actor))
     return result
 
 
@@ -463,7 +516,7 @@ def visible_tasks(db, actor, group_id):
         GroupTask.tenant_id == actor.tenant_id, GroupTask.group_id == group_id, Message.created_at >= cutoff)
 
 
-FINISHED_GROUP_TASKS = ("completed", "failed", "stopped")
+FINISHED_GROUP_TASKS = ("completed", "failed", "stopped", "timed_out")
 
 
 def task_summary_query(db, actor, group_id):
@@ -537,14 +590,20 @@ def task_detail(group_id: str, task_id: str, request: Request, actor: Actor, inc
 
 
 @router.post("/{group_id}/tasks/{task_id}/stop", status_code=204)
-def stop_task(group_id: str, task_id: str, request: Request, actor: Actor):
+def stop_task(group_id: str, task_id: str, request: Request, actor: Actor, question_id: int | None = None):
     with _db(request).session() as db, db.begin():
         department = group(db, actor, group_id)
-        row = db.scalar(visible_tasks(db, actor, group_id).where(GroupTask.id == task_id).with_for_update(of=GroupTask))
+        root_id = db.scalar(visible_tasks(db, actor, group_id).where(GroupTask.id == task_id).with_only_columns(GroupTask.root_id))
+        tree = lock_task_tree(db, root_id) if root_id else []
+        row = next((item for item in tree if item.id == task_id), None)
         if not row or not (row.initiator == actor.user_id or department.manager_user_id == actor.user_id or actor.allows("platform.write")):
             raise HTTPException(403, "无权停止该任务")
-        db.execute(update(GroupTask).where(GroupTask.root_id == row.root_id, GroupTask.status.in_(("pending", "queued", "running", "waiting", "waiting_child", "awaiting_reply", "timed_out")))
-                   .values(status="stopped", finished_at=now(), lease_until=None))
+        if question_id is not None and (question_action(row, actor) or {}).get("message_id") != question_id:
+            raise HTTPException(409, "该问题已失效")
+        for item in tree:
+            if item.status in (*ACTIVE_STATES, "timed_out"):
+                notify_question(db, item)
+                item.status, item.finished_at, item.lease_until = "stopped", now(), None
 
 
 @router.get("/{group_id}/files")

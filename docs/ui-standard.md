@@ -188,3 +188,7 @@
 - 验证现有深链接、弹层 Escape 关闭、配置分页、表格列头及单元格、文件切换、错误重试和浏览器刷新。列表操作还需覆盖逐行编辑、取消删除、确认删除、列表更新与 Sonner 提示。
 - 在工程根目录用 node frontend/tests/workspace.browser.cjs <入口URL> 运行 Chromium 109 回归。脚本使用 puppeteer-core 19 与 @sparticuz/chromium 109。NODE_PATH 可指定独立测试工具目录。为 `WORKSPACE_UI_TENANT`、`WORKSPACE_UI_USERNAME`、`WORKSPACE_UI_PASSWORD` 提供专用测试租户及所有者账号，租户 ID 使用 `ui-check-<十六进制标识>`。回归包含创建与删除测试对象，用完后清理专用测试数据。
 - 发布须通过前端类型检查、锁文件构建、真实浏览器回归和同源资源检查，并更新前端镜像、Compose 和离线校验文件。Windows 7 真机用于最终补丁版本和字体效果验收。
+
+### 智能群聊的任务答复
+
+提问沿用 Message 正文，在正文下方使用紧凑的 outline / ghost 小按钮。仅发起人可回复，复用当前会话输入框和可取消的 secondary 标签，普通 @ 保持新任务语义。结束任务需用 AlertDialog 确认范围。超时任务进入已结束列表，保留显式恢复入口。正文增量更新复用原消息，不插入独立加载气泡，不抢走向上浏览时的滚动位置。

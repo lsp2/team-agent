@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { MessengerFilePreview } from './file-preview-dialog'
 import { Button } from '@/components/ui/button'
+import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@/components/ui/alert-dialog'
 import { Card, CardContent, CardFooter, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { Input } from '@/components/ui/input'
@@ -23,7 +24,7 @@ import { ChatMessageAction } from '@/features/chat/message-actions'
 import { formatTableDate } from '@/lib/table-date'
 import { GroupMembers, ResourceIcon, SaveFileDialog, SharePicker, UserPicker } from './dialogs'
 import { GroupSkillManagement, GroupAgentPicker, GroupTasks, GroupFiles, useGroupAgents } from './group-agents'
-import { messengerApi, type ChatMessage, type MessagePage, type Conversation, type ConversationList, type ResourceKind, type ShareSelection } from './api'
+import { messengerApi, type ChatMessage, type GroupQuestion, type MessagePage, type Conversation, type ConversationList, type ResourceKind, type ShareSelection } from './api'
 
 type Props = {
   scope: string
@@ -67,6 +68,19 @@ function liveRefresh(client: QueryClient) {
   return { refresh, stop: () => { stopped = true } }
 }
 
+function mergeMessage(page: MessagePage | undefined, row: ChatMessage) {
+  if (!page) return page
+  const index = page.items.findIndex(item => item.id === row.id)
+  const items = [...page.items]
+  if (index === -1) {
+    items.push(row)
+    if (items.length > 1 && items[items.length - 2].id > row.id) items.sort((a, b) => a.id - b.id)
+  } else {
+    items[index] = row
+  }
+  return { ...page, items }
+}
+
 async function refreshMessages(conversationId: string, previous?: MessagePage): Promise<MessagePage> {
   let page = await messengerApi.messages(conversationId)
   const lastSeen = previous?.items[previous.items.length - 1]?.id
@@ -92,13 +106,28 @@ export function Messenger(props: Props) {
     const { refresh, stop } = liveRefresh(client)
     source.onmessage = event => {
       try {
-        const update: { kind: string; conversation_id?: string } = JSON.parse(event.data)
+        const update: { kind: string; conversation_id?: string; message?: ChatMessage } = JSON.parse(event.data)
         if (update.kind === 'disconnected') { setLive(false); return }
         if (update.kind === 'ready') setLive(true)
-        void refresh(['messenger', 'conversations', props.scope])
-        if (['ready', 'resync', 'membership', 'message'].includes(update.kind)) {
-          void refresh(['messenger', 'messages', props.scope, ...(update.conversation_id ? [update.conversation_id] : [])])
+        const id = update.conversation_id
+        const row = update.message
+        const listKey = ['messenger', 'conversations', props.scope]
+        const messageKey = ['messenger', 'messages', props.scope, ...(id ? [id] : [])]
+        if (id && row) {
+          // Never put group content in a cache belonging to a previous membership.
+          const conversation = client.getQueryData<ConversationList>(listKey)?.items.find(item => item.id === id)
+          if (conversation) {
+            const key = [...messageKey, conversation.joined_at ?? 'direct']
+            const state = client.getQueryState<MessagePage>(key)
+            if (state?.data) client.setQueryData<MessagePage>(key, page => mergeMessage(page, row))
+            if (state?.fetchStatus === 'fetching') void refresh(key)
+          }
+          if (update.kind === 'question') void client.invalidateQueries({ queryKey: ['messenger-group', id, 'task'] })
+          if (update.kind === 'progress' || update.kind === 'question') return
+        } else if (['ready', 'resync', 'membership', 'message'].includes(update.kind)) {
+          void refresh(messageKey)
         }
+        void refresh(listKey)
         if (['membership', 'ready', 'resync'].includes(update.kind)) {
           void refresh(['messenger', 'members', props.scope, ...(update.conversation_id ? [update.conversation_id] : [])])
         }
@@ -202,6 +231,8 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
   const [showMembers, setShowMembers] = useState(false)
   const [sharing, setSharing] = useState(false)
   const [groupPanel, setGroupPanel] = useState<'agents' | 'tasks' | 'files' | null>(null)
+  const [reply, setReply] = useState<GroupQuestion | null>(null)
+  const [ending, setEnding] = useState<GroupQuestion | null>(null)
   const [selectedAgents, setSelectedAgents] = useState<string[]>([])
   const [pickerOpen, setPickerOpen] = useState(false)
   const [mention, setMention] = useState<{ start: number; end: number; query: string } | null>(null)
@@ -215,7 +246,7 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
 
   function handleTextChange(value: string, cursor: number) {
     setText(value)
-    if (conversation.kind !== 'group') return
+    if (conversation.kind !== 'group' || reply) return
     if (value[cursor - 1] === '@' && value.length > text.length) {
       setMention({ start: cursor - 1, end: cursor, query: '' })
       setPickerOpen(true)
@@ -300,7 +331,7 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
     } else if (latest && followLatest.current) {
       viewport.scrollTop = viewport.scrollHeight
     }
-  }, [latest, history.length])
+  }, [latest, history.length, items[items.length - 1]?.text])
 
   const { mutate: markRead } = useMutation({
     mutationFn: (messageId: number) => messengerApi.read(conversation.id, messageId),
@@ -358,15 +389,35 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
     if (nextBefore && viewport && viewport.scrollHeight <= viewport.clientHeight + 1) void loadOlder()
   }, [nextBefore, items.length])
 
+  function beginReply(question: GroupQuestion) {
+    setGroupPanel(null)
+    closePicker()
+    setSelectedAgents([])
+    setReply(question)
+    requestAnimationFrame(() => textareaRef.current?.focus())
+  }
+
+  const endQuestion = useMutation({
+    mutationFn: (question: GroupQuestion) => messengerApi.endQuestion(conversation.id, question),
+    onSuccess: (_, question) => {
+      if (reply?.message_id === question.message_id) setReply(null)
+      void client.invalidateQueries({ queryKey: ['messenger-group', conversation.id] })
+      void client.invalidateQueries({ queryKey })
+    },
+    onError: error => toast.error(error.message),
+  })
+
   const send = useMutation({
     mutationFn: async (share?: ShareSelection) => {
-      const shareKey = (share ? share.kind + ':' + share.resource_id : '') + ':' + selectedAgents.join(',')
+      const targets = reply ? [reply.agent_id] : selectedAgents
+      const shareKey = JSON.stringify([share, targets, reply?.task_id, reply?.message_id])
       if (!pendingRequest.current || pendingRequest.current.text !== text || pendingRequest.current.shareKey !== shareKey) {
         pendingRequest.current = { id: createRequestId(), text, shareKey }
       }
-      const use = selectedAgents.length > 0 && !!text.trim()
+      const use = targets.length > 0 && !!text.trim()
       const privateCatalog = use && dataClientId ? await readPrivateDataCatalog(client).catch(() => undefined) : undefined
-      return messengerApi.send(conversation.id, { client_id: pendingRequest.current.id, text, share, agent_ids: use ? selectedAgents : [],
+      return messengerApi.send(conversation.id, { client_id: pendingRequest.current.id, text, share, agent_ids: use ? targets : [],
+        reply_task_id: reply?.task_id, reply_to: reply?.message_id,
         browser_client_id: use ? browserClientId : undefined,
         data_client_id: use ? dataClientId : undefined,
         local_file_client_id: use ? localFileClientId : undefined,
@@ -380,10 +431,11 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
       pendingRequest.current = null
       followLatest.current = true
       setSharing(false)
+      setReply(null)
       setSelectedAgents([])
       closePicker()
-      setHistory(previous => [...previous, row])
-      void client.invalidateQueries({ queryKey, exact: true }, { cancelRefetch: false })
+      client.setQueryData<MessagePage>(queryKey, page => mergeMessage(page, row))
+      if (!live || reply || !messages.data) void client.invalidateQueries({ queryKey, exact: true }, { cancelRefetch: false })
       void client.invalidateQueries({ queryKey: ['messenger', 'conversations', scope] }, { cancelRefetch: false })
     },
     onError: error => toast.error(error.message),
@@ -450,9 +502,9 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
             {showMessageTime(row, items[index - 1]) && <time dateTime={row.created_at} className='my-2 block text-center text-xs text-muted-foreground'>
               {messageTimeLabel(row.created_at)}
             </time>}
-            <ChatMessageRow row={row} mine={row.sender_id === userId} showSender={conversation.kind === 'group'}
+            <ChatMessageRow row={row} onReply={beginReply} onEnd={setEnding} mine={row.sender_id === userId} showSender={conversation.kind === 'group'}
               canSave={row.share?.kind === 'file' ? canReadFiles && canWriteFiles : canReadAgents && canWriteAgents}
-              busy={save.isPending} recentlySaved={recentlySaved.has(row.id)} onPreview={() => setPreviewFile(row)} onSave={() => {
+              busy={save.isPending || send.isPending || endQuestion.isPending} recentlySaved={recentlySaved.has(row.id)} onPreview={() => setPreviewFile(row)} onSave={() => {
                 if (row.share?.kind === 'file') setSavingFile(row)
                 else save.mutate({ message: row })
               }} />
@@ -480,8 +532,13 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
           }} />
         <InputGroupAddon align='block-end' className='justify-between px-1.5 pt-0.5 pb-1.5'>
           <div className='flex min-w-0 items-center gap-1'>
-          <InputGroupButton variant='ghost' size='icon-sm' title='分享资源' aria-label='分享资源' disabled={!canSend || !kinds.length || send.isPending}
+          <InputGroupButton variant='ghost' size='icon-sm' title='分享资源' aria-label='分享资源' disabled={!canSend || !kinds.length || send.isPending || !!reply}
             onClick={() => setSharing(true)}><Share2 /></InputGroupButton>
+          {reply && <Badge variant='secondary' asChild>
+            <button type='button' title='取消回复' disabled={send.isPending} onClick={() => setReply(null)}>
+              <span className='truncate'>回复 @{reply.agent_name}</span> ×
+            </button>
+          </Badge>}
           {selectedAgents.length > 0 && <div className='flex min-w-0 flex-wrap gap-1'>{selectedAgents.map(id => <Badge key={id} variant='secondary' asChild><button type='button' title='取消选择' onClick={() => setSelectedAgents(ids => ids.filter(value => value !== id))}>@{groupAgents.data?.items.find(a => a.id === id)?.name ?? id}</button></Badge>)}</div>}
           </div>
           <InputGroupButton variant='default' size='sm' disabled={!canSend || !text.trim() || send.isPending} onClick={() => send.mutate(undefined)}><Send />发送</InputGroupButton>
@@ -491,7 +548,19 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
     </div>
     {previewFile?.share && <MessengerFilePreview source={{name: previewFile.share.name, size: previewFile.share.size ?? 0, url: messengerApi.fileUrl(previewFile.id)}} close={() => setPreviewFile(null)} />}
     {groupPanel === 'agents' && <GroupSkillManagement groupId={conversation.id} scope={scope} close={() => setGroupPanel(null)} />}
-    {groupPanel === 'tasks' && <GroupTasks groupId={conversation.id} close={() => setGroupPanel(null)} />}
+    <AlertDialog open={!!ending} onOpenChange={open => { if (!open) setEnding(null) }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>结束本次任务？</AlertDialogTitle>
+          <AlertDialogDescription>这会停止本次协作中所有未完成的步骤，已完成的操作和文件将保留。</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>取消</AlertDialogCancel>
+          <AlertDialogAction onClick={() => ending && endQuestion.mutate(ending)}>结束任务</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    {groupPanel === 'tasks' && <GroupTasks onReply={beginReply} groupId={conversation.id} close={() => setGroupPanel(null)} />}
     {groupPanel === 'files' && <GroupFiles groupId={conversation.id} scope={scope} canReadFiles={canReadFiles} canWriteFiles={canWriteFiles} close={() => setGroupPanel(null)} />}
     {showMembers && <GroupMembers scope={scope} conversationId={conversation.id} userId={userId}
       close={() => setShowMembers(false)} onDirect={id => { void onDirect(id) }} />}
@@ -536,7 +605,8 @@ function messageTimeLabel(value: string) {
   return formatted
 }
 
-function ChatMessageRow({ row, mine, showSender, canSave, busy, recentlySaved, onPreview, onSave }: {
+function ChatMessageRow({ row, onReply, onEnd, mine, showSender, canSave, busy, recentlySaved, onPreview, onSave }: {
+  onReply: (question: GroupQuestion) => void; onEnd: (question: GroupQuestion) => void
   row: ChatMessage; mine: boolean; showSender: boolean; canSave: boolean; busy: boolean; recentlySaved: boolean; onPreview: () => void; onSave: () => void
 }) {
   const share = row.share
@@ -548,6 +618,12 @@ function ChatMessageRow({ row, mine, showSender, canSave, busy, recentlySaved, o
     <MessageContent>
       {showSender && <MessageHeader className='gap-1 px-0'>{row.sender_name}{row.sender_is_agent && <Badge variant='outline'>智能体</Badge>}</MessageHeader>}
       {row.text && <div data-slot='message-bubble' className={'w-fit max-w-[90%] whitespace-pre-wrap break-words rounded-lg px-3 py-2 text-sm ' + (mine ? 'bg-primary text-primary-foreground' : 'bg-muted')}>{row.text}</div>}
+      {row.question && <div className='flex items-center gap-1'>
+        <Button size='xs' variant='outline' disabled={busy} onClick={() => row.question && onReply(row.question)}>
+          {row.question.timed_out ? '回复并恢复' : '回复'}
+        </Button>
+        <Button size='xs' variant='ghost' disabled={busy} onClick={() => row.question && onEnd(row.question)}>结束任务</Button>
+      </div>}
       {share && <Card className={'w-64 max-w-full gap-2 py-3' + (share.kind === 'file' ? ' cursor-pointer' : '')} onClick={share.kind === 'file' ? onPreview : undefined}>
         <CardHeader className='flex flex-row items-start gap-2 px-3'>
           <Icon className='mt-0.5 size-5 shrink-0 text-muted-foreground' />

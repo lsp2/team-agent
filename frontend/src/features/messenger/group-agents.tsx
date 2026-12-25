@@ -1,3 +1,4 @@
+import type { GroupQuestion } from './api'
 import { Fragment, lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { Bot, Ellipsis, Folder, FolderPlus, Inbox, Plus } from 'lucide-react'
@@ -57,7 +58,7 @@ type TaskSummary = {
   id: string; phase?: string; parent_id?: string | null; root_id: string; agent_id: string; agent_name: string; initiator_name: string
   title: string; status: string; created_at: string; started_at?: string | null; finished_at?: string | null; can_stop: boolean
 }
-type Task = TaskSummary & { instruction: string; question?: string; waiting_until?: string; collaboration?: CollaborationNode[]; answer?: string; error?: string; trace?: RunStep[] }
+type Task = TaskSummary & { instruction: string; reply?: GroupQuestion; question?: string; waiting_until?: string; collaboration?: CollaborationNode[]; answer?: string; error?: string; trace?: RunStep[] }
 type AgentTasks = { id: string; name: string; tasks: TaskSummary[] }
 type TaskHistory = { items: TaskSummary[]; next_offset: number | null }
 
@@ -316,7 +317,7 @@ export function GroupSkillManagement({ groupId, scope, close }: { groupId: strin
 const statuses: Record<string, string> = {
   pending: '待执行', queued: '等待执行', running: '执行中', waiting: '等待协作', waiting_child: '等待子智能体', awaiting_reply: '等待答复', timed_out: '等待超时', completed: '已完成', failed: '失败', stopped: '已停止',
 }
-const terminal = new Set(['completed', 'failed', 'stopped'])
+const terminal = new Set(['completed', 'failed', 'stopped', 'timed_out'])
 function taskStatus(task: { status: string; phase?: string }) {
   if (task.status === 'running' && task.phase === 'planning') return '规划中'
   if (task.status === 'running' && task.phase === 'synthesis') return '汇总中'
@@ -463,7 +464,8 @@ function AgentTaskQueue({ groupId, agents, selected, choose }: {
   </Accordion>
 }
 
-function GroupTaskDetails({ task, choose, stop, stopping }: {
+function GroupTaskDetails({ task, choose, stop, stopping, onReply }: {
+  onReply: (question: GroupQuestion) => void
   task: Task; choose: (id: string) => void; stop: (id: string) => void; stopping: boolean
 }) {
   const rows = task.collaboration ?? []
@@ -471,9 +473,9 @@ function GroupTaskDetails({ task, choose, stop, stopping }: {
   const work = rows.filter(row => row.id !== task.root_id)
   const completed = work.filter(row => row.status === 'completed').length
   const failed = work.filter(row => row.status === 'failed' || row.status === 'stopped').length
-  const finish = work.filter(row => terminal.has(row.status)).length
-  const percent = work.length ? Math.round(finish / work.length * 100) : terminal.has(task.status) ? 100 : 0
-  const canStop = task.can_stop && (!terminal.has(task.status) || rows.some(row => !terminal.has(row.status)))
+  const finish = completed + failed
+  const percent = work.length ? Math.round(finish / work.length * 100) : terminal.has(task.status) && task.status !== 'timed_out' ? 100 : 0
+  const canStop = task.can_stop && (task.status === 'timed_out' || !terminal.has(task.status) || rows.some(row => !terminal.has(row.status)))
   return <div className='space-y-4'>
     <div className='flex items-start justify-between gap-2'>
       <div className='min-w-0 space-y-1'>
@@ -502,10 +504,11 @@ function GroupTaskDetails({ task, choose, stop, stopping }: {
         </AccordionItem>
       </Accordion>
     </>}
-    {task.question && <div className='space-y-1 text-sm'>
+    {task.question && ['awaiting_reply', 'timed_out'].includes(task.status) && <div className='space-y-1 text-sm'>
       <Badge variant='outline'>{taskStatus(task)}</Badge>
       <p className='whitespace-pre-wrap break-words'>{task.question}</p>
-      <p className='text-muted-foreground'>发起者可再次 @{task.agent_name} 回复继续任务。{task.waiting_until ? '等待截止 ' + formatTableDate(task.waiting_until) : ''}</p>
+      {task.waiting_until && <p className='text-muted-foreground'>等待 {task.initiator_name} 答复至 {formatTableDate(task.waiting_until)}</p>}
+      {task.reply && <Button size='sm' variant='outline' onClick={() => task.reply && onReply(task.reply)}>{task.reply.timed_out ? '回复并恢复' : '回复'}</Button>}
     </div>}
     <h3 className='text-sm font-medium'>执行详情</h3>
     <RunTrace steps={task.trace ?? []} />
@@ -514,7 +517,7 @@ function GroupTaskDetails({ task, choose, stop, stopping }: {
   </div>
 }
 
-export function GroupTasks({ groupId, close }: {groupId: string; close: () => void}) {
+export function GroupTasks({ groupId, close, onReply }: {groupId: string; close: () => void; onReply: (question: GroupQuestion) => void}) {
   const client = useQueryClient()
   const [selected, setSelected] = useState<string | null>(null)
   const query = useQuery({
@@ -554,7 +557,7 @@ export function GroupTasks({ groupId, close }: {groupId: string; close: () => vo
           {selected && detail.isPending && <LoadingIndicator label='正在加载任务详情' />}
           {detail.isError && <Button variant='outline' size='sm' onClick={() => void detail.refetch()}>重新加载</Button>}
 
-          {detail.data && <GroupTaskDetails task={detail.data} choose={setSelected} stop={id => stop.mutate(id)} stopping={stop.isPending} />}
+          {detail.data && <GroupTaskDetails onReply={onReply} task={detail.data} choose={setSelected} stop={id => stop.mutate(id)} stopping={stop.isPending} />}
         </ScrollArea>
       </div>
     </DialogContent>

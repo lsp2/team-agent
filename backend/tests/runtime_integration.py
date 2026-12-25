@@ -405,10 +405,23 @@ async def main():
         )
     )["id"]
     await api("/automation/tasks/" + auto + "/operation", dict(action="run"))
-    await api(
-        "/messenger/conversations/group:" + dept + "/messages",
-        dict(client_id=str(uuid.uuid4()), text="group test", agent_ids=[bot, second]),
-    )
+    # Keep the stream open while committing a real group task from a separate connection.
+    async with asyncio.timeout(10), users[0][0].stream("GET", "/messenger/events") as stream:
+        assert stream.status_code == 200
+        events = (json.loads(line[6:]) async for line in stream.aiter_lines() if line.startswith("data: "))
+        while (await anext(events))["kind"] != "ready":
+            pass
+        sent = await api(
+            "/messenger/conversations/group:" + dept + "/messages",
+            dict(client_id=str(uuid.uuid4()), text="group test", agent_ids=[bot, second]),
+        )
+        async for event in events:
+            if event.get("message_id") == sent["id"]:
+                assert event["message"]["text"] == sent["text"]
+                assert event["conversation_id"] == "group:" + dept
+                break
+        else:
+            raise AssertionError("Missing committed group message on SSE")
 
     async def chat(c, sid):
         r = await c.post(
@@ -522,6 +535,29 @@ async def main():
     with db.connect() as con:
         assert con.scalar(text("select count(*) from runtime_permits")) == 0
     print("question parked with zero permits, answered and resumed", flush=True)
+    # Exercise the actual worker, user-specific question actions and reply transaction.
+    path = "/messenger/conversations/group:" + dept + "/messages"
+    async with asyncio.timeout(20), users[0][0].stream("GET", "/messenger/events") as stream:
+        events = (json.loads(line[6:]) async for line in stream.aiter_lines() if line.startswith("data: "))
+        while (await anext(events))["kind"] != "ready":
+            pass
+        await api(path, dict(client_id=str(uuid.uuid4()), text="QUESTION_DEMO", agent_ids=[bot]))
+        async for event in events:
+            question = event.get("message", {}).get("question")
+            if question:
+                break
+        else:
+            raise AssertionError("No group question on SSE")
+        assert question["agent_id"] == bot
+        assert (await api(path))["items"][-1]["question"] == question
+        assert not (await users[1][1](path))["items"][-1].get("question")
+        await api(path, dict(client_id=str(uuid.uuid4()), text="blue", agent_ids=[bot],
+                             reply_task_id=question["task_id"], reply_to=question["message_id"]))
+        while (task := await api(group + "/tasks/" + question["task_id"]))["status"] in ("running", "queued"):
+            await asyncio.sleep(0.1)
+        assert task["status"] == "completed", (task["status"], task["error"])
+        assert task["answer"] == "Done"
+        print("Group SSE, scoped reply and worker resume OK", flush=True)
     for c, u in users:
         await c.aclose()
     print("isolation OK, all leases returned", flush=True)

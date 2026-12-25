@@ -47,6 +47,8 @@ class SendInput(Input):
     client_id: UUID
     text: str = Field(default="", max_length=12000)
     share: ShareInput | None = None
+    reply_task_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    reply_to: int | None = Field(default=None, ge=1)
     agent_ids: list[str] = Field(default_factory=list, max_length=8)
     browser_client_id: UUID | None = None
     local_file_client_id: UUID | None = None
@@ -76,7 +78,7 @@ def message_view(row, saved=False):
         share = {"kind": row.share_kind, "name": row.share_name, "description": row.share_description,
                  "size": row.share_size, "content_type": row.share_content_type, "saved": saved}
     return {"id": row.id, "sender_id": row.sender_id, "sender_name": row.sender_name, "sender_is_agent": row.sender_is_agent,
-            "text": row.text, "created_at": row.created_at, "share": share}
+            "text": row.text, "created_at": row.created_at.isoformat(), "share": share}
 
 
 def message_scope(db, actor, conversation_id):
@@ -116,6 +118,32 @@ def conversation_metrics(db, actor, ids, cutoffs):
             for conv, (id_, unread) in results.items()}
 
 
+def message_views(db, actor, conversation_id, items, *, questions=True):
+    ids = [row.id for row in items]
+    saved = set(db.scalars(select(ShareSave.message_id).where(ShareSave.user_id == actor.user_id,
+        ShareSave.message_id.in_(ids)))) if any(row.share_kind for row in items) else set()
+    actions = {}
+    if questions and conversation_id.startswith("group:") and any(row.sender_is_agent for row in items):
+        from .group_agents import QUESTION_STATES, GroupTask, question_action, visible_tasks
+        query = visible_tasks(db, actor, conversation_id.split(":", 1)[1]).where(
+            GroupTask.initiator == actor.user_id, GroupTask.status.in_(QUESTION_STATES),
+            GroupTask.run_input["question_message_id"].as_integer().in_(ids))
+        for task in db.scalars(query):
+            actions[task.run_input["question_message_id"]] = question_action(task, actor)
+    return [{**message_view(row, row.id in saved), "question": actions.get(row.id)} for row in items]
+
+
+def event_message(database, digest, event):
+    # Notifications carry IDs only. Resolve content under current session and membership.
+    with database.session() as db:
+        actor = principal_for_digest(db, digest)
+        row = db.get(Message, event["message_id"])
+        if not row or row.tenant_id != actor.tenant_id or row.conversation_id != event["conversation_id"]:
+            return None
+        require_message_access(db, actor, row)
+        return message_views(db, actor, row.conversation_id, [row], questions=event["kind"] != "progress")[0]
+
+
 def check_event_session(database, digest):
     with database.session() as db:
         principal_for_digest(db, digest)
@@ -149,6 +177,14 @@ async def events(request: Request, actor: Actor):
                 if event is None:
                     yield ": keepalive\n\n"
                 else:
+                    if event.get("message_id"):
+                        try:
+                            row = await anyio.to_thread.run_sync(event_message, database, digest, event)
+                        except HTTPException:
+                            continue
+                        if not row:
+                            continue
+                        event = {**event, "message": row}
                     yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
 
     return StreamingResponse(stream(), media_type="text/event-stream",
@@ -261,9 +297,7 @@ def messages(conversation_id: str, request: Request, actor: Actor, before: int |
             stmt = stmt.where(Message.id < before)
         rows = db.scalars(stmt.order_by(Message.id.desc()).limit(limit + 1)).all()
         items = rows[:limit]
-        saved = set(db.scalars(select(ShareSave.message_id).where(ShareSave.user_id == actor.user_id,
-                                                                  ShareSave.message_id.in_([row.id for row in items]))))
-        return {"items": [message_view(row, row.id in saved) for row in reversed(items)],
+        return {"items": message_views(db, actor, conversation_id, items[::-1]),
                 "before": items[-1].id if len(rows) > limit else None}
 
 
@@ -282,6 +316,9 @@ def send_message(conversation_id: str, payload: SendInput, request: Request, act
     text = payload.text.strip()
     if not text and payload.share is None:
         raise HTTPException(422, "请输入消息或选择分享资源")
+    if payload.reply_task_id or payload.reply_to:
+        if not payload.reply_task_id or not payload.reply_to or len(payload.agent_ids) != 1 or payload.share:
+            raise HTTPException(422, "请指定唯一的待答复问题和智能体")
     key = None
     try:
         with _db(request).session() as db, db.begin():
@@ -307,8 +344,8 @@ def send_message(conversation_id: str, payload: SendInput, request: Request, act
                 from .group_agents import enqueue
                 enqueue(db, actor, row, payload.agent_ids, payload.model_dump(mode="json", exclude_none=True, include={
                     "browser_client_id", "local_file_client_id", "data_client_id", "custom_client_id", "private_data_catalog"}),
-                    token_digest(token_from_request(request)))
-            publish(db, actor.tenant_id, "message", conversation_id=conversation_id)
+                    token_digest(token_from_request(request)), reply_task_id=payload.reply_task_id, reply_to=payload.reply_to)
+            publish(db, actor.tenant_id, "message", conversation_id=conversation_id, message_id=row.id)
             return message_view(row)
     except Exception:
         cleanup_object(request, key)

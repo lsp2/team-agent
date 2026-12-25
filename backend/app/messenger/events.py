@@ -18,10 +18,10 @@ CHANNEL = "team_agent_messenger"
 logger = logging.getLogger(__name__)
 
 
-def publish(db, tenant_id, kind, *, conversation_id=None, users=()):
+def publish(db, tenant_id, kind, *, conversation_id=None, users=(), message_id=None):
     if db.get_bind().dialect.name != "postgresql":
         return
-    payload = {"tenant": tenant_id, "kind": kind, "conversation_id": conversation_id, "users": list(users)}
+    payload = {"tenant": tenant_id, "kind": kind, "conversation_id": conversation_id, "users": list(users), "message_id": message_id}
     # PostgreSQL delivers notifications only after the enclosing transaction commits.
     db.execute(text("SELECT pg_notify(:channel, :payload)"),
                {"channel": CHANNEL, "payload": json.dumps(payload, separators=(",", ":"))})
@@ -100,7 +100,7 @@ async def listen(database, hub, dsn):
                             recipients.update(await anyio.to_thread.run_sync(recipients_for, database, tenant_id, conversation_id))
                         elif kind == "membership" and not recipients:
                             recipients = None
-                        hub.emit({"kind": kind, "conversation_id": conversation_id}, tenant=tenant_id, recipients=recipients)
+                        hub.emit({"kind": kind, "conversation_id": conversation_id, "message_id": payload.get("message_id")}, tenant=tenant_id, recipients=recipients)
                     except (KeyError, TypeError, ValueError):
                         logger.warning("Ignored malformed messenger notification")
                     except Exception:

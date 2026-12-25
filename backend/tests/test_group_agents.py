@@ -377,10 +377,15 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         assert api.get("/api/v1/messenger/groups/" + dept_id + "/task-queue", headers=member_headers).status_code == 404
 
         # Questions are normal group messages; waiting releases the worker and late replies resume the same task.
+        seen = []
         async def fake_question(service, model, messages, attachments, tools_enabled, *args, **kwargs):
             if "用户答复" in messages[-1]["content"]:
                 assert "B" in messages[-1]["content"]
-                yield "delta", "根据答复已完成"
+                yield "delta", "根据答复"
+                partial = api.get(msg_path, headers=headers).json()["items"][-1]
+                assert partial["text"] == "根据答复"
+                seen.append(partial["id"])
+                yield "delta", "已完成"
             else:
                 yield "trace", {"id": "ask", "kind": "tool", "name": "ask_user", "title": "提问", "status": "running"}
                 await kwargs["ask_user"]([SimpleNamespace(prompt="请选择范围", options=["A", "B"], multiple=False, allow_text=True)])
@@ -393,18 +398,33 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         assert waiting["status"] == "awaiting_reply" and "请选择范围" in waiting["question"]
         assert group_worker.claim(app.state.db) is None
         page = api.get(msg_path, headers=headers).json()["items"]
-        assert any("请选择范围" in row["text"] for row in page)
+        prompt = next(row for row in page if "请选择范围" in row["text"])
+        assert prompt["text"].startswith("@" + waiting["initiator_name"])
+        assert prompt["question"]["task_id"] == question_id
+        assert not api.get(msg_path).json()["items"][-1].get("question")
+        reply = {"text": "B", "agent_ids": [expert], "reply_task_id": question_id, "reply_to": prompt["id"]}
+        assert api.post(msg_path, json={**reply, "client_id": str(uuid4())}, headers={"Authorization": headers["Authorization"]}).status_code == 409
+        assert api.post(msg_path, json={**reply, "client_id": str(uuid4()), "reply_to": prompt["id"]-1}, headers=headers).status_code == 409
         with sessions.begin() as db:
             db.get(GroupTask, question_id).lease_until = now() - UPLOAD_TTL
         group_worker.recover_waiting(app.state.db)
         assert api.get(base + "/tasks/" + question_id, headers=headers).json()["status"] == "timed_out"
-        answer = api.post(msg_path, json={"client_id": str(uuid4()), "text": "B", "agent_ids": [expert]}, headers=headers)
+        # An ordinary mention is independent even when the same agent has an expired question.
+        assert api.post(msg_path, json={"client_id": str(uuid4()), "text": "独立任务", "agent_ids": [expert]}, headers=headers).status_code == 201
+        independent = group_worker.claim(app.state.db)[0]
+        assert independent != question_id
+        group_worker.finish(app.state.db, independent, "completed")
+        answer = api.post(msg_path, json={**reply, "client_id": str(uuid4())}, headers=headers)
         assert answer.status_code == 201, answer.text
+        assert api.post(msg_path, json={**reply, "client_id": str(uuid4())}, headers=headers).status_code == 409
+        assert api.post(base + "/tasks/" + question_id + "/stop?question_id=" + str(prompt["id"]), headers=headers).status_code == 409
         assert group_worker.claim(app.state.db)[0] == question_id
         asyncio.run(group_worker.execute(app.state, question_id))
         final = api.get(base + "/tasks/" + question_id, headers=headers).json()
         assert final["status"] == "completed" and "根据答复已完成" in final["answer"]
-        assert api.get(msg_path, headers=headers).json()["items"][-1]["text"] == "根据答复已完成"
+        page = api.get(msg_path, headers=headers).json()["items"]
+        assert page[-1]["text"] == "根据答复已完成" and seen == [page[-1]["id"]]
+        assert not next(row for row in page if row["id"] == prompt["id"]).get("question")
         assert group_worker.claim(app.state.db) is None
         # A delegated member can also ask; its caller waits without occupying a worker slot.
         async def delegated_question(service, model, messages, attachments, tools_enabled, *args, **kwargs):
@@ -429,13 +449,45 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         asyncio.run(group_worker.execute(app.state, child["id"]))
         assert api.get(base + "/tasks/" + child["id"], headers=headers).json()["status"] == "awaiting_reply"
         assert group_worker.claim(app.state.db) is None
-        assert api.post(msg_path, json={"client_id": str(uuid4()), "text": "目标已确认", "agent_ids": [expert]}, headers=headers).status_code == 201
+        with sessions.begin() as db:
+            db.get(GroupTask, child["id"]).lease_until = now() - UPLOAD_TTL
+        group_worker.recover_waiting(app.state.db)
+        assert api.get(base + "/tasks/" + parent_id, headers=headers).json()["status"] == "timed_out"
+        assert all(not a["tasks"] for a in api.get(base + "/task-queue", headers=headers).json()["agents"])
+        prompt = api.get(msg_path, headers=headers).json()["items"][-1]
+        assert prompt["question"]["timed_out"]
+        assert api.post(msg_path, json={"client_id": str(uuid4()), "text": "目标已确认", "agent_ids": [expert],
+            "reply_task_id": child["id"], "reply_to": prompt["id"]}, headers=headers).status_code == 201
         assert group_worker.claim(app.state.db)[0] == child["id"]
         asyncio.run(group_worker.execute(app.state, child["id"]))
         assert group_worker.claim(app.state.db)[0] == parent_id
         asyncio.run(group_worker.execute(app.state, parent_id))
         detail = api.get(base + "/tasks/" + parent_id, headers=headers).json()
         assert detail["status"] == "completed" and "协调者汇总完成" in detail["answer"]
+        # Reproduce a legacy multi-agent plan with a completed sibling, expired question and blocked step.
+        assert api.post(msg_path, json={"client_id": str(uuid4()), "text": "协作清理", "agent_ids": [lead, expert]}, headers=headers).status_code == 201
+        root = group_worker.claim(app.state.db)[0]
+        asyncio.run(group_worker.execute(app.state, root))
+        graph = api.get(base + "/tasks/" + root, headers=headers).json()
+        nodes = {item["title"]: item["id"] for item in graph["collaboration"]}
+        with sessions.begin() as db:
+            done = db.get(GroupTask, nodes["整理提纲"])
+            done.status, done.finished_at = "completed", now()
+            old = db.get(GroupTask, nodes["专业分析"])
+            old.status = "timed_out"
+            old.run_input = {**old.run_input, "question": "是否继续"}
+            msg = group_worker.bot_message(db, old, "是否继续\n\n请再次 @专家 回复。")
+            mid = msg.id
+        group_worker.recover_waiting(app.state.db)
+        group_worker.recover_waiting(app.state.db)
+        graph = api.get(base + "/tasks/" + root, headers=headers).json()
+        assert graph["status"] == "timed_out"
+        assert {n["status"] for n in graph["collaboration"] if n["id"] != nodes["整理提纲"]} == {"timed_out"}
+        assert api.get(msg_path, headers=headers).json()["items"][-1]["question"]["message_id"] == mid
+        assert api.post(base + "/tasks/" + nodes["专业分析"] + "/stop?question_id=" + str(mid), headers=headers).status_code == 204
+        graph = api.get(base + "/tasks/" + root, headers=headers).json()
+        assert all(n["status"] == ("completed" if n["id"] == nodes["整理提纲"] else "stopped") for n in graph["collaboration"])
+        assert not api.get(msg_path, headers=headers).json()["items"][-1].get("question")
         # Switching off feedback and task sources leaves ordinary feedback usable and blocks extraction.
         from app.chat import ChatSession, ChatTurn
         from app.evolution.feedback import FeedbackInput, queue_feedback
