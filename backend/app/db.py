@@ -66,6 +66,10 @@ class Database:
                     connection.exec_driver_sql("SELECT pg_advisory_xact_lock(7305173)")
                 new_group_memberships = not inspect(connection).has_table("messenger_group_memberships")
                 Base.metadata.create_all(connection)
+                if inspect(connection).has_table("model_usage_events") and not any(
+                    c["name"] == "context_plan" for c in inspect(connection).get_columns("model_usage_events")
+                ):
+                    connection.exec_driver_sql("ALTER TABLE model_usage_events ADD COLUMN context_plan JSON")
                 if inspect(connection).has_table("messenger_messages"):
                     if "sender_is_agent" not in {column["name"] for column in inspect(connection).get_columns("messenger_messages")}:
                         connection.exec_driver_sql("ALTER TABLE messenger_messages ADD COLUMN sender_is_agent BOOLEAN NOT NULL DEFAULT false")

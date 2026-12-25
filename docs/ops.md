@@ -106,6 +106,25 @@ docker compose logs --tail 50 api chat-worker
 
 API 和 Worker 必须访问同一 PostgreSQL 与 MinIO，并使用同一套解密密钥和本地连接器配置。高并发验收应混合测试对话、自动化和 512 MiB 上传，记录排队耗时、执行耗时、完成率及数据库连接占用。当前未给出压测容量上限。
 
+### 上下文预算
+
+API 和 Worker 使用同版后端，升级时更新 Compose 和后端镜像。保留原数据库和卷，先让 API 完成启动迁移，再启动 Worker。新增的 `messenger_task_messages` 记录任务与消息的关系，`model_usage_events.context_plan` 为可空 JSON 列。旧消息没有可靠关联，不回填。无需新增服务或下载分词模型。
+
+Worker 的 `AGENT_CONTEXT_MODE` 默认值为 `enforce`。设为 `shadow` 并重启 Worker 可仅记录预算计划，不按计划裁剪模型输入或追加超窗重试。两种模式均保留任务隔离、权限复核与输出截断保护。切换模式不会重放任务。
+
+在供应商管理中为模型填写真实上下文窗口。未填时暂按 8,192 估算，标记 provisional。默认预留 15% 输出，至多 8,192，另留 10% 估算余量。若必要输入已超限，请减少附件、工具或切换大窗口模型，不要重复提交写入操作。
+
+在 PostgreSQL 查看最近请求的预算，估算单位为 Token。shadow 的 input 为拟发送值。旧记录、其他类型请求可能没有计划。发送前已被拒绝的输入不计为模型请求。
+
+```sql
+SELECT requested_at, context_plan->>'source' AS source, context_plan->>'mode' AS mode,
+       context_plan->>'window' AS capacity, context_plan->>'original' AS before_pack,
+       context_plan->>'input' AS planned, context_plan->>'limit' AS input_limit,
+       context_plan->>'retry' AS retried, input_tokens, estimated
+FROM model_usage_events WHERE context_plan->>'source' IS NOT NULL
+ORDER BY requested_at DESC LIMIT 20;
+```
+
 ## 离线部署
 
 把 deploy 目录完整复制到目标主机。在目标主机进入该目录，执行 `bash start.sh` 校验归档、导入镜像和启动。参见[离线部署步骤](../deploy/README.md#2-导入并启动)。Compose 使用随包镜像，首次部署无需访问外部仓库。

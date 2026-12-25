@@ -57,6 +57,7 @@ services:
     stop_grace_period: 30s
     environment:
       <<: *backend-env
+      AGENT_CONTEXT_MODE: ${AGENT_CONTEXT_MODE:-enforce}
       CHAT_PROCESS_ROLE: worker
       CHAT_WORKER_SLOTS: ${CHAT_WORKER_SLOTS:-4}
     networks: [default, skill-sandbox]

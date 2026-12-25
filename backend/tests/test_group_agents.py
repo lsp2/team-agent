@@ -322,6 +322,8 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         monkeypatch.setattr(group_planning, "ask_model", fake_plan)
 
         async def fake_step(service, model, messages, attachments, tools_enabled, *args, **kwargs):
+            assert "最近群聊消息" not in str(messages)
+            assert not service.context.history
             prompt = messages[-1]["content"]
             if "前置步骤实际成果" in prompt:
                 assert "专家分析成果" in prompt
@@ -377,10 +379,13 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         assert api.get("/api/v1/messenger/groups/" + dept_id + "/task-queue", headers=member_headers).status_code == 404
 
         # Questions are normal group messages; waiting releases the worker and late replies resume the same task.
+        # Interleaved unrelated messages must never enter either the model prompt or learning material.
+        assert api.post(msg_path, json={"client_id": str(uuid4()), "text": "闲聊隔离标记"}).status_code == 201
         seen = []
         async def fake_question(service, model, messages, attachments, tools_enabled, *args, **kwargs):
             if "用户答复" in messages[-1]["content"]:
                 assert "B" in messages[-1]["content"]
+                assert "独立任务" not in str(messages) and "闲聊隔离标记" not in str(messages)
                 yield "delta", "根据答复"
                 partial = api.get(msg_path, headers=headers).json()["items"][-1]
                 assert partial["text"] == "根据答复"
@@ -426,6 +431,18 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         assert page[-1]["text"] == "根据答复已完成" and seen == [page[-1]["id"]]
         assert not next(row for row in page if row["id"] == prompt["id"]).get("question")
         assert group_worker.claim(app.state.db) is None
+        with sessions.begin() as db:
+            actor = principal_for_account(db, "workspace", member_id)
+            material = group_material(db, actor, {"task_id": question_id, "group_id": root_id}, include_text=True)
+            assert "闲聊隔离标记" not in str(material) and "独立任务" not in str(material)
+            assert "请选择范围" in str(material) and "B" in str(material)
+        follow = api.post(msg_path, json={"client_id": str(uuid4()), "text": "具体说说", "agent_ids": [expert]}, headers=headers)
+        assert follow.status_code == 201
+        continued = group_worker.claim(app.state.db)[0]
+        service, _, prompt, *_ = group_worker.prepare(app.state, continued)
+        assert service.context.history and "根据答复已完成" in str(prompt)
+        assert "闲聊隔离标记" not in str(prompt) and str(prompt).count("具体说说") == 1
+        group_worker.finish(app.state.db, continued, "completed")
         # A delegated member can also ask; its caller waits without occupying a worker slot.
         async def delegated_question(service, model, messages, attachments, tools_enabled, *args, **kwargs):
             if "子任务成果" in messages[-1]["content"] and "专家确认完成" in messages[-1]["content"]:

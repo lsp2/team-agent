@@ -329,6 +329,7 @@ def model_service(state, row):
     if client is None:
         client = state.model.client
     service = ModelProvider(client, url, key)
+    service.context_windows = {m["name"]: m.get("context_window") for m in row.data.get("models", ()) if m.get("kind") == "llm"}
     service.resources = getattr(state, "resources", None)
     return service
 

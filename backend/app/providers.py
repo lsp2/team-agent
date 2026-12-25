@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from .agents_domain.models import now
 from .runtime import model_slot
+from .context_manager import OutputLimit, UpstreamLimit, overflow, prepare_request
 from .chat_usage import context_text_size, estimated_context_usage, provider_context_usage
 from .schemas import Chat, ChatResult, Created, Embedding, EmbeddingResult, Health, Hits, Items, ModelList
 
@@ -29,6 +30,10 @@ def model_status_message(status):
 class ChatProbe(Chat):
     max_tokens: int = 8
     stream: bool = False
+
+
+class PlannedChat(Chat):
+    max_tokens: int
 
 
 class MeteredChatResult(ChatResult):
@@ -60,6 +65,12 @@ class HttpService:
         except httpx.TimeoutException:
             raise HTTPException(504, "上游服务响应超时") from None
         except httpx.HTTPStatusError as exc:
+            if isinstance(self, ModelProvider) and exc.response.status_code in (400, 413, 422):
+                try:
+                    if overflow(exc.response.status_code, exc.response.json()):
+                        raise UpstreamLimit()
+                except (ValueError, RecursionError):
+                    pass
             raise HTTPException(502, self.status_message(exc.response.status_code)) from None
         except (httpx.HTTPError, httpx.InvalidURL):
             raise HTTPException(502, "上游服务请求失败") from None
@@ -85,6 +96,24 @@ class ModelProvider(HttpService):
             return await super().call(*args, **kwargs)
 
     async def chat(self, payload):
+        if type(payload) is not Chat or not getattr(self, "context", None):
+            return await self._request_chat(payload)
+        rows = [item.model_dump() for item in payload.messages]
+        for retry in (False, True):
+            plan = await prepare_request(self, payload.model, rows, {}, retry=retry)
+            request_type = PlannedChat if plan.options else Chat
+            request = request_type(model=payload.model, messages=plan.messages, **plan.options)
+            try:
+                result = await self._request_chat(request)
+            except UpstreamLimit:
+                if retry or plan.stats.get("mode") == "shadow":
+                    raise
+                continue
+            if any(choice.finish_reason in ("length", "max_tokens") for choice in result.choices):
+                raise OutputLimit()
+            return result
+
+    async def _request_chat(self, payload):
         if self.usage_meter is None:
             return await self.call("POST", "/chat/completions", ChatResult, payload)
         requested_at, usage = now(), None

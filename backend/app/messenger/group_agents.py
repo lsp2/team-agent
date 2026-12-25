@@ -17,7 +17,7 @@ from app.identity import Principal, require
 from app.identity.models import Department
 from app.identity.audit import record
 from .events import publish
-from .models import Message, SharedSkill
+from .models import Message, SharedSkill, TaskMessage
 from app.knowledge.models import Library, LibraryGrant
 from app.knowledge.agent_bindings import prune_knowledge_bindings, selectable_libraries
 from app.platform_domain import PlatformRecord
@@ -460,6 +460,7 @@ def resume_question(db, actor, group_id, task_id, question_id, agent_id, instruc
     inputs["replies"] = [*inputs.get("replies", []), {"question": inputs.pop("question"),
                          "answer": instruction, "message_id": message_id}]
     task.run_input = inputs
+    db.add(TaskMessage(message_id=message_id, task_id=task.id, kind="reply"))
     task.status, task.error, task.lease_until, task.finished_at = "queued", None, None, None
 
 
@@ -487,12 +488,16 @@ def enqueue(db, actor, message, ids, run_input=None, digest=None, *, reply_task_
                                instruction, message.id, run_input, digest)
     check_capacity(db, actor)
     root_id = uuid4().hex
+    from .group_context import capture
     coordinator = rows[selected[0]]
     inputs = {**(run_input or {}), "selected_agents": selected,
+              "dialog_pairs": capture(db, actor, group_id, message, selected),
               "phase": "planning" if len(selected) > 1 or "tasks.planning" in coordinator.capabilities.get("tools", []) else "execute"}
     db.add(GroupTask(id=root_id, root_id=root_id, tenant_id=actor.tenant_id, group_id=group_id,
         agent_id=coordinator.id, agent_name=coordinator.name, initiator=actor.user_id, initiator_name=actor.display_name,
         message_id=message.id, instruction=instruction, run_input=inputs, authorization_digest=digest))
+    db.flush()
+    db.add(TaskMessage(message_id=message.id, task_id=root_id, kind="instruction"))
 
 
 def task_view(row, actor, department, *, detail=False):

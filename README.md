@@ -24,7 +24,7 @@ pnpm --dir frontend install --frozen-lockfile
 
 ## 文档入口
 
-架构提案 · [三层上下文管理器](docs/superpowers/specs/2026-12-25-context-manager-design.md)（设计评审阶段）
+运行时 · [三层上下文管理器](docs/superpowers/specs/2026-12-25-context-manager-design.md) · [部署与诊断](docs/ops.md#上下文预算)
 
 | 主题 | 文档 |
 | --- | --- |

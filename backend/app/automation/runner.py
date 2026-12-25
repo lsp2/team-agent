@@ -138,6 +138,15 @@ def prepare_run(state, job):
         context = context_defaults(db, principal)
         memory_on = agent_memory_enabled(db, agent)
         memory = recall(db, principal, agent, f"{job.name}\n{job.description}", "automation", job.run_id, job.task_id) if memory_on else ""
+        from app.context_manager import bind
+
+        def authorize_context(session):
+            task = session.get(AutomationTask, job.task_id)
+            if not task or task.active_run_id != job.run_id or not task.lease_until or utc(task.lease_until) <= now():
+                raise HTTPException(409, "本次自动化已失效")
+            return authorize_job(session, job)[:2]
+
+        bind(service, "automation", job.run_id, state.db, authorize_context, agent, memory=memory)
         use_browser = browser_connector_enabled(agent.capabilities)
         soul = runtime_soul(context.soul, memory_enabled=memory_on, memory_requests_enabled=False, browser=use_browser)
         skill_packages = attachment_manifest(db, [skill.id for skill in skills])

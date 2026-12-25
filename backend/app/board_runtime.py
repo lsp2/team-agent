@@ -111,6 +111,9 @@ class StepRuntime:
             packages = attachment_manifest(db, [skill.id for skill in skills])
             memory_on = agent_memory_enabled(db, agent)
             memory = recall(db, actor, agent, prompt, "board", self.run_id, board.id) if memory_on else ""
+            from .context_manager import bind
+            bind(service, "board", self.run_id, self.state.db, lambda session: self.live(session)[:2],
+                 agent, memory=memory)
             soul = runtime_soul(context.soul, memory_enabled=memory_on, memory_requests_enabled=False)
             instructions = system_prompt(
                 agent, skills, soul=soul, user=context.user, memory=memory, skill_files=packages

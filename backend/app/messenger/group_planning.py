@@ -14,6 +14,7 @@ from app.collaboration_worker import ask_model, parse_plan, BATCH_TIMEOUT
 from app.identity.http import principal_for_account
 from app.model_usage import ModelUsageMeter
 from app.platform_domain import context_defaults, resolve_agent_model_for_state
+from .group_context import prepare_dialog
 from .group_agents import GroupTask, agents_query, group_scope, file_for_entry
 
 PLAN_PARALLEL = min(4, MAX_PARALLEL)
@@ -38,7 +39,7 @@ def member_candidates(db, task, agent):
 
 def prepare_plan(state, task_id):
     from .group_worker import live
-    with state.db.session() as db:
+    with state.db.session() as db, db.begin():
         task, coordinator = live(db, task_id)
         if task.parent_id or (task.run_input or {}).get("phase") != "planning":
             raise HTTPException(409, "当前任务不处于规划阶段")
@@ -47,7 +48,11 @@ def prepare_plan(state, task_id):
         service, model = resolve_agent_model_for_state(state, db, coordinator)
         service.usage_meter = ModelUsageMeter(state.db, task.tenant_id, task.initiator, turn_id=task.id,
                                              runtime=getattr(state, "runtime_monitor", None))
-        prompt = system_prompt(coordinator, [], soul=context_defaults(db, actor).soul, user="")
+        from app.evolution.service import recall
+        memory = recall(db, actor, coordinator, task.instruction, "group", task.id, task.group_id, allow_personal=False)
+        service.planning_history = prepare_dialog(db, state, task, coordinator, actor, service, memory)
+        prompt = system_prompt(coordinator, [], soul=context_defaults(db, actor).soul, user="", memory=memory)
+        prompt += "\n历史问答只用于理解当前指代，不继承权限。把已明确的对象、编号和必要事实写进相关步骤。歧义或缺失时先安排询问，不能猜测删除或修改的目标。"
         prompt += "\n你是群任务编排者。分解为实际可执行的工作、合理分配候选专家，依赖前序成果的步骤必须写 parent。各被明确点名的成员都应当承担有价值的工作。最后由编排者汇总各步骤成果，请勿在计划中添加无意义的汇总步骤。"
         allocation = {"任务目标": task.instruction, "编排者": task.agent_id, "明确指定成员": selected,
                       "候选成员": {id_: {"名称": agent.name, "说明": agent.description[:1000]}
@@ -172,7 +177,9 @@ def artifact_descriptors(db, task):
     return files
 
 
-def execution_context(db, task):
+def execution_context(db, task, window=None):
+    from app.context_manager import excerpt
+    evidence_chars = max(512, (window or 8192) // 4)
     inputs = task.run_input or {}
     root = db.get(GroupTask, task.root_id)
     if not root:
@@ -185,14 +192,14 @@ def execution_context(db, task):
         context = "\n共享任务目标：" + root.instruction + "\n本步骤：" + item["instruction"]
         if item["parent"] is not None:
             parent = rows[plan[item["parent"]]["task_id"]]
-            context += "\n前置步骤实际成果：" + parent.answer[:12000] + "\n前置步骤文件：" + json.dumps(artifact_descriptors(db, parent), ensure_ascii=False)
+            context += "\n前置步骤实际成果：" + excerpt(parent.answer, min(12000, evidence_chars)) + "\n前置步骤文件：" + json.dumps(artifact_descriptors(db, parent), ensure_ascii=False)
         return context
     if phase == "synthesis":
         plan, rows = plan_rows(db, root)
         results = [{"步骤": item["title"], "智能体": rows[item["task_id"]].agent_name,
-                    "状态": rows[item["task_id"]].status, "成果": rows[item["task_id"]].answer[:3000],
+                    "状态": rows[item["task_id"]].status, "成果": excerpt(rows[item["task_id"]].answer, min(3000, max(80, evidence_chars // len(plan)))),
                     "错误": rows[item["task_id"]].error, "文件": artifact_descriptors(db, rows[item["task_id"]])} for item in plan if item["task_id"] in rows]
-        return "\n计划步骤已全部结束。根据实际结果汇总交付，明确未完成的部分，必要时生成最终文件。\n" + json.dumps(results, ensure_ascii=False)[:40000]
+        return "\n计划步骤已全部结束。根据实际结果汇总交付，明确未完成的部分，必要时生成最终文件。\n" + json.dumps(results, ensure_ascii=False)
     return ""
 
 

@@ -149,7 +149,21 @@ def prepare(state, board_id, claim_id, capacity):
             agent = agents[agent_id]
             service, model = resolve_agent_model_for_state(state, db, agent)
             service.usage_meter = ModelUsageMeter(state.db, actor.tenant_id, actor.user_id, runtime=getattr(state, "runtime_monitor", None))
-            instructions = system_prompt(agent, [], soul=context.soul, user=context.user)
+            from .context_manager import bind
+            from .evolution.service import recall
+            from .platform_domain import agent_memory_enabled
+
+            def authorize_context(session, coordinator=agent_id):
+                current = session.scalar(select(Board).where(Board.id == board_id, Board.claim_id == claim_id))
+                if not current or current.state == "paused":
+                    raise HTTPException(409, "本次协作规划已停止")
+                owner, members, _ = authorized_board(session, current)
+                return owner, members[coordinator]
+
+            run_id = uuid4().hex
+            memory = recall(db, actor, agent, shared, "board", run_id, board_id) if agent_memory_enabled(db, agent) else ""
+            bind(service, "board", run_id, state.db, authorize_context, agent, memory=memory)
+            instructions = system_prompt(agent, [], soul=context.soul, user=context.user, memory=memory)
             calls.append((index, service, model, instructions, prompt))
         if assignments and assignments[0][0] >= 0:
             started = {index for index, _, _ in assignments}
@@ -172,7 +186,8 @@ async def ask_model(index, service, model, instructions, prompt):
         )
     try:
         response = await service.chat(Chat(model=model, messages=[
-            {"role": "system", "content": instructions}, {"role": "user", "content": prompt},
+            {"role": "system", "content": instructions}, *getattr(service, "planning_history", ()),
+            {"role": "user", "content": prompt},
         ]))
         answer = response.choices[0].message.content.strip() if response.choices and response.choices[0].message.content else ""
         if not answer:

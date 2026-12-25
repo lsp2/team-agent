@@ -93,13 +93,7 @@ def group_material(db, actor, source, *, include_text=False):
             return "[已移除凭据信息]"
         return "\n".join(redact_input(line) for line in strip_tool_markup(value[:limit]).splitlines())[:limit]
 
-    history = db.scalars(select(Message).where(Message.tenant_id == task.tenant_id,
-        Message.conversation_id == "group:" + task.group_id, Message.created_at >= cutoff,
-        Message.id <= task.message_id).order_by(Message.id.desc()).limit(15)).all()
-    received = db.scalars(select(Message).where(Message.tenant_id == task.tenant_id,
-        Message.conversation_id == "group:" + task.group_id, Message.created_at >= cutoff,
-        Message.id > task.message_id, Message.created_at <= (task.finished_at or task.created_at))
-        .order_by(Message.id.desc()).limit(20)).all()
+    replies = (task.run_input or {}).get("replies", [])
     related = db.scalars(select(GroupTask).where(GroupTask.tenant_id == task.tenant_id,
         GroupTask.group_id == task.group_id, GroupTask.root_id == task.root_id,
         GroupTask.id != task.id, GroupTask.status.in_(("completed", "failed"))).limit(8)).all()
@@ -107,8 +101,8 @@ def group_material(db, actor, source, *, include_text=False):
              for step in task.trace or [] if step.get("kind") == "tool"][-24:]
     return {"group_feedback": {
         "任务要求": safe(task.instruction, 2500),
-        "群聊反馈与上下文": "\n".join(f"{item.sender_name}: {safe(item.text, 500)}" for item in reversed(history))[:4000],
-        "任务期间群消息": "\n".join(f"{item.sender_name}: {safe(item.text, 500)}" for item in reversed(received))[:3500],
+        "发起者答复": "\n".join(f"{safe(pair.get('question'), 400)} → {safe(pair.get('answer'), 500)}"
+                             for pair in replies[-6:])[-3500:],
         "智能体答复": safe(task.answer, 4000),
         "执行情况": "\n".join(steps)[:3000],
         "协作结果": "\n".join(f"{item.agent_name}: {safe(item.answer or item.error, 500)}" for item in related)[:2500],

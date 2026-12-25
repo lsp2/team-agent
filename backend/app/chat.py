@@ -1175,6 +1175,7 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
                 SkillRecord.name,
             ).order_by(SkillRecord.name, SkillRecord.id).limit(100)))
         history = conversation_context(db, session_id, root or claimed_turn)
+        history_size = len(history)
         if continuation is not None:
             history.append({"role": "user", "content": (
                 "请延续所引用的未完成任务，仅完成尚未完成的部分。已有工具记录仅供参考；"
@@ -1211,6 +1212,24 @@ def reserve_turn(request, principal, session_id, payload, retry_id=None, *, enqu
         db.commit()
         service.usage_meter = ModelUsageMeter(_db(request), principal.tenant_id, principal.user_id, turn_id=turn.id,
                                              runtime=getattr(request.app.state, "runtime_monitor", None))
+        from .context_manager import bind
+
+        active_id = turn.id
+
+        def authorize_context(session):
+            actor = principal_for_digest(session, authorization_digest) if authorization_digest else principal
+            current = owned_session(session, actor, session_id)
+            active = session.get(ChatTurn, active_id)
+            if not actor.allows("agents.read") or not active or active.status != "running" or active.stop_requested:
+                raise HTTPException(409, "当前对话已停止或访问权限已变更")
+            return actor, get_agent(session, actor, current.agent_id)
+
+        bind(service, "chat", active_id, _db(request), authorize_context, agent, history=history_size, memory=memory)
+        if system_skill_id in payload.skill_ids:
+            from xml.sax.saxutils import escape
+            sample = connector_skill(principal.tenant_id).content.partition("## 可直接改造的完整骨架")
+            if sample[1]:
+                service.context.optional_sample = escape(sample[1] + sample[2])
         supplement_base = len((continuation.supplements or {}).get("messages", [])) if continuation else 0
         return payload, (service, model, files, [{"role": "system", "content": instructions}, *history], view,
                 selected.get("context_window"), bool(selected.get("multimodal")), tools_enabled, session_files, skill_names,

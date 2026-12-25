@@ -38,6 +38,7 @@ class ModelList(BaseModel):
 
 class Answer(BaseModel):
     message: Message
+    finish_reason: str | None = Field(default=None, exclude=True)
 
 
 class ChatResult(BaseModel):

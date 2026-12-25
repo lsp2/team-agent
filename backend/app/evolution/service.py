@@ -112,6 +112,14 @@ def publish_revision(db, item, content, source, reviewer):
     item.decision, item.updated_at = None, now()
 
 
+class RecalledText(str):
+    """Version references are kept outside the prompt and used to detect invalidation."""
+    def __new__(cls, fragments, versions):
+        value = super().__new__(cls, "\n".join(fragments))
+        value.versions = tuple(versions)
+        return value
+
+
 def recall(db, principal, agent, query, kind, run_id, context_id, *, allow_personal=True, business=""):
     """Select released versions, then persist exactly the fragments added to MEMORY."""
     search_text = query[:1000].replace("爱吃", "喜欢吃")
@@ -164,7 +172,9 @@ def _recall(db, principal, agent, query, kind, run_id, context_id, allow_persona
     )).join(Experience, Experience.id == Revision.experience_id).order_by(
         (Experience.scope == "team").desc(), ranked.c.persistent.desc(), ranked.c.score.desc(), Revision.experience_id,
     ))
-    parts = []
+    parts, versions = [], []
+    recorded = set(db.execute(select(Usage.experience_id, Usage.version).where(
+        Usage.tenant_id == principal.tenant_id, Usage.kind == kind, Usage.run_id == run_id)).tuples())
     for row in rows:
         try:
             source_file(db, principal, row.source)
@@ -180,9 +190,14 @@ def _recall(db, principal, agent, query, kind, run_id, context_id, allow_persona
             break
         budget -= units
         parts.append(f"<experience>{injection}</experience>")
+        versions.append((row.experience_id, row.version))
+        if versions[-1] in recorded:
+            if len(parts) >= limit:
+                break
+            continue
         db.add(Usage(id=uuid4().hex, tenant_id=principal.tenant_id, actor_id=principal.user_id, agent_id=agent.id,
                      experience_id=row.experience_id, version=row.version, kind=kind, run_id=run_id, context_id=context_id,
                      input_summary=redact_input(query), injected=injection, budget_units=units))
         if len(parts) >= limit:
             break
-    return "\n".join(parts)
+    return RecalledText(parts, versions)

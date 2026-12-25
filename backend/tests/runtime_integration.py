@@ -132,12 +132,16 @@ def stats(inc):
 
 
 class Model(BaseHTTPRequestHandler):
+    followups = []
+
     def log_message(self, *args):
         pass
 
     def do_POST(self):
         req = json.loads(self.rfile.read(int(self.headers["content-length"])))
         msgs = req["messages"]
+        if "FOLLOW_UP" in str(msgs[-1]):
+            Model.followups.append(msgs)
         stats(1)
         try:
             time.sleep(0.5 if large else 0.16)
@@ -558,6 +562,28 @@ async def main():
         assert task["status"] == "completed", (task["status"], task["error"])
         assert task["answer"] == "Done"
         print("Group SSE, scoped reply and worker resume OK", flush=True)
+    await users[1][1](path, dict(client_id=str(uuid.uuid4()), text="UNRELATED_PRIVATE_TASK"))
+    sent = await api(path, dict(client_id=str(uuid.uuid4()), text="FOLLOW_UP", agent_ids=[bot]))
+    async with asyncio.timeout(15):
+        while True:
+            with db.connect() as con:
+                result = con.scalar(text("select status from messenger_group_tasks where message_id=:mid"),
+                                    {"mid": sent["id"]})
+            if result == "completed":
+                break
+            assert result not in ("failed", "stopped"), result
+            await asyncio.sleep(.1)
+    assert len(Model.followups) == 1
+    history = str(Model.followups[0][1:-1])
+    assert "Done" in history and "QUESTION_DEMO" in history and "UNRELATED_PRIVATE_TASK" not in history, history
+    with db.connect() as con:
+        plans = [p for p in con.execute(text("select context_plan from model_usage_events")).scalars() if p]
+        assert con.scalar(text("select count(*) from runtime_permits")) == 0
+    sources = {p["source"] for p in plans}
+    assert {"board", "automation", "group", "chat"} <= sources, sources
+    assert all(p["input"] <= p["limit"] and p["mode"] == env["AGENT_CONTEXT_MODE"] for p in plans)
+    print("context", env["AGENT_CONTEXT_MODE"], len(plans), "requests, isolation OK, planning P95 ms",
+          sorted(p["elapsed_ms"] for p in plans)[int(.95 * len(plans))], flush=True)
     for c, u in users:
         await c.aclose()
     print("isolation OK, all leases returned", flush=True)
@@ -565,6 +591,12 @@ async def main():
 
 if __name__ == "__main__":
     with services() as (db, env), tempfile.TemporaryDirectory() as tmp:
+        # Only the throwaway database created above. Reproduce an upgrade from the legacy usage table.
+        from app.model_usage import ModelUsageEvent
+        ModelUsageEvent.__table__.create(db)
+        with db.begin() as con:
+            con.execute(text("alter table model_usage_events drop column context_plan"))
+        env["AGENT_CONTEXT_MODE"] = os.getenv("AGENT_CONTEXT_MODE", "enforce")
         work = Path(tmp)
         server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
         threading.Thread(target=server.serve_forever, daemon=True).start()

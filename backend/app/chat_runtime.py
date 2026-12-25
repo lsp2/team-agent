@@ -24,6 +24,7 @@ from .office_writes import OFFICE_WRITE_INPUTS, office_write_definition
 from .personal_files.tools import PERSONAL_FILE_TITLES, PERSONAL_FILE_TOOLS
 from .providers import model_status_message
 from .runtime import model_slot
+from .context_manager import ContextLimit, OutputLimit, UpstreamLimit, overflow, prepare_request
 from .tool_trace import TracePreview, browser_preview, redact_text
 from .skills_domain.execution import READ_SKILL, READ_SKILL_NAME, RUN_SKILL, RUN_SKILL_NAME, ReadSkillInput, RunSkillInput
 
@@ -170,6 +171,8 @@ def system_prompt(agent, skills, *, soul: str, user: str, memory: str = "", skil
 def response_delta(event):
     try:
         data = json.loads(event)
+        if overflow(400, data):
+            raise UpstreamLimit()
         if not isinstance(data, dict) or "error" in data:
             raise ValueError
         usage = provider_context_usage(data.get("usage"))
@@ -222,6 +225,17 @@ async def model_deltas(service, model, messages, options):
             json={"model": model, "messages": messages, "stream": True, **options},
             follow_redirects=False,
         ) as response:
+            if response.status_code in (400, 413, 422):
+                body = bytearray()
+                async for chunk in response.aiter_bytes():
+                    body.extend(chunk)
+                    if len(body) > 65536:
+                        break
+                try:
+                    if overflow(response.status_code, json.loads(body)):
+                        raise UpstreamLimit()
+                except (ValueError, RecursionError):
+                    pass
             response.raise_for_status()
             if "text/event-stream" not in response.headers.get("content-type", "").lower():
                 raise HTTPException(502, "模型供应商未返回流式响应")
@@ -256,6 +270,30 @@ async def model_deltas(service, model, messages, options):
         raise HTTPException(502, detail) from None
     except (httpx.HTTPError, httpx.InvalidURL):
         raise HTTPException(502, "模型供应商暂时不可用，请检查配置后重试") from None
+
+
+async def bounded_deltas(service, model, messages, options, attempt):
+    """Retry just the HTTP request, before any streamed delta or tool side effect."""
+    meter = getattr(service, "usage_meter", None)
+    for retry in (False, True):
+        request = await prepare_request(service, model, messages, options, retry=retry)
+        attempt.update(request=request, started=now())
+        emitted = False
+        try:
+            async with aclosing(model_deltas(service, model, request.messages, request.options)) as deltas:
+                async for delta, finish in deltas:
+                    emitted = True
+                    if finish in ("length", "max_tokens"):
+                        if delta.get("content"):
+                            yield {"content": delta["content"]}, ""
+                        raise OutputLimit()
+                    yield delta, finish
+            return
+        except UpstreamLimit:
+            if emitted or retry or not getattr(service, "context", None) or request.stats.get("mode") == "shadow":
+                raise
+            if meter:
+                await meter.record(attempt.pop("started"), None)
 
 
 def collect_calls(calls, pieces):
@@ -415,6 +453,8 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
         if invoke_mcp is not None:
             tools.extend(tool.definition for tool in mcp_tools.values())
     names = [tool["function"]["name"] for tool in tools]
+    if scope := getattr(service, "context", None):
+        scope.builtins = frozenset(names).difference(mcp_tools)
     titles = {**TOOL_TITLES, **AUTOMATION_TITLES, **PERSONAL_FILE_TITLES, **{name: tool.connector.name for name, tool in mcp_tools.items()}}
     titles.update({alias: PERSONAL_FILE_TITLES[original].replace('个人网盘', '群文件') for alias, original in file_aliases.items()})
     availability = (
@@ -524,15 +564,13 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
         reasoning_id = f"reasoning-{step}"
 
         timed_out = False
-        reported_usage, output_bytes, requested_at = None, 0, None
+        reported_usage, output_bytes, attempt = None, 0, {}
         try:
             timeout = budget_timeout(remaining, FINAL_RESPONSE_RESERVE if can_call else 2) if tools or final_reason else None
             if timeout == 0:
                 raise TimeoutError
             async with asyncio.timeout(timeout):
-                if usage_meter:
-                    requested_at = now()
-                async with aclosing(model_deltas(service, model, request_messages, options)) as deltas:
+                async with aclosing(bounded_deltas(service, model, request_messages, options, attempt)) as deltas:
                     async for delta, _ in deltas:
                         thought = thought_filter.feed(delta.get("reasoning_content") or "")
                         public = summary_filter.feed(delta.get("reasoning_summary") or "")
@@ -577,6 +615,8 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                             collect_calls(calls, delta["tool_calls"])
                         elif delta.get("tool_calls") and not final_reason:
                             raise HTTPException(502, "模型请求了本轮未开启的工具")
+        except (ContextLimit, OutputLimit):
+            raise
         except TimeoutError:
             timed_out = True
         except HTTPException as exc:
@@ -584,11 +624,13 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                 raise
             timed_out = True
         finally:
-            if requested_at is not None:
+            if request := attempt.get("request"):
+                request_messages, options = request.messages, request.options
+            if usage_meter and attempt.get("started") is not None:
                 usage = reported_usage
                 if usage is None and output_bytes:
                     usage = estimated_context_usage(request_messages, options.get("tools"), output_bytes)
-                await usage_meter.record(requested_at, usage)
+                await usage_meter.record(attempt["started"], usage)
 
         if text := answer_filter.finish():
             answer += text

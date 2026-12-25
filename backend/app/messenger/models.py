@@ -106,3 +106,11 @@ class ShareSaveRequest(Base):
     user_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     request_id: Mapped[str] = mapped_column(String(36), primary_key=True)
     result_id: Mapped[str] = mapped_column(String(64))
+
+
+class TaskMessage(Base):
+    """Immutable final messages are eligible for later dialogue grounding."""
+    __tablename__ = "messenger_task_messages"
+    message_id: Mapped[int] = mapped_column(ForeignKey("messenger_messages.id", ondelete="CASCADE"), primary_key=True)
+    task_id: Mapped[str] = mapped_column(ForeignKey("messenger_group_tasks.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))
