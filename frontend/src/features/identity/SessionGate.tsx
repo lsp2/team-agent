@@ -74,17 +74,38 @@ function LoginForm() {
   }
 
   return (
-    <main className="grid min-h-screen min-h-dvh bg-background text-foreground lg:grid-cols-2">
-      <section className="flex items-center justify-center px-6 py-12 sm:px-10">
+    <main className="grid min-h-screen min-h-dvh content-center bg-background px-6 py-12 text-foreground sm:px-10 lg:grid-cols-2 lg:content-stretch lg:p-0">
+      <header className="login-form-entry z-10 mb-10 flex w-full max-w-sm items-center gap-4 justify-self-center lg:col-start-1 lg:row-start-1 lg:m-0 lg:w-4/5 lg:max-w-none lg:self-start lg:gap-3 lg:pt-[6vh]">
+        <img src="/favicon.svg" alt="" className="size-16 shrink-0 sm:size-20 lg:size-11" />
+        <div className="min-w-0">
+          <p className="break-words text-3xl font-semibold tracking-tight lg:truncate lg:text-xl">{appName}</p>
+          <p className="text-xs text-muted-foreground">{workspaceSubtitle}</p>
+        </div>
+      </header>
+      <aside className="login-hive relative hidden min-w-0 overflow-hidden border-r lg:col-start-1 lg:row-start-1 lg:block">
+        <div className="login-hive-grid" aria-hidden="true">
+          <div className="login-hive-drift">
+            {hiveRows.map((row, index) => (
+              <div className="login-hive-row" key={index}>
+                {Array.from(row, (tone, column) => (
+                  <span key={column} className="login-hive-cell" data-tone={tone}
+                    style={{ animationDelay: (index + column) * 55 + 'ms' }} />
+                ))}
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="login-form-entry absolute inset-x-[10%] bottom-[8%] top-0 flex flex-col justify-center">
+          <p className="text-[clamp(2.125rem,3.2vw,3.25rem)] font-semibold leading-[1.2] tracking-tight text-foreground">
+            <span className="block">团队知识</span>
+            <span className="mt-2 block text-primary">与智能体协作</span>
+          </p>
+          <p className="mt-5 max-w-xs text-sm leading-6 text-muted-foreground">共享知识与技能，分派任务，汇总成果。</p>
+        </div>
+      </aside>
+      <section className="flex items-center justify-center lg:col-start-2 lg:row-start-1 lg:px-10 lg:py-12">
         <div className="login-form-entry w-full max-w-sm">
-          <header className="mb-10 flex items-center gap-4">
-            <img src="/favicon.svg" alt="" className="size-16 shrink-0 sm:size-20" />
-            <div className="min-w-0">
-              <p className="break-words text-3xl font-semibold tracking-tight">{appName}</p>
-              <p className="text-xs text-muted-foreground">{workspaceSubtitle}</p>
-            </div>
-          </header>
-          <h1 id={fieldsId + '-title'} className="mb-5 text-xl font-semibold tracking-tight">登录</h1>
+          <h1 id={fieldsId + '-title'} className="mb-6 text-2xl font-semibold tracking-tight lg:mb-8 lg:text-3xl">登录</h1>
           <form className="space-y-5" onSubmit={submit} aria-labelledby={fieldsId + '-title'} aria-busy={pending}>
             <fieldset className="space-y-4" disabled={pending}>
               <div className="space-y-2">
@@ -113,27 +134,6 @@ function LoginForm() {
           </form>
         </div>
       </section>
-      <aside className="login-hive relative hidden min-w-0 overflow-hidden border-l lg:block">
-        <div className="login-hive-grid" aria-hidden="true">
-          <div className="login-hive-drift">
-            {hiveRows.map((row, index) => (
-              <div className="login-hive-row" key={index}>
-                {Array.from(row, (tone, column) => (
-                  <span key={column} className="login-hive-cell" data-tone={tone}
-                    style={{ animationDelay: (index + column) * 55 + 'ms' }} />
-                ))}
-              </div>
-            ))}
-          </div>
-        </div>
-        <div className="login-form-entry login-hive-copy absolute left-[11%] top-[15%] max-w-[78%]">
-          <p className="text-3xl font-semibold leading-[1.15] tracking-tight text-foreground xl:text-5xl">
-            <span className="block">团队知识</span>
-            <span className="mt-2 block text-primary">与智能体协作</span>
-          </p>
-          <p className="mt-5 max-w-xs text-sm leading-6 text-muted-foreground">共享知识与技能，分派任务，汇总成果。</p>
-        </div>
-      </aside>
     </main>
   )
 }

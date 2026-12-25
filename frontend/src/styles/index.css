@@ -96,19 +96,12 @@
 
 .login-hive-grid {
   position: absolute;
-  top: 66%;
-  left: 62%;
+  top: 63%;
+  left: 78%;
   width: max-content;
   transform: translate(-50%, -50%) rotate(-12deg);
-}
-
-.login-hive-copy::before {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  inset: -2.5rem -3rem -2rem;
-  background: radial-gradient(ellipse at center, var(--hive-cell), transparent 68%);
-  pointer-events: none;
+  -webkit-mask-image: linear-gradient(115deg, transparent 26%, black 56%);
+  mask-image: linear-gradient(115deg, transparent 26%, black 56%);
 }
 
 .login-hive-drift { transform-origin: center; }
