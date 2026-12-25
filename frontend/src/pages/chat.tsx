@@ -704,13 +704,13 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
         {agentList.isError && (
           <Button size='sm' variant='ghost' className='mt-2 self-center' onClick={() => void agentList.refetch()}>重新加载智能体</Button>
         )}
-        <ChatTranscript key={sessionId} turns={turns} agentName={agent?.name ?? session?.agent_name}
+        <ChatTranscript key={'transcript:' + (sessionId ?? 'new')} turns={turns} agentName={agent?.name ?? session?.agent_name}
           description={agent?.description || (agentList.isSuccess && !agents.length && !session ? '发布一个智能体后，即可在这里开始对话。' : undefined)}
           loading={Boolean(sessionId && history.isPending && !live)} olderStatus={olderStatus}
           canLoadOlder={Boolean(before)} onLoadOlder={() => void loadOlder()} retryDisabled={busy || waiting || generating || !sessionId}
           branchDisabled={creating || branching || changingWorkspace || !sessionId} onBranch={(turn) => void branchConversation(turn)}
           onRetry={retryTurn} onContinue={continueTurn} onFeedback={canFeedback ? submitFeedback : undefined} onPreview={showFile} onAnswer={answer} />
-        <ChatComposer key={draftKey} options={agentOptions.data} activeModel={activeModel} draft={drafts.draft} onDraftChange={drafts.update}
+        <ChatComposer key={'composer:' + draftKey} options={agentOptions.data} activeModel={activeModel} draft={drafts.draft} onDraftChange={drafts.update}
           attachments={attachments} canReadFiles={canReadFiles} onOpenOptions={loadAgentOptions}
           disabled={branching || changingWorkspace || !agent || history.isError || agentOptions.isLoadingError || progressUnavailable} busy={busy} waiting={waiting}
           canUpload={canUpload} canStop={generating && stoppingSession !== sessionId}
