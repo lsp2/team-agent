@@ -571,8 +571,14 @@ function ConversationPanel({ scope, userId, readingId, setFollowing, canReadAgen
           <AlertDialogDescription>这会停止本次协作中所有未完成的步骤，已完成的操作和文件将保留。</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>取消</AlertDialogCancel>
-          <AlertDialogAction onClick={() => ending && endQuestion.mutate(ending)}>结束任务</AlertDialogAction>
+          <AlertDialogCancel asChild>
+            <Button variant='outline' disabled={endQuestion.isPending}>取消</Button>
+          </AlertDialogCancel>
+          <AlertDialogAction asChild>
+            <Button variant='destructive' disabled={endQuestion.isPending} onClick={() => ending && endQuestion.mutate(ending)}>
+              结束任务
+            </Button>
+          </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
