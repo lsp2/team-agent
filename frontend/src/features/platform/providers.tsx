@@ -2,25 +2,22 @@ import { LoadingIndicator } from '@/components/loading-indicator'
 import { TablePagination, useLocalTablePage } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { StatusBadge } from '@/components/status-badge'
-import { ScopeBadge } from '@/components/scope-badge'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, LayoutTemplate, Plus } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { toast } from 'sonner'
-import { ResourceCreator } from '@/components/username-avatar'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { Item, ItemContent, ItemDescription, ItemFooter, ItemGroup, ItemHeader, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { isTemplate, publicationLabels, publicationTones, type AgentSummary } from '@/features/agents/api'
-import { visibilityGroup } from '@/features/agents/list-filters'
+import type { AgentReference } from '@/features/agents/api'
+import { AgentReferenceList } from '@/features/agents/agent-reference-list'
 import { platformRequest } from './api'
 
 type Model = {
@@ -37,7 +34,7 @@ type Provider = Omit<ProviderInput, 'api_key'> & {
   version: number
   api_key_configured: boolean
   changes: { action: 'created' | 'edited' | 'synced'; actor: string; at: string }[]
-  agents: Pick<AgentSummary, 'id' | 'name' | 'description' | 'visibility' | 'status' | 'runtime' | 'tags' | 'creator' | 'creator_username'>[]
+  agents: AgentReference[]
 }
 type Editor = { kind: 'provider'; provider?: Provider } |
   { kind: 'model'; provider: Provider; index?: number }
@@ -212,33 +209,7 @@ export function ModelProviders({ scope, canWrite }: { scope: string; canWrite: b
                 <h3 className='text-sm font-semibold'>接入情况</h3>
                 {selected.agents.length ? (
                   <ScrollArea className='-mx-1.5 mt-0.5' viewportClassName='!h-auto max-h-80 p-1.5 [&>div]:!block'>
-                    <ItemGroup className='gap-2' aria-label='接入情况'>
-                      {selected.agents.map((agent) => {
-                        const template = isTemplate(agent.visibility)
-                        const Icon = template ? LayoutTemplate : Bot
-                        return <Item key={agent.id} role='listitem' size='sm' variant='outline' className='gap-2 px-3 py-2'>
-                          <ItemHeader className='min-w-0'>
-                            <ItemMedia variant='icon' aria-hidden='true'><Icon /></ItemMedia>
-                            <ItemContent className='min-w-0 gap-0.5'>
-                              <ItemTitle className='block w-full break-words'>{agent.name}</ItemTitle>
-                              {agent.description && <ItemDescription className='break-words leading-snug' title={agent.description}>{agent.description}</ItemDescription>}
-                            </ItemContent>
-                          </ItemHeader>
-                          <ItemFooter className='min-w-0 flex-col items-start gap-1'>
-                            <div className='flex flex-wrap items-center gap-x-2 gap-y-1'>
-                              <ScopeBadge scope={visibilityGroup(agent.visibility)} />
-                              {template && <Badge variant='outline'>草稿</Badge>}
-                              {agent.status && <StatusBadge tone={publicationTones[agent.status]}>{publicationLabels[agent.status]}</StatusBadge>}
-                              <ResourceCreator user={agent.creator} username={agent.creator_username} />
-                            </div>
-                            {agent.tags.length > 0 && <div className='flex flex-wrap items-center gap-1'>
-                              {agent.tags.slice(0, 3).map((tag) => <Badge key={tag} variant='outline' className='max-w-full truncate'>{tag}</Badge>)}
-                              {agent.tags.length > 3 && <span className='text-xs text-muted-foreground' title={agent.tags.slice(3).join('、')}>+{agent.tags.length - 3}</span>}
-                            </div>}
-                          </ItemFooter>
-                        </Item>
-                      })}
-                    </ItemGroup>
+                    <AgentReferenceList agents={selected.agents} label='接入情况' />
                   </ScrollArea>
                 ) : <p className='mt-2 text-sm text-muted-foreground'>暂无接入记录</p>}
               </section>

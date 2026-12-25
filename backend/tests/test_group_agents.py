@@ -123,6 +123,8 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         available = api.get(roster, headers=member_headers).json()
         assert available["total"] == 1 and available["items"][0]["id"] == lead
         assert available["items"][0]["visibility"] == "group"
+        assert available["items"][0]["status"] == "published"
+        assert available["items"][0]["creator"] is None and "owner_id" not in available["items"][0]
         assert api.get(base + "/skills/" + skill_id + "/agents?hub=true", headers=member_headers).status_code == 403
         assert api.get(base + "/skills/" + skill_id + "/agents?hub=true").json()["total"] == 0
         assert api.get(base + "/skills/" + skill_id + "/agents").status_code == 404

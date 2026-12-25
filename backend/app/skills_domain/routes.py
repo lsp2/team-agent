@@ -94,16 +94,19 @@ def binding_counts(session, principal, ids):
 
 
 def skill_agent_page(session, principal, skill_id, page, *, group_agents=None):
+    from app.agents_domain.routes import agent_references
+
     query = group_agents if group_agents is not None else (
         select(AgentRecord).join(SkillBinding, _visible_binding(principal))
         .where(SkillBinding.tenant_id == principal.tenant_id, SkillBinding.skill_id == skill_id)
     )
     query = query.with_only_columns(AgentRecord.id, AgentRecord.name, AgentRecord.description,
-                                    AgentRecord.visibility).order_by(AgentRecord.name, AgentRecord.id)
+                                    AgentRecord.visibility, AgentRecord.status,
+                                    AgentRecord.owner_id).order_by(AgentRecord.name, AgentRecord.id)
     if page.limit is None:
         page.limit = 12
     query, total = page.apply(session, query)
-    return {"items": [dict(row) for row in session.execute(query).mappings()], "total": total}
+    return {"items": agent_references(session, principal, session.execute(query).all()), "total": total}
 
 
 def _owned_agent(session: Session, principal: Principal, agent_id: str):

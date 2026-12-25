@@ -1,27 +1,18 @@
 import { Fragment, useState } from 'react'
 import { Plus, Search, X } from 'lucide-react'
-import { ResourceCreator } from '@/components/username-avatar'
 import { RequiredMark } from '@/components/required-mark'
-import { ScopeBadge } from '@/components/scope-badge'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { FieldLegend, FieldSet } from '@/components/ui/field'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
-import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemSeparator, ItemTitle } from '@/components/ui/item'
+import { Item, ItemActions, ItemContent, ItemGroup, ItemSeparator, ItemTitle } from '@/components/ui/item'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import type { UserIdentity } from '@/components/user-display'
+import type { AgentReference, AgentSummary } from './api'
+import { AgentReferenceItem } from './agent-reference-list'
 
-export type AgentMemberCandidate = {
-  id: string
-  name: string
-  description: string
-  visibility?: string
-  tags: string[]
-  creator?: UserIdentity | null
-  creator_username?: string | null
-}
+export type AgentMemberCandidate = AgentReference & Pick<AgentSummary, 'description' | 'tags'>
 
 export function AgentMemberPicker({ id, label, agents, eligible, value, onChange, readOnly = false,
   disabled = false, loading = false, error, onRetry, fallbackNames, maxMembers = 100 }: {
@@ -122,27 +113,21 @@ function ExpertItem({ expert, fallbackName, selected = false, unavailable = fals
   loading?: boolean
   onAction: () => void
 }) {
+  const name = expert?.name ?? fallbackName ?? (loading ? '正在加载成员…' : '当前不可见的成员')
+  const notice = unavailable && <Badge variant='outline'>需移除</Badge>
+  const action = (
+    <Button type='button' variant={selected ? 'ghost' : 'outline'} size='icon-sm' disabled={disabled}
+      onClick={onAction} title={selected ? '移除' : '添加'} aria-label={(selected ? '移除 ' : '添加 ') + name}>
+      {selected ? <X /> : <Plus />}
+    </Button>
+  )
+  if (expert) return <AgentReferenceItem compact agent={expert} notice={notice} actions={action} />
   return (
-    <Item role='listitem' size='sm' className='min-w-0 flex-nowrap items-start gap-2 rounded-none px-2 py-2.5'>
+    <Item role='listitem' size='sm' className='min-w-0 flex-nowrap gap-2 rounded-none px-2 py-2.5'>
       <ItemContent className='min-w-0'>
-        <ItemTitle className='max-w-full flex-wrap break-words'>
-          {expert?.name ?? fallbackName ?? (loading ? '正在加载成员…' : '当前不可见的成员')}
-          {unavailable && <Badge variant='outline'>需移除</Badge>}
-          {expert?.visibility && <ScopeBadge scope={expert.visibility === 'team' ? 'team' : 'private'} />}
-        </ItemTitle>
-        {expert?.description && <ItemDescription className='break-words text-xs'>{expert.description}</ItemDescription>}
-        {expert && expert.tags?.length > 0 && <div className='flex flex-wrap items-center gap-1 text-xs text-muted-foreground'>
-          {expert.tags.slice(0, 3).map((tag) => <Badge key={tag} variant='outline' className='max-w-full truncate'>{tag}</Badge>)}
-          {expert.tags.length > 3 && <span title={expert.tags.slice(3).join('、')}>+{expert.tags.length - 3}</span>}
-        </div>}
-        {expert && <ResourceCreator user={expert.creator} username={expert.creator_username} />}
+        <ItemTitle className='max-w-full flex-wrap break-words'>{name}{notice}</ItemTitle>
       </ItemContent>
-      <ItemActions>
-        <Button type='button' variant={selected ? 'ghost' : 'outline'} size='icon-sm' disabled={disabled}
-          onClick={onAction} title={selected ? '移除' : '添加'} aria-label={(selected ? '移除 ' : '添加 ') + (expert?.name ?? fallbackName ?? '成员')}>
-          {selected ? <X /> : <Plus />}
-        </Button>
-      </ItemActions>
+      <ItemActions>{action}</ItemActions>
     </Item>
   )
 }

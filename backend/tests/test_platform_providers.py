@@ -13,7 +13,7 @@ from app.agents_domain.models import AgentRecord
 from app.agents_domain.routes import router as agents
 from app.sharing import Approval
 from app.identity import Principal, get_principal
-from app.identity.models import Role, Tenant, User
+from app.identity.models import Department, Role, Tenant, User
 from app.skills_domain.models import SkillBinding, SkillRecord
 from app.model_usage import ModelUsageEvent
 from app.platform_domain import DEFAULT_SOUL, GLOBAL_SOUL_KEY, PlatformRecord, initialize_shared_soul, resolve_agent_model, router
@@ -29,7 +29,7 @@ def make_client(tmp_path):
     DataCatalogRelease.__table__.create(engine)
     AgentRecord.__table__.create(engine, checkfirst=True)
     Approval.__table__.create(engine, checkfirst=True)
-    User.metadata.create_all(engine, tables=[Tenant.__table__, Role.__table__, User.__table__])
+    User.metadata.create_all(engine, tables=[Tenant.__table__, Department.__table__, Role.__table__, User.__table__])
     SkillRecord.__table__.create(engine, checkfirst=True)
     SkillBinding.__table__.create(engine, checkfirst=True)
     sessions = sessionmaker(engine, expire_on_commit=False)
@@ -106,7 +106,8 @@ def test_agent_binding_resolves_the_current_platform_default(tmp_path):
     with app.state.db.session() as db:
         db.add(Tenant(id="tenant-a", name="测试"))
         db.add(Role(tenant_id="tenant-a", slug="owner", permissions=[]))
-        db.add(User(id="owner", tenant_id="tenant-a", username="owner@example.com", display_name="智能体创建者",
+        db.add(Department(id="hq", tenant_id="tenant-a", name="总部", code="HQ"))
+        db.add(User(id="owner", tenant_id="tenant-a", department_id="hq", username="owner@example.com", display_name="智能体创建者",
                     password_hash="fixture", role="owner"))
         db.commit()
     try:

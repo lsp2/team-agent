@@ -37,6 +37,11 @@ export type AgentSummary = Omit<AgentFields, 'status'> & {
   updated_at: string
 }
 
+export type AgentReference = Pick<AgentSummary, 'id' | 'name' | 'creator' | 'creator_username'> & {
+  visibility: Visibility | 'group'
+  status?: AgentSummary['status']
+}
+
 type ModelConfig = {
   provider_id?: string | null
   provider: string

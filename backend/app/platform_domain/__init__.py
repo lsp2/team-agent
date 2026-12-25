@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.agents_domain.models import AgentRecord, TEMPLATE_VISIBILITIES, now
-from app.agents_domain.routes import _db, _detail, _published_template, _record, _visible
+from app.agents_domain.routes import _db, _detail, _record, _visible, agent_references
 from app.agents_domain.schemas import Detail, HttpUrl, ModelConfig, Name, Payload, Profile, Runtime, Version, Visibility
 from app.agents_domain.secrets import seal, unseal
 from app.db import Base
@@ -18,7 +18,7 @@ from app.identity import Principal, require
 from app.identity.audit import (
     KINDS, POLICY_ACTION, POLICY_KEY, AuditPolicyInput, AuditPolicyView, audit_policy_view, boards, record,
 )
-from app.identity.creator_names import UserIdentity, identities_by_id, identity_from_principal
+from app.identity.creator_names import UserIdentity
 from app.identity.models import Tenant
 from app.pagination import Page
 from app.providers import ModelProvider
@@ -214,18 +214,7 @@ def _provider_view(row, principal, session):
             ),
         ),
     ).order_by(AgentRecord.name, AgentRecord.id)).all()
-    creators = identities_by_id(session, principal.tenant_id, (agent.owner_id for agent in agents))
-    references = []
-    for item in agents:
-        creator = creators.get(item.owner_id)
-        if creator is None and item.owner_id == principal.user_id:
-            creator = identity_from_principal(principal)
-        references.append(ProviderAgentReference(
-            id=item.id, name=item.name, description=item.description, visibility=item.visibility,
-            status=None if item.visibility == "private_template" or _published_template(item) else item.status,
-            runtime=item.runtime, tags=item.tags, creator=creator,
-            creator_username=(creator.username or None) if creator else None,
-        ))
+    references = agent_references(session, principal, agents, include_provider_fields=True)
     return ProviderView(**row.data, id=row.id, version=row.version, api_key_configured=bool(row.secret), agents=references)
 
 

@@ -89,6 +89,31 @@ def _published_template(row):
     return row.visibility == "template" and row.status not in ("pending", "rejected")
 
 
+def agent_references(session, principal, agents, *, include_provider_fields=False):
+    """Return display fields for already authorized agents, resolving creators in one batch."""
+    creators = identities_by_id(session, principal.tenant_id, (
+        agent.owner_id for agent in agents if agent.visibility != "group"
+    ))
+    items = []
+    for agent in agents:
+        # A group agent's owner is a department, never a user.
+        creator = None
+        if agent.visibility != "group":
+            creator = creators.get(agent.owner_id)
+            if creator is None and agent.owner_id == principal.user_id:
+                creator = identity_from_principal(principal)
+        item = {
+            "id": agent.id, "name": agent.name, "description": agent.description,
+            "visibility": agent.visibility,
+            "status": None if agent.visibility == "private_template" or _published_template(agent) else agent.status,
+            "creator": creator, "creator_username": (creator.username or None) if creator else None,
+        }
+        if include_provider_fields:
+            item.update(runtime=agent.runtime, tags=agent.tags)
+        items.append(item)
+    return items
+
+
 def _conflict():
     return HTTPException(409, "配置已更新，请重新加载后再试")
 

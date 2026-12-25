@@ -227,7 +227,9 @@ def test_delete_shared_skill_revokes_bindings_owned_by_other_members(client):
     assert api.get(roster).json() == {"items": [], "total": 0}
     assert api.get(PREFIX + "?library=hub").json()["items"][0]["bound_agents"] == 0
     assert api.get(roster, headers={"x-test-user": "b"}).json()["items"] == [
-        {"id": agent_id, "name": "Member Agent", "description": "", "visibility": "private"}]
+        {"id": agent_id, "name": "Member Agent", "description": "", "visibility": "private",
+         "status": "draft", "creator_username": None,
+         "creator": {"username": "", "display_name": "b", "role": "developer"}}]
     assert api.delete(PREFIX + f"/{shared['id']}", headers={"x-test-user": "b"}).status_code == 403
     assert api.delete(PREFIX + f"/{shared['id']}", headers={"x-test-user": "b", "x-skill-manager": "yes"}).status_code == 204
     assert api.get(PREFIX + f"/{imported['id']}").status_code == 200
@@ -268,7 +270,10 @@ def test_agent_editor_and_template_copy_update_skill_groups(client):
     first = api.get(roster).json()
     second = api.get(roster + "&offset=1").json()
     assert first["total"] == second["total"] == 2
-    assert {item["id"] for item in first["items"] + second["items"]} == {agent["id"], template["id"]}
+    refs = {item["id"]: item for item in first["items"] + second["items"]}
+    assert set(refs) == {agent["id"], template["id"]}
+    assert refs[template["id"]]["status"] is None
+    assert refs[agent["id"]]["status"] == "published"
 
     assert agent["status"] == "published" and agent["withdraw_approval_id"] is None
     edited = api.put(endpoint + "/" + agent["id"], json={

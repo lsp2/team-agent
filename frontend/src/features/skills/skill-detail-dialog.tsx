@@ -1,21 +1,18 @@
 import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Bot, LayoutTemplate } from 'lucide-react'
-import { isTemplate } from '@/features/agents/api'
-import { visibilityGroup } from '@/features/agents/list-filters'
+import { Bot } from 'lucide-react'
+import { AgentReferenceList } from '@/features/agents/agent-reference-list'
 import { LoadingIndicator } from '@/components/loading-indicator'
-import { ScopeBadge } from '@/components/scope-badge'
 import { TABLE_PAGE_SIZE, TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { FileTree, FileTreeFile, FileTreeFolder } from '@/components/ai-elements/file-tree'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Empty, EmptyHeader, EmptyMedia, EmptyDescription } from '@/components/ui/empty'
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { formatTableDate } from '@/lib/table-date'
-import { skillsApi, type LoadSkillAgents, type SkillAgent, type SkillSummary, type SkillPackageFile, type Skill } from './api'
+import { skillsApi, type LoadSkillAgents, type SkillSummary, type SkillPackageFile, type Skill } from './api'
 
 type SkillTabsProps = {
   queryPrefix: readonly unknown[]
@@ -86,7 +83,9 @@ function SkillTabs({ skill, queryPrefix, usageLabel, initialTab, loadDetail = sk
       <div className='flex h-full flex-col gap-4'>
         {agents.isPending ? <LoadingIndicator label={'正在加载' + usageLabel} /> : agents.isError
           ? <Alert variant='destructive'><AlertDescription>{agents.error.message}</AlertDescription></Alert>
-          : agents.data.items.length ? <AgentList agents={agents.data.items} label={usageLabel} />
+          : agents.data.items.length ? <ScrollArea className='min-h-0 flex-1' viewportClassName='p-1.5 [&>div]:!block'>
+            <AgentReferenceList agents={agents.data.items} label={usageLabel} />
+          </ScrollArea>
           : <Empty><EmptyHeader>
             <EmptyMedia variant='icon'><Bot /></EmptyMedia>
             <EmptyDescription>{skill.is_builtin ? '内置技能可在对话中直接使用，无需绑定。' : '暂无可见的' + usageLabel}</EmptyDescription>
@@ -95,27 +94,6 @@ function SkillTabs({ skill, queryPrefix, usageLabel, initialTab, loadDetail = sk
       </div>
     </TabsContent>
   </Tabs>
-}
-
-function AgentList({ agents, label }: { agents: SkillAgent[]; label: string }) {
-  return <ScrollArea className='min-h-0 flex-1' viewportClassName='p-1.5 [&>div]:!block'>
-    <ItemGroup className='gap-2' aria-label={label}>
-      {agents.map(agent => {
-        const scope = agent.visibility === 'group' ? 'group' : visibilityGroup(agent.visibility)
-        const draft = agent.visibility !== 'group' && isTemplate(agent.visibility)
-        const Icon = draft ? LayoutTemplate : Bot
-        return <Item key={agent.id} role='listitem' size='sm' variant='outline'>
-          <ItemMedia variant='icon' aria-hidden='true'><Icon /></ItemMedia>
-          <ItemContent className='min-w-0'>
-            <ItemTitle className='block w-full truncate' title={agent.name}>{agent.name}</ItemTitle>
-            {agent.description && <ItemDescription className='break-words' title={agent.description}>{agent.description}</ItemDescription>}
-          </ItemContent>
-          <ScopeBadge scope={scope} />
-          {draft && <Badge variant='outline'>草稿</Badge>}
-        </Item>
-      })}
-    </ItemGroup>
-  </ScrollArea>
 }
 
 type PackageNode = { name: string; path: string; children?: Map<string, PackageNode> }
