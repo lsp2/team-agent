@@ -1,5 +1,5 @@
 import { type ReactNode } from 'react'
-import { Link, useLocation } from '@/lib/router'
+import { Link } from '@/lib/router'
 import { ChevronRight } from 'lucide-react'
 import {
   Collapsible,
@@ -33,9 +33,8 @@ import {
   type NavGroup as NavGroupProps,
 } from './types'
 
-export function NavGroup({ title, items }: NavGroupProps) {
+export function NavGroup({ title, items, href }: NavGroupProps & { href: string }) {
   const { state, isMobile } = useSidebar()
-  const href = useLocation({ select: (location) => location.href })
   return (
     <SidebarGroup>
       <SidebarGroupLabel className='text-sidebar-muted'>{title}</SidebarGroupLabel>

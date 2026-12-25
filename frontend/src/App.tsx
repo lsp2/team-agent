@@ -234,7 +234,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     <LayoutProvider>
       <TooltipProvider delayDuration={0}>
         <SidebarProvider>
-          <AppSidebar session={session} sessionClient={sessionClient} />
+          <AppSidebar route={route} session={session} sessionClient={sessionClient} />
           <SidebarInset className={route === 'chat' ? undefined : 'workspace-backdrop'}>
             <Header fixed className={route === 'chat' ? 'md:hidden' : undefined}>
               {showPageTitle && (

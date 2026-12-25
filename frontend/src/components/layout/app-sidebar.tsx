@@ -14,7 +14,11 @@ import { navGroups } from './data/sidebar-data'
 import { NavGroup } from './nav-group'
 import { NavUser } from './nav-user'
 
-export function AppSidebar({ session, sessionClient }: { session: IdentitySession; sessionClient: QueryClient }) {
+export function AppSidebar({ route, session, sessionClient }: {
+  route: string
+  session: IdentitySession
+  sessionClient: QueryClient
+}) {
   const { collapsible, variant } = useLayout()
   const { isMobile, open } = useSidebar()
 
@@ -25,7 +29,7 @@ export function AppSidebar({ session, sessionClient }: { session: IdentitySessio
       </SidebarHeader>
       <SidebarContent>
         {navGroups.filter((group) => !group.requiredPermission || hasPermission(session, group.requiredPermission)).map((group) => (
-          <NavGroup key={group.title} {...group} />
+          <NavGroup key={group.title} {...group} href={'/' + route} />
         ))}
       </SidebarContent>
       <SidebarFooter className='border-t border-sidebar-border'>
