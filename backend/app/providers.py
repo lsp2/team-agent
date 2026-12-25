@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from .agents_domain.models import now
+from .runtime import model_slot
 from .chat_usage import context_text_size, estimated_context_usage, provider_context_usage
 from .schemas import Chat, ChatResult, Created, Embedding, EmbeddingResult, Health, Hits, Items, ModelList
 
@@ -77,6 +78,11 @@ class ModelProvider(HttpService):
         return await self.call("GET", "/models", ModelList)
 
     usage_meter = None
+    resources = None
+
+    async def call(self, *args, **kwargs):
+        async with model_slot(self):
+            return await super().call(*args, **kwargs)
 
     async def chat(self, payload):
         if self.usage_meter is None:

@@ -180,7 +180,7 @@ def step(title, instruction, agent_id, parent=None):
 
 def view(row, actor, *, detail=True):
     steps = row.steps if detail else [
-        {key: value for key, value in item.items() if key not in ("output", "error")} for item in row.steps
+        {key: value for key, value in item.items() if key not in ("output", "error", "artifacts", "tools")} for item in row.steps
     ]
     return {"id": row.id, "definition": {key: value for key, value in row.definition.items() if key != "auto_triage"},
             "state": row.state, "version": row.version,

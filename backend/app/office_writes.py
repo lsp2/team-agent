@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 from .chat_attachments import MAX_WORKBOOK_BYTES, MAX_WORKBOOK_XML
 from .chat_files import valid_file_name
+from .runtime import office_slot
 from .office_tools import OFFICE_FORMATS, OfficeError, _office_slots, mcp_office_call, office_mcp_session, stage_file
 
 Text = Annotated[str, StringConstraints(max_length=4000)]
@@ -393,7 +394,7 @@ async def build_office_file(store, source, args):
         raise HTTPException(422, "源文件格式不匹配、为空或超过 12 MiB")
     writer, commands = WRITERS[args.suffix]
     try:
-        async with asyncio.timeout(22), _office_slots:
+        async with asyncio.timeout(22), _office_slots, office_slot():
             with TemporaryDirectory(prefix="agent-office-") as workdir:
                 path = Path(workdir, "attachment" + args.suffix)
                 if source:

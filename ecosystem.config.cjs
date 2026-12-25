@@ -42,6 +42,12 @@ function loadEnv() {
 }
 
 const env = loadEnv()
+env.RUNTIME_USER_SLOTS ||= '8'
+env.RUNTIME_GROUP_SLOTS ||= '4'
+env.RUNTIME_MODEL_SLOTS ||= '32'
+env.RUNTIME_PROVIDER_SLOTS ||= '16'
+env.RUNTIME_OFFICE_SLOTS ||= '4'
+env.RUNTIME_WAITING_LIMIT ||= '16'
 const sandboxUrl = env.SKILL_SANDBOX_URL || "http://127.0.0.1:8010"
 const workerEnv = {
   ...env,

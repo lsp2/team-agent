@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from app.chat import ChatJob, ChatSession, ChatTurn, NewTurn, RetryTurn, TurnFeed, conversation_context, generate_turn, now, reserve_turn, router
 from app.chat_queue import claim_job, prepare_job, snapshot, stream_job
 from app.identity.http import principal_for_digest
-from app.identity.models import LoginSession, Role, Tenant, User
+from app.identity.models import Department, LoginSession, Role, Tenant, User
 from test_platform_providers import make_client
 
 
@@ -27,7 +27,8 @@ def test_waiting_turn_is_claimed_once_and_permission_is_rechecked(tmp_path):
     with app.state.db.session() as db:
         db.add(Tenant(id="tenant-a", name="测试"))
         db.add(Role(tenant_id="tenant-a", slug="owner", permissions=["agents.read", "agents.write"]))
-        db.add(User(id="owner", tenant_id="tenant-a", username="owner", display_name="测试", password_hash="fixture", role="owner"))
+        db.add(Department(id="root", tenant_id="tenant-a", name="Root", code="HQ", manager_user_id="owner"))
+        db.add(User(id="owner", department_id="root", tenant_id="tenant-a", username="owner", display_name="测试", password_hash="fixture", role="owner"))
         db.add(LoginSession(id="login", tenant_id="tenant-a", user_id="owner", token_digest=digest,
                             expires_at=now() + timedelta(hours=1)))
         db.commit()

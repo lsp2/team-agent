@@ -30,7 +30,7 @@ pnpm --dir frontend install --frozen-lockfile
 ./start-dev.sh
 ```
 
-首次启动前按持久化服务说明准备 `.env`。之后直接执行 `./start-dev.sh`，统一启动 Compose 的 PostgreSQL 和 MinIO，以及 PM2 的 API、对话 Worker 和 Vite。脚本会等待服务健康，已运行的 PM2 进程在重复启动时继续运行。API 和 Worker 的健康检查入口分别监听回环地址的 8000 和 8001，Vite 对内网开放 5173。排查时区分 `/api/v1/health` 的 API 进程状态和 `/api/v1/storage/status` 的数据库、对象存储状态。
+首次启动前按持久化服务说明准备 `.env`。之后直接执行 `./start-dev.sh`，统一启动 Compose 的 PostgreSQL 和 MinIO，以及 PM2 的 API、共享 Worker 和 Vite。脚本会等待服务健康，已运行的 PM2 进程在重复启动时继续运行。API 和 Worker 的健康检查入口分别监听回环地址的 8000 和 8001，Vite 对内网开放 5173。排查时区分 `/api/v1/health` 的 API 进程状态和 `/api/v1/storage/status` 的数据库、对象存储状态。
 
 ## Compose 部署
 
@@ -60,15 +60,28 @@ curl -fsS http://127.0.0.1:18180/api/v1/storage/status
 docker compose -p team-agent-test down
 ```
 
-首次部署用 .env 配置的租户和管理员验收登录。再通过文件上传、下载和 SHA-256 比对验收存储，使用原项目名重新启动后验证数据仍可读取。模型对话验收需要配置容器能访问的测试供应商。
+首次部署用 .env 配置的根部门编号和初始管理员验收登录。再通过文件上传、下载和 SHA-256 比对验收存储，使用原项目名重新启动后验证数据仍可读取。模型对话验收需要配置容器能访问的测试供应商。
 
-## 对话队列与排查
+## 智能体运行时与排查
 
-在对应环境的 `.env` 中设置 `CHAT_WORKER_REPLICAS`（默认 1）和 `CHAT_WORKER_SLOTS`（默认 4）。总执行槽位等于两项相乘，例如 4 × 8 = 32。Compose 按实例数启动容器。PM2 保持一个管理入口，由 Uvicorn 在开发机上启动对应数量的进程，运行时实例页按进程显示。多进程开发模式关闭 Worker 的热重载，API 和前端照常热重载。
+个人对话、智能群聊、协作任务和自动化共用 `chat-worker`。API 负责接收请求和查询状态。PM2 由一个入口拉起多个 Uvicorn 工作进程，Compose 则按副本数启动容器。`CHAT_WORKER_REPLICAS`（默认 1）乘以 `CHAT_WORKER_SLOTS`（默认 4，范围 1–32）是并行执行槽位上限。4 × 8 代表 32 个槽位。一个看板同时执行三个步骤占用三个槽位，已完成的步骤释放名额。实际吞吐量还取决于供应商、数据库连接池和机器负载。
 
-开发环境修改这两项后运行 `./start-dev.sh`，脚本会识别配置变化并只重建 Worker。Compose 环境修改对应的 `.env` 后运行 `docker compose up -d --wait --wait-timeout 180`。
+| .env 参数 | 默认值 | 限制范围 |
+|---|---:|---|
+| RUNTIME_USER_SLOTS | 8 | 同一平台、同一账号发起的四类工作合计 |
+| RUNTIME_GROUP_SLOTS | 4 | 同一群的运行任务数，同一群智能体仍串行 |
+| RUNTIME_MODEL_SLOTS | 32 | 全部使用共享模型客户端的并发请求 |
+| RUNTIME_PROVIDER_SLOTS | 16 | 同一主机和端口的并发请求，多条供应商配置共用 |
+| RUNTIME_OFFICE_SLOTS | 4 | Worker 正在执行的 Office 工具，另有每进程 2 个的限制 |
+| RUNTIME_WAITING_LIMIT | 16 | 单个 Worker 挂起的个人对话问卷数 |
 
-每个对话 Worker 的并发轮数由 `CHAT_WORKER_SLOTS` 控制，默认 4，可配置 1–32。等待用户回答问卷的轮次也占一个名额。每个用户最多等待 8 轮，达到上限后新提交返回 HTTP 429。等待超过 5 分钟的轮次显示中断。此并发配置的单位是执行轮次，实际容量还取决于模型供应商和共享存储。
+前五项在同一 PostgreSQL 数据库内跨进程计数，允许 1–1024。最后一项允许 1–128。模型请求等待名额最多 30 秒，工具本身可能有更短的超时。相同账号的客户端操作逐次互斥。技能脚本仍由独立沙箱服务按 `SKILL_SANDBOX_SLOTS` 控制。普通 Agent 共用进程，槽位控制并发，CPU 和内存硬限制需在容器或宿主机配置。增加副本前核对 PostgreSQL 连接预算和内存余量。
+
+个人对话每账号最多排队 8 轮，超过时返回 429，排队超过 5 分钟的轮次显示中断。等待问卷时释放执行名额，原进程保留上下文。收到回答后重新申请名额并复查访问权限。重启可能中断正在执行或等待回答的个人对话。群聊问答、群子智能体委派由数据库记录后续工作，不需要保留等待协程。
+
+调整执行参数后在低峰期运行 `./start-dev.sh`。副本数和单进程槽位变动只重建 Worker。共享限制变化会重建 API 和 Worker。多进程 Worker 不热重载，首次切换本版代码前应等待在途任务结束，执行 `pnpm run stop`，切换代码后执行 `./start-dev.sh`。离线升级见 [部署说明](../deploy/README.md#升级到统一调度)。
+
+在开发机的 backend 目录运行 `PYTHONPATH=. .venv/bin/python tests/runtime_integration.py` 可复测。需本机 Docker 已有 `postgres:16-alpine`、`agent-dev-minio:local` 和 `python:3.11-slim-bookworm`，也可用 `TEST_POSTGRES_IMAGE`、`TEST_MINIO_IMAGE` 指定本地同类镜像。脚本使用随机回环端口、临时数据库、对象存储、模拟模型、独立技能沙箱、独立 API 和两个 Worker，结束时清理自建进程和容器。追加 `--4x8` 参数可使用 4 个进程和每进程 8 个槽位，模拟 8 个账号并发提交 48 个对话。该测试不测真实模型吞吐量。
 
 开发态修改其他后端环境变量时，可执行 `pnpm run restart` 让 API 与 Worker 重新读取环境。重启前可等待正在执行的轮次结束。待执行的轮次可保留在 PostgreSQL，已经开始的轮次在进程中断后需要用户决定是否重跑。
 
@@ -86,7 +99,7 @@ docker compose logs --tail 50 api chat-worker
 
 | 现象 | 排查方式 |
 | --- | --- |
-| 一直显示「正在排队」 | 检查 Worker 是否运行、数据库是否可用，并查看执行名额是否被模型请求或问卷占用。工作台可访问仅说明 Web 与 API 链路可用。 |
+| 一直显示「正在排队」 | 检查 Worker 是否运行、数据库是否可用，并查看执行名额是否被其他任务占用，核对账号、群和模型限额。工作台可访问仅说明 Web 与 API 链路可用。 |
 | 收到 HTTP 429 | 等待已有任务开始，或取消不再需要的排队轮次。 |
 | 已领取的轮次中断 | 查看 Worker 的退出及模型调用日志。先确认文件写入或外部操作的结果，再决定是否重新执行。 |
 | 轮次执行前提示登录或权限已变更 | 确认原登录会话仍有效，账号权限和智能体绑定仍允许执行。恢复权限后可重新提交。 |
@@ -109,11 +122,11 @@ Compose 提供 postgres 与 minio 两个服务，仅绑定回环地址，供容�
 
 `docker/minio/Dockerfile` 使用构建上下文中的 `minio` 二进制生成 `agent-dev-minio:local`。裸 Git 工作区缺少二进制，可使用已有的交付镜像或在构建机提供匹配目标架构的二进制。
 
-开发态由 `ecosystem.config.cjs` 读取根目录 `.env`，使用 `DATABASE_URL` 和 `S3_ENDPOINT` 连接宿主机端口。Compose 中的 API 与对话 Worker 使用容器服务名连接同一组服务，参数以 `compose.yaml` 为准。移机时分别备份 PostgreSQL、MinIO 数据和部署密钥。
+开发态由 `ecosystem.config.cjs` 读取根目录 `.env`，使用 `DATABASE_URL` 和 `S3_ENDPOINT` 连接宿主机端口。Compose 中的 API 与共享 Worker 使用容器服务名连接同一组服务，参数以 `compose.yaml` 为准。移机时分别备份 PostgreSQL、MinIO 数据和部署密钥。
 
 ## 身份初始化与加密
 
-开发环境的 .env 由 PM2 读取，保持文件权限为 0600。AGENT_SECRET_KEY 由运维生成一次并在 API 与对话 Worker 进程使用相同值，随其他环境密钥一起备份。可在新主机的终端中运行以下命令，把生成值直接写入 .env。已有值时继续使用该值，已保存的智能体 API Key 需要原值解密。
+开发环境的 .env 由 PM2 读取，保持文件权限为 0600。AGENT_SECRET_KEY 由运维生成一次并在 API 与共享 Worker 进程使用相同值，随其他环境密钥一起备份。可在新主机的终端中运行以下命令，把生成值直接写入 .env。已有值时继续使用该值，已保存的智能体 API Key 需要原值解密。
 
 ```sh
 cd /home/ubuntu/team-agent

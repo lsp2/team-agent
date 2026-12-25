@@ -55,6 +55,7 @@ from .skills_domain.builtins import CONNECTOR_SKILL_DESCRIPTION, CONNECTOR_SKILL
 from .schemas import Chat
 from .skills_domain.models import SkillBinding, SkillRecord
 from .skills_domain.package import attachment_manifest
+from .runtime import wait_for_user
 from .skills_domain.execution import RUN_SKILL_NAME, TERMINAL_TOOLSET, execute_script, prepare_skill_operation, sandbox_configured, script_io_slots
 from .uploads.service import AUTOMATION_FILE_PREFIX, CHAT_FILE_PREFIX, Upload
 
@@ -1452,7 +1453,7 @@ async def wait_for_questions(database, turn_id, feed, deadline, definitions, man
         feed.answered.clear()
         publish(questions)
         try:
-            async with asyncio.timeout(QUESTION_WAIT_SECONDS):
+            async with wait_for_user(), asyncio.timeout(QUESTION_WAIT_SECONDS):
                 await feed.answered.wait()
         except TimeoutError:
             raise HTTPException(408, "等待用户回答超时，请重新发起本轮") from None
@@ -1490,6 +1491,18 @@ def authorize_file_save(db, digest, session_id, turn_id, toolset=SAVE_FILE_TOOLS
     if turn is None or turn.status != "running" or turn.stop_requested:
         raise HTTPException(409, "当前回复已结束，无法保存文件")
     return principal, turn
+
+
+def verify_resumed_turn(database, digest, session_id, turn_id):
+    with database.session() as db:
+        principal = principal_for_digest(db, digest)
+        if not principal.allows("agents.read"):
+            raise HTTPException(403, "等待期间会话访问权限已变更")
+        session = owned_session(db, principal, session_id)
+        get_agent(db, principal, session.agent_id)
+        turn = db.get(ChatTurn, turn_id)
+        if not turn or turn.conversation_id != session_id or turn.stop_requested or turn.status != "running":
+            raise HTTPException(409, "当前回复已结束")
 
 
 def verify_mcp_access(database, digest, session_id, connector_id):
@@ -1589,7 +1602,10 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
                     return {"error": str(exc.detail)}
 
             async def ask_user(question):
-                return await wait_for_questions(database, turn_id, feed, deadline, question, managed_lease)
+                answers = await wait_for_questions(database, turn_id, feed, deadline, question, managed_lease)
+                if managed_lease:
+                    await anyio.to_thread.run_sync(verify_resumed_turn, database, reference_digest, session_id, turn_id)
+                return answers
 
             async def browser(command):
                 return await execute_browser(database, reference_digest, payload.browser_client_id, session_id, turn_id, command)

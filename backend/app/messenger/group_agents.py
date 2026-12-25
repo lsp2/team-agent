@@ -430,7 +430,7 @@ def enqueue(db, actor, message, ids, run_input=None, digest=None):
     if not selected:
         return
     queued = db.scalar(select(func.count()).select_from(GroupTask).where(GroupTask.tenant_id == actor.tenant_id,
-        GroupTask.initiator == actor.user_id, GroupTask.parent_id.is_(None), GroupTask.status.in_(("queued", "running", "waiting", "waiting_child", "awaiting_reply", "timed_out"))))
+        GroupTask.initiator == actor.user_id, GroupTask.parent_id.is_(None), GroupTask.status.in_(("queued", "running", "waiting", "waiting_child", "awaiting_reply"))))
     if queued >= 8:
         raise HTTPException(429, "待执行群任务过多")
     root_id = uuid4().hex

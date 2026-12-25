@@ -99,6 +99,8 @@ def test_publisher_can_upload_studio_package_and_download_published_catalog(tmp_
     from test_platform_providers import make_client
 
     app, _, engine = make_client(tmp_path)
+    from app.custom_connectors import Connector
+    Connector.__table__.create(engine)
     app.include_router(releases.router, prefix="/api/v1")
     app.state.config = None
     principal = app.dependency_overrides[get_principal]
@@ -191,7 +193,9 @@ def test_data_job_is_claimed_only_by_matching_extension_and_rechecks_agent_bindi
 
     app, _, engine = make_client(tmp_path)
     app.include_router(browser.router, prefix="/api/v1")
-    for table in (ChatSession, ChatTurn, browser.BrowserJob):
+    from app.messenger.group_agents import GroupTask
+    from app.local_file_extension.jobs import LocalFileProcessingRecord
+    for table in (ChatSession, ChatTurn, browser.BrowserJob, GroupTask, LocalFileProcessingRecord):
         table.__table__.create(engine)
     client_id = str(uuid4())
     session_id, turn_id = uuid4().hex, uuid4().hex

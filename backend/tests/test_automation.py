@@ -73,7 +73,7 @@ def test_automation_api_executes_with_bound_skills_and_revokes_access(tmp_path):
     app.state.config = Settings()
     app.include_router(router, prefix="/api/v1")
     app.include_router(files_router, prefix="/api/v1")
-    for table in (Department.__table__, SkillFile.__table__, AutomationTask.__table__, AutomationRun.__table__, Upload.__table__):
+    for table in (SkillFile.__table__, AutomationTask.__table__, AutomationRun.__table__, Upload.__table__):
         table.create(engine)
     normal_principal = app.dependency_overrides[get_principal]
 

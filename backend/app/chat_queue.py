@@ -1,9 +1,7 @@
 """Persist waiting turns and execute each claimed turn at most once."""
 import asyncio
-from contextlib import asynccontextmanager
 from datetime import timedelta
 import logging
-import os
 from types import SimpleNamespace
 
 import anyio
@@ -13,17 +11,25 @@ from sqlalchemy import delete, select, update
 from .chat import (QUEUE_TIMEOUT, WORKER_LEASE_SECONDS, ChatJob, ChatSession, ChatTurn, NewTurn,
                    TurnFeed, complete_turn, event, generate_turn, now, reserve_turn, turn_view)
 from .identity.http import principal_for_digest
-from .runtime_monitor import RuntimeMonitor
 
 logger = logging.getLogger(__name__)
 
 
-def claim_job(database):
+def claim_job(database, admission=None):
     with database.session() as db, db.begin():
-        job = db.scalar(select(ChatJob).join(ChatTurn).order_by(ChatJob.enqueued_at, ChatJob.turn_id)
+        query = select(ChatJob).join(ChatTurn)
+        if admission:
+            query = query.join(ChatSession).where(
+                ChatTurn.lease_until >= now(), ChatTurn.stop_requested.is_(False), ChatTurn.status == "running",
+                admission.eligible(ChatSession.tenant_id, ChatSession.owner_id))
+        job = db.scalar(query.order_by(ChatJob.enqueued_at, ChatJob.turn_id)
                         .limit(1).with_for_update(of=ChatTurn, skip_locked=True))
         if job is None:
             return None
+        if admission:
+            session = db.get(ChatSession, db.get(ChatTurn, job.turn_id).conversation_id)
+            if not admission.reserve(db, session.tenant_id, session.owner_id):
+                return None
         started_at = now()
         claimed = db.execute(update(ChatTurn).where(
             ChatTurn.id == job.turn_id, ChatTurn.status == "running", ChatTurn.stop_requested.is_(False),
@@ -31,6 +37,9 @@ def claim_job(database):
         ).values(started_at=started_at, lease_until=started_at + timedelta(seconds=WORKER_LEASE_SECONDS))
           .returning(ChatTurn.id)).scalar_one_or_none()
         claim = (claimed, job.authorization_digest, job.browser_client_id) if claimed else ()
+        if not claimed and admission:
+            db.rollback()
+            return None
         db.delete(job)
         return claim
 
@@ -114,81 +123,18 @@ def discard_expired(database):
         db.execute(delete(ChatJob).where(ChatJob.enqueued_at < now() - timedelta(seconds=QUEUE_TIMEOUT)))
 
 
-async def worker(app, monitor):
-    database = app.state.db
-    from .messenger.group_worker import claim as claim_group, execute as execute_group
-    prefer_group = False
-    while True:
-        try:
-            prefer_group = not prefer_group
-            group_job = await anyio.to_thread.run_sync(claim_group, database) if prefer_group else None
-            job = None if group_job else await anyio.to_thread.run_sync(claim_job, database)
-            if job is None and not group_job and not prefer_group:
-                group_job = await anyio.to_thread.run_sync(claim_group, database)
-            if group_job:
-                task_id, tenant_id = group_job
-                monitor.active[tenant_id] += 1
-                try:
-                    await asyncio.gather(asyncio.create_task(execute_group(app.state, task_id)), return_exceptions=True)
-                finally:
-                    monitor.active[tenant_id] -= 1
-                    if not monitor.active[tenant_id]:
-                        del monitor.active[tenant_id]
-                continue
-        except Exception:
-            logger.exception("Unable to claim a chat job")
-            await asyncio.sleep(3)
-            continue
-        if job is None:
-            await asyncio.sleep(1)
-            continue
-        if not job:
-            continue
-        turn_id = job[0]
-        try:
-            payload, reservation, tenant_id = await anyio.to_thread.run_sync(prepare_job, app, *job)
-            feed = TurnFeed()
-            feed.listening = False
-            monitor.active[tenant_id] += 1
-            try:
-                await generate_turn(database, app.state.store, payload, reservation, feed, managed_lease=True)
-            finally:
-                monitor.active[tenant_id] -= 1
-                if not monitor.active[tenant_id]:
-                    del monitor.active[tenant_id]
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            if not isinstance(exc, HTTPException):
-                logger.exception("Unable to prepare chat turn %s", turn_id)
-            message = exc.detail if isinstance(exc, HTTPException) and isinstance(exc.detail, str) else "本轮对话暂时无法执行"
-            try:
-                await anyio.to_thread.run_sync(complete_turn, database, turn_id, "failed", "", "", None, None, message)
-            except Exception:
-                logger.exception("Unable to save failure for chat turn %s", turn_id)
-
-
-@asynccontextmanager
-async def maintain_chat_queue(app):
-    # A combined process also supports small installations running API and workers together.
-    role = os.getenv("CHAT_PROCESS_ROLE", "combined")
-    if role not in {"api", "worker", "combined"}:
-        raise ValueError("CHAT_PROCESS_ROLE must be api, worker or combined")
-    slots = int(os.getenv("CHAT_WORKER_SLOTS", "4"))
-    if not 1 <= slots <= 32:
-        raise ValueError("CHAT_WORKER_SLOTS must be between 1 and 32")
-    app.state.chat_queue_enabled = True
-    if role == "api" or not app.state.db.available:
-        yield
-        return
-    await anyio.to_thread.run_sync(discard_expired, app.state.db)
-    monitor = app.state.runtime_monitor = RuntimeMonitor(role, slots)
-    tasks = [asyncio.create_task(worker(app, monitor)) for _ in range(slots)]
-    tasks.append(asyncio.create_task(monitor.heartbeat(app.state.db)))
+async def execute_chat(state, job):
+    turn_id = job[0]
     try:
-        yield
-    finally:
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        await monitor.publish(app.state.db, stopped=True)
+        app = SimpleNamespace(state=state)
+        payload, reservation, _ = await anyio.to_thread.run_sync(prepare_job, app, *job)
+        feed = TurnFeed()
+        feed.listening = False
+        await generate_turn(state.db, state.store, payload, reservation, feed, managed_lease=True)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        if not isinstance(exc, HTTPException):
+            logger.exception("Unable to prepare chat turn %s", turn_id)
+        message = exc.detail if isinstance(exc, HTTPException) and isinstance(exc.detail, str) else "本轮对话暂时无法执行"
+        await anyio.to_thread.run_sync(complete_turn, state.db, turn_id, "failed", "", "", None, None, message)

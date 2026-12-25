@@ -12,7 +12,7 @@ from uuid import uuid4, UUID
 import anyio
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import exists, func, select, update, or_
+from sqlalchemy import exists, func, select, update
 from sqlalchemy.orm import aliased
 
 from app.agents_domain.models import AgentRecord, now
@@ -30,7 +30,7 @@ from app.office_writes import OFFICE_WRITE_INPUTS, build_office_file
 from app.personal_files.entries import Entry, create_entry, list_entries, lock_tree, visible, source_folder, name_key, origin_entry
 from app.personal_files.tools import FILE_TOOL_SPECS, ListFiles, ReadFile, DownloadFiles, OperateFiles, file_tool_operation
 from app.chat_attachments import read_attachment_bytes, decode_text
-from app.uploads.service import PERSONAL_UPLOAD_PREFIX, Upload
+from app.uploads.service import PERSONAL_UPLOAD_PREFIX
 from app.model_usage import ModelUsageMeter
 from app.browser_extension.jobs import execute_browser
 from app.data_extension.jobs import configured_data_tools, PrivateDataCatalog, DataTool, call_data_tool
@@ -92,24 +92,19 @@ def resume_parent_locked(db, parent, child):
     parent.status, parent.lease_until = "queued", None
 
 
-def wait_for_child(database, parent_id, child_id):
-    with database.session() as db, db.begin():
-        parent = db.scalar(select(GroupTask).where(GroupTask.id == parent_id).with_for_update())
-        child = db.get(GroupTask, child_id)
-        if not parent or parent.status != "running" or not child:
-            raise HTTPException(409, "协作任务已结束")
-        if child.status in TERMINAL_TASKS:
-            return {"task_id": child.id, "status": child.status, "answer": child.answer, "error": child.error}
-        parent.run_input = {**(parent.run_input or {}), "waiting_child": child.id}
-        parent.status, parent.lease_until = "waiting_child", None
-        return None
-
-
 def recover_waiting(database):
     with database.session() as db, db.begin():
         db.execute(update(GroupTask).where(GroupTask.status == "awaiting_reply", GroupTask.lease_until < now())
                    .values(status="timed_out", lease_until=None, error="等待答复超时，可再次 @ 智能体回复继续"))
-        parents = db.scalars(select(GroupTask).where(GroupTask.status == "waiting_child").limit(32).with_for_update(skip_locked=True))
+        child_row = aliased(GroupTask)
+        parents = db.scalars(select(GroupTask).where(
+            GroupTask.status == "waiting_child",
+            # Do not let indefinitely parked children block recovery of later parents.
+            exists(select(child_row.id).where(
+                child_row.parent_id == GroupTask.id, child_row.status.in_(TERMINAL_TASKS),
+                child_row.id == GroupTask.run_input["waiting_child"].as_string(),
+            )),
+        ).order_by(GroupTask.created_at).limit(32).with_for_update(skip_locked=True))
         for parent in parents:
             child = db.get(GroupTask, (parent.run_input or {}).get("waiting_child"))
             if child:
@@ -134,7 +129,7 @@ def live(db, task_id):
 _next_plan_recovery = 0.0
 
 
-def claim(database):
+def claim(database, admission=None):
     global _next_plan_recovery
     other = aliased(GroupTask)
     with database.session() as db, db.begin():
@@ -150,6 +145,7 @@ def claim(database):
         advance(database)
     with database.session() as db, db.begin():
         candidates = db.scalars(select(GroupTask).where(GroupTask.status == "queued",
+            admission.eligible(GroupTask.tenant_id, GroupTask.initiator, GroupTask.group_id) if admission else True,
             ~exists(select(other.id).where(other.agent_id == GroupTask.agent_id, other.status == "running")))
             .order_by(GroupTask.created_at).limit(1).with_for_update(skip_locked=True)).all()
         for row in candidates:
@@ -158,6 +154,8 @@ def claim(database):
                 continue
             if db.scalar(select(GroupTask.id).where(GroupTask.agent_id == row.agent_id, GroupTask.status == "running").limit(1)):
                 continue
+            if admission and not admission.reserve(db, row.tenant_id, row.initiator, row.group_id):
+                return None
             row.status, row.started_at, row.lease_until = "running", row.started_at or now(), now() + timedelta(seconds=LEASE)
             return row.id, row.tenant_id
     return None
@@ -347,6 +345,7 @@ def tool(name, description, properties, required):
 
 def child_task(database, parent_id, agent_id, instruction):
     with database.session() as db, db.begin():
+        db.scalar(select(GroupTask).where(GroupTask.id == parent_id).with_for_update())
         parent, agent = live(db, parent_id)
         if "agents.delegate" not in agent.capabilities.get("tools", []):
             raise HTTPException(403, "子智能体能力已停用")
@@ -366,20 +365,20 @@ def child_task(database, parent_id, agent_id, instruction):
         target = db.scalar(agents_query(parent.tenant_id, parent.group_id).where(AgentRecord.id == agent_id).with_for_update())
         if not target or target.id in ancestors:
             raise HTTPException(422, "请选择同群其他智能体")
-        root = db.get(GroupTask, parent.root_id)
+        root = db.get(GroupTask, parent.root_id, with_for_update=True)
         selected = (root.run_input or {}).get("selected_agents", []) if root else []
         if root and (root.run_input or {}).get("plan") and target.id not in selected:
             raise HTTPException(403, "目标智能体不在此次协作候选中")
         if db.scalar(select(func.count()).select_from(GroupTask).where(GroupTask.root_id == parent.root_id)) >= 32:
             raise HTTPException(429, "已达到子任务数量上限")
-        if db.scalar(select(GroupTask.id).where(GroupTask.agent_id == agent_id, GroupTask.status == "running").limit(1)):
-            return None
         id_ = uuid4().hex
         child = GroupTask(id=id_, root_id=parent.root_id, parent_id=parent.id, group_id=parent.group_id,
             tenant_id=parent.tenant_id, agent_id=target.id, agent_name=target.name, initiator=parent.initiator,
             initiator_name=parent.initiator_name, message_id=parent.message_id, instruction=instruction,
-            status="running", started_at=now(), lease_until=now() + timedelta(seconds=LEASE),
+            status="queued",
             run_input={**connection_inputs(parent.run_input), "phase": "delegate", "selected_agents": (parent.run_input or {}).get("selected_agents", [])}, authorization_digest=parent.authorization_digest)
+        parent.status, parent.lease_until = "waiting_child", None
+        parent.run_input = {**(parent.run_input or {}), "waiting_child": child.id}
         db.add(child)
         announce_assignment(db, parent, child)
         return id_
@@ -564,20 +563,11 @@ async def execute(state, task_id):
             if name == "delegate_group_agent":
                 if not isinstance(args.get("agent_id"), str) or not isinstance(args.get("instruction"), str):
                     return {"error": "请选择智能体和任务内容"}
-                child = None
-                for _ in range(6):
-                    child = await guarded(child_task, database, task_id, args["agent_id"], args["instruction"])
-                    if child is not None:
-                        break
-                    await asyncio.sleep(1)
-                if child is None:
-                    return {"error": "目标智能体正在处理其他任务，可稍后委派或等待规划调度"}
+                child = await guarded(child_task, database, task_id, args["agent_id"], args["instruction"])
                 if isinstance(child, dict):
                     return child
-                await execute(state, child)
-                result = await anyio.to_thread.run_sync(wait_for_child, database, task_id, child)
-                if result is not None:
-                    return result
+                # Commit child enqueue and parent suspension together. On resume the
+                # model receives the result, not a replay of prior tool calls.
                 nonlocal suspended
                 suspended = True
                 raise GroupAwaitReply()

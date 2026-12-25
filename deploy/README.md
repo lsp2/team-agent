@@ -23,7 +23,7 @@
 | DEFAULT_USER_PASSWORD | 用户管理中新建用户的初始密码，至少 8 个字符 |
 | POSTGRES_DB、POSTGRES_USER、POSTGRES_PASSWORD | PostgreSQL 库名、用户名和密码 |
 | S3_ACCESS_KEY、S3_SECRET_KEY、S3_BUCKET | MinIO 账号、密钥和存储桶，密钥至少 8 个字符 |
-| CHAT_WORKER_REPLICAS、CHAT_WORKER_SLOTS | Worker 容器数和每个容器的对话执行槽位，默认 1 × 4。调整后重新执行 Compose 启动命令 |
+| CHAT_WORKER_REPLICAS、CHAT_WORKER_SLOTS | Worker 容器数和每个容器的共享执行槽位，默认 1 × 4。调整后重新执行 Compose 启动命令 |
 | AGENT_SECRET_KEY | 平台密钥，可用 openssl rand -hex 32 生成，升级时保留原值 |
 
 有美元符号、井号或空格的 .env 值请用单引号包裹。数据库、MinIO、API、Worker 均仅通过 Compose 网络访问。Nginx 配置位于 nginx.conf，可按内网入口需求调整，修改后执行 docker compose restart web。
@@ -55,13 +55,24 @@
 进入项目根目录，按需指定打包范围：
 
     bash scripts/package-deploy.sh app       # API 与 Web
-    bash scripts/package-deploy.sh api       # 仅 API（含对话 Worker）
+    bash scripts/package-deploy.sh api       # 仅 API（含共享 Worker 和技能沙箱服务）
     bash scripts/package-deploy.sh web       # 仅 Web
     bash scripts/package-deploy.sh postgres  # 仅 PostgreSQL
     bash scripts/package-deploy.sh minio     # 仅 MinIO
     bash scripts/package-deploy.sh all       # 首次部署的全部四个镜像
 
 每个镜像独立生成 `deploy/images/team-agent-<组件>-<标签>.tar.gz` 和对应的 `.tar.gz.sha256` 校验文件。打包脚本默认 AMD64。
+
+### 升级到统一调度
+
+本版沿用现有服务与数据卷。四类任务共用 `chat-worker`。API 和 Worker 启动时自动创建 `runtime_permits`，无需手动改表。不要让新旧调度器混跑。
+
+1. 在开发机 `deploy/.env` 设置新的 `API_IMAGE_TAG`，从项目根目录执行 `bash scripts/package-deploy.sh api`。准备 API 归档、对应的 `.sha256` 和本版 `deploy/compose.yaml`。
+2. 在目标机原部署目录等待在途任务和个人问卷结束，备份原配置和数据。执行 `docker compose stop chat-worker api`。
+3. 将归档与校验文件放到 `images/`，同步 `compose.yaml`。保留目标机 `.env`，只更新 `API_IMAGE_TAG`。无须改动已有的 Web、PostgreSQL、MinIO 标签或清理卷。
+4. 执行 `bash start.sh`，再用 `docker compose ps` 检查 API、Worker、技能沙箱服务和 Web。回退时先停止 API 与 Worker，再恢复旧标签和旧 Compose 文件并执行同一启动命令。
+
+旧 `.env` 可直接使用。默认单账号 8、单群 4、模型请求总计 32、同一模型服务 16、Agent Office 4、每进程挂起问卷 16。按需从 `.env.example` 复制 `RUNTIME_` 配置。四类工作合计的执行名额仍受 `CHAT_WORKER_REPLICAS × CHAT_WORKER_SLOTS` 限制。
 
 ### 仅更新前后端
 

@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from app.chat import ChatSession, ChatTurn, require_chat_library, router
 from app.identity import Principal
 from app.identity.http import get_principal, token_digest
-from app.identity.models import AuditEvent, LoginSession, Role, Tenant, User
+from app.identity.models import AuditEvent, LoginSession, Department, Role, Tenant, User
 from app.knowledge.models import Library, LibraryDocument, LibraryGrant
 from app.knowledge.routes import router as knowledge_router
 from app.knowledge.bm25 import IndexEntry, Passage, Posting, replace_document_index
@@ -40,7 +40,8 @@ def test_chat_uses_session_file_and_authorized_library_references(tmp_path):
         db.flush()
         db.add(Role(tenant_id="tenant-a", slug="owner", permissions=permissions))
         db.flush()
-        db.add(User(id="owner", tenant_id="tenant-a", username="owner", display_name="Owner",
+        db.add(Department(id="root", tenant_id="tenant-a", name="Root", code="HQ", manager_user_id="owner"))
+        db.add(User(id="owner", department_id="root", tenant_id="tenant-a", username="owner", display_name="Owner",
                     password_hash="unused", role="owner"))
         db.flush()
         db.add(LoginSession(id="login", tenant_id="tenant-a", user_id="owner",

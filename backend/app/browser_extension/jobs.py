@@ -498,6 +498,21 @@ def discard(db, job_id):
 
 
 async def await_browser_job(db, submit, receive, timeout_message, *, timeout=JOB_TIMEOUT):
+    from app.runtime import current_run
+
+    run = current_run.get()
+    if run is None:
+        return await _exchange(db, submit, receive, timeout_message, timeout)
+    ticket = run.admission
+    try:
+        # Scheduled and interactive work can share one physical client.
+        async with run.pool.state.resources.take("client", ticket.tenant + ":" + ticket.owner):
+            return await _exchange(db, submit, receive, timeout_message, timeout)
+    except HTTPException as error:
+        return {"error": error.detail}
+
+
+async def _exchange(db, submit, receive, timeout_message, timeout):
     job_id = None
     try:
         job_id = await anyio.to_thread.run_sync(submit)

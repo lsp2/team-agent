@@ -211,21 +211,26 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         task_id = tasks[0]["id"]
 
         async def fake_run(service, model, messages, attachments, tools_enabled, *args, **kwargs):
-            if kwargs.get("mcp_tools", {}).get("delegate_group_agent"):
-                yield "delta", "开始协作"
-                yield "trace", {"id": "delegate", "kind": "tool", "title": "委托", "status": "running"}
-                result = await kwargs["invoke_mcp"](kwargs["mcp_tools"]["delegate_group_agent"], {"agent_id": expert, "instruction": "分析数据"})
-                assert result["status"] == "completed", result
-                yield "trace", {"id": "delegate", "kind": "tool", "title": "委托", "status": "completed"}
+            if "子任务成果" in messages[-1]["content"] and "专家结果" in messages[-1]["content"]:
                 proposal = await kwargs["invoke_mcp"](kwargs["mcp_tools"]["submit_group_experience"], {
                     "title": "确认分析结论", "trigger": "始终适用", "guidance": "汇总前核对专家结论", "evidence": "专家结果"})
                 assert proposal["status"] == "pending", proposal
                 yield "delta", "已汇总"
+            elif kwargs.get("mcp_tools", {}).get("delegate_group_agent"):
+                yield "delta", "开始协作"
+                yield "trace", {"id": "delegate", "kind": "tool", "name": "delegate_group_agent", "title": "委托", "status": "running"}
+                await kwargs["invoke_mcp"](kwargs["mcp_tools"]["delegate_group_agent"], {"agent_id": expert, "instruction": "分析数据"})
+                raise AssertionError("delegation must suspend the parent")
             else:
                 yield "delta", "专家结果"
         monkeypatch.setattr(group_worker, "run_agent", fake_run)
         assert group_worker.claim(app.state.db)[0] == task_id
         assert group_worker.claim(app.state.db) is None
+        asyncio.run(group_worker.execute(app.state, task_id))
+        child_id = group_worker.claim(app.state.db)[0]
+        assert child_id != task_id
+        asyncio.run(group_worker.execute(app.state, child_id))
+        assert group_worker.claim(app.state.db)[0] == task_id
         asyncio.run(group_worker.execute(app.state, task_id))
         response = api.get(base + "/tasks", headers=member_headers).json()["items"]
         assert len(response) == 2
@@ -419,7 +424,10 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         detail = api.get(base + "/tasks/" + parent_id, headers=headers).json()
         assert detail["status"] == "waiting_child"
         child = next(row for row in detail["collaboration"] if row["id"] != parent_id)
-        assert child["status"] == "awaiting_reply"
+        assert child["status"] == "queued"
+        assert group_worker.claim(app.state.db)[0] == child["id"]
+        asyncio.run(group_worker.execute(app.state, child["id"]))
+        assert api.get(base + "/tasks/" + child["id"], headers=headers).json()["status"] == "awaiting_reply"
         assert group_worker.claim(app.state.db) is None
         assert api.post(msg_path, json={"client_id": str(uuid4()), "text": "目标已确认", "agent_ids": [expert]}, headers=headers).status_code == 201
         assert group_worker.claim(app.state.db)[0] == child["id"]

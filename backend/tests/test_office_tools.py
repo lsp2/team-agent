@@ -82,7 +82,7 @@ def test_chat_office_capability_and_live_permission(tmp_path):
 
     from app.chat import ChatSession, ChatTurn, router
     from app.identity.http import get_principal, token_digest
-    from app.identity.models import AuditEvent, LoginSession, Role, Tenant, User
+    from app.identity.models import AuditEvent, LoginSession, Department, Role, Tenant, User
     from app.uploads.service import Upload, now
     from test_platform_providers import make_client
 
@@ -107,7 +107,8 @@ def test_chat_office_capability_and_live_permission(tmp_path):
         db.flush()
         db.add(Role(tenant_id="tenant-a", slug="owner", permissions=permissions))
         db.flush()
-        db.add(User(id="owner", tenant_id="tenant-a", username="owner", display_name="Owner",
+        db.add(Department(id="root", tenant_id="tenant-a", name="Root", code="HQ", manager_user_id="owner"))
+        db.add(User(id="owner", department_id="root", tenant_id="tenant-a", username="owner", display_name="Owner",
                     password_hash="unused", role="owner"))
         db.flush()
         db.add(LoginSession(id="login", tenant_id="tenant-a", user_id="owner",

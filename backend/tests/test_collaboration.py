@@ -21,7 +21,8 @@ PATH = "/api/v1/collaboration"
 
 def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path):
     app, _, engine = make_client(tmp_path)
-    Department.__table__.create(engine)
+    from app.skills_domain.models import SkillFile
+    SkillFile.__table__.create(engine)
     Board.__table__.create(engine)
     Team.__table__.create(engine)
     app.include_router(router, prefix="/api/v1")
@@ -69,6 +70,10 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
             reply = "验收完成"
         else:
             reply = "检查项已完成"
+        if json.loads(request.content).get("stream"):
+            data = json.dumps({"choices": [{"delta": {"content": reply}, "finish_reason": "stop"}]})
+            return httpx.Response(200, headers={"Content-Type": "text/event-stream"},
+                                  text=f"data: {data}\n\ndata: [DONE]\n\n")
         return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": reply}}]})
 
     async def process(expected):

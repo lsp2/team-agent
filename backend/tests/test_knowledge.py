@@ -15,7 +15,7 @@ from sqlalchemy.pool import StaticPool
 from app.agents_domain.models import AgentRecord
 from app.db import Base
 from app.identity import Principal, get_principal
-from app.identity.models import Role, Tenant, User
+from app.identity.models import Department, Role, Tenant, User
 from app.knowledge import agent_router, router
 from app.knowledge.bm25 import build_next_index
 from app.uploads.service import Upload
@@ -60,8 +60,9 @@ def environment():
         for tenant_id, users in (("alpha", [OWNER, MEMBER]), ("beta", [OTHER])):
             db.add(Tenant(id=tenant_id, name=tenant_id, enabled=True))
             db.add(Role(tenant_id=tenant_id, slug="developer", permissions=list(state.permissions)))
+            db.add(Department(id=tenant_id, tenant_id=tenant_id, name="Root", code=tenant_id, manager_user_id=users[0]))
             for user_id in users:
-                db.add(User(id=user_id, tenant_id=tenant_id, username=user_id, display_name=user_id,
+                db.add(User(id=user_id, department_id=tenant_id, tenant_id=tenant_id, username=user_id, display_name=user_id,
                             role="developer", password_hash="fixture", enabled=True))
     app = FastAPI()
     app.state.db = database

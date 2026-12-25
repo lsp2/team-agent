@@ -13,6 +13,9 @@ from test_platform_providers import make_client
 def test_local_file_job_claim_and_completion_are_scoped(tmp_path, monkeypatch):
     app, _, engine = make_client(tmp_path)
     BrowserJob.__table__.create(engine)
+    from app.messenger.group_agents import GroupTask
+    GroupTask.__table__.create(engine)
+    jobs.LocalFileProcessingRecord.__table__.create(engine)
     app.include_router(router, prefix="/api/v1")
     job_id, client_id = uuid4().hex, str(uuid4())
     checked = []
@@ -28,7 +31,7 @@ def test_local_file_job_claim_and_completion_are_scoped(tmp_path, monkeypatch):
             db.add(BrowserJob(
                 id=job_id, tenant_id="tenant-a", user_id="owner", session_id="session", turn_id="turn",
                 client_id=client_id, kind="local_file", command=jobs.LocalFileAction(
-                    tool="local_file_manage", arguments={"operation": "roots"},
+                    tool="local_file_manage", arguments={"operation": "roots"}, summary="查看授权目录",
                 ).model_dump(), status="queued", expires_at=now() + timedelta(minutes=1),
             ))
         with TestClient(app) as api:

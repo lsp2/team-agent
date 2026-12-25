@@ -1,11 +1,9 @@
 """Execute bounded collaboration batches using existing model providers."""
 import asyncio
-from contextlib import asynccontextmanager
 from datetime import timedelta
 from functools import partial
 import json
 import logging
-import os
 from uuid import uuid4
 
 import anyio
@@ -19,12 +17,13 @@ from .collaboration import Board, authorize_members, enqueue, now, ready_steps, 
 from .identity.http import principal_for_account
 from .model_usage import ModelUsageMeter
 from .platform_domain import context_defaults, resolve_agent_model_for_state
+from .runtime import current_run
 from .schemas import Chat
 
 logger = logging.getLogger(__name__)
-WORKER_SLOTS = 2
 BATCH_TIMEOUT = 75
-LEASE_SECONDS = 105
+STEP_TIMEOUT = 240
+LEASE_SECONDS = STEP_TIMEOUT + 60
 
 
 class PlanItem(Payload):
@@ -55,12 +54,25 @@ def parse_plan(text, member_ids, executor):
     return [step(item.title, item.instruction.strip(), item.agent_id or executor, item.parent) for item in items]
 
 
-def claim(database):
+def selected_indices(row):
+    steps = row.steps
+    explicit = ready_steps(steps, ("queued",))
+    if explicit or row.phase == "single":
+        return explicit
+    return [i for i in ready_steps(steps)
+            if (row.phase != "execute_roots" or steps[i]["parent"] is None)
+            and (row.phase != "execute_children" or steps[i]["parent"] is not None)]
+
+
+def claim(database, admission=None):
     with database.session() as db, db.begin():
-        row = db.scalar(select(Board).where(or_(
-            Board.state == "queued",
-            and_(Board.claim_id.is_not(None), Board.lease_until <= now()),
-        )).order_by(Board.queued_at, Board.id).limit(1).with_for_update(skip_locked=True))
+        row = db.scalar(select(Board).where(
+            admission.eligible(Board.tenant_id, Board.owner_id) if admission else True,
+            or_(
+                Board.state == "queued",
+                and_(Board.claim_id.is_not(None), Board.lease_until <= now()),
+            ),
+        ).order_by(Board.queued_at, Board.id).limit(1).with_for_update(skip_locked=True))
         if row is None:
             return None
         if row.claim_id:
@@ -71,6 +83,9 @@ def claim(database):
                          for item in row.steps]
             row.claim_id = row.lease_until = None
             row.version += 1
+            return None
+        requested = 1 if row.phase == "triage" else max(1, min(row.definition["max_parallel"], len(selected_indices(row))))
+        if admission and not admission.reserve(db, row.tenant_id, row.owner_id, requested=requested):
             return None
         row.state = "running"
         row.claim_id = uuid4().hex
@@ -90,7 +105,7 @@ def authorized_board(db, row):
     return actor, agents, team
 
 
-def prepare(state, board_id, claim_id):
+def prepare(state, board_id, claim_id, capacity):
     with state.db.session() as db, db.begin():
         row = db.scalar(select(Board).where(Board.id == board_id, Board.claim_id == claim_id).with_for_update())
         if row is None or row.state == "paused":
@@ -111,33 +126,30 @@ def prepare(state, board_id, claim_id):
             assignments = [(-1, definition["coordinator_id"], shared + "\n\n分工配置\n" +
                             json.dumps(allocation, ensure_ascii=False))]
         else:
-            limit = definition["max_parallel"]
+            limit = min(capacity, definition["max_parallel"])
             assignments = []
-            ready = ready_steps(tasks, ("queued",))
-            if not ready and row.phase != "single":
-                ready = ready_steps(tasks)
-                if row.phase == "execute_roots":
-                    ready = [index for index in ready if tasks[index]["parent"] is None]
-                elif row.phase == "execute_children":
-                    ready = [index for index in ready if tasks[index]["parent"] is not None]
-            for index in ready[:limit]:
+            for index in selected_indices(row)[:limit]:
                 item = tasks[index]
                 if item["agent_id"] not in agents:
                     raise HTTPException(403, "计划中的执行者已离开候选成员")
                 prompt = shared + "\n\n本步骤\n" + item["instruction"]
                 if item["parent"] is not None:
                     prompt += "\n\n父任务结果\n" + (tasks[item["parent"]]["output"] or "")
+                    prompt += "\n父任务交付文件\n" + json.dumps(tasks[item["parent"]].get("artifacts", []), ensure_ascii=False)
                 assignments.append((index, item["agent_id"], prompt))
         calls = []
         for index, agent_id, prompt in assignments:
+            if index >= 0:
+                calls.append((index, agent_id, prompt))
+                continue
             agent = agents[agent_id]
             service, model = resolve_agent_model_for_state(state, db, agent)
-            service.usage_meter = ModelUsageMeter(state.db, actor.tenant_id, actor.user_id)
+            service.usage_meter = ModelUsageMeter(state.db, actor.tenant_id, actor.user_id, runtime=getattr(state, "runtime_monitor", None))
             instructions = system_prompt(agent, [], soul=context.soul, user=context.user)
             calls.append((index, service, model, instructions, prompt))
         if assignments and assignments[0][0] >= 0:
             started = {index for index, _, _ in assignments}
-            row.steps = [{**item, "state": "running"} if index in started else item for index, item in enumerate(tasks)]
+            row.steps = [{**item, "state": "running", "artifacts": [], "tools": []} if index in started else item for index, item in enumerate(tasks)]
             row.version += 1
         return calls, definition, list(agents)
 
@@ -152,8 +164,6 @@ async def ask_model(index, service, model, instructions, prompt):
             '仅返回 JSON 数组。每项含 title、instruction、可选 agent_id 和可选 parent。'
             'parent 为前置步骤从 0 开始的索引，只允许引用较早步骤，无前置步骤用 null。'
         )
-    else:
-        instructions += "\n执行分配给你的步骤，遵守共享目标、约束和验收标准。直接给出该步骤产物。"
     try:
         response = await service.chat(Chat(model=model, messages=[
             {"role": "system", "content": instructions}, {"role": "user", "content": prompt},
@@ -205,7 +215,7 @@ def finish(database, board_id, claim_id, *, plan=None, error=None, skipped=False
 
 
 def save_step_result(database, board_id, claim_id, result):
-    index, output, failure = result
+    index, output, failure, *trace = result
     with database.session() as db, db.begin():
         row = db.scalar(select(Board).where(Board.id == board_id, Board.claim_id == claim_id).with_for_update())
         if row is None or row.steps[index]["state"] != "running":
@@ -215,7 +225,7 @@ def save_step_result(database, board_id, claim_id, result):
         if item["agent_id"] not in members:
             raise HTTPException(403, "计划中的执行者已离开候选成员")
         steps = list(row.steps)
-        steps[index] = {**item, "state": "failed" if failure else "completed", "output": output, "error": failure}
+        steps[index] = {**item, "state": "failed" if failure else "completed", "output": output, "error": failure, "tools": trace[0] if trace else []}
         row.steps = steps
         row.version += 1
 
@@ -230,15 +240,24 @@ def running_indices(database, board_id, claim_id):
         return {index for index, item in enumerate(row.steps) if item["state"] == "running"}
 
 
-async def execute_calls(database, board_id, claim_id, calls):
-    jobs = {asyncio.create_task(ask_model(*args)): args[0] for args in calls}
+async def execute_calls(state, board_id, claim_id, calls):
+    from .board_runtime import execute_step
+    database = state.db
+    jobs = {asyncio.create_task(ask_model(*args) if args[0] < 0 else
+                                execute_step(state, board_id, claim_id, *args)): args[0] for args in calls}
     pending = set(jobs)
     plan_result = None
+    budget = current_run.get()
     try:
         while pending:
+            if budget:
+                await budget.shrink(len(pending))
             done, pending = await asyncio.wait(pending, timeout=1)
             for task in done:
                 if task.cancelled():
+                    active = await anyio.to_thread.run_sync(running_indices, database, board_id, claim_id)
+                    if jobs[task] in active:
+                        raise HTTPException(409, "协作执行意外中断，请检查已产生的结果")
                     continue
                 result = task.result()
                 if result[0] < 0:
@@ -257,16 +276,17 @@ async def execute_calls(database, board_id, claim_id, calls):
     return plan_result
 
 
-async def execute(state, board_id, claim_id):
+async def execute(state, board_id, claim_id, *, capacity=8):
     finish_values = {}
     try:
-        async with asyncio.timeout(BATCH_TIMEOUT):
-            prepared = await anyio.to_thread.run_sync(prepare, state, board_id, claim_id)
+        async with asyncio.timeout(STEP_TIMEOUT + 10):
+            prepared = await anyio.to_thread.run_sync(prepare, state, board_id, claim_id, capacity)
             if prepared is None:
                 finish_values["skipped"] = True
             else:
                 calls, definition, member_ids = prepared
-                result = await execute_calls(state.db, board_id, claim_id, calls)
+                async with asyncio.timeout(BATCH_TIMEOUT if calls and calls[0][0] < 0 else STEP_TIMEOUT):
+                    result = await execute_calls(state, board_id, claim_id, calls)
                 if result is not None:
                     _, raw, error = result
                     if error:
@@ -282,27 +302,3 @@ async def execute(state, board_id, claim_id):
         logger.exception("Collaboration execution failed: %s", board_id)
         finish_values["error"] = "协作任务暂时无法运行"
     await anyio.to_thread.run_sync(partial(finish, state.db, board_id, claim_id, **finish_values))
-
-
-@asynccontextmanager
-async def maintain_collaboration(app):
-    async def run():
-        while True:
-            try:
-                job = await anyio.to_thread.run_sync(claim, app.state.db)
-                if job:
-                    await execute(app.state, *job)
-                    continue
-            except Exception:
-                logger.exception("Collaboration scheduler unavailable")
-                await asyncio.sleep(3)
-            await asyncio.sleep(1)
-
-    enabled = app.state.db.available and os.getenv("CHAT_PROCESS_ROLE", "combined") != "api"
-    tasks = [asyncio.create_task(run()) for _ in range(WORKER_SLOTS)] if enabled else []
-    try:
-        yield
-    finally:
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)

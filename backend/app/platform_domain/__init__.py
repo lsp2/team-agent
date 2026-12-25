@@ -314,7 +314,9 @@ def model_service(state, row):
     client = getattr(state, "platform_http", None)
     if client is None:
         client = state.model.client
-    return ModelProvider(client, url, key)
+    service = ModelProvider(client, url, key)
+    service.resources = getattr(state, "resources", None)
+    return service
 
 
 def _model_service(request, row):

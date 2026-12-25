@@ -13,13 +13,12 @@ import httpx
 
 from .agents_domain import router as agents
 from .automation.routes import router as automation
-from .automation.runner import maintain_automation
+from .runtime import Resources, Limits
 from .browser_extension.jobs import router as browser_jobs
 from .browser_extension.releases import router as browser_releases
 from .chat import router as chat, shutdown_chat_tasks
-from .chat_queue import maintain_chat_queue
+from .scheduler import maintain_runtime
 from .collaboration import router as collaboration
-from .collaboration_worker import maintain_collaboration
 from .data_extension.releases import router as data_releases
 from .custom_connectors import router as custom_connectors
 from .db import Database
@@ -120,12 +119,15 @@ def create_app(config=None, transport=None):
             app.state.store = ObjectStore(config.s3_endpoint, config.s3_access_key,
                                           config.s3_secret_key, config.s3_bucket, config.s3_secure)
             app.state.store.connect()
+            app.state.resources = Resources(app.state.db, Limits.from_env())
+            if app.state.db.available:
+                app.state.model.resources = app.state.resources
             if os.getenv("CHAT_PROCESS_ROLE") == "worker":
-                async with maintain_chat_queue(app), maintain_collaboration(app):
+                async with maintain_runtime(app):
                     yield
                 return
-            async with (maintain_messenger_events(app), maintain_chat_queue(app), sweep_expired_uploads(app.state.db, app.state.store),
-                        maintain_index(app.state.db, app.state.store), maintain_automation(app), maintain_collaboration(app), maintain_learning(app)):
+            async with (maintain_messenger_events(app), maintain_runtime(app), sweep_expired_uploads(app.state.db, app.state.store),
+                        maintain_index(app.state.db, app.state.store), maintain_learning(app)):
                 try:
                     yield
                 finally:

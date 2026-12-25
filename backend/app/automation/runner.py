@@ -1,6 +1,6 @@
-"""Lease-based background runner shared by all application processes."""
+"""Lease-based background runner for the shared execution pool."""
 import asyncio
-from contextlib import aclosing, asynccontextmanager
+from contextlib import aclosing
 from dataclasses import dataclass
 from datetime import timedelta
 from functools import partial
@@ -33,7 +33,6 @@ from .tasks import AutomationRun, AutomationTask, READ, WRITE, schedule_adapter,
 logger = logging.getLogger(__name__)
 RUN_SECONDS = 180
 LEASE_SECONDS = RUN_SECONDS + 60
-WORKER_SLOTS = 4
 RUN_HISTORY = 100
 MAX_LOG_OUTPUT = 24_000
 
@@ -50,16 +49,19 @@ class Job:
     skill_ids: tuple[str, ...]
 
 
-def claim_run(database):
+def claim_run(database, admission=None):
     instant = now()
     with database.session() as db, db.begin():
         task = db.scalar(
-            select(AutomationTask).where(or_(
-                and_(AutomationTask.active_run_id.is_(None),
-                     or_(AutomationTask.requested_at.is_not(None),
-                         and_(AutomationTask.enabled.is_(True), AutomationTask.next_run_at <= instant))),
-                and_(AutomationTask.active_run_id.is_not(None), AutomationTask.lease_until <= instant),
-            )).order_by(func.coalesce(AutomationTask.requested_at, AutomationTask.next_run_at,
+            select(AutomationTask).where(
+                admission.eligible(AutomationTask.tenant_id, AutomationTask.owner_id) if admission else True,
+                or_(
+                    and_(AutomationTask.active_run_id.is_(None),
+                         or_(AutomationTask.requested_at.is_not(None),
+                             and_(AutomationTask.enabled.is_(True), AutomationTask.next_run_at <= instant))),
+                    and_(AutomationTask.active_run_id.is_not(None), AutomationTask.lease_until <= instant),
+                ),
+            ).order_by(func.coalesce(AutomationTask.requested_at, AutomationTask.next_run_at,
                                       AutomationTask.lease_until), AutomationTask.id)
             .limit(1).with_for_update(skip_locked=True)
         )
@@ -81,6 +83,9 @@ def claim_run(database):
             task.next_run_at = next_run(schedule, task.timezone, instant)
             if not allowed_day(schedule, task.timezone, instant):
                 return None
+        if admission and not admission.reserve(db, task.tenant_id, task.owner_id):
+            db.rollback()
+            return None
         run = AutomationRun(id=uuid4().hex, task_id=task.id, status="running",
                             trigger="manual" if manual else "schedule", scheduled_at=scheduled, started_at=instant)
         db.add(run)
@@ -129,7 +134,7 @@ def prepare_run(state, job):
     with state.db.session() as db, db.begin():
         principal, agent, skills = authorize_job(db, job)
         service, model = resolve_agent_model_for_state(state, db, agent)
-        service.usage_meter = ModelUsageMeter(state.db, principal.tenant_id, principal.user_id)
+        service.usage_meter = ModelUsageMeter(state.db, principal.tenant_id, principal.user_id, runtime=getattr(state, "runtime_monitor", None))
         context = context_defaults(db, principal)
         memory_on = agent_memory_enabled(db, agent)
         memory = recall(db, principal, agent, f"{job.name}\n{job.description}", "automation", job.run_id, job.task_id) if memory_on else ""
@@ -318,34 +323,3 @@ async def execute_run(state, job):
             )
         except Exception:
             logger.exception("Unable to persist automation run: %s", job.run_id)
-
-
-@asynccontextmanager
-async def maintain_automation(app):
-    async def dispatch():
-        while True:
-            try:
-                while len(workers) < WORKER_SLOTS:
-                    job = await anyio.to_thread.run_sync(claim_run, app.state.db)
-                    if job is None:
-                        break
-                    worker = asyncio.create_task(execute_run(app.state, job))
-                    workers.add(worker)
-                    worker.add_done_callback(workers.discard)
-            except Exception:
-                logger.exception("Could not claim automation tasks")
-                await asyncio.sleep(5)
-            await asyncio.sleep(1)
-
-    workers = set()
-    dispatcher = asyncio.create_task(dispatch()) if app.state.db.available else None
-    try:
-        yield
-    finally:
-        if dispatcher:
-            dispatcher.cancel()
-            await asyncio.gather(dispatcher, return_exceptions=True)
-        pending = tuple(workers)
-        for worker in pending:
-            worker.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)

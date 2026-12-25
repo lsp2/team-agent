@@ -1,4 +1,4 @@
-"""Heartbeat snapshots for processes that execute queued chat turns."""
+"""Heartbeat snapshots for shared Agent Worker processes."""
 import asyncio
 from collections import Counter
 from datetime import datetime, timedelta

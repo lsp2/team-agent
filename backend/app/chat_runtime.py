@@ -23,6 +23,7 @@ from .office_tools import OFFICE_FORMATS, OFFICE_INPUTS, office_tool_definition
 from .office_writes import OFFICE_WRITE_INPUTS, office_write_definition
 from .personal_files.tools import PERSONAL_FILE_TITLES, PERSONAL_FILE_TOOLS
 from .providers import model_status_message
+from .runtime import model_slot
 from .skills_domain.execution import READ_SKILL, READ_SKILL_NAME, RUN_SKILL, RUN_SKILL_NAME, ReadSkillInput, RunSkillInput
 
 MAX_ANSWER = 96_000
@@ -215,7 +216,7 @@ async def bounded_lines(response):
 
 async def model_deltas(service, model, messages, options):
     try:
-        async with service.client.stream(
+        async with model_slot(service), service.client.stream(
             "POST", service.base + "/chat/completions", headers=service.headers,
             json={"model": model, "messages": messages, "stream": True, **options},
             follow_redirects=False,
@@ -373,7 +374,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                     session_files=None, skill_names=None, ask_user=None,
                     office_tools=(), read_office=None, write_office=None, save_file=None, knowledge=None, browser=None,
                     mcp_tools=None, invoke_mcp=None, automation=None, personal_files=None, remember_rule=None, browser_tool=BROWSER_TOOL,
-                    get_supplements=None, skill_operation=None, run_skill_enabled=False, group_files=False):
+                    get_supplements=None, skill_operation=None, run_skill_enabled=False, group_files=False, file_tools=None):
     tools = []
     file_aliases = {name.replace("personal", "group"): name for name in PERSONAL_FILE_TITLES} if group_files else {}
     usage_meter = getattr(service, 'usage_meter', None)
@@ -415,7 +416,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                     tools.append({**tool, "function": {**function, "name": function["name"].replace("personal", "group"),
                         "description": function["description"].replace("personal drive", "group file space").replace("current conversation workspace", "group workspace").replace("list_personal_files", "list_group_files")}})
             else:
-                tools.extend(PERSONAL_FILE_TOOLS)
+                tools.extend(PERSONAL_FILE_TOOLS if file_tools is None else file_tools)
         if automation is not None:
             tools.extend(AUTOMATION_TOOLS)
         if browser is not None:

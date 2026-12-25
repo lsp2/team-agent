@@ -18,6 +18,7 @@ from openpyxl.utils.cell import range_boundaries
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .chat_attachments import MAX_WORKBOOK_BYTES, MAX_WORKBOOK_XML, open_attachment
+from .runtime import office_slot
 from .uploads.service import object_storage_errors
 
 OFFICE_TOOLSET = "office.read"
@@ -224,7 +225,7 @@ async def execute_office_tool(store, file, tool, args, *, limit=MAX_OFFICE_TEXT,
     required_entry = OFFICE_FORMATS[suffix][1]
     try:
         async with asyncio.timeout(15):
-            async with _office_slots:
+            async with _office_slots, office_slot():
                 with TemporaryDirectory(prefix="agent-office-") as workdir:
                     path = Path(workdir, "attachment" + suffix)
                     await anyio.to_thread.run_sync(stage_file, store, file, path, required_entry)

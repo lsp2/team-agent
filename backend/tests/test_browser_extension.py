@@ -130,6 +130,7 @@ def test_browser_jobs_can_only_be_claimed_once_by_the_owning_client(tmp_path):
 
     from fastapi.testclient import TestClient
     from app.browser_extension.jobs import BrowserJob, now, router
+    from app.messenger.group_agents import GroupTask
     from app.automation.tasks import AutomationRun, AutomationTask
     from app.chat import ChatSession, ChatTurn
     from test_platform_providers import make_client
@@ -138,6 +139,7 @@ def test_browser_jobs_can_only_be_claimed_once_by_the_owning_client(tmp_path):
     app.include_router(router, prefix="/api/v1")
     for table in (AutomationTask.__table__, AutomationRun.__table__, ChatSession.__table__, ChatTurn.__table__, BrowserJob.__table__):
         table.create(engine)
+    GroupTask.metadata.create_all(engine)
     endpoint = "/api/v1/connectors/browser-extension/jobs"
     client = str(uuid4())
     turn_id = uuid4().hex
@@ -179,6 +181,11 @@ def test_browser_jobs_can_only_be_claimed_once_by_the_owning_client(tmp_path):
             assert api.post(endpoint + "/job/finish", json=result, headers={"x-test-user": "reader"}).status_code == 404
             assert api.post(endpoint + "/job/authorize", json={"client_id": client},
                             headers={"x-test-user": "reader"}).status_code == 404
+            # A stopped turn must reject late results, even from the original client.
+            assert api.post(endpoint + "/job/finish", json=result).status_code == 409
+            with app.state.db.session() as db, db.begin():
+                db.get(ChatTurn, turn_id).stop_requested = False
+            assert api.post(endpoint + "/job/authorize", json={"client_id": client}).status_code == 200
             assert api.post(endpoint + "/job/finish", json=result).status_code == 204
             assert api.post(endpoint + "/job/finish", json=result).status_code == 404
     finally:
@@ -241,6 +248,7 @@ def test_browser_tool_round_trip_through_running_chat(tmp_path, monkeypatch):
     app, _, engine = make_client(tmp_path)
     for table in (AutomationTask.__table__, AutomationRun.__table__, ChatSession.__table__, ChatTurn.__table__, jobs.BrowserJob.__table__):
         table.create(engine)
+    ChatSession.metadata.create_all(engine)
     app.include_router(chat_router, prefix="/api/v1")
     app.include_router(jobs.router, prefix="/api/v1")
     app.state.store = SimpleNamespace()
@@ -333,7 +341,7 @@ def test_scheduled_browser_runs_use_only_the_owning_workspace(tmp_path, monkeypa
     from app.automation.tasks import AutomationRun, AutomationTask
     from app.browser_extension import jobs
     from app.chat import ChatSession, ChatTurn
-    from app.identity.models import Role, Tenant, User
+    from app.identity.models import Department, Role, Tenant, User
     from test_platform_providers import make_client
 
     app, _, engine = make_client(tmp_path)
@@ -341,10 +349,12 @@ def test_scheduled_browser_runs_use_only_the_owning_workspace(tmp_path, monkeypa
     for table in (AutomationTask.__table__, AutomationRun.__table__, ChatSession.__table__,
                   ChatTurn.__table__, jobs.BrowserJob.__table__):
         table.create(engine)
+    ChatSession.metadata.create_all(engine)
     with app.state.db.session() as db, db.begin():
         db.add(Tenant(id="tenant-a", name="A"))
         db.add(Role(tenant_id="tenant-a", slug="owner", permissions=["agents.read", "agents.write"]))
-        db.add(User(id="owner", tenant_id="tenant-a", username="owner", password_hash="unused",
+        db.add(Department(id="root", tenant_id="tenant-a", name="Root", code="HQ", manager_user_id="owner"))
+        db.add(User(id="owner", department_id="root", tenant_id="tenant-a", username="owner", password_hash="unused",
                     display_name="Owner", role="owner"))
 
     def model(request):
