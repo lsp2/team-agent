@@ -198,8 +198,8 @@ export function TaskEditor({ task, agent, timezone, close, onSave }: {
                     return (
                       <div key={skill.id} role='listitem'>
                         <Item asChild size='sm' variant={checked ? 'muted' : 'outline'}
-                          className='w-full flex-nowrap text-left hover:bg-accent/50 data-[selected=true]:border-primary disabled:opacity-50'>
-                          <button type='button' aria-pressed={checked} data-selected={checked}
+                          className='w-full flex-nowrap text-left transition-[background-color,box-shadow] duration-150 motion-reduce:transition-none enabled:aria-[pressed=false]:hover:bg-muted enabled:active:shadow-pressed aria-pressed:border-primary disabled:opacity-50'>
+                          <button type='button' aria-pressed={checked}
                             disabled={saving || (visibleSkills.length >= 8 && !checked)}
                             onClick={() => setSkillIds((ids) => checked
                               ? ids.filter((id) => id !== skill.id) : [...ids, skill.id])}>

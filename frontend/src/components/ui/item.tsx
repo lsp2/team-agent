@@ -38,6 +38,11 @@ const itemVariants = cva(
         default: "bg-transparent",
         outline: "border-border",
         muted: "bg-muted/50",
+        selectable: [
+          "relative cursor-pointer transition-[background-color,box-shadow] duration-150 motion-reduce:transition-none",
+          "enabled:aria-[pressed=false]:hover:bg-muted aria-pressed:bg-secondary enabled:active:shadow-pressed disabled:cursor-not-allowed",
+          "before:absolute before:left-1 before:top-1/2 before:h-5 before:w-[3px] before:-translate-y-1/2 before:rounded-full aria-pressed:before:bg-muted-foreground",
+        ],
       },
       size: {
         default: "gap-4 p-4",

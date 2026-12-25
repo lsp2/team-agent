@@ -36,7 +36,7 @@ function Column({ title, actions, children }: { title: string; actions?: ReactNo
         {actions}
       </header>
       <ScrollArea className='min-h-0 flex-1 lg:overflow-hidden' viewportClassName='p-1.5 [&>div]:!block'>
-        {children}
+        <div className='space-y-1'>{children}</div>
       </ScrollArea>
     </section>
   )
@@ -169,7 +169,7 @@ export function AutomationPage({ canWrite, canDeleteFiles }: { canWrite: boolean
             : !allAgents.length ? <NoResults /> : allAgents.map((item) => (
               <Tooltip key={item.id}>
                 <TooltipTrigger asChild>
-                  <Item size='sm' variant={item.id === agentId ? 'muted' : 'default'} asChild className='w-full flex-nowrap hover:bg-accent'>
+                  <Item size='sm' variant='selectable' asChild className='w-full flex-nowrap'>
                     <button type='button' aria-pressed={item.id === agentId} onClick={() => setSelection({ agentId: item.id })}>
                       <ItemMedia variant='icon'><Bot /></ItemMedia>
                       <ItemContent className='min-w-0 text-left'>
@@ -194,7 +194,7 @@ export function AutomationPage({ canWrite, canDeleteFiles }: { canWrite: boolean
               : !allTasks.length ? <NoResults /> : allTasks.map((item) => (
                 <Tooltip key={item.id}>
                   <TooltipTrigger asChild>
-                    <Item size='sm' variant={item.id === taskId ? 'muted' : 'default'} asChild className='w-full flex-nowrap hover:bg-accent'>
+                    <Item size='sm' variant='selectable' asChild className='w-full flex-nowrap'>
                       <button type='button' aria-pressed={item.id === taskId} onClick={() => setSelection({ agentId, taskId: item.id })}>
                         <ItemMedia variant='icon'><Clock3 /></ItemMedia>
                         <ItemContent className='min-w-0 text-left'>

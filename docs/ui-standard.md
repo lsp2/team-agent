@@ -40,6 +40,7 @@
 | ui/badge | 保留胶囊形与现有业务色，secondary 轻底同色边，outline 使用次级文字。个人浅灰、平台黑底，标签不得用作主操作 |
 | ui/tabs | 分段式浅灰平面轨道、白底选中项，线型使用蓝色指示线，两种形式共用 TabsTrigger |
 | components/configuration-tabs | 通用上下文和智能体能力配置共用 shadcn Tabs 组合。桌面左栏 120px，浅灰轨道内统一 36px 高，图标和文字左对齐，当前项用白底、轻影与主题蓝图标。低于 768px 切为等宽横排，仅保留文字。分类固定在内容滚动区外，键盘方向随布局切换 |
+| ui/item 的 selectable 变体 | 自动化的智能体、定时任务列表使用按钮和 aria-pressed，行距 4px。未选项悬停用 muted，选中项保持 secondary 并在左侧显示 3×20px 的深灰圆头短线。按下用 shadow-pressed，150ms 过渡，文字、图标与布局保持不变。附带技能多选保留勾选标识，悬停用同款中性灰。禁用项不响应悬停和按压，保留键盘焦点环与减少动画偏好 |
 | ui/item、ui/field | 平台配置用 `Item variant="outline"` 组合总开关和选项分组。配置审计的类型、操作域及长期记忆的记忆来源与上方开关统一细边、圆角和 16px 内距。分组顶部对齐，标题用 FieldLegend 的 label 变体，保留 FieldSet 与禁用语义。配置分组不套资源 Card，不加浮起阴影 |
 | ui/card、ui/table | Card 与概览 Nova Card 使用 surface，表格仅用外框细线，表头中性浅灰、正文细分隔、正文行悬停浅灰。普通卡片不添加点击反馈，概览的 radix-nova-card 保留自身 16px 间距和 sm 的 12px 间距 |
 | src/components/card-grid.tsx | 智能体和技能卡片共用 resourceCardVariants，按 interactive 开启悬停反馈。导航与新会话复用 HiveMark 标记 |
