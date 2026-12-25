@@ -77,6 +77,35 @@ def _agent_visible(principal: Principal):
     return _visible(principal)
 
 
+def _visible_binding(principal: Principal):
+    return and_(AgentRecord.id == SkillBinding.agent_id, AgentRecord.tenant_id == SkillBinding.tenant_id,
+                SkillBinding.enabled.is_(True), AgentRecord.visibility != "group",
+                principal.allows("agents.read"), *_agent_visible(principal))
+
+
+def binding_counts(session, principal, ids):
+    # Preserve "used" (any binding history) separately from the visible, enabled roster.
+    if not ids:
+        return {}
+    return dict(session.execute(select(SkillBinding.skill_id, func.count(AgentRecord.id))
+        .outerjoin(AgentRecord, _visible_binding(principal))
+        .where(SkillBinding.tenant_id == principal.tenant_id, SkillBinding.skill_id.in_(ids))
+        .group_by(SkillBinding.skill_id)).all())
+
+
+def skill_agent_page(session, principal, skill_id, page, *, group_agents=None):
+    query = group_agents if group_agents is not None else (
+        select(AgentRecord).join(SkillBinding, _visible_binding(principal))
+        .where(SkillBinding.tenant_id == principal.tenant_id, SkillBinding.skill_id == skill_id)
+    )
+    query = query.with_only_columns(AgentRecord.id, AgentRecord.name, AgentRecord.description,
+                                    AgentRecord.visibility).order_by(AgentRecord.name, AgentRecord.id)
+    if page.limit is None:
+        page.limit = 12
+    query, total = page.apply(session, query)
+    return {"items": [dict(row) for row in session.execute(query).mappings()], "total": total}
+
+
 def _owned_agent(session: Session, principal: Principal, agent_id: str):
     row = session.scalar(select(AgentRecord).where(AgentRecord.id == agent_id, *_agent_visible(principal)))
     if row is None:
@@ -185,7 +214,7 @@ def _can_delete(row: SkillRecord, principal: Principal):
 
 
 def _skill_summary(row: SkillRecord, principal: Principal, bound_agents: int, creator: UserIdentity | None = None,
-                   *, added=False):
+                   *, added=False, used=None):
     if row.source == 'builtin':
         creator = UserIdentity(username='', display_name='系统内置', role=None)
     elif creator is None and row.owner_id == principal.user_id:
@@ -193,14 +222,14 @@ def _skill_summary(row: SkillRecord, principal: Principal, bound_agents: int, cr
     return SkillSummary(id=row.id, name=row.name, description=row.description,
                         source="team" if row.visibility == "team" else "personal",
                         is_builtin=row.source == "builtin", from_skillhub=row.from_skillhub, from_share=bool(row.shared_from), is_added=added,
-                        can_delete=_can_delete(row, principal), owner_id=row.owner_id, used=bound_agents > 0,
+                        can_delete=_can_delete(row, principal), owner_id=row.owner_id, used=bound_agents > 0 if used is None else used,
                         bound_agents=bound_agents,
                         creator=creator, creator_username=(creator.username or None) if creator else None,
                         can_edit=row.owner_id == principal.user_id, created_at=row.created_at)
 
 
-def _skill_view(row: SkillRecord, principal: Principal, bound_agents: int, creator: UserIdentity | None = None):
-    return SkillView(**_skill_summary(row, principal, bound_agents, creator).model_dump(), content=row.content,
+def _skill_view(row: SkillRecord, principal: Principal, bound_agents: int, creator: UserIdentity | None = None, *, used=None):
+    return SkillView(**_skill_summary(row, principal, bound_agents, creator, used=used).model_dump(), content=row.content,
                      files=package_manifest(object_session(row), row))
 
 
@@ -255,9 +284,7 @@ def list_skills(request: Request, principal: Principal = Reader,
         query, total = page.apply(session, query.order_by(SkillRecord.updated_at.desc(), SkillRecord.id))
         rows = session.scalars(query).all()
         ids = [row.id for row in rows]
-        bound = dict(session.execute(select(SkillBinding.skill_id, func.count()).where(
-            SkillBinding.tenant_id == principal.tenant_id, SkillBinding.skill_id.in_(ids),
-        ).group_by(SkillBinding.skill_id)).all()) if ids else {}
+        bound = binding_counts(session, principal, ids)
         creators = identities_by_id(session, principal.tenant_id, (row.owner_id for row in rows))
         added_ids = set(session.scalars(select(SkillRecord.copied_from).where(
             SkillRecord.tenant_id == principal.tenant_id, SkillRecord.owner_id == principal.user_id,
@@ -270,7 +297,8 @@ def list_skills(request: Request, principal: Principal = Reader,
         items = []
         for row in rows:
             added = library == "hub" and (row.id in added_ids or row.copied_from in personal_ids or row.source == "builtin")
-            items.append(_skill_summary(row, principal, bound.get(row.id, 0), creators.get(row.owner_id), added=added))
+            items.append(_skill_summary(row, principal, bound.get(row.id, 0), creators.get(row.owner_id),
+                                        added=added, used=row.id in bound))
         return SkillList(items=items, total=total if total is not None else len(items))
 
 
@@ -627,6 +655,13 @@ def set_binding(agent_id: str, skill_id: str, payload: BindingUpdate, request: R
         return {"agent_id": agent_id, "skill_id": skill_id, "enabled": binding.enabled}
 
 
+@router.get("/{skill_id}/agents")
+def skill_agents(skill_id: str, request: Request, principal: Principal = Reader, page: Page = Depends()):
+    with _session(_db(request)) as session:
+        _visible_skill(session, principal, skill_id, include_builtin_connector=True)
+        return skill_agent_page(session, principal, skill_id, page)
+
+
 @router.get("/{skill_id}/download")
 def download_skill(skill_id: str, request: Request, principal: Principal = Reader):
     with _session(_db(request)) as session:
@@ -637,7 +672,6 @@ def download_skill(skill_id: str, request: Request, principal: Principal = Reade
 def skill_detail(skill_id: str, request: Request, principal: Principal = Reader):
     with _session(_db(request)) as session:
         row = _visible_skill(session, principal, skill_id, include_builtin_connector=True)
-        bound_agents = session.scalar(select(func.count()).select_from(SkillBinding).where(
-            SkillBinding.tenant_id == principal.tenant_id, SkillBinding.skill_id == row.id)) or 0
+        counts = binding_counts(session, principal, [row.id])
         creators = identities_by_id(session, principal.tenant_id, [row.owner_id])
-        return _skill_view(row, principal, bound_agents, creators.get(row.owner_id))
+        return _skill_view(row, principal, counts.get(row.id, 0), creators.get(row.owner_id), used=row.id in counts)

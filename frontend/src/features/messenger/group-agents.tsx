@@ -38,7 +38,7 @@ import { createRequestId } from '@/features/uploads/upload-api'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import type { Folder as FolderEntry } from './api'
 import { SkillCard } from '@/features/skills/skill-card'
-import type { Skill, SkillSummary } from '@/features/skills/api'
+import type { LoadSkillAgents, Skill, SkillSummary } from '@/features/skills/api'
 import { Progress } from '@/components/ui/progress'
 import type { BoardStep } from '@/features/collaboration/api'
 import { RunTrace } from '@/features/chat/run-trace'
@@ -263,6 +263,10 @@ export function GroupSkillManagement({ groupId, scope, close }: { groupId: strin
     onError: error => toast.error(error.message),
   })
   const rows = skills.data?.items ?? []
+  const loadAgents: LoadSkillAgents = (id, offset, limit) => request(groupId,
+    '/skills/' + encodeURIComponent(id) + '/agents?' + new URLSearchParams({
+      hub: String(hub), offset: String(offset), limit: String(limit),
+    }))
   const loadDetail = (id: string) => request<Skill>(groupId, '/skills/' + encodeURIComponent(id) + '?' + new URLSearchParams({hub: String(hub)}))
   return (
     <Dialog open onOpenChange={open => { if (!open) close() }}>
@@ -279,10 +283,10 @@ export function GroupSkillManagement({ groupId, scope, close }: { groupId: strin
           {skills.isPending && <LoadingIndicator label='正在加载群技能' />}
           {skills.isError && <Button size='sm' variant='outline' onClick={() => void skills.refetch()}>重新加载</Button>}
           {skills.isSuccess && (rows.length ? <CardGrid label={hub ? 'SkillHub' : '群技能库'}>
-            {rows.map(skill => <SkillCard key={skill.id} scope={scope + ':group:' + groupId + ':' + hub} skill={skill} hub={hub} showAdded={hub}
+            {rows.map(skill => <SkillCard key={skill.id} queryPrefix={['messenger-group', groupId, 'skills', hub, scope]} skill={skill} hub={hub} showAdded={hub}
               busy={change.isPending} canAdd={hub && canManage && !skill.is_added} addLabel='添加到群技能库'
               canShare={false} canDelete={!hub && skill.can_delete && canManage}
-              usageLabel={hub ? '绑定智能体' : '可用智能体'} loadDetail={loadDetail}
+              usageLabel={hub ? '绑定智能体' : '可用智能体'} loadDetail={loadDetail} loadAgents={loadAgents}
               downloadUrl={path(groupId) + '/skills/' + encodeURIComponent(skill.id) + '/download?' + new URLSearchParams({hub: String(hub)})}
               onAdd={() => change.mutate({id: skill.id, method: 'POST'})} onRemove={() => setRemove(skill)} />)}
           </CardGrid> : <EmptyView text='暂无结果' />)}

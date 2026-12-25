@@ -119,6 +119,13 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         parent = api.put(base + "/agents/new", json={"name": "协调者", "provider_id": "model", "tools": ["agents.delegate"], "tags": ["协调"]})
         assert parent.status_code == 200, parent.text
         lead = parent.json()["id"]
+        roster = base + "/skills/" + copied + "/agents"
+        available = api.get(roster, headers=member_headers).json()
+        assert available["total"] == 1 and available["items"][0]["id"] == lead
+        assert available["items"][0]["visibility"] == "group"
+        assert api.get(base + "/skills/" + skill_id + "/agents?hub=true", headers=member_headers).status_code == 403
+        assert api.get(base + "/skills/" + skill_id + "/agents?hub=true").json()["total"] == 0
+        assert api.get(base + "/skills/" + skill_id + "/agents").status_code == 404
         initial = api.get(base + "/agents/" + lead).json()
         assert initial["tags"] == ["协调"]
         updated = api.put(base + "/agents/" + lead, json={"name": "协调者", "provider_id": "model",

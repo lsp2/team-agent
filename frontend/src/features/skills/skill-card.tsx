@@ -8,11 +8,11 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ItemMedia } from '@/components/ui/item'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import type { SkillSummary, Skill } from './api'
+import type { LoadSkillAgents, SkillSummary, Skill } from './api'
 import { SkillDetailDialog } from './skill-detail-dialog'
 
 type SkillCardProps = {
-  scope: string
+  queryPrefix: readonly unknown[]
   skill: SkillSummary
   hub: boolean
   showAdded: boolean
@@ -25,25 +25,30 @@ type SkillCardProps = {
   addLabel?: string
   usageLabel?: string
   downloadUrl?: string
+  loadAgents?: LoadSkillAgents
   loadDetail?: (id: string) => Promise<Skill>
   onRemove: () => void
 }
 
-export function SkillCard({ scope, skill, hub, showAdded, busy, canAdd, canShare, canDelete,
-  onAdd, onShare, onRemove, addLabel = '添加到个人库', usageLabel = '绑定智能体', downloadUrl = '/api/v1/skills/' + encodeURIComponent(skill.id) + '/download', loadDetail }: SkillCardProps) {
+export function SkillCard({ queryPrefix, skill, hub, showAdded, busy, canAdd, canShare, canDelete,
+  onAdd, onShare, onRemove, addLabel = '添加到个人库', usageLabel = '绑定智能体', downloadUrl = '/api/v1/skills/' + encodeURIComponent(skill.id) + '/download', loadDetail, loadAgents }: SkillCardProps) {
   const [open, setOpen] = useState(false)
+  const [initialTab, setInitialTab] = useState<'body' | 'agents'>('body')
+  const usageRef = useRef<HTMLButtonElement>(null)
   const cardRef = useRef<HTMLDivElement>(null)
   return (
     <Card ref={cardRef} role='listitem' tabIndex={0} aria-label={skill.name} aria-haspopup='dialog'
       onKeyDown={event => {
         if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
         event.preventDefault()
+        setInitialTab('body')
         setOpen(true)
       }}
       className={resourceCardVariants({ interactive: true })}
       onClick={event => {
         const target = event.target as HTMLElement
         if (!event.currentTarget.contains(target) || target.closest('button, a, [role="button"], [role="img"]')) return
+        setInitialTab('body')
         setOpen(true)
       }}>
       <CardHeader className='flex min-w-0 flex-row items-center gap-3 px-5'>
@@ -73,11 +78,14 @@ export function SkillCard({ scope, skill, hub, showAdded, busy, canAdd, canShare
           <time dateTime={skill.created_at} className='shrink-0 whitespace-nowrap'>{formatTableDate(skill.created_at)}</time>
         </div>
         <div className='mt-auto flex min-w-0 items-center justify-between gap-2 border-t border-border/60 pt-3'>
-          <span className='flex min-w-0 items-center gap-1.5 truncate text-xs text-muted-foreground'
-            title={usageLabel + ' ' + skill.bound_agents}>
-            <Bot className='size-4 shrink-0' aria-hidden='true' />
-            <span className='truncate'>{usageLabel} {skill.bound_agents}</span>
-          </span>
+          {skill.is_builtin && !skill.bound_agents ? (
+            <span className='flex items-center gap-1.5 text-xs text-muted-foreground'><Bot className='size-4' />对话可直接使用</span>
+          ) : (
+            <Button ref={usageRef} size='xs' variant='ghost' className='-ms-2 min-w-0 shrink text-muted-foreground'
+              aria-haspopup='dialog' onClick={() => { setInitialTab('agents'); setOpen(true) }}>
+              <Bot aria-hidden='true' /><span className='truncate'>{usageLabel} {skill.bound_agents}</span>
+            </Button>
+          )}
           <div className='flex h-6 shrink-0 items-center gap-1'>
             {canAdd && <Tooltip>
               <TooltipTrigger asChild>
@@ -111,8 +119,9 @@ export function SkillCard({ scope, skill, hub, showAdded, busy, canAdd, canShare
           </div>
         </div>
       </CardContent>
-      <SkillDetailDialog scope={scope} skill={skill} open={open} onOpenChange={setOpen} loadDetail={loadDetail}
-        restoreFocus={() => cardRef.current?.focus({ preventScroll: true })} />
+      <SkillDetailDialog queryPrefix={queryPrefix} skill={skill} open={open} onOpenChange={setOpen} loadDetail={loadDetail}
+        usageLabel={usageLabel} loadAgents={loadAgents} initialTab={initialTab}
+        restoreFocus={() => (initialTab === 'agents' ? usageRef : cardRef).current?.focus({ preventScroll: true })} />
     </Card>
   )
 }

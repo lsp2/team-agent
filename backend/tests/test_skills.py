@@ -18,7 +18,7 @@ from app.identity import Principal, get_principal
 from app.identity.models import AuditEvent, Role, Tenant, User
 from app.skills_domain import router
 from app.skills_domain.builtins import connector_skill_id
-from app.skills_domain.models import SkillBinding, SkillRecord
+from app.skills_domain.models import SkillBinding, SkillFile, SkillRecord
 
 
 from app.platform_domain import PlatformRecord
@@ -36,6 +36,7 @@ def client(tmp_path):
     AgentRecord.__table__.create(engine, checkfirst=True)
     PlatformRecord.__table__.create(engine, checkfirst=True)
     User.metadata.create_all(engine, tables=[Tenant.__table__, Role.__table__, User.__table__])
+    SkillFile.__table__.create(engine, checkfirst=True)
     SkillBinding.__table__.create(engine, checkfirst=True)
     Approval.__table__.create(engine, checkfirst=True)
     AuditEvent.__table__.create(engine, checkfirst=True)
@@ -133,13 +134,13 @@ def test_zip_import_rejects_traversal(client, name):
     assert response.status_code == 400
 
 
-def test_zip_import_accepts_nested_skill_file(client):
+def test_zip_import_requires_root_skill_file(client):
     api, _, _ = client
     response = api.post(PREFIX + "/import/zip?filename=upload.zip",
                         content=make_zip([("bundle/SKILL.md", SKILL), ("bundle/readme.txt", "ignored")]),
                         headers={"content-type": "application/zip"})
-    assert response.status_code == 201, response.text
-    assert response.json()["content"] == SKILL
+    assert response.status_code == 400, response.text
+    assert "根目录" in response.json()["detail"]
 
 
 def test_zip_import_rejects_symlink(client):
@@ -199,6 +200,9 @@ def test_publish_and_agent_binding_are_tenant_scoped_and_update_agent_capabiliti
         assert imported["id"] in db.get(AgentRecord, agent_id).capabilities["skills"]
     disabled = api.put(PREFIX + f"/agents/{agent_id}/{imported['id']}", json={"enabled": False})
     assert disabled.status_code == 200
+    assert api.get(PREFIX + f"/{imported['id']}/agents").json() == {"items": [], "total": 0}
+    assert api.get(PREFIX + f"/{imported['id']}").json()["bound_agents"] == 0
+    assert api.get(PREFIX + f"/{imported['id']}/agents", headers={"x-test-user": "b"}).status_code == 404
     assert api.get(PREFIX + f"/agents/{agent_id}").json()["items"] == []
     assert api.get(PREFIX + "?filter=unused&library=personal").json()["items"] == []
     assert api.get(PREFIX + "?library=personal").json()["items"][0]["used"] is True
@@ -219,6 +223,11 @@ def test_delete_shared_skill_revokes_bindings_owned_by_other_members(client):
     bound = api.put(PREFIX + f"/agents/{agent_id}/{shared['id']}", json={"enabled": True},
                     headers={"x-test-user": "b"})
     assert bound.status_code == 200, bound.text
+    roster = PREFIX + f"/{shared['id']}/agents"
+    assert api.get(roster).json() == {"items": [], "total": 0}
+    assert api.get(PREFIX + "?library=hub").json()["items"][0]["bound_agents"] == 0
+    assert api.get(roster, headers={"x-test-user": "b"}).json()["items"] == [
+        {"id": agent_id, "name": "Member Agent", "description": "", "visibility": "private"}]
     assert api.delete(PREFIX + f"/{shared['id']}", headers={"x-test-user": "b"}).status_code == 403
     assert api.delete(PREFIX + f"/{shared['id']}", headers={"x-test-user": "b", "x-skill-manager": "yes"}).status_code == 204
     assert api.get(PREFIX + f"/{imported['id']}").status_code == 200
@@ -255,6 +264,11 @@ def test_agent_editor_and_template_copy_update_skill_groups(client):
     assert api.get(group).json()["items"][0]["id"] == skill_id
     counts = {item["id"]: item["enabled_bindings"] for item in api.get(PREFIX + "/agents?filter=enabled").json()["items"]}
     assert counts[agent["id"]] == counts[template["id"]] == 1
+    roster = PREFIX + "/" + skill_id + "/agents?limit=1"
+    first = api.get(roster).json()
+    second = api.get(roster + "&offset=1").json()
+    assert first["total"] == second["total"] == 2
+    assert {item["id"] for item in first["items"] + second["items"]} == {agent["id"], template["id"]}
 
     assert agent["status"] == "published" and agent["withdraw_approval_id"] is None
     edited = api.put(endpoint + "/" + agent["id"], json={
@@ -312,13 +326,16 @@ def test_builtin_skill_cannot_be_deleted_or_shared(client):
         db.add_all([row, legacy])
         db.commit()
         skill_id = row.id
-    assert api.get(PREFIX + "/" + connector_skill_id("tenant-a")).status_code == 404
+    connector = PREFIX + "/" + connector_skill_id("tenant-a")
+    assert api.get(connector).json()["is_builtin"]
+    assert api.get(connector + "/agents").json() == {"items": [], "total": 0}
+    assert api.get(connector + "/agents", headers={"x-test-user": "outsider"}).status_code == 404
     detail = api.get(PREFIX + f"/{skill_id}").json()
     assert detail["is_builtin"] and not detail["can_delete"]
     assert detail["creator"] == {"display_name": "系统内置", "username": "", "role": None}
     personal = api.get(PREFIX, params={"library": "personal"}, headers={"x-test-user": "b"}).json()
     assert any(item["id"] == skill_id and item["creator"]["display_name"] == "系统内置" for item in personal["items"])
-    assert all(item["id"] != connector_skill_id("tenant-a") for item in personal["items"])
+    assert any(item["id"] == connector_skill_id("tenant-a") for item in personal["items"])
     hub = api.get(PREFIX, params={"library": "hub"}, headers={"x-test-user": "b"}).json()
     assert all(item["id"] != skill_id for item in hub["items"])
     assert api.get(PREFIX + f"/{skill_id}", headers={"x-test-user": "outsider"}).status_code == 404

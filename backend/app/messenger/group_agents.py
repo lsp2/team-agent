@@ -20,8 +20,8 @@ from .models import Message, SharedSkill
 from app.knowledge.models import Library, LibraryGrant
 from app.knowledge.agent_bindings import prune_knowledge_bindings, selectable_libraries
 from app.platform_domain import PlatformRecord
-from app.skills_domain.models import SkillRecord, SkillBinding
-from app.skills_domain.routes import _skill_summary
+from app.skills_domain.models import SkillRecord
+from app.skills_domain.routes import _skill_summary, binding_counts, skill_agent_page
 from app.skills_domain.package import download_package, package_manifest
 from app.identity.creator_names import UserIdentity, identities_by_id
 from app.pagination import Page
@@ -280,13 +280,11 @@ def group_skill_cards(db, actor, department, rows, *, hub):
     can_manage = department.manager_user_id == actor.user_id or actor.allows("platform.write")
     if hub:
         creators = identities_by_id(db, actor.tenant_id, [row.owner_id for row in rows])
-        bound = dict(db.execute(select(SkillBinding.skill_id, func.count()).where(
-            SkillBinding.tenant_id == actor.tenant_id, SkillBinding.skill_id.in_(ids)
-        ).group_by(SkillBinding.skill_id)).all())
+        bound = binding_counts(db, actor, ids)
         added = set(db.scalars(skills_query(actor.tenant_id, department.id).with_only_columns(
             SkillRecord.copied_from).where(SkillRecord.copied_from.in_(ids))))
         return [_skill_summary(row, actor, bound.get(row.id, 0), creators.get(row.owner_id),
-                               added=row.id in added).model_dump() for row in rows]
+                               added=row.id in added, used=row.id in bound).model_dump() for row in rows]
 
     source_ids = [row.copied_from for row in rows if row.copied_from]
     source_owners = dict(db.execute(select(SkillRecord.id, SkillRecord.owner_id).where(
@@ -343,6 +341,18 @@ def group_skill_detail(group_id: str, skill_id: str, request: Request, actor: Ac
             raise HTTPException(404, "技能不存在")
         return {**group_skill_cards(db, actor, department, [row], hub=hub)[0],
                 "content": row.content, "files": package_manifest(db, row)}
+
+
+@router.get("/{group_id}/skills/{skill_id}/agents")
+def group_skill_agents(group_id: str, skill_id: str, request: Request, actor: Actor,
+                       hub: bool = False, page: Page = Depends()):
+    with _db(request).session() as db:
+        group(db, actor, group_id, manage=hub)
+        if not db.scalar(group_skill_query(actor, group_id, hub).with_only_columns(
+                SkillRecord.id).where(SkillRecord.id == skill_id)):
+            raise HTTPException(404, "技能不存在")
+        return skill_agent_page(db, actor, skill_id, page,
+                                group_agents=None if hub else agents_query(actor.tenant_id, group_id))
 
 
 @router.get("/{group_id}/skills/{skill_id}/download")

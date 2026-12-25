@@ -100,7 +100,7 @@ export function SkillsPage({ scope, canWrite, canShare, canManage }: {
         {section.query.isSuccess && (section.query.data.items.length ? (
           <CardGrid label={section.title}>
             {section.query.data.items.map(skill => (
-              <SkillCard key={skill.id} scope={scope} skill={skill} hub={hub} showAdded={section === team}
+              <SkillCard key={skill.id} queryPrefix={['skills', scope]} skill={skill} hub={hub} showAdded={section === team}
                 busy={mutation.isPending || shareCheck.isPending}
                 canAdd={hub && !skill.is_added && canWrite}
                 canShare={!hub && canWrite && canShare && !skill.is_builtin && !skill.from_skillhub && !skill.from_share}

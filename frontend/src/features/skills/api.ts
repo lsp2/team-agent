@@ -1,3 +1,4 @@
+import type { Visibility } from '@/features/agents/api'
 import type { UserIdentity } from '@/components/user-display'
 
 export type SkillSummary={creator?:UserIdentity|null;creator_username?:string|null;id:string;name:string;description:string;source:'personal'|'team';is_builtin:boolean;from_skillhub:boolean;from_share?:boolean;is_added:boolean;can_delete:boolean;owner_id:string;used:boolean;bound_agents:number;can_edit:boolean;created_at:string}
@@ -11,10 +12,14 @@ async function request<T>(path:string,init?:RequestInit):Promise<T>{
  return response.status===204?undefined as T:await response.json() as T
 }
 type SkillPage<T> = { items: T[]; total: number }
+export type SkillAgent = { id: string; name: string; description: string; visibility: Visibility | 'group' }
+export type LoadSkillAgents = (id: string, offset: number, limit: number) => Promise<SkillPage<SkillAgent>>
 type Query = Record<string, string>
 function queryString(params: Query) { return '?' + new URLSearchParams(params) }
 export const skillsApi={
  list:(filter = 'all', library = 'all', params: Query = {})=>request<SkillPage<SkillSummary>>(queryString({filter,library,...params})),
+ agents: (id: string, offset: number, limit: number) => request<SkillPage<SkillAgent>>(
+   '/' + encodeURIComponent(id) + '/agents' + queryString({offset: String(offset), limit: String(limit)})),
  detail:(id:string)=>request<Skill>('/'+encodeURIComponent(id)),
  importUrl:(url:string)=>request<Skill>('/import/url',{method:'POST',body:JSON.stringify({url})}),
  importFile:(file:File)=>request<Skill>('/import/zip?filename='+encodeURIComponent(file.name),{method:'POST',headers:{'Content-Type':file.name.toLowerCase().endsWith('.md')?'text/markdown':'application/zip'},body:file}),
