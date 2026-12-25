@@ -136,7 +136,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .login-form-entry { animation: login-form-in 360ms ease-out both; }
-  .login-hive-drift { animation: login-hive-drift 14s ease-in-out 1s infinite alternate; }
+  .login-hive-drift { animation: login-hive-drift 14s ease-in-out 1s infinite alternate backwards; }
   .login-hive-cell { animation: login-cell-in 600ms ease-out backwards; }
 }
 
