@@ -38,7 +38,7 @@ export function ChatWorkspace({ sidebar, children, preview }: {
   })
 
   return (
-    <div ref={workspace} className='h-[calc(100dvh-5rem)] min-h-[32rem] md:h-[calc(100dvh-1rem)] w-full min-w-0 overflow-hidden rounded-xl border bg-background'>
+    <div ref={workspace} className='h-[calc(100dvh-4rem)] min-h-[32rem] md:h-dvh w-full min-w-0 overflow-hidden bg-background'>
       <ResizablePanelGroup orientation={orientation} defaultLayout={layout.defaultLayout} onLayoutChanged={layout.onLayoutChanged}
         className='min-h-0 min-w-0'>
         {sidebar && <><ResizablePanel id='chat-list' className='min-h-0 min-w-0'

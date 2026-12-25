@@ -23,33 +23,49 @@
   }
 }
 
+/* Windows high contrast removes shadows. Retain the control edges and thumb. */
+@media (forced-colors: active) {
+  :is([data-slot='button'], [data-slot='select-trigger'], [data-slot='switch'], [data-slot='card'], [data-slot='input-group']) {
+    outline: 1px solid ButtonText;
+  }
+
+  [data-slot='switch-thumb'] {
+    background: ButtonText;
+  }
+
+  :is(button, a, input, textarea, [tabindex]):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
 /* Handsontable 内部结构无法用工具类覆盖，这里对齐 shadcn Table 的观感。 */
 .workspace-grid .handsontable {
   font-family: inherit;
   font-size: 13px;
-  color: #1d2738;
+  color: theme('colors.foreground');
 }
 .workspace-grid .handsontable th,
 .workspace-grid .handsontable td {
   border: 0 !important;
-  border-bottom: 1px solid #e1e5ed !important;
+  border-bottom: 1px solid theme('colors.border') !important;
   background-color: transparent !important;
   padding: 0 12px;
   vertical-align: middle;
 }
 .workspace-grid .handsontable thead th {
   text-align: left !important;
-  background-color: #f8f9fc !important;
-  color: #59677b !important;
+  background-color: theme('colors.muted.DEFAULT') !important;
+  color: theme('colors.muted.foreground') !important;
   font-size: 12px;
   font-weight: 500;
-  border-bottom: 1px solid #e1e5ed !important;
+  border-bottom: 1px solid theme('colors.border') !important;
 }
 .workspace-grid .handsontable tbody tr:hover td {
-  background-color: #f6f7fa !important;
+  background-color: theme('colors.accent.DEFAULT / 50%') !important;
 }
 .workspace-grid .handsontable td.current-user-row {
-  background-color: hsl(var(--accent)) !important;
+  background-color: theme('colors.accent.DEFAULT') !important;
 }
 .workspace-grid .handsontable .wtBorder,
 .workspace-grid .handsontable .wtBorder.corner {
@@ -59,82 +75,191 @@
   border: 0 !important;
 }
 
-/* Login artwork uses only lightweight CSS gradients and geometry. */
-.login-backdrop {
-  background-color: #f7f9fc;
-  background-image:
-    radial-gradient(ellipse at 8% 12%, #e6efff 0%, transparent 46%),
-    radial-gradient(ellipse at 94% 88%, #e2f1ef 0%, transparent 45%),
-    linear-gradient(145deg, #f9fbff 10%, #ffffff 52%, #f5f8fc 100%);
+/* The staggered cells form a honeycomb without image assets. */
+.login-hive {
+  --hive-line: #dbe2f2;
+  --hive-cell: #f6f8fe;
+  --hive-filled: #e8edff;
+  --hive-accent: #b6c5f3;
+  --hive-focus: #596fc5;
+  background: radial-gradient(ellipse at 63% 45%, #edf1ff, transparent 72%), #f9faff;
 }
 
-.login-backdrop::before,
-.login-backdrop::after {
+.dark .login-hive {
+  --hive-line: #354164;
+  --hive-cell: #1c243b;
+  --hive-filled: #29365b;
+  --hive-accent: #475b96;
+  --hive-focus: #8295e1;
+  background: radial-gradient(ellipse at 63% 45%, #273253, transparent 72%), #151c30;
+}
+
+.login-hive-grid {
+  position: absolute;
+  top: 66%;
+  left: 62%;
+  width: max-content;
+  transform: translate(-50%, -50%) rotate(-12deg);
+}
+
+.login-hive-copy::before {
   content: '';
   position: absolute;
   z-index: -1;
+  inset: -2.5rem -3rem -2rem;
+  background: radial-gradient(ellipse at center, var(--hive-cell), transparent 68%);
   pointer-events: none;
-  border-radius: 50%;
-  aspect-ratio: 1;
-  border: 1px solid rgba(63, 93, 161, 0.1);
 }
 
-.login-backdrop::before {
-  width: clamp(24rem, 55vw, 58rem);
-  left: -18%;
-  top: -32%;
-  box-shadow:
-    0 0 0 3.5rem rgba(255, 255, 255, 0.24),
-    0 0 0 7rem rgba(255, 255, 255, 0.19);
+.login-hive-drift { transform-origin: center; }
+
+.login-hive-row { display: flex; gap: 5px; margin-bottom: -19px; }
+.login-hive-row:nth-child(even) { padding-left: 37.5px; }
+
+.login-hive-cell {
+  position: relative;
+  display: block;
+  width: 70px;
+  height: 81px;
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+  background: var(--hive-line);
+  opacity: 0.45;
 }
 
-.login-backdrop::after {
-  width: clamp(22rem, 48vw, 52rem);
-  right: -17%;
-  bottom: -34%;
-  box-shadow:
-    0 0 0 3rem rgba(255, 255, 255, 0.29),
-    0 0 0 6rem rgba(255, 255, 255, 0.19);
+.login-hive-cell::after {
+  content: '';
+  position: absolute;
+  inset: 1px;
+  clip-path: inherit;
+  background: var(--hive-cell);
 }
 
+.login-hive-cell[data-tone='o'],
+.login-hive-cell[data-tone='a'],
+.login-hive-cell[data-tone='x'] { opacity: 1; }
+.login-hive-cell[data-tone='o']::after { background: var(--hive-filled); }
+.login-hive-cell[data-tone='a']::after { background: var(--hive-accent); }
+.login-hive-cell[data-tone='x']::after { background: var(--hive-focus); }
 
-/* Quiet, lightweight artwork for the conversation canvas. */
-.chat-new-backdrop {
-  background-image:
-    radial-gradient(ellipse 53% 66% at 100% 0%,
-      transparent 76%, rgba(113, 138, 186, 0.08) 76.2%, transparent 76.6%,
-      transparent 93%, rgba(113, 138, 186, 0.05) 93.2%, transparent 93.6%),
-    radial-gradient(ellipse at 0% 0%, #fff 0%, rgba(255, 255, 255, 0.75) 18%, transparent 48%),
-    radial-gradient(ellipse at 18% 26%, #eef2fa 0%, transparent 49%),
-    radial-gradient(ellipse at 98% 36%, #f0f3f9 0%, transparent 46%),
-    radial-gradient(ellipse at 45% 83%, #f5f4fa 0%, transparent 43%),
-    linear-gradient(180deg, #fcfdff 0%, #fff 78%);
+@media (prefers-reduced-motion: no-preference) {
+  .login-form-entry { animation: login-form-in 360ms ease-out both; }
+  .login-hive-drift { animation: login-hive-drift 14s ease-in-out 1s infinite alternate; }
+  .login-hive-cell { animation: login-cell-in 600ms ease-out backwards; }
 }
 
-.chat-conversation-backdrop {
-  background-image:
-    radial-gradient(ellipse 40% 42% at 0% 0%, #f0f5fd 0%, transparent 100%),
-    radial-gradient(ellipse 33% 43% at 100% 0%, #f5f7fb 0%, transparent 100%);
+@keyframes login-form-in {
+  from { opacity: 0; transform: translateY(8px); }
 }
 
-.dark .chat-new-backdrop,
-.dark .chat-conversation-backdrop {
-  background-image: none;
+@keyframes login-hive-drift {
+  from { transform: translate(-3px, 2px); }
+  to { transform: translate(5px, -6px) rotate(1deg); }
 }
 
+@keyframes login-cell-in {
+  from { opacity: 0; transform: scale(0.85); }
+}
 
-/* The workspace uses a white surface with restrained corner geometry. */
 .workspace-backdrop {
   background-image:
-    radial-gradient(ellipse at 100% 0%,
-      transparent 39.8%, #eef1f6 40%, transparent 40.3%,
-      transparent 56.8%, #f0f2f6 57%, transparent 57.3%,
-      transparent 73.8%, #f3f5f8 74%, transparent 74.3%);
-  background-size: 34rem 23rem;
-  background-position: top right;
+    radial-gradient(ellipse 60% 18rem at 60% -2rem, rgba(91, 165, 255, .075), transparent),
+    radial-gradient(ellipse 64% 14rem at 100% 0%, rgba(116, 106, 236, .055), transparent);
   background-repeat: no-repeat;
+  background-position: right top;
+  background-size: 50% 18rem;
 }
 
-.dark .workspace-backdrop {
-  background-image: none;
+@media (forced-colors: active) {
+  .workspace-backdrop { background-image: none; }
+}
+
+/* A single band of light, clear of the side panels and reading surface. */
+.chat-pane {
+  container: chat / size;
+  --chat-light-height: 8rem;
+  background-image:
+    radial-gradient(ellipse 46% 100% at 42% 0%, rgba(91, 165, 255, .13), transparent),
+    radial-gradient(ellipse 35% 83% at 65% 0%, rgba(116, 106, 236, .10), transparent);
+  background-repeat: no-repeat;
+  background-size: 100% var(--chat-light-height);
+}
+
+.chat-new {
+  --chat-light-height: min(48%, 28rem);
+}
+
+/* The automatic margins collapse first when attachments need more space. */
+.chat-new > :has(> .conversation-intro) {
+  flex: 0 1 auto;
+  margin-top: auto;
+  overflow-y: auto;
+}
+
+.chat-new:has(.conversation-intro) > .chat-composer {
+  margin-bottom: auto;
+  padding-bottom: clamp(1.25rem, 16cqh, 11rem);
+}
+
+.chat-new .chat-composer textarea {
+  min-height: 4.5rem;
+  font-size: 1rem;
+}
+
+@container chat (max-height: 580px) {
+  .chat-new:has(.conversation-intro) > .chat-composer {
+    padding-bottom: 1.25rem;
+  }
+
+  .conversation-intro {
+    padding-block: .5rem;
+  }
+
+  .chat-new .chat-composer textarea {
+    min-height: 3.5rem;
+  }
+}
+
+@container chat (max-width: 440px) {
+  .chat-toolbar {
+    gap: .25rem;
+    padding-inline: .375rem;
+  }
+
+  .conversation-intro [data-slot="empty-title"] {
+    font-size: 1.5rem;
+  }
+
+  .chat-composer [data-align="block-end"] {
+    gap: .25rem;
+    padding-inline: .5rem;
+  }
+}
+
+/* Five-bar rhythm inspired by satyamchaudharydev on Uiverse. */
+.loading-wave {
+  animation: loading-reveal 100ms 140ms backwards;
+}
+
+.loading-wave > span {
+  animation: loading-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes loading-reveal {
+  from { opacity: 0; }
+}
+
+@keyframes loading-pulse {
+  0%, 60%, 100% { transform: scaleY(.25); opacity: .42; }
+  30% { transform: scaleY(1); opacity: .95; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-wave, .loading-wave > span { animation: none; }
+  .loading-wave > span { transform: scaleY(.35); }
+  .loading-wave > span:nth-child(even) { transform: scaleY(.65); }
+  .loading-wave > span:nth-child(3) { transform: none; }
+}
+
+@media (forced-colors: active) {
+  .loading-wave > span { background-color: CanvasText; }
 }

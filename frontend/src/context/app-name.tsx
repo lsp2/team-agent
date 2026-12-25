@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { createContext, useContext, useEffect, type ReactNode } from 'react'
 
-const defaultName = '智能体工作台'
+export const workspaceSubtitle = '智能体工作台'
+const defaultName = workspaceSubtitle
 const AppNameContext = createContext(defaultName)
 
 async function fetchAppName(): Promise<string> {
@@ -21,7 +22,7 @@ export function AppNameProvider({ children }: { children: ReactNode }) {
   })
 
   useEffect(() => {
-    document.title = name
+    document.title = name + '-' + workspaceSubtitle
   }, [name])
 
   return <AppNameContext.Provider value={name}>{children}</AppNameContext.Provider>

@@ -33,7 +33,7 @@ export function WorkspacePicker({ scope, value, folder, enabled, disabled, onCha
   return (
     <Popover open={open && !disabled} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button type='button' variant='ghost' className='min-w-0 max-w-64 shrink justify-start gap-2 px-2'
+        <Button type='button' variant='ghost' className='min-w-0 max-w-64 shrink justify-start gap-1.5 px-2 font-normal text-secondary-foreground'
           aria-label={'工作区，当前为 ' + label} title={label} disabled={!enabled || disabled}>
           <ChevronDown aria-hidden='true' className='size-4 text-muted-foreground' />
           <span className='truncate'>{label}</span>

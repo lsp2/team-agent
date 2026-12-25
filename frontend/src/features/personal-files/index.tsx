@@ -379,7 +379,7 @@ export function PersonalFilesPage({ selectedFolder, writable, canAddToKnowledge 
         </div>
         {selection.length > 0 && createPortal(
           <div role='toolbar' aria-label='文件批量操作'
-            className='fixed bottom-6 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl border bg-background/95 p-2 shadow-xl backdrop-blur-lg'
+            className='fixed bottom-6 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl bg-background/95 p-2 shadow-float backdrop-blur-lg'
             onKeyDown={event => { if (event.key === 'Escape') setSelection([]) }}>
             <Button size='icon-sm' variant='outline' className='rounded-full' aria-label='取消选择' title='取消选择'
               onClick={() => setSelection([])}><X /></Button>

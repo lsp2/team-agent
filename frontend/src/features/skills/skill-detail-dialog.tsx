@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { LoadingIndicator } from '@/components/loading-indicator'
 import { FileTree, FileTreeFile, FileTreeFolder } from '@/components/ai-elements/file-tree'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -42,7 +43,7 @@ function SkillBody({ scope, id, loadDetail = skillsApi.detail }: { scope: string
     queryFn: () => loadDetail(id),
   })
 
-  if (detail.isPending) return <p role='status' className='text-sm text-muted-foreground'>正在加载技能正文…</p>
+  if (detail.isPending) return <LoadingIndicator label='正在加载技能正文' />
   if (detail.isError) return <Alert variant='destructive'><AlertDescription>{detail.error.message}</AlertDescription></Alert>
   return <div className='space-y-4'>
     <pre className='whitespace-pre-wrap rounded-md bg-muted p-4 text-xs leading-5 [overflow-wrap:anywhere]' tabIndex={0}>

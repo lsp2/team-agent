@@ -1,4 +1,6 @@
-import { Bot, CircleAlert, CircleStop, FileText, GitFork, MessageCircleDashed, RefreshCcw } from 'lucide-react'
+import { HiveMark } from '@/components/hive-mark'
+import { LoadingIndicator } from '@/components/loading-indicator'
+import { CircleAlert, CircleStop, FileText, GitFork, RefreshCcw } from 'lucide-react'
 import { Fragment, useState } from 'react'
 import { Streamdown } from 'streamdown'
 import { code } from '@streamdown/code'
@@ -8,7 +10,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Bubble, BubbleContent } from '@/components/ui/bubble'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Message, MessageContent, MessageFooter } from '@/components/ui/message'
 import {
   MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem,
@@ -47,33 +49,40 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
   return (
     <div className='min-h-0 flex-1'>
       {loading ? (
-        <div role='status' aria-label='正在加载会话' className='mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-6'>
-          <Message align='end'><MessageContent><Bubble align='end' variant='muted'><BubbleContent>
-            <Skeleton className='h-4 w-40 max-w-full' />
-          </BubbleContent></Bubble></MessageContent></Message>
-          <Message><MessageContent><div className='space-y-2'>
+        <div className='relative mx-auto flex h-full w-full max-w-3xl flex-col gap-5 px-5 py-6'>
+          <Message align='end' aria-hidden='true'>
+            <MessageContent>
+              <Bubble align='end' variant='tinted'>
+                <BubbleContent className='h-9 w-48 rounded-2xl' />
+              </Bubble>
+            </MessageContent>
+          </Message>
+          <Message aria-hidden='true'><MessageContent><div className='space-y-2'>
             <Skeleton className='h-4 w-3/4' /><Skeleton className='h-4 w-2/3' /><Skeleton className='h-4 w-1/2' />
           </div></MessageContent></Message>
+          <LoadingIndicator label='正在加载会话' className='pointer-events-none absolute inset-0 min-h-0' />
         </div>
       ) : !turns.length ? (
-        <Empty className='h-full border-0'>
-          <EmptyHeader className='w-full max-w-lg gap-3'>
-            <EmptyMedia variant='icon' className='mb-3 size-16 rounded-2xl border bg-background shadow-sm ring-4 ring-background/70'>
-              {agentName ? <Bot className='size-8' aria-hidden='true' /> : <MessageCircleDashed className='size-8' aria-hidden='true' />}
-            </EmptyMedia>
-            <EmptyTitle className='max-w-full break-words text-2xl font-semibold leading-tight sm:text-3xl'>
-              {agentName || '开始新对话'}
-            </EmptyTitle>
-            <EmptyDescription className='max-w-md break-words text-base leading-relaxed line-clamp-4' title={description}>
-              {description || (agentName ? '发送一条消息开始对话。' : '选择智能体开始对话。')}
-            </EmptyDescription>
+        <Empty className='conversation-intro mx-auto w-full max-w-3xl border-0 px-4 py-5 md:px-4 md:py-5'>
+          <EmptyHeader className='w-full max-w-none gap-2.5'>
+            <div className='flex max-w-full items-center justify-center gap-3'>
+              <HiveMark />
+              <EmptyTitle className='min-w-0 text-[26px] font-semibold leading-tight tracking-tight [overflow-wrap:anywhere] sm:text-[32px]'>
+                {agentName ? <>你好，我是<wbr />{agentName}</> : '开始新对话'}
+              </EmptyTitle>
+            </div>
+            {(description?.trim() || !agentName) && (
+              <EmptyDescription className='line-clamp-2 w-full max-w-lg text-[15px] leading-6 [overflow-wrap:anywhere]' title={description}>
+                {description?.trim() || '选择智能体开始对话。'}
+              </EmptyDescription>
+            )}
           </EmptyHeader>
         </Empty>
       ) : (
         <MessageScrollerProvider autoScroll>
           <MessageScroller aria-label='会话消息'>
             <MessageScrollerViewport>
-              <MessageScrollerContent className='mx-auto w-full max-w-3xl gap-6 px-4 py-6'>
+              <MessageScrollerContent className='mx-auto w-full max-w-3xl gap-5 px-5 py-6'>
                 {canLoadOlder && (
                   <Button size='sm' variant='ghost' disabled={loadingOlder} onClick={onLoadOlder} className='self-center'>
                     {loadingOlder ? '正在加载' : '加载更早的消息'}
@@ -84,8 +93,8 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
                     <MessageScrollerItem messageId={(turn.root_id ?? turn.id) + '-user'} scrollAnchor>
                       <Message align='end'>
                         <MessageContent>
-                          <Bubble align='end' variant='muted'>
-                            <BubbleContent>
+                          <Bubble align='end' variant='tinted'>
+                            <BubbleContent className='rounded-2xl px-4 py-2.5 text-[15px] leading-[26px]'>
                               {(turn.skills.length > 0 || Boolean(turn.libraries?.length)) && (
                                 <div className='mb-2 flex flex-wrap gap-1.5'>
                                   {turn.skills.map((skill) => <Badge key={skill.id} variant='outline'>{skill.name}</Badge>)}
@@ -235,7 +244,7 @@ function TurnTimeline({ turn, onAnswer }: { turn: Turn; onAnswer: Props['onAnswe
     } else {
       nodes.push(<MessageScrollerItem key={marker.item.id} messageId={marker.item.id} scrollAnchor>
         <Message align='end'><MessageContent>
-          <Bubble align='end' variant='muted'><BubbleContent>
+          <Bubble align='end' variant='tinted'><BubbleContent className='rounded-2xl px-4 py-2.5 text-[15px] leading-[26px]'>
             <p className='whitespace-pre-wrap break-words'>{marker.item.text}</p>
           </BubbleContent></Bubble>
           <MessageFooter className='px-0'><CopyMessageAction text={marker.item.text} label='复制消息' /></MessageFooter>
@@ -256,7 +265,7 @@ function TurnTimeline({ turn, onAnswer }: { turn: Turn; onAnswer: Props['onAnswe
 function ReplyMarkdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
   if (!text.trim()) return null
   return (
-    <Streamdown isAnimating={streaming} components={markdownComponents}
+    <Streamdown className='text-[15px] leading-[26px]' isAnimating={streaming} components={markdownComponents}
       plugins={markdownPlugins} codeBlockMaxHeight={360} lineNumbers>{text}</Streamdown>
   )
 }

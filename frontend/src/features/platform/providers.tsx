@@ -1,3 +1,4 @@
+import { LoadingIndicator } from '@/components/loading-indicator'
 import { TablePagination, useLocalTablePage } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { StatusBadge } from '@/components/status-badge'
@@ -152,7 +153,7 @@ export function ModelProviders({ scope, canWrite }: { scope: string; canWrite: b
             <Plus aria-hidden='true' />新增
           </Button>}
         </div>
-        {listing.isPending && <p role='status' className='px-1 text-sm text-muted-foreground'>正在加载供应商…</p>}
+        {listing.isPending && <LoadingIndicator compact label='正在加载供应商' />}
         {listing.isError && <Button variant='outline' size='sm' onClick={() => void listing.refetch()}>重试加载供应商</Button>}
         <ScrollArea viewportClassName='!h-auto max-h-[55vh]'>
           <ul className='space-y-1' aria-label='供应商列表'>
@@ -253,9 +254,9 @@ export function ModelProviders({ scope, canWrite }: { scope: string; canWrite: b
               </section>
             </div>
           </div>
-        ) : (
+        ) : listing.isPending ? null : (
           <p className='py-8 text-center text-sm text-muted-foreground'>
-            {listing.isPending ? '正在加载详情…' : listing.isError ? '暂时无法读取供应商详情' : '添加供应商后可在此配置服务和模型'}
+            {listing.isError ? '暂时无法读取供应商详情' : '添加供应商后可在此配置服务和模型'}
           </p>
         )}
       </div>

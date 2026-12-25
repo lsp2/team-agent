@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
-import { Check, FileText, Layers3, Server, Settings2, X } from 'lucide-react'
+import { BookOpen, Cable, Check, FileText, Hammer, Layers3, Server, Settings2, Wrench, X } from 'lucide-react'
+import { LoadingIndicator } from '@/components/loading-indicator'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -17,7 +18,8 @@ import { ResourcePicker, type LibrarySource } from './resource-picker'
 import { AgentTagPicker } from './tag-picker'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { ConfigurationTabs } from '@/components/configuration-tabs'
+import { TabsContent } from '@/components/ui/tabs'
 import { LEGACY_DELIVERY_ID, TOOLSETS, GROUP_TOOLSETS } from './toolsets'
 import { agentApi, AgentRequestError, isTemplate, type AgentDetail, type AgentInput, type Visibility } from './api'
 
@@ -30,6 +32,12 @@ const knownToolsetIds = new Set([...TOOLSETS.map((toolset) => toolset.id), LEGAC
 const emptyProfiles = { agents: '' }
 const agentMaxTags = 5
 const agentMaxTagLength = 16
+const capabilityTabs = [
+  { key: 'tools', title: '工具集', icon: Wrench },
+  { key: 'skills', title: '技能', icon: Hammer },
+  { key: 'mcp', title: '连接器', icon: Cable },
+  { key: 'knowledge_bases', title: '知识库', icon: BookOpen },
+] as const
 const editorSteps = [
   { id: 'general', title: '基本设置', icon: Settings2 },
   { id: 'model', title: '模型', icon: Server },
@@ -185,7 +193,7 @@ export function AgentEditor({ scope, detail, agentId, newVisibility, copying, re
             <fieldset disabled={readOnly || busy} className='mt-3 grid min-w-0 gap-4'>
               <FieldSet className='min-w-0 gap-2'>
                 <FieldLegend variant='label' className='mb-2'>模型供应商{requireProvider && <><RequiredMark /><span className='sr-only'>（必选）</span></>}</FieldLegend>
-                {providers.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载供应商…</p>}
+                {providers.isPending && <LoadingIndicator compact label='正在加载供应商' />}
                 {providers.isError && <Button variant='outline' size='sm' type='button'
                   onClick={() => void providers.refetch()}>重试加载供应商</Button>}
                 {providers.isSuccess && !providerOptions.length &&
@@ -231,19 +239,9 @@ export function AgentEditor({ scope, detail, agentId, newVisibility, copying, re
         )}
 
         {step === 'capabilities' && (
-          <Tabs orientation='vertical' value={toolsTab} onValueChange={setToolsTab}
-            className='mt-3 grid min-h-0 min-w-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-3 px-4 sm:grid-cols-[7rem_minmax(0,1fr)] sm:grid-rows-[minmax(0,1fr)] sm:gap-4'>
-            <TabsList aria-label='能力类别' onKeyDown={(event) => event.stopPropagation()}
-              className='flex h-auto w-full flex-wrap items-stretch justify-start gap-1 rounded-none border-b bg-transparent p-0 pb-2 sm:flex-col sm:self-start sm:border-b-0 sm:border-r sm:pb-0 sm:pr-2'>
-              {[
-                ['tools', '工具集'], ['skills', '技能'], ['mcp', '连接器'], ['knowledge_bases', '知识库'],
-              ].filter(([value]) => !groupMode || value !== 'skills').map(([value, label]) => (
-                <TabsTrigger key={value} value={value}
-                  className='justify-start rounded-md px-2.5 py-1.5 shadow-none data-[state=active]:bg-accent data-[state=active]:text-accent-foreground data-[state=active]:shadow-none sm:w-full'>
-                  {label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
+          <ConfigurationTabs label='能力类别' value={toolsTab} onValueChange={setToolsTab}
+            items={capabilityTabs.filter(item => !groupMode || item.key !== 'skills')}
+            onListKeyDown={(event) => event.stopPropagation()} className='mt-3 px-4'>
             <ScrollArea className='min-h-0 min-w-0 pb-4 pr-2' viewportClassName='p-1.5'>
             <TabsContent value='tools' className='mt-0 space-y-3'>
               <p className='text-xs text-muted-foreground'>按智能体选择可用工具组。{groupMode ? 'Office 工具集可读取和编辑群文件。' : 'Office 工具集可读取和编辑有权限的对话附件。'}</p>
@@ -278,7 +276,7 @@ export function AgentEditor({ scope, detail, agentId, newVisibility, copying, re
             </TabsContent>
             <TabsContent value='mcp' className='mt-0 space-y-3'>
               <p className='text-xs text-muted-foreground'>启用连接器后，智能体可使用当前连接提供的工具。</p>
-              {localConnectors.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载连接器…</p>}
+              {localConnectors.isPending && <LoadingIndicator compact label='正在加载连接器' />}
               {localConnectors.isError && (
                 <Button type='button' variant='outline' size='sm' onClick={() => void localConnectors.refetch()}>重新加载连接器</Button>
               )}
@@ -304,7 +302,7 @@ export function AgentEditor({ scope, detail, agentId, newVisibility, copying, re
               )}
             </TabsContent>
             </ScrollArea>
-          </Tabs>
+          </ConfigurationTabs>
         )}
 
         {step === 'profiles' && (

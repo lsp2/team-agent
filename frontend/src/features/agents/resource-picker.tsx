@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
+import { LoadingIndicator } from '@/components/loading-indicator'
 import { ScopeBadge } from '@/components/scope-badge'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -71,7 +72,7 @@ export function ResourcePicker({ kind, visibility, selected, disabled, onToggle,
         <span className='text-xs text-muted-foreground'>已选 {isSkills ? selected.length : selected.length - missing.length}</span>
       </div>
 
-      {current.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载{title}…</p>}
+      {current.isPending && <LoadingIndicator compact label={'正在加载' + title} />}
       {current.isError && <Button type='button' variant='outline' size='sm' onClick={() => void current.refetch()}>重新加载</Button>}
       {current.isSuccess && (visible.length ? (
         <div className='grid min-w-0 gap-3 sm:grid-cols-2'>

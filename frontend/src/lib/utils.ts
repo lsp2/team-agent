@@ -1,5 +1,10 @@
 import { type ClassValue, clsx } from 'clsx'
-import { twMerge } from 'tailwind-merge'
+import { extendTailwindMerge } from 'tailwind-merge'
+
+// Let shadow-none and other size overrides replace the theme elevations.
+const twMerge = extendTailwindMerge({
+  extend: { classGroups: { shadow: ['shadow-control', 'shadow-surface', 'shadow-surface-hover', 'shadow-lift', 'shadow-pressed', 'shadow-track', 'shadow-thumb', 'shadow-float'] } },
+})
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))

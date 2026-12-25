@@ -17,7 +17,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
-import { Skeleton } from '@/components/ui/skeleton'
+import { LoadingIndicator } from '@/components/loading-indicator'
 import { collaborationApi, type Board, type BoardLane } from '@/features/collaboration/api'
 import { CollaborationEditor } from '@/features/collaboration/editor'
 
@@ -119,26 +119,25 @@ export function OperationsPage({ scope, canWrite }: Props) {
         {canWrite && <Button className='ms-auto' onClick={() => setEditor('new')}><Plus aria-hidden='true' />新建协作任务</Button>}
       </div>
       {!hasVisibleLanes && <Empty><EmptyHeader><EmptyTitle>请在分区设置中选择要显示的分区</EmptyTitle></EmptyHeader></Empty>}
-      {hasVisibleLanes && boards.isPending && <Skeleton className='h-40 w-full' aria-label='正在加载任务' />}
       {hasVisibleLanes && boards.isError && <Alert variant='destructive'><AlertDescription>{boards.error.message}</AlertDescription></Alert>}
-      {hasVisibleLanes && boards.isSuccess && (
-        <div className='grid grid-flow-col auto-cols-[minmax(14rem,1fr)] gap-4 overflow-x-auto'>
+      {hasVisibleLanes && !boards.isError && (
+        <div className='grid grid-flow-col auto-cols-[minmax(14rem,1fr)] divide-x divide-border/70 overflow-x-auto'>
           {visibleLanes.map(({ id, label }) => {
             const items = rows.filter((board) => board.lane === id)
             return <div key={id} role='group' aria-label={label}
-              className='flex min-w-0 flex-col gap-3 rounded-xl bg-muted/60 p-3'>
+              className='flex min-w-0 flex-col gap-3 bg-background p-3'>
               <div className='flex items-center justify-between gap-2 px-1'>
                 <h2 className='text-sm font-semibold'>{label}</h2>
-                <Badge variant='secondary'>{items.length}</Badge>
+                {!boards.isPending && <Badge variant='secondary'>{items.length}</Badge>}
               </div>
-              {items.length === 0 ? <Empty role='status' aria-label='暂无结果'><EmptyHeader><EmptyMedia><Inbox className='size-8 text-muted-foreground' aria-hidden='true' /></EmptyMedia></EmptyHeader></Empty> :
+              {boards.isPending ? null : items.length === 0 ? <Empty role='status' aria-label='暂无结果'><EmptyHeader><EmptyMedia><Inbox className='size-8 text-muted-foreground' aria-hidden='true' /></EmptyMedia></EmptyHeader></Empty> :
                 items.map((board) => {
                   const config = board.definition
                   const state = statusFor(board)
                   const completed = board.steps.filter((step) => step.state === 'completed').length
                   const running = board.steps.filter((step) => step.state === 'running').length
                   const titleId = 'collaboration-title-' + board.id
-                  return <Card key={board.id} className='relative'>
+                  return <Card key={board.id} className='relative transition-shadow hover:shadow-surface-hover motion-reduce:transition-none'>
                     <button type='button' aria-labelledby={titleId} aria-haspopup='dialog'
                       className='absolute inset-0 cursor-pointer rounded-[inherit]' onClick={() => setDetail(board)} />
                     <CardHeader>
@@ -170,6 +169,7 @@ export function OperationsPage({ scope, canWrite }: Props) {
           })}
         </div>
       )}
+      {hasVisibleLanes && boards.isPending && <LoadingIndicator label='正在加载协作任务' />}
       {hasVisibleLanes && boards.hasNextPage && (
         <Button variant='outline' className='self-center' disabled={boards.isFetching} onClick={() => void boards.fetchNextPage({ cancelRefetch: false })}>加载更多</Button>
       )}

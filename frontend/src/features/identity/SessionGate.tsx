@@ -3,8 +3,7 @@ import { type FormEvent, type ReactNode, useId, useState } from 'react'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader } from '@/components/ui/card'
-import { useAppName } from '@/context/app-name'
+import { useAppName, workspaceSubtitle } from '@/context/app-name'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -36,6 +35,11 @@ function saveRememberedAccount(account: RememberedAccount | null) {
     // Login still works when browser storage is unavailable.
   }
 }
+
+const hiveRows = [
+  '........', '..o.....', '.o.oo...', 'o.oaxo..',
+  '.oaxaoo.', '..oaoo..', '...o.o..', '........',
+]
 
 function LoginForm() {
   const fieldsId = useId()
@@ -70,46 +74,66 @@ function LoginForm() {
   }
 
   return (
-    <main className="login-backdrop relative isolate flex min-h-screen min-h-dvh flex-col overflow-hidden px-5 py-6 text-foreground sm:px-10 sm:py-8">
-      <header className="relative flex items-center gap-3">
-        <img src="/favicon.svg" alt="" className="size-9 shrink-0" />
-        <span className="text-base font-semibold tracking-tight">{appName}</span>
-      </header>
-      <div className="relative grid flex-1 place-items-center py-10">
-        <Card className="w-full max-w-sm" aria-labelledby={fieldsId + '-title'}>
-          <CardHeader>
-            <h1 id={fieldsId + '-title'} className="text-2xl font-semibold tracking-tight">登录</h1>
-          </CardHeader>
-          <CardContent>
-            <form className="space-y-5" onSubmit={submit} aria-busy={pending}>
-              <fieldset className="space-y-4" disabled={pending}>
-                <div className="space-y-2">
-                  <Label htmlFor={fieldsId + '-department-code'}>部门编号</Label>
-                  <Input id={fieldsId + '-department-code'} name="department_code" defaultValue={rememberedAccount?.department_code} autoCapitalize="none" spellCheck={false} required maxLength={64} />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor={fieldsId + '-user'}>用户名</Label>
-                  <Input id={fieldsId + '-user'} name="username" defaultValue={rememberedAccount?.username} autoComplete="username" autoCapitalize="none" spellCheck={false} required maxLength={254} />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor={fieldsId + '-password'}>密码</Label>
-                  <Input id={fieldsId + '-password'} name="password" type="password" autoComplete="current-password" required maxLength={256} />
-                </div>
-                <Field orientation="horizontal" className="gap-2">
-                  <Checkbox id={fieldsId + '-remember'} checked={rememberAccount} disabled={pending}
-                    onCheckedChange={(checked) => {
-                      setRememberAccount(checked === true)
-                      if (checked !== true) saveRememberedAccount(null)
-                    }} />
-                  <FieldLabel htmlFor={fieldsId + '-remember'}>记住登录账号</FieldLabel>
-                </Field>
-              </fieldset>
-              {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-              <Button type="submit" className="w-full" disabled={pending}>{pending ? '正在登录…' : '登录'}</Button>
-            </form>
-          </CardContent>
-        </Card>
-      </div>
+    <main className="grid min-h-screen min-h-dvh bg-background text-foreground lg:grid-cols-2">
+      <section className="flex items-center justify-center px-6 py-12 sm:px-10">
+        <div className="login-form-entry w-full max-w-sm">
+          <header className="mb-10 flex items-center gap-4">
+            <img src="/favicon.svg" alt="" className="size-16 shrink-0 sm:size-20" />
+            <div className="min-w-0">
+              <p className="break-words text-3xl font-semibold tracking-tight">{appName}</p>
+              <p className="text-xs text-muted-foreground">{workspaceSubtitle}</p>
+            </div>
+          </header>
+          <h1 id={fieldsId + '-title'} className="mb-5 text-xl font-semibold tracking-tight">登录</h1>
+          <form className="space-y-5" onSubmit={submit} aria-labelledby={fieldsId + '-title'} aria-busy={pending}>
+            <fieldset className="space-y-4" disabled={pending}>
+              <div className="space-y-2">
+                <Label htmlFor={fieldsId + '-department-code'}>部门编号</Label>
+                <Input id={fieldsId + '-department-code'} name="department_code" defaultValue={rememberedAccount?.department_code} autoCapitalize="none" spellCheck={false} required maxLength={64} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor={fieldsId + '-user'}>用户名</Label>
+                <Input id={fieldsId + '-user'} name="username" defaultValue={rememberedAccount?.username} autoComplete="username" autoCapitalize="none" spellCheck={false} required maxLength={254} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor={fieldsId + '-password'}>密码</Label>
+                <Input id={fieldsId + '-password'} name="password" type="password" autoComplete="current-password" required maxLength={256} />
+              </div>
+              <Field orientation="horizontal" className="gap-2">
+                <Checkbox id={fieldsId + '-remember'} checked={rememberAccount} disabled={pending}
+                  onCheckedChange={(checked) => {
+                    setRememberAccount(checked === true)
+                    if (checked !== true) saveRememberedAccount(null)
+                  }} />
+                <FieldLabel htmlFor={fieldsId + '-remember'}>记住登录账号</FieldLabel>
+              </Field>
+            </fieldset>
+            {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+            <Button type="submit" className="w-full" disabled={pending}>{pending ? '正在登录…' : '登录'}</Button>
+          </form>
+        </div>
+      </section>
+      <aside className="login-hive relative hidden min-w-0 overflow-hidden border-l lg:block">
+        <div className="login-hive-grid" aria-hidden="true">
+          <div className="login-hive-drift">
+            {hiveRows.map((row, index) => (
+              <div className="login-hive-row" key={index}>
+                {Array.from(row, (tone, column) => (
+                  <span key={column} className="login-hive-cell" data-tone={tone}
+                    style={{ animationDelay: (index + column) * 55 + 'ms' }} />
+                ))}
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="login-form-entry login-hive-copy absolute left-[11%] top-[15%] max-w-[78%]">
+          <p className="text-3xl font-semibold leading-[1.15] tracking-tight text-foreground xl:text-5xl">
+            <span className="block">团队知识</span>
+            <span className="mt-2 block text-primary">与智能体协作</span>
+          </p>
+          <p className="mt-5 max-w-xs text-sm leading-6 text-muted-foreground">共享知识与技能，分派任务，汇总成果。</p>
+        </div>
+      </aside>
     </main>
   )
 }

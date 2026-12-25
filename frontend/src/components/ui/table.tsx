@@ -10,7 +10,7 @@ export function Table({ className, ...props }: ComponentProps<'table'>) {
 }
 
 export function TableHeader({ className, ...props }: ComponentProps<'thead'>) {
-  return <thead data-slot='table-header' className={cn('bg-muted/50 [&_tr]:border-b', className)} {...props} />
+  return <thead data-slot='table-header' className={cn('bg-muted [&_tr]:border-b', className)} {...props} />
 }
 
 export function TableBody({ className, ...props }: ComponentProps<'tbody'>) {
@@ -18,11 +18,11 @@ export function TableBody({ className, ...props }: ComponentProps<'tbody'>) {
 }
 
 export function TableRow({ className, ...props }: ComponentProps<'tr'>) {
-  return <tr data-slot='table-row' className={cn('border-b hover:bg-muted/50', className)} {...props} />
+  return <tr data-slot='table-row' className={cn('border-b [tbody>&]:border-border/70 [tbody>&]:hover:bg-muted/80', className)} {...props} />
 }
 
 export function TableHead({ className, ...props }: ComponentProps<'th'>) {
-  return <th data-slot='table-head' scope='col' className={cn('h-10 whitespace-nowrap px-3 text-start align-middle text-xs font-medium text-muted-foreground', className)} {...props} />
+  return <th data-slot='table-head' scope='col' className={cn('h-10 whitespace-nowrap px-3 text-start align-middle text-[13px] font-semibold text-secondary-foreground', className)} {...props} />
 }
 
 export function TableCell({ className, ...props }: ComponentProps<'td'>) {

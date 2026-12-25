@@ -1,13 +1,14 @@
 import { Fragment, lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, Ellipsis, Folder, FolderPlus, Inbox, Loader2, Plus } from 'lucide-react'
+import { Bot, Ellipsis, Folder, FolderPlus, Inbox, Plus } from 'lucide-react'
 import { toast } from 'sonner'
+import { TableLoadingRow } from '@/components/table-loading-row'
 import { Badge } from '@/components/ui/badge'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { StatusBadge, type StatusTone } from '@/components/status-badge'
-import { Skeleton } from '@/components/ui/skeleton'
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
-import { OverflowTags } from '@/components/overflow-tags'
+import { LoadingIndicator } from '@/components/loading-indicator'
+import { Card } from '@/components/ui/card'
+import { AgentCardFrame } from '@/features/agents/agent-card-frame'
 import { AgentEditor } from '@/features/agents/editor'
 import { AgentRequestError, type AgentInput } from '@/features/agents/api'
 import type { Resource } from '@/features/agents/resource-picker'
@@ -109,7 +110,7 @@ function GroupAgentEditor({ groupId, agent, scope, tagOptions, close }: {groupId
   return <Sheet open onOpenChange={open => {if (!open && !mutation.isPending) close()}}>
     <SheetContent side='right' showCloseButton={!mutation.isPending} className='w-full gap-0 overflow-hidden sm:max-w-3xl'>
       <SheetHeader className='shrink-0 border-b pe-12'><SheetTitle>{agent ? '配置详情' : '新建智能体'}</SheetTitle><SheetDescription>配置模型、能力和运行参数。</SheetDescription></SheetHeader>
-      {agent && detail.isPending && <p role='status' className='p-4 text-sm text-muted-foreground'>正在加载详情…</p>}
+      {agent && detail.isPending && <LoadingIndicator label='正在加载详情' />}
       {agent && detail.isError && <div className='p-4'><Button variant='outline' size='sm' onClick={() => void reload()}>重新加载</Button></div>}
       {(!agent || editorDetail) && <AgentEditor key={generation} scope={scope} detail={editorDetail} tagOptions={tagOptions} requireProvider
         groupLibraries={{key: ['messenger-group', groupId, 'libraries', agent?.id ?? 'new'],
@@ -218,15 +219,18 @@ export function GroupAgentsSection({scope}: {scope: string}) {
       if (term && !rows.length && !group.name.toLowerCase().includes(term)) return null
       return <section key={group.id} className='flex flex-col gap-3'>
         <div className='flex items-center justify-between gap-2 border-b pb-2'><h2 className='font-medium'>{group.name}</h2>{group.can_manage && <div className='flex gap-2'><Button size='sm' onClick={() => setEditor({groupId: group.id})}><Plus />新建智能体</Button></div>}</div>
-        {rows.length ? <CardGrid label={group.name}>{rows.map(agent => <Card key={agent.id} role='listitem' className={'w-full min-w-0 gap-4 py-5' + (group.can_manage ? ' cursor-pointer hover:border-ring/40 hover:bg-accent/20 hover:shadow-md' : '')} onClick={event => {if (group.can_manage && !(event.target as HTMLElement).closest('button,[role=menuitem]')) setEditor({groupId: group.id, agent})}}>
-          <CardHeader className='flex min-w-0 flex-row items-center gap-3 px-5'><div className='flex size-11 shrink-0 items-center justify-center rounded-md border'><Bot className='size-5' /></div><div className='min-w-0 flex-1'><CardTitle className='truncate'>{agent.name}</CardTitle></div>{group.can_manage && <DropdownMenu><DropdownMenuTrigger asChild><Button size='icon-sm' variant='ghost' title='更多'><Ellipsis /></Button></DropdownMenuTrigger><DropdownMenuContent align='end'><DropdownMenuSub>
+        {rows.length ? <CardGrid label={group.name}>{rows.map(agent => <AgentCardFrame key={agent.id}
+          icon={Bot} interactive={group.can_manage} description={agent.description} tags={agent.tags}
+          heading={<span className='block truncate' title={agent.name}>{agent.name}</span>}
+          onClick={event => {if (group.can_manage && !(event.target as HTMLElement).closest('button,[role=menuitem]')) setEditor({groupId: group.id, agent})}}
+          menu={group.can_manage && <DropdownMenu><DropdownMenuTrigger asChild><Button size='icon-sm' variant='ghost' title='更多'><Ellipsis /></Button></DropdownMenuTrigger><DropdownMenuContent align='end'><DropdownMenuSub>
             <DropdownMenuSubTrigger disabled={copying.isPending}>复制</DropdownMenuSubTrigger>
             <DropdownMenuSubContent>{groups.data?.groups.filter(target => target.can_manage).map(target => <DropdownMenuItem key={target.id} onSelect={() => copying.mutate({groupId: group.id, agentId: agent.id, targetGroupId: target.id})}>{target.name}</DropdownMenuItem>)}</DropdownMenuSubContent>
-          </DropdownMenuSub><DropdownMenuItem variant='destructive'  onSelect={() => setRemove({groupId: group.id, agent})}>删除</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}</CardHeader>
-          <CardContent className='px-5'><CardDescription className='line-clamp-2 h-10 break-words leading-5'>{agent.description || '无描述'}</CardDescription>{!!agent.tags?.length && <OverflowTags tags={agent.tags} />}</CardContent>
-        </Card>)}</CardGrid> : <EmptyView text='暂无结果' />}
+          </DropdownMenuSub><DropdownMenuItem variant='destructive'  onSelect={() => setRemove({groupId: group.id, agent})}>删除</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}
+        />)}</CardGrid> : <EmptyView text='暂无结果' />}
       </section>
     })}
+    {groups.isPending && <LoadingIndicator label='正在加载群智能体' />}
     {!groups.isPending && !groups.data?.groups.length && <EmptyView text='暂无结果' />}
     {editor && <GroupAgentEditor groupId={editor.groupId} agent={editor.agent} scope={scope} tagOptions={(groups.data?.groups.find(group => group.id === editor.groupId)?.items ?? []).flatMap(agent => agent.tags ?? [])} close={() => setEditor(null)} />}
     <AlertDialog open={!!remove} onOpenChange={open => {if (!open) setRemove(null)}}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>删除{remove?.agent.name}？</AlertDialogTitle><AlertDialogDescription>该智能体的长期记忆也会一并删除。</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>取消</AlertDialogCancel><AlertDialogAction onClick={() => deletion.mutate()}>删除</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
@@ -272,7 +276,7 @@ export function GroupSkillManagement({ groupId, scope, close }: { groupId: strin
           </Button>}
         </div>
         <ScrollArea className='min-h-0' viewportClassName='p-1.5 [&>div]:!block'>
-          {skills.isPending && <div className='flex justify-center py-4'><Loader2 className='size-5 animate-spin text-muted-foreground' role='status' aria-label='加载技能' /></div>}
+          {skills.isPending && <LoadingIndicator label='正在加载群技能' />}
           {skills.isError && <Button size='sm' variant='outline' onClick={() => void skills.refetch()}>重新加载</Button>}
           {skills.isSuccess && (rows.length ? <CardGrid label={hub ? 'SkillHub' : '群技能库'}>
             {rows.map(skill => <SkillCard key={skill.id} scope={scope + ':group:' + groupId + ':' + hub} skill={skill} hub={hub} showAdded={hub}
@@ -384,7 +388,7 @@ function AgentTaskHistory({ groupId, agent, selected, choose }: {
   const tasks = [...new Map((history.data?.pages.flatMap(page => page.items) ?? []).map(task => [task.id, task])).values()]
   return <div className='space-y-1 border-t pt-2'>
     <div className='px-2 text-xs font-medium text-muted-foreground'>已结束</div>
-    {history.isPending && <div className='px-2 py-2'><Skeleton className='h-4 w-32' /></div>}
+    {history.isPending && <LoadingIndicator compact label='正在加载已结束任务' />}
 
     {history.isError && <Button variant='outline' size='sm' onClick={() => void history.refetch()}>重新加载</Button>}
     {tasks.map(task => <TaskRow key={task.id} task={task} selected={selected === task.id} choose={choose} />)}
@@ -473,7 +477,7 @@ function GroupTaskDetails({ task, choose, stop, stopping }: {
           <AccordionTrigger>协作关系</AccordionTrigger>
           <AccordionContent>
             <Card className='min-w-0 overflow-hidden p-0'>
-              <Suspense fallback={<div className='h-96' />}>
+              <Suspense fallback={<LoadingIndicator className='h-96' label='正在加载协作关系' />}>
                 <RelationshipGraph key={task.root_id} board={graph.board} selectedAgent={task.agent_id}
                   onInspect={index => {const id = graph.ordered[index]?.id; if (id) choose(id)}} />
               </Suspense>
@@ -522,7 +526,7 @@ export function GroupTasks({ groupId, close }: {groupId: string; close: () => vo
       <div className='grid min-h-0 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-3'>
         <div className='flex min-h-0 min-w-0 flex-col gap-2'>
           <ScrollArea className='min-h-0 min-w-0 flex-1' viewportClassName='p-1.5 [&>div]:!block'>
-            {query.isPending && <div className='space-y-3 px-2 py-2'>{[1, 2, 3].map(id => <Skeleton key={id} className='h-5 w-40' />)}</div>}
+            {query.isPending && <LoadingIndicator label='正在加载群任务' />}
             {query.isError && <Button variant='outline' size='sm' onClick={() => void query.refetch()}>重新加载</Button>}
             {query.data && (query.data.agents.length
               ? <AgentTaskQueue groupId={groupId} agents={query.data.agents} selected={selected} choose={setSelected} />
@@ -530,8 +534,8 @@ export function GroupTasks({ groupId, close }: {groupId: string; close: () => vo
           </ScrollArea>
         </div>
         <ScrollArea className='min-h-0 min-w-0 border-l' viewportClassName='p-3'>
-          {!selected && <EmptyView text='选择任务查看详情' />}
-          {selected && detail.isPending && <div className='flex items-center justify-center py-6'><Loader2 className='size-5 animate-spin text-muted-foreground' role='status' aria-label='加载详情' /></div>}
+          {!query.isPending && !selected && <EmptyView text='选择任务查看详情' />}
+          {selected && detail.isPending && <LoadingIndicator label='正在加载任务详情' />}
           {detail.isError && <Button variant='outline' size='sm' onClick={() => void detail.refetch()}>重新加载</Button>}
 
           {detail.data && <GroupTaskDetails task={detail.data} choose={setSelected} stop={id => stop.mutate(id)} stopping={stop.isPending} />}
@@ -611,7 +615,9 @@ export function GroupFiles({ groupId, scope, canReadFiles, canWriteFiles, close 
       </div>
       <ScrollArea className='min-h-0' viewportClassName='p-1.5'>
         <Table><TableHeader><TableRow><TableHead>名称</TableHead><TableHead>大小</TableHead><TableHead>更新时间</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
-          <TableBody>{files.data?.items.map(file => <TableRow key={file.id}>
+          <TableBody>
+            {files.isPending && <TableLoadingRow columns={4} label='正在加载群文件' />}
+            {files.data?.items.map(file => <TableRow key={file.id}>
             <TableCell className='min-w-0 max-w-56'><div className='flex min-w-0 items-center gap-2'>
               {file.kind === 'folder' ? <Folder className='size-4 shrink-0 text-blue-500' /> : <FileTypeIcon file={file} />}
               {file.kind === 'folder' ? <button type='button' className='min-w-0 cursor-pointer truncate text-left hover:underline' onClick={() => openFolder(file)} title={file.name}>{file.name}</button> :

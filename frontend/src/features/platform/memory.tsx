@@ -6,7 +6,6 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from '@/co
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { memoryApi, type MemorySetting, type MemorySource } from './api'
-import { Card, CardContent } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
 
@@ -47,10 +46,10 @@ export function PlatformMemory({ scope, canWrite }: { scope: string; canWrite: b
           onCheckedChange={(enabled) => { if (current) setDraft({ ...current, enabled }) }} />
       </ItemActions>
     </Item>
-    <Card>
-      <CardContent>
+    <Item variant='outline' className='items-start'>
+      <ItemContent className='min-w-0'>
         <FieldSet disabled={disabled || !current?.enabled}>
-          <FieldLegend>记忆来源</FieldLegend>
+          <FieldLegend variant='label'>记忆来源</FieldLegend>
           <FieldDescription>控制新的经验从哪些来源产生。已保存经验仍由经验库中的启用状态管理。</FieldDescription>
           <FieldGroup data-slot='checkbox-group'>
             {sources.map(source => <Field key={source.id} orientation='horizontal' data-disabled={disabled || !current?.enabled}>
@@ -69,8 +68,8 @@ export function PlatformMemory({ scope, canWrite }: { scope: string; canWrite: b
             </Field>)}
           </FieldGroup>
         </FieldSet>
-      </CardContent>
-    </Card>
+      </ItemContent>
+    </Item>
     {service.isError && <Alert variant='destructive'><AlertDescription>无法加载平台智能体记忆服务设置。</AlertDescription></Alert>}
     {canWrite && <div className='flex justify-end gap-2'>
       {updateService.isError && <Button type='button' variant='outline' disabled={service.isFetching}

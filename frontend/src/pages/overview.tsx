@@ -44,8 +44,8 @@ const fileProcessingStatus: Record<'running' | 'success' | 'failed', { label: st
 const compact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 })
 const number = new Intl.NumberFormat('zh-CN')
 const chartKeys = [
-  { key: 'requests', title: 'API requests', label: '请求数', light: '#2563eb', dark: '#60a5fa' },
-  { key: 'total_tokens', title: 'Tokens', label: 'Token 用量', light: '#0f766e', dark: '#2dd4bf' },
+  { key: 'requests', title: 'API requests', label: '请求数', theme: { light: '#2563eb', dark: '#60a5fa' } },
+  { key: 'total_tokens', title: 'Tokens', label: 'Token 用量', theme: { light: '#ea730c', dark: '#fb923c' } },
 ] as const
 
 function RecordRangeSelect({ label, value, onChange }: {
@@ -63,8 +63,8 @@ function UsageChart({ metric, points, total, loading }: {
   total?: number
   loading: boolean
 }) {
-  const { key, title, label, light, dark } = metric
-  const config = { [key]: { label, theme: { light, dark } } } satisfies ChartConfig
+  const { key, title, label, theme } = metric
+  const config = { [key]: { label, theme } } satisfies ChartConfig
   const labels = new Map(points.map((point) => [point.at, point.label]))
   const axes = [
     <CartesianGrid key='grid' vertical={false} />,
@@ -77,7 +77,7 @@ function UsageChart({ metric, points, total, loading }: {
   ]
 
   return (
-    <Card className='min-w-0 shadow-none'>
+    <Card className='min-w-0'>
       <CardHeader>
         <CardTitle>{title}</CardTitle>
         <CardDescription className='text-2xl font-semibold tabular-nums text-foreground'>{loading ? <Skeleton className='h-7 w-24' /> : total == null ? '—' : number.format(total)}</CardDescription>
@@ -132,7 +132,7 @@ export function OverviewPage({ scope, data, loading, failed, onRetry }: {
           <NovaCard key={key}>
             <NovaCardHeader>
               <NovaCardDescription>{label}</NovaCardDescription>
-              <NovaCardAction><Icon aria-hidden='true' className='size-4 text-muted-foreground' /></NovaCardAction>
+              <NovaCardAction className='grid size-8 place-items-center rounded-lg bg-muted text-secondary-foreground'><Icon aria-hidden='true' className='size-[18px]' /></NovaCardAction>
             </NovaCardHeader>
             <NovaCardContent className='text-2xl font-semibold leading-none tabular-nums'>
               {loading && !data ? <Skeleton className='h-6 w-20' /> : data ? number.format(data.metrics[key]) : '—'}

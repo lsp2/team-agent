@@ -1,4 +1,5 @@
 import type { ComponentProps } from 'react'
+import { LoadingIndicator } from '@/components/loading-indicator'
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
@@ -18,6 +19,14 @@ export function FilePreviewSkeleton({ className }: { className?: string }) {
         <Skeleton className='h-8 w-40 motion-reduce:animate-none' />
         <Skeleton className='h-40 w-full motion-reduce:animate-none' />
       </div>
+    </FilePreviewFrame>
+  )
+}
+
+export function FilePreviewLoading() {
+  return (
+    <FilePreviewFrame>
+      <LoadingIndicator className='h-full min-h-0' label='正在加载文件预览' />
     </FilePreviewFrame>
   )
 }

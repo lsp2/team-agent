@@ -1,15 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Building2, UserRound } from 'lucide-react'
 import { useId, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { LoadingIndicator } from '@/components/loading-indicator'
+import { ConfigurationTabs } from '@/components/configuration-tabs'
+import { TabsContent } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { contextDefaultsKey, loadContextDefaults, saveSoulContext, saveUserContext } from './api'
 
 const contexts = [
-  { key: 'soul', title: '平台级', label: '平台级' },
-  { key: 'user', title: '用户级', label: '用户级' },
+  { key: 'soul', title: '平台级', icon: Building2 },
+  { key: 'user', title: '用户级', icon: UserRound },
 ] as const
 
 type ContextKey = (typeof contexts)[number]['key']
@@ -53,29 +55,20 @@ export function PlatformAgentContext({ scope, canWrite }: { scope: string; canWr
     }
   }
 
-  if (saved.isPending) return <Skeleton className='h-full min-h-32 w-full' aria-label='正在加载上下文' />
-  if (!saved.data) return <Button type='button' variant='outline' onClick={() => void reload()}>重试加载上下文</Button>
+  if (!saved.isPending && !saved.data) return <Button type='button' variant='outline' onClick={() => void reload()}>重试加载上下文</Button>
 
   const context = saved.data
 
   return (
     <form onSubmit={save} className='flex h-full min-h-0 min-w-0 flex-col gap-3'>
-      <Tabs orientation='vertical' value={tab} onValueChange={(value) => setTab(value as typeof tab)}
-        className='grid min-h-0 min-w-0 flex-1 grid-cols-[5rem_minmax(0,1fr)] gap-3 sm:grid-cols-[8rem_minmax(0,1fr)] sm:gap-4'>
-        <TabsList aria-label='上下文类别' className='flex h-auto flex-col items-stretch self-start border-r bg-transparent p-0 pr-2'>
-          {contexts.map(({ key, title }) => (
-            <TabsTrigger key={key} value={key}
-              className='justify-start rounded-md px-2 py-1.5 shadow-none data-[state=active]:bg-accent data-[state=active]:text-accent-foreground data-[state=active]:shadow-none'>
-              {title}
-            </TabsTrigger>
-          ))}
-        </TabsList>
+      <ConfigurationTabs label='上下文类别' items={contexts} value={tab}
+        onValueChange={(value) => setTab(value as ContextKey)}>
         <div className='relative min-h-0 min-w-0'>
-          {contexts.map(({ key, label }) => {
+          {!context ? <LoadingIndicator label='正在加载上下文' className='h-full' /> : contexts.map(({ key, title }) => {
             const disabled = (key === 'soul' && !canWrite) || update.isPending
             return (
               <TabsContent key={key} value={key} className='h-full min-h-0 min-w-0'>
-                <Textarea id={id + '-' + key} aria-label={label}
+                <Textarea id={id + '-' + key} aria-label={title}
                   value={key === 'soul' && !canWrite ? context.soul : drafts[key]?.text ?? context[key]}
                   disabled={disabled} maxLength={100000} spellCheck={false}
                   placeholder={key === 'user' ? '输入用户级提示词' : undefined}
@@ -89,7 +82,7 @@ export function PlatformAgentContext({ scope, canWrite }: { scope: string; canWr
             )
           })}
         </div>
-      </Tabs>
+      </ConfigurationTabs>
       {canEdit && <div className='flex shrink-0 flex-wrap justify-end gap-2 border-t pt-3'>
         {update.isError && update.variables?.key === tab && <Button type='button' variant='outline' disabled={saved.isFetching}
           onClick={() => void reload()}>放弃更改并重新加载</Button>}

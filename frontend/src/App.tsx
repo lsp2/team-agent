@@ -8,13 +8,13 @@ import { FileQuestion, RefreshCw, ShieldAlert } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { AppSidebar } from '@/components/layout/app-sidebar'
 import { Messenger } from '@/features/messenger'
-import { Header } from '@/components/layout/header'
+import { Header, PageTitle } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { routePermission } from '@/components/layout/data/sidebar-data'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
-import { Skeleton } from '@/components/ui/skeleton'
+import { LoadingIndicator } from '@/components/loading-indicator'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { LayoutProvider } from '@/context/layout-provider'
@@ -144,14 +144,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
           canFeedback={can('agents.write')} />
       : <Alert><AlertDescription>当前角色无法使用智能体对话</AlertDescription></Alert>
 
-    if (loading) {
-      return (
-        <div className='flex flex-col gap-4' role='status' aria-label='正在加载工作台'>
-          <Skeleton className='h-24 w-full' />
-          <Skeleton className='h-64 w-full' />
-        </div>
-      )
-    }
+    if (loading) return <LoadingIndicator label='正在加载工作台' className='min-h-[40vh]' />
 
     if (failure) {
       return (
@@ -242,11 +235,11 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
       <TooltipProvider delayDuration={0}>
         <SidebarProvider>
           <AppSidebar session={session} sessionClient={sessionClient} />
-          <SidebarInset className="workspace-backdrop">
+          <SidebarInset className={route === 'chat' ? undefined : 'workspace-backdrop'}>
             <Header fixed className={route === 'chat' ? 'md:hidden' : undefined}>
-              <div className='min-w-0'>
-                {showPageTitle && <h1 className='truncate text-base font-semibold'>{current?.title ?? (route === 'overview' ? '概览' : '个人网盘')}</h1>}
-              </div>
+              {showPageTitle && (
+                <PageTitle route={route} title={current?.title ?? (route === 'overview' ? '概览' : '个人网盘')} />
+              )}
               <div className='ms-auto flex shrink-0 items-center gap-2'>
                 {route === 'connectors' && <ConnectorCreateAction />}
                 {route === 'overview' && (
@@ -257,7 +250,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
                 )}
               </div>
             </Header>
-            <Main>{content()}</Main>
+            <Main className={route === 'chat' ? 'p-0 lg:px-0' : undefined}>{content()}</Main>
           </SidebarInset>
           <Messenger scope={scope} userId={session.user_id} canReadAgents={can("agents.read")} canWriteAgents={can("agents.write")}
             canReadFiles={can("uploads.read")} canWriteFiles={can("uploads.write")} browserClientId={browserClientId} dataClientId={dataClientId} localFileClientId={localFileClientId} customClientId={customClientId} />

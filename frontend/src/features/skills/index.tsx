@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState, type FormEvent } from 'react'
 import { FileArchive, Link2 } from 'lucide-react'
 import { toast } from 'sonner'
+import { LoadingIndicator } from '@/components/loading-indicator'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { TableEmptyState } from '@/components/table-empty-state'
 import { CardGrid } from '@/components/card-grid'
@@ -11,6 +12,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Field, FieldLabel } from '@/components/ui/field'
+import { FileInput } from '@/components/ui/file-input'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { SkillCard } from './skill-card'
@@ -79,7 +81,7 @@ export function SkillsPage({ scope, canWrite, canShare, canManage }: {
         <Field>
           <FieldLabel htmlFor='skill-file'>上传 ZIP 或 Markdown</FieldLabel>
           <div className='flex gap-2'>
-            <Input id='skill-file' ref={fileInput} type='file' accept='.zip,.md,application/zip,text/markdown' onChange={e => setFile(e.target.files?.[0])} />
+            <FileInput id='skill-file' ref={fileInput} file={file} accept='.zip,.md,application/zip,text/markdown' onChange={e => setFile(e.target.files?.[0])} />
             <Button type='button' disabled={mutation.isPending || !file} onClick={importFile}><FileArchive />导入</Button>
           </div>
         </Field>
@@ -93,7 +95,7 @@ export function SkillsPage({ scope, canWrite, canShare, canManage }: {
       </div>
       {sections.map(section => <section key={section.title} className='min-w-0 space-y-2'>
         {hub && <h2 className='text-sm font-medium'>{section.title}</h2>}
-        {section.query.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载技能…</p>}
+        {section.query.isPending && <LoadingIndicator compact={hub} label={'正在加载' + section.title} />}
         {section.query.isError && <Alert variant='destructive'><AlertDescription>{section.query.error.message}</AlertDescription></Alert>}
         {section.query.isSuccess && (section.query.data.items.length ? (
           <CardGrid label={section.title}>

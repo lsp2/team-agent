@@ -4,7 +4,7 @@ import './file-preview-layout.css'
 import { FileViewer } from '@open-file-viewer/react'
 import { useQuery } from '@tanstack/react-query'
 import { AlertCircle, Download, FileCode2, FileQuestion, Maximize, Minimize, Minus, Plus, RotateCcw, RotateCw, Search } from 'lucide-react'
-import { useCallback, useState } from 'react'
+import { useCallback, useState, type ReactElement } from 'react'
 import { toast } from 'sonner'
 import { codeLanguages, fileExtension, mimeByExtension } from '@/lib/file-formats'
 import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
@@ -47,7 +47,11 @@ function decodeSource(bytes: Uint8Array, truncated: boolean) {
   }
 }
 
-export function FilePreview({ source, showDownload = false }: { source: PreviewSource; showDownload?: boolean }) {
+export function FilePreview({ source, showDownload = false, fallback }: {
+  source: PreviewSource
+  showDownload?: boolean
+  fallback?: ReactElement
+}) {
   const downloadUrl = showDownload ? source.url : undefined
   const extension = fileExtension(source.name)
   const language = codeLanguages.get(extension)
@@ -98,7 +102,7 @@ export function FilePreview({ source, showDownload = false }: { source: PreviewS
       </FilePreviewFrame>
     )
   }
-  if (preview.data === undefined) return <FilePreviewSkeleton />
+  if (preview.data === undefined) return fallback ?? <FilePreviewSkeleton />
 
   if (!(preview.data instanceof File)) {
     const { code, truncated, language } = preview.data

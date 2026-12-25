@@ -1,7 +1,8 @@
+import { LoadingIndicator } from '@/components/loading-indicator'
 import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { WithdrawApprovalConfirmation } from '@/features/approvals/withdraw-confirmation'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
-import { OverflowTags } from '@/components/overflow-tags'
+import { AgentCardFrame } from './agent-card-frame'
 import { CardGrid } from '@/components/card-grid'
 import { TableEmptyState } from '@/components/table-empty-state'
 import { formatTableDate } from '@/lib/table-date'
@@ -11,9 +12,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bot, Ellipsis, LayoutTemplate, Plus } from 'lucide-react'
 import { useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { ItemMedia } from '@/components/ui/item'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -107,7 +106,7 @@ export function AgentsPage({ canWrite, canShare, canCreateTeam, scope }: {
           </div>
         )}
       </div>
-      {list.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载智能体…</p>}
+      {list.isPending && <LoadingIndicator label='正在加载智能体' />}
       {list.isError && (
         <Alert variant='destructive'>
           <AlertDescription className='flex flex-wrap items-center gap-3'>
@@ -190,28 +189,24 @@ function AgentCard({ row, canWrite, canShare, canCreateTeam, onOpen, onRemove }:
   }
 
   return (
-    <Card role='listitem' className={cn('w-full min-w-0 max-w-full gap-4 py-5',
-      !locked && 'cursor-pointer transition-[background-color,border-color,box-shadow] hover:border-ring/40 hover:bg-accent/20 hover:shadow-md')}
+    <AgentCardFrame icon={Icon} interactive={!locked} description={row.description} tags={row.tags}
       onClick={(event) => {
         const target = event.target as HTMLElement
         if (!event.currentTarget.contains(target) || target.closest('button, a, [role="menuitem"]')) return
         configure()
-      }}>
-      <CardHeader className='flex min-w-0 flex-row items-center gap-3 px-5'>
-        <ItemMedia variant='icon' className='size-11' aria-hidden='true'><Icon className='size-5' /></ItemMedia>
-        <div className='min-w-0 flex-1 space-y-1'>
-          <CardTitle className='min-w-0 leading-snug'>
-            {locked ? <span className='block truncate' title={row.name}>{row.name}</span> :
+      }}
+      heading={locked ? <span className='block truncate' title={row.name}>{row.name}</span> :
               <button ref={configureTarget} type='button' title={row.name} aria-label={'配置 ' + row.name}
                 className='block w-full cursor-pointer truncate rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
                 onClick={configure}>{row.name}</button>}
-          </CardTitle>
-          <Badge variant='ghost' className='gap-1.5 border-0 px-0 py-0 font-normal text-muted-foreground'>
+      status={
+        <Badge variant='ghost' className='gap-1.5 border-0 px-0 py-0 font-normal text-muted-foreground'>
             <span aria-hidden='true' className={cn('size-1.5 shrink-0 rounded-full', statusDot)} />
             {statusLabel}
           </Badge>
-        </div>
-        <div className='shrink-0 self-start' onClick={(event) => event.stopPropagation()}>
+      }
+      menu={
+        <div onClick={(event) => event.stopPropagation()}>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button type='button' size='icon-sm' variant='ghost' title='更多' aria-label={'更多操作 ' + row.name}
@@ -228,13 +223,8 @@ function AgentCard({ row, canWrite, canShare, canCreateTeam, onOpen, onRemove }:
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-      </CardHeader>
-      <CardContent className='flex w-full min-w-0 flex-1 flex-col gap-3 px-5'>
-        <CardDescription className='line-clamp-2 h-10 min-w-0 break-words leading-5' title={row.description || undefined}>
-          {row.description?.trim() || '无描述'}
-        </CardDescription>
-        {row.tags.length > 0 && <OverflowTags tags={row.tags} />}
-        <div className='mt-auto flex min-w-0 items-center gap-2 border-t pt-3 text-xs text-muted-foreground'>
+      }>
+        <div className='mt-auto flex min-w-0 items-center gap-2 border-t border-border/60 pt-3 text-xs text-muted-foreground'>
           <div className='min-w-0 flex-1 [&>button]:w-full'>
             <UserDisplay user={row.creator} fallbackUsername={row.creator_username} />
           </div>
@@ -250,8 +240,7 @@ function AgentCard({ row, canWrite, canShare, canCreateTeam, onOpen, onRemove }:
             </TooltipContent>
           </Tooltip>
         </div>
-      </CardContent>
-    </Card>
+    </AgentCardFrame>
   )
 }
 
@@ -354,7 +343,7 @@ function AgentConfigSheet({ mode, scope, canWrite, tagOptions, onClose, onSaved 
           <SheetTitle>{title}</SheetTitle>
           <SheetDescription>{description}</SheetDescription>
         </SheetHeader>
-        {id && (detail.isPending || reloading) && <p role='status' className='p-4 text-sm text-muted-foreground'>正在加载详情…</p>}
+        {id && (detail.isPending || reloading) && <LoadingIndicator label='正在加载详情' />}
         {id && detail.isError && (
           <Alert variant='destructive' className='mx-4 mt-4 w-auto'><AlertDescription className='flex flex-wrap gap-3'>
             {detail.error.message}

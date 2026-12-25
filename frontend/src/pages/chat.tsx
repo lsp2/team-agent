@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Input } from '@/components/ui/input'
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { ChatAgentPicker } from '@/features/chat/agent-picker'
 import { chatApi, ChatRequestError, type ChatFile, type ChatSession, type History, type FeedbackRating, type QuestionnaireAnswers, type RetryInput, type SendInput, type SessionChanges, type Turn } from '@/features/chat/api'
@@ -623,20 +623,22 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
         librariesLoading={agentOptions.isFetching && !agentOptions.data}
         onChange={updateDock} onReturnFocus={() => previewToggle.current?.focus()} /> : undefined}
       sidebar={showSessions ? (
-        <section id='chat-session-list' aria-label='会话列表' className='flex h-full min-h-0 min-w-0 flex-col'>
-          <div className='space-y-3 p-3'>
-            <Button className='w-full justify-start' size='sm' variant='outline' disabled={creating}
-              onClick={() => changeSession(null)}><Plus />新会话</Button>
-            <div className='relative'>
-              <Search aria-hidden='true' className='pointer-events-none absolute start-2.5 top-2.5 size-4 text-muted-foreground' />
-              <Input ref={conversationSearch} className='h-9 ps-8' type='search' value={search} maxLength={128}
-                aria-label='搜索会话' placeholder='搜索会话' onChange={(event) => setSearch(event.target.value)} />
+        <section id='chat-session-list' aria-label='会话列表' className='flex h-full min-h-0 min-w-0 flex-col bg-sidebar'>
+          <div className='shrink-0 px-3 pb-2'>
+            <div className='flex h-14 items-center'>
+              <Button className='w-full rounded-lg' disabled={creating}
+                onClick={() => changeSession(null)}><Plus />新会话</Button>
             </div>
+            <InputGroup className='h-9 rounded-lg border-border bg-background'>
+              <InputGroupInput ref={conversationSearch} type='search' value={search} maxLength={128}
+                aria-label='搜索会话' placeholder='搜索会话' onChange={(event) => setSearch(event.target.value)} />
+              <InputGroupAddon><Search aria-hidden='true' /></InputGroupAddon>
+            </InputGroup>
           </div>
           <ScrollArea className='min-h-0 min-w-0 flex-1' viewportClassName='[&>div]:!block [&>div]:min-w-0'>
-            <div className='space-y-1 px-2 pb-2'>
+            <div className='space-y-4 px-2 pb-4'>
               {sessions.isPending && !rows.length && Array.from({ length: 5 }, (_, index) => (
-                <div key={index} className='flex h-8 items-center gap-2 px-2'><Skeleton className='h-4 w-3/5' /><Skeleton className='ml-auto h-3 w-12' /></div>
+                <div key={index} className='flex h-9 items-center gap-2 px-2'><Skeleton className='h-4 w-3/5' /><Skeleton className='ml-auto h-3 w-12' /></div>
               ))}
               <ConversationList sessions={rows} selectedId={sessionId} runningIds={runningIds}
                 disabled={creating} onSelect={changeSession} onUpdate={updateConversation} onDelete={deleteConversation}
@@ -652,9 +654,9 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
         </section>
       ) : undefined}
     >
-      <section aria-label='智能体对话' className={'flex h-full min-h-0 min-w-0 flex-col bg-background ' +
-        (sessionId ? 'chat-conversation-backdrop' : 'chat-new-backdrop')}>
-        <div className='flex min-h-14 shrink-0 items-center justify-between gap-3 border-b bg-background px-4 py-2'>
+      <section aria-label='智能体对话' className={'chat-pane flex h-full min-h-0 min-w-0 flex-col bg-background ' +
+        (sessionId ? 'chat-conversation' : 'chat-new')}>
+        <div className='chat-toolbar flex h-14 shrink-0 items-center justify-between gap-2 px-3'>
           <div className='flex min-w-0 items-center gap-1'>
             <Button type='button' size='icon' variant='ghost' aria-label={showSessions ? '收起会话列表' : '打开会话列表'}
               title={showSessions ? '收起会话列表' : '打开会话列表'} aria-expanded={showSessions} aria-controls={showSessions ? 'chat-session-list' : undefined}

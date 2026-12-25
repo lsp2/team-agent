@@ -1,9 +1,9 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
+import { TableLoadingRow } from '@/components/table-loading-row'
 import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { formatTableDate } from '@/lib/table-date'
 
@@ -50,7 +50,7 @@ export function RuntimesPage({ scope }: { scope: string }) {
         <AlertTitle>运行时状态获取失败</AlertTitle>
         <AlertDescription>请点击刷新重试。</AlertDescription>
       </Alert>}
-      {query.isPending ? <Skeleton className='h-36 w-full' aria-label='正在加载运行时实例' /> : query.data && <>
+      {(query.isPending || query.data) && <>
         <Table aria-label='运行时实例'>
           <TableHeader><TableRow>
             <TableHead>实例</TableHead>
@@ -63,6 +63,7 @@ export function RuntimesPage({ scope }: { scope: string }) {
             <TableHead>最近采样</TableHead>
           </TableRow></TableHeader>
           <TableBody>
+            {query.isPending && <TableLoadingRow columns={8} label='正在加载运行时实例' />}
             {rows.map((item) => (
               <TableRow key={item.id}>
                 <TableCell className='font-mono text-xs' title={item.id}>{item.id}</TableCell>
@@ -85,10 +86,10 @@ export function RuntimesPage({ scope }: { scope: string }) {
                 <TableCell>{formatTableDate(item.sampled_at)}</TableCell>
               </TableRow>
             ))}
-            {!rows.length && <TableRow><TableCell colSpan={8} className='h-24 text-center'>暂无结果</TableCell></TableRow>}
+            {!query.isPending && !rows.length && <TableRow><TableCell colSpan={8} className='h-24 text-center'>暂无结果</TableCell></TableRow>}
           </TableBody>
         </Table>
-        <TablePagination {...paging} pageCount={tablePageCount(query.data.total, paging.pageSize)} pending={query.isFetching} />
+        {query.data && <TablePagination {...paging} pageCount={tablePageCount(query.data.total, paging.pageSize)} pending={query.isFetching} />}
       </>}
     </div>
   )

@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { Bot, Download, Hammer, Plus, Share2, Trash2 } from 'lucide-react'
 import { formatTableDate } from '@/lib/table-date'
+import { resourceCardVariants } from '@/components/card-grid'
 import { UserDisplay } from '@/components/user-display'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -39,16 +40,16 @@ export function SkillCard({ scope, skill, hub, showAdded, busy, canAdd, canShare
         event.preventDefault()
         setOpen(true)
       }}
-      className='w-full min-w-0 max-w-full cursor-pointer gap-4 py-5 transition-[background-color,border-color,box-shadow] hover:border-ring/40 hover:bg-accent/20 hover:shadow-md'
+      className={resourceCardVariants({ interactive: true })}
       onClick={event => {
         const target = event.target as HTMLElement
         if (!event.currentTarget.contains(target) || target.closest('button, a, [role="button"], [role="img"]')) return
         setOpen(true)
       }}>
       <CardHeader className='flex min-w-0 flex-row items-center gap-3 px-5'>
-        <ItemMedia variant='icon' className='size-11' aria-hidden='true'><Hammer className='size-5' /></ItemMedia>
+        <ItemMedia variant='icon' className='size-11 rounded-xl border-transparent bg-secondary text-secondary-foreground' aria-hidden='true'><Hammer className='size-5' /></ItemMedia>
         <div className='min-w-0 flex-1 space-y-1'>
-          <CardTitle className='flex min-w-0 items-center gap-1.5 leading-snug'>
+          <CardTitle className='flex min-w-0 items-center gap-1.5 text-base leading-snug'>
             <span className='min-w-0 truncate' title={skill.name}>{skill.name}</span>
           </CardTitle>
           {((!hub && (skill.is_builtin || skill.from_skillhub || skill.from_share)) || (showAdded && skill.is_added)) && (
@@ -62,7 +63,7 @@ export function SkillCard({ scope, skill, hub, showAdded, busy, canAdd, canShare
         </div>
       </CardHeader>
       <CardContent className='flex w-full min-w-0 flex-1 flex-col gap-3 px-5'>
-        <CardDescription className='line-clamp-2 h-10 min-w-0 break-words leading-5' title={skill.description || undefined}>
+        <CardDescription className='line-clamp-2 h-10 min-w-0 break-words leading-5 text-secondary-foreground' title={skill.description || undefined}>
           {skill.description?.trim() || '无描述'}
         </CardDescription>
         <div className='flex min-w-0 items-center gap-2 text-xs text-muted-foreground'>
@@ -71,7 +72,7 @@ export function SkillCard({ scope, skill, hub, showAdded, busy, canAdd, canShare
           </div>
           <time dateTime={skill.created_at} className='shrink-0 whitespace-nowrap'>{formatTableDate(skill.created_at)}</time>
         </div>
-        <div className='mt-auto flex min-w-0 items-center justify-between gap-2 border-t pt-3'>
+        <div className='mt-auto flex min-w-0 items-center justify-between gap-2 border-t border-border/60 pt-3'>
           <span className='flex min-w-0 items-center gap-1.5 truncate text-xs text-muted-foreground'
             title={usageLabel + ' ' + skill.bound_agents}>
             <Bot className='size-4 shrink-0' aria-hidden='true' />

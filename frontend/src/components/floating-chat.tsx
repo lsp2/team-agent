@@ -97,7 +97,7 @@ export function FloatingChat({
         <div ref={launcher.elementRef} className='fixed left-0 top-0 z-50'
           style={{ transform: 'translate3d(' + launcher.position.x + 'px,' + launcher.position.y + 'px,0)' }}>
           <DialogTrigger asChild>
-            <Button type='button' size='icon' className='relative size-12 touch-none cursor-grab rounded-full shadow-md active:cursor-grabbing'
+            <Button type='button' size='icon' className='relative size-12 touch-none cursor-grab rounded-full shadow-lift active:cursor-grabbing'
               aria-label={unread ? title + '，' + unread + ' 条未读消息' : title} title={title}
               {...launcher.handleProps}>
               <MessageCircle className='size-6' />

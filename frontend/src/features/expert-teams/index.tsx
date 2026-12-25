@@ -1,3 +1,4 @@
+import { TableLoadingRow } from '@/components/table-loading-row'
 import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { WithdrawApprovalConfirmation } from '@/features/approvals/withdraw-confirmation'
 import { UserDisplay, type UserIdentity } from '@/components/user-display'
@@ -113,17 +114,17 @@ export function ExpertTeamsPage({ scope, canWrite }: {
           </Button>
         )}
       </div>
-      {teams.isPending && <p role='status'>正在加载专家团…</p>}
       {teams.isError && <Alert variant='destructive'><AlertDescription>
         {teams.error.message} <Button variant='outline' onClick={() => void teams.refetch()}>重新加载</Button>
       </AlertDescription></Alert>}
-      {teams.isSuccess && (rows.length ? (
+      {!teams.isError && (teams.isPending || rows.length ? (
         <Table aria-label='专家团列表'>
           <TableHeader><TableRow>
             <TableHead>名称</TableHead><TableHead>创建者</TableHead><TableHead>可见性</TableHead><TableHead>状态</TableHead>
             <TableHead>标签</TableHead><TableHead>成员专家</TableHead><TableHead className='text-right'>操作</TableHead>
           </TableRow></TableHeader>
           <TableBody>
+            {teams.isPending && <TableLoadingRow columns={7} label='正在加载专家团' />}
             {rows.map((team) => (
               <TableRow key={team.id}>
                 <TableCell>

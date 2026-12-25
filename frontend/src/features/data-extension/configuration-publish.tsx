@@ -3,6 +3,7 @@ import { Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
+import { FileInput } from '@/components/ui/file-input'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
@@ -53,7 +54,7 @@ export function DataConfigurationPublish({ configuration, onPublished }: {
         <form id='data-config-publication' className='grid gap-4' onSubmit={publish}>
           <Field>
             <FieldLabel htmlFor='data-config-file'>配置文件</FieldLabel>
-            <Input id='data-config-file' required type='file' accept='.json,application/json' disabled={saving} onChange={(event) => {
+            <FileInput id='data-config-file' required file={file} accept='.json,application/json' disabled={saving} onChange={(event) => {
               const selected = event.currentTarget.files?.[0]
               if (selected && (!selected.name.toLowerCase().endsWith('.json') || !selected.size || selected.size > 512 * 1024)) {
                 event.currentTarget.value = ''

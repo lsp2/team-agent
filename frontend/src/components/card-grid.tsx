@@ -1,4 +1,16 @@
 import type { ReactNode } from 'react'
+import { cva } from 'class-variance-authority'
+
+export const resourceCardVariants = cva(
+  'w-full min-w-0 max-w-full gap-4 rounded-2xl border-0 py-5 shadow-surface',
+  {
+    variants: {
+      interactive: {
+        true: 'cursor-pointer transition-shadow duration-150 motion-reduce:transition-none hover:shadow-surface-hover',
+      },
+    },
+  }
+)
 
 export function CardGrid({ label, children }: { label: string; children: ReactNode }) {
   return (

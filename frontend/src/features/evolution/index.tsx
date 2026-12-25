@@ -1,10 +1,9 @@
 import { TablePagination, TABLE_PAGE_SIZE } from '@/components/table-pagination'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Trash2 } from 'lucide-react'
-import { useDeferredValue, useState, type ReactNode } from 'react'
+import { useDeferredValue, useState } from 'react'
 import { toast } from 'sonner'
 import { StatusBadge } from '@/components/status-badge'
-import { TableEmptyState } from '@/components/table-empty-state'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { TableRowActions } from '@/components/table-row-actions'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -17,9 +16,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { TableCell, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { chatApi } from '@/features/chat/api'
 import { formatTableDate } from '@/lib/table-date'
@@ -27,6 +25,7 @@ import { get, key, write, type Direction, type Experience, type Job, type Page, 
 import { ExperienceDialog, type Mutate, type Operation } from './experience-dialog'
 import { Detail, DetailList } from './fields'
 import { LearningDialog } from './learning-dialog'
+import { DataTable } from './data-table'
 import { SettingsPanel } from './settings'
 
 type Props = { scope: string; canWrite: boolean; canShare: boolean; canConfigure: boolean
@@ -102,7 +101,7 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
     queryKey: [...root, 'settings'], queryFn: ({ signal }) => get<Settings>('/settings', signal), enabled: tab === 'settings',
   })
   const active = expTab ? experience : tab === 'settings' ? config : tab === 'records' && records === 'usage' ? history : jobs
-  const queryError = active.error ?? (tab === 'settings' ? providers.error ?? directions.error : null)
+  const queryError = active.error ?? (tab === 'settings' ? providers.error : null)
   const mutation = useMutation({
     mutationFn: ({ path, body, method }: { path: string; body: unknown; method?: string }) => write(path, body, method),
     onSuccess: () => client.invalidateQueries({ queryKey: key }),
@@ -178,15 +177,14 @@ export function EvolutionPage({ scope, canWrite, canShare, canConfigure, canUplo
           <Button variant='outline' size='sm' onClick={() => void client.invalidateQueries({ queryKey: root })}>重新加载</Button>
         </AlertDescription>
       </Alert>
-      : active.isPending ? <Skeleton className='h-32 w-full' />
-      : expTab ? <ExperienceTable rows={experience.data?.items ?? []} review={tab === 'review'} canWrite={canWrite}
+      : expTab ? <ExperienceTable pending={experience.isPending} rows={experience.data?.items ?? []} review={tab === 'review'} canWrite={canWrite}
         canShare={canShare} mutate={mutate} busy={mutation.isPending} open={setOperation} openUsage={openUsage} onDelete={setDeleting} selected={selected} onSelect={setSelected} />
-      : tab === 'settings' ? config.data && <SettingsPanel scope={scope}
-        key={[config.data.provider_id, config.data.model, config.data.strategy].join(':')} config={config.data}
+      : tab === 'settings' ? <SettingsPanel key={scope} scope={scope}
+        config={config.data}
         providers={providers.data?.items ?? []}
         canEdit={canConfigure && canWrite} busy={mutation.isPending} mutate={mutate} />
-      : tab === 'records' && records === 'usage' ? <UsageTable rows={history.data?.items ?? []} open={setUsed} />
-      : <JobsTable rows={jobs.data?.items ?? []} agentNames={agentNames} canWrite={canWrite} busy={mutation.isPending} mutate={mutate} />}
+      : tab === 'records' && records === 'usage' ? <UsageTable pending={history.isPending} rows={history.data?.items ?? []} open={setUsed} />
+      : <JobsTable pending={jobs.isPending} rows={jobs.data?.items ?? []} agentNames={agentNames} canWrite={canWrite} busy={mutation.isPending} mutate={mutate} />}
     {tab !== 'settings' && <TablePagination page={offset / pageSize} pageSize={pageSize}
       onPageSizeChange={(size) => { setPageSize(size); setOffset(0) }} hasNext={next != null} pending={active.isFetching}
       onPageChange={page => setOffset(page * pageSize)} />}
@@ -231,22 +229,14 @@ function Filter({ label, value, options, onChange }: {
   </Select>
 }
 
-function DataTable({ label, columns, children, leading }: { label: string; columns: string[]; children: ReactNode; leading?: ReactNode }) {
-  return <Table aria-label={label}>
-    <TableHeader><TableRow>{leading && <TableHead className='w-10'>{leading}</TableHead>}{columns.map((name) => <TableHead key={name} className={name === '操作' ? 'text-right' : undefined}>{name}</TableHead>)}</TableRow></TableHeader>
-    <TableBody>{children}</TableBody>
-  </Table>
-}
-
-function ExperienceTable({ rows, review, canWrite, canShare, busy, mutate, open, openUsage, onDelete, selected, onSelect }: {
-  rows: Experience[]; review: boolean; canWrite: boolean; canShare: boolean; busy: boolean
+function ExperienceTable({ pending, rows, review, canWrite, canShare, busy, mutate, open, openUsage, onDelete, selected, onSelect }: {
+  pending: boolean; rows: Experience[]; review: boolean; canWrite: boolean; canShare: boolean; busy: boolean
   mutate: Mutate; open: (operation: Operation) => void; openUsage: (row: Experience) => void; onDelete: (row: Experience) => void; selected: string[]; onSelect: (ids: string[]) => void
 }) {
-  if (!rows.length) return <TableEmptyState />
   const selectable = review && canWrite ? rows.filter(row => row.editable).map(row => row.id) : []
   const showSelection = review && canWrite
   const allSelected = selectable.length > 0 && selectable.every(id => selected.includes(id))
-  return <DataTable label={review ? '待审核经验' : '经验库'}
+  return <DataTable pending={pending} label={review ? '待审核经验' : '经验库'}
     leading={showSelection ? <Checkbox aria-label='选择本页待审核经验' checked={allSelected ? true : selected.length ? 'indeterminate' : false}
       disabled={!selectable.length || busy} onCheckedChange={checked => onSelect(checked === true ? selectable : [])} /> : undefined}
     columns={['经验名称', '可见性', '智能体', '来源', '状态', '更新时间', '操作']}>
@@ -283,11 +273,10 @@ function ExperienceTable({ rows, review, canWrite, canShare, busy, mutate, open,
   </DataTable>
 }
 
-function JobsTable({ rows, agentNames, canWrite, busy, mutate }: {
-  rows: Job[]; agentNames: Map<string, string>; canWrite: boolean; busy: boolean; mutate: Mutate
+function JobsTable({ pending, rows, agentNames, canWrite, busy, mutate }: {
+  pending: boolean; rows: Job[]; agentNames: Map<string, string>; canWrite: boolean; busy: boolean; mutate: Mutate
 }) {
-  if (!rows.length) return <TableEmptyState />
-  return <DataTable label='学习任务' columns={['学习资料', '智能体', '状态', '候选数', '创建时间', '操作']}>
+  return <DataTable pending={pending} label='学习任务' columns={['学习资料', '智能体', '状态', '候选数', '创建时间', '操作']}>
     {rows.map((row) => <TableRow key={row.id}>
       <TableCell className='max-w-64 truncate' title={row.source}>{row.source}</TableCell>
       <TableCell>{agentNames.get(row.agent_id) || '智能体不可用'}</TableCell>
@@ -301,9 +290,8 @@ function JobsTable({ rows, agentNames, canWrite, busy, mutate }: {
   </DataTable>
 }
 
-function UsageTable({ rows, open }: { rows: Usage[]; open: (row: Usage) => void }) {
-  if (!rows.length) return <TableEmptyState />
-  return <DataTable label='经验调用' columns={['经验', '可见性', '智能体', '类型', '调用时间', '操作']}>
+function UsageTable({ pending, rows, open }: { pending: boolean; rows: Usage[]; open: (row: Usage) => void }) {
+  return <DataTable pending={pending} label='经验调用' columns={['经验', '可见性', '智能体', '类型', '调用时间', '操作']}>
     {rows.map((row) => <TableRow key={row.id}>
       <TableCell>{row.title} · v{row.version}</TableCell><TableCell><ScopeBadge scope={row.scope} /></TableCell>
       <TableCell>{row.agent_name}</TableCell><TableCell>{row.kind === 'chat' ? '对话' : row.kind === 'group' ? '群聊' : '自动化'}</TableCell>

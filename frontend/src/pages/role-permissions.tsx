@@ -1,3 +1,4 @@
+import { TableLoadingRow } from '@/components/table-loading-row'
 import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
@@ -117,14 +118,15 @@ export function RolePermissionsPage({ session, sessionClient }: {
         </Button>
       </div>
       {failure && <Alert variant='destructive' role='alert'><AlertDescription>{failure.message}</AlertDescription></Alert>}
-      {loading && <p role='status' className='text-sm text-muted-foreground'>正在加载角色与权限…</p>}
       {!loading && !failure && !items.length && <p className='text-sm text-muted-foreground'>暂无结果</p>}
-      {!loading && !failure && items.length > 0 && (
+      {!failure && (loading || items.length > 0) && (
         <Table aria-label='角色目录'>
           <TableHeader><TableRow>
             <TableHead>角色</TableHead><TableHead>类型</TableHead><TableHead>权限</TableHead><TableHead className='text-right'>操作</TableHead>
           </TableRow></TableHeader>
-          <TableBody>{items.map((role) => (
+          <TableBody>
+            {loading && <TableLoadingRow columns={4} label='正在加载角色与权限' />}
+            {!loading && items.map((role) => (
             <TableRow key={role.slug}>
               <TableCell className='min-w-28 break-all font-medium'>{roleLabel(role.slug)}</TableCell>
               <TableCell className='whitespace-nowrap'>{!role.built_in && <Badge variant='outline'>自定义</Badge>}</TableCell>

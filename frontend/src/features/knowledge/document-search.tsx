@@ -42,7 +42,7 @@ export function DocumentSearch({ scope, libraryId, folderId, documentId, selecti
   }
 
   return (
-    <Card className='min-w-0 gap-3 py-4 shadow-none'>
+    <Card className='min-w-0 gap-3 py-4 border-border shadow-none'>
       <CardHeader className='px-4'>
         <CardTitle className='flex flex-wrap items-center gap-2 text-sm'>
           检索测试

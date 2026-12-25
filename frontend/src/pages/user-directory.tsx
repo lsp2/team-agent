@@ -1,3 +1,4 @@
+import { TableLoadingRow } from '@/components/table-loading-row'
 import { TablePagination, TABLE_PAGE_SIZE } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { UserDisplay } from '@/components/user-display'
@@ -161,14 +162,14 @@ export function UserDirectoryPage({ session, sessionClient }: {
       </div>
 
       {failure && <Alert variant='destructive'><AlertDescription>{failure.message}</AlertDescription></Alert>}
-      {(directory.isPending || roles.isPending) && <p role='status' className='text-sm text-muted-foreground'>正在加载用户管理…</p>}
-      {ready && users.length > 0 && (
+      {!failure && (!ready || users.length > 0) && (
         <Table aria-label='用户管理'>
           <TableHeader><TableRow>
             {columns.map((column) => <TableHead key={column} className={column === '操作' ? 'text-right' : undefined}>{column}</TableHead>)}
           </TableRow></TableHeader>
           <TableBody>
-            {users.map((user) => (
+            {!ready && <TableLoadingRow columns={columns.length} label='正在加载用户管理' />}
+            {ready && users.map((user) => (
               <TableRow key={user.id}>
                 <TableCell className='min-w-28 font-medium'>
                   <div className='flex items-center gap-2'>

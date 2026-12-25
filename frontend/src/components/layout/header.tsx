@@ -1,6 +1,27 @@
 import { useEffect, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { SidebarRail, useSidebar } from '@/components/ui/sidebar'
+import { ItemMedia } from '@/components/ui/item'
+import { navGroups } from './data/sidebar-data'
+
+const pageIcons = new Map(navGroups.flatMap(group =>
+  group.items.map(item => [item.url, item.icon] as const)
+))
+
+export function PageTitle({ route, title }: { route: string; title: string }) {
+  const Icon = pageIcons.get('/' + route)
+
+  return (
+    <div className='flex min-w-0 items-center gap-2.5'>
+      {Icon && (
+        <ItemMedia aria-hidden='true' className='size-9 rounded-xl bg-gradient-to-br from-primary/15 to-primary/5 text-primary'>
+          <Icon className='size-5' />
+        </ItemMedia>
+      )}
+      <h1 className='truncate text-[22px] font-semibold leading-7 text-foreground'>{title}</h1>
+    </div>
+  )
+}
 
 type HeaderProps = React.HTMLAttributes<HTMLElement> & {
   fixed?: boolean
@@ -8,37 +29,28 @@ type HeaderProps = React.HTMLAttributes<HTMLElement> & {
 }
 
 export function Header({ className, fixed, children, ...props }: HeaderProps) {
-  const [offset, setOffset] = useState(0)
+  const [scrolled, setScrolled] = useState(false)
   const { isMobile, openMobile } = useSidebar()
 
   useEffect(() => {
-    const onScroll = () => {
-      setOffset(document.body.scrollTop || document.documentElement.scrollTop)
-    }
-
-    document.addEventListener('scroll', onScroll, { passive: true })
-
-    return () => document.removeEventListener('scroll', onScroll)
-  }, [])
+    if (!fixed) return
+    const onScroll = () => setScrolled(window.scrollY > 10)
+    onScroll()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [fixed])
 
   return (
     <header
       className={cn(
         'z-50 h-16',
         fixed && 'header-fixed peer/header sticky top-0 w-[inherit]',
-        offset > 10 && fixed ? 'bg-background shadow' : 'bg-transparent shadow-none',
+        scrolled && fixed ? 'bg-background/90 shadow-[0_1px_0_0_theme(colors.border)] backdrop-blur-md' : 'bg-transparent shadow-none',
         className
       )}
       {...props}
     >
-      <div
-        className={cn(
-          'relative flex h-full items-center gap-3 p-4 sm:gap-4',
-          offset > 10 &&
-            fixed &&
-            'after:absolute after:inset-0 after:-z-10 after:bg-background/20 after:backdrop-blur-lg'
-        )}
-      >
+      <div className='flex h-full items-center gap-3 p-4 sm:gap-4 lg:px-6'>
         {isMobile && (
           <SidebarRail
             className='start-0 flex translate-x-0 md:hidden after:bg-sidebar-border focus-visible:outline-ring'

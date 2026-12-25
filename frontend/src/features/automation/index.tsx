@@ -13,7 +13,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Empty, EmptyDescription, EmptyHeader } from '@/components/ui/empty'
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { Skeleton } from '@/components/ui/skeleton'
+import { LoadingIndicator } from '@/components/loading-indicator'
 import { Switch } from '@/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { chatApi } from '@/features/chat/api'
@@ -165,7 +165,7 @@ export function AutomationPage({ canWrite, canDeleteFiles }: { canWrite: boolean
     <>
       <div className='grid min-h-[32rem] min-w-0 grid-cols-1 rounded-xl border bg-background lg:h-[calc(100dvh-5rem)] lg:grid-cols-[minmax(9rem,0.72fr)_minmax(12rem,1fr)_minmax(17rem,1.65fr)]'>
         <Column title='智能体'>
-          {agents.isPending ? <Skeleton className='m-2 h-14' /> : agents.isError ? <NoResults text='智能体加载失败' />
+          {agents.isPending ? <LoadingIndicator compact label='正在加载智能体' /> : agents.isError ? <NoResults text='智能体加载失败' />
             : !allAgents.length ? <NoResults /> : allAgents.map((item) => (
               <Tooltip key={item.id}>
                 <TooltipTrigger asChild>
@@ -189,7 +189,7 @@ export function AutomationPage({ canWrite, canDeleteFiles }: { canWrite: boolean
           <Button size='icon-sm' variant='outline' aria-label='刷新' title='刷新' onClick={refresh}><RefreshCw /></Button>
           {canWrite && <Button size='sm' onClick={() => setEditing('new')}><Plus />新建</Button>}
         </div>}>
-          {agent && tasks.isPending ? <Skeleton className='m-2 h-14' />
+          {agents.isPending ? null : agent && tasks.isPending ? <LoadingIndicator compact label='正在加载任务' />
             : tasks.isError && !allTasks.length ? <NoResults text='任务加载失败' />
               : !allTasks.length ? <NoResults /> : allTasks.map((item) => (
                 <Tooltip key={item.id}>
@@ -212,10 +212,10 @@ export function AutomationPage({ canWrite, canDeleteFiles }: { canWrite: boolean
             onClick={() => void tasks.fetchNextPage()}>加载更多</Button>}
         </Column>
         <Column title='任务详情'>
-          {agent && task && task.agent_id === agent.id ? (
+          {agents.isPending || (agent && tasks.isPending && !taskId) ? null : agent && task && task.agent_id === agent.id ? (
             <TaskDetails task={task} agent={agent} canWrite={canWrite} canDeleteFiles={canDeleteFiles} busy={busy}
               onEdit={() => setEditing(task)} onOperation={(action) => void operate(task, action)} onDelete={() => setDeleting(task)} />
-          ) : taskId && detail.isPending ? <Skeleton className='m-2 h-28' />
+          ) : taskId && detail.isPending ? <LoadingIndicator label='正在加载任务详情' />
             : detail.isError ? <NoResults text='任务详情加载失败' /> : <NoResults text='选择任务查看详情' />}
         </Column>
       </div>

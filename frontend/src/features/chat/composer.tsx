@@ -198,13 +198,13 @@ export function ChatComposer({ options, activeModel, draft, onDraftChange, attac
   }
 
   return (
-    <div className='mx-auto w-full max-w-3xl px-4 pb-4 pt-2'>
+    <div className='chat-composer mx-auto w-full max-w-3xl px-4 pb-5 pt-2'>
       <input ref={picker} type='file' accept={personalUploadAccept} multiple className='hidden' onChange={(event) => {
         attachments.add(Array.from(event.target.files ?? []))
         event.target.value = ''
       }} />
       <form onSubmit={(event) => { event.preventDefault(); void submit() }}>
-        <InputGroup className='rounded-2xl bg-background'>
+        <InputGroup className='rounded-[22px] border-input bg-background shadow-control'>
           {(selected.length > 0 || attachments.files.length > 0) && (
             <InputGroupAddon align='block-start' className='flex-wrap'>
               {selected.map((item) => {
@@ -245,7 +245,7 @@ export function ChatComposer({ options, activeModel, draft, onDraftChange, attac
             </InputGroupAddon>
           )}
           <InputGroupTextarea ref={textarea} value={text} rows={1} maxLength={onSupplement ? 6000 : 24_000}
-              className='max-h-40 p-3 focus-visible:outline-none [field-sizing:content]'
+              className='max-h-40 px-4 py-3.5 leading-6 focus-visible:outline-none md:text-[15px] [field-sizing:content]'
               readOnly={supplementing} disabled={disabled && !onSupplement}
               aria-label='消息内容'
               placeholder={disabled ? '选择智能体后开始对话' : '发消息'}
@@ -259,11 +259,11 @@ export function ChatComposer({ options, activeModel, draft, onDraftChange, attac
                   attachments.add(files)
                 }
               }} />
-          <InputGroupAddon align='block-end'>
+          <InputGroupAddon align='block-end' className='flex-wrap gap-1.5 px-3 pb-3 pt-1'>
             {([{ mode: 'reference', label: '添加文件或知识库', icon: Plus }, { mode: 'skill', label: '选择技能', icon: Hammer }] as const).map(({ mode, label, icon: Icon }) => (
               <Popover key={mode} open={open && pickerMode === mode} onOpenChange={(next) => changePicker(mode, next)}>
                 <PopoverTrigger asChild>
-                  <InputGroupButton size='icon-sm' variant='outline' className='rounded-full'
+                  <InputGroupButton size='icon-sm' variant='ghost' className='rounded-full bg-muted text-secondary-foreground hover:bg-accent hover:text-primary'
                     disabled={disabled || busy || waiting} aria-label={label} title={label}><Icon /></InputGroupButton>
                 </PopoverTrigger>
                 <PopoverContent side='top' align='start' className='w-72 p-0'>
@@ -306,7 +306,7 @@ export function ChatComposer({ options, activeModel, draft, onDraftChange, attac
             ))}
             <DropdownMenu onOpenChange={(next) => { if (next) onOpenOptions() }}>
               <DropdownMenuTrigger asChild>
-                <InputGroupButton size='sm' variant='outline' className='ms-auto max-w-40 min-w-0 rounded-2xl'
+                <InputGroupButton size='sm' variant='ghost' className='ms-auto max-w-40 min-w-0 rounded-2xl font-normal text-secondary-foreground'
                   disabled={disabled || busy || waiting || !options}
                   aria-label={modelLabel ? '选择模型，当前为 ' + modelLabel : '选择模型'}>
                   <span className='truncate'>{modelLabel ?? '选择模型'}</span><ChevronDown />
@@ -322,7 +322,7 @@ export function ChatComposer({ options, activeModel, draft, onDraftChange, attac
             </DropdownMenu>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <InputGroupButton variant='outline' size='sm' className='rounded-2xl'
+                <InputGroupButton variant='ghost' size='sm' className='rounded-2xl font-normal text-secondary-foreground'
                   aria-label={'执行强度，当前为' + executionLevels[difficulty].label}
                   disabled={disabled || busy || waiting}>{executionLevels[difficulty].label}<ChevronDown /></InputGroupButton>
               </DropdownMenuTrigger>
@@ -348,7 +348,7 @@ export function ChatComposer({ options, activeModel, draft, onDraftChange, attac
               </DropdownMenuContent>
             </DropdownMenu>
             {(busy || waiting || onSupplement) && !text.trim() ? (
-              <InputGroupButton type='button' size='icon-sm' variant='outline' className='rounded-full' onClick={onStop} disabled={!canStop}
+              <InputGroupButton type='button' size='icon-sm' variant='ghost' className='rounded-full bg-muted text-secondary-foreground hover:bg-accent hover:text-primary' onClick={onStop} disabled={!canStop}
                 aria-label='停止生成' title='停止生成'><Square /></InputGroupButton>
             ) : (
               <InputGroupButton type='submit' size='icon-sm' variant='default' className='rounded-full'

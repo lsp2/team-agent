@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { FilePreviewSkeleton } from '@/components/file-preview-feedback'
+import { FilePreviewLoading } from '@/components/file-preview-feedback'
 
 const FilePreview = lazy(() => import('@/components/file-preview').then(module => ({ default: module.FilePreview })))
 
@@ -15,8 +15,8 @@ export function MessengerFilePreview({ source, close }: { source: SharedFileSour
           <DialogDescription className='sr-only'>文件预览</DialogDescription>
         </DialogHeader>
         <div className='min-h-0 min-w-0 overflow-hidden'>
-          <Suspense fallback={<FilePreviewSkeleton />}>
-            <FilePreview key={source.url} source={source} showDownload />
+          <Suspense fallback={<FilePreviewLoading />}>
+            <FilePreview fallback={<FilePreviewLoading />} key={source.url} source={source} showDownload />
           </Suspense>
         </div>
       </DialogContent>

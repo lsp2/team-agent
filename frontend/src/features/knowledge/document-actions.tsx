@@ -1,6 +1,6 @@
 import { Download, Eye } from 'lucide-react'
 import { lazy, Suspense } from 'react'
-import { FilePreviewSkeleton } from '@/components/file-preview-feedback'
+import { FilePreviewLoading } from '@/components/file-preview-feedback'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -57,8 +57,8 @@ export function DocumentPreviewDialog({ source, onClose }: { source?: PreviewSou
         {source && (
           <>
             <div className='h-[min(64vh,42rem)] min-h-0 min-w-0'>
-              <Suspense fallback={<FilePreviewSkeleton />}>
-                <FilePreview source={source} />
+              <Suspense fallback={<FilePreviewLoading />}>
+                <FilePreview fallback={<FilePreviewLoading />} source={source} />
               </Suspense>
             </div>
             <DialogFooter><Button asChild variant='outline'><a href={source.url}>下载原文件</a></Button></DialogFooter>

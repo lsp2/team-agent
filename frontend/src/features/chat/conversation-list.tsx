@@ -64,7 +64,7 @@ export function ConversationList({ sessions, selectedId, runningIds, disabled, o
     <>
       {groupSessions(sessions).map(([group, rows]) => (
         <section key={group} aria-label={group} className='min-w-0 space-y-1'>
-          <h3 className='px-2 pt-2 text-xs font-medium text-muted-foreground'>{group}</h3>
+          <h3 className='px-2 pb-1 pt-2 text-xs font-medium text-muted-foreground'>{group}</h3>
           <ul className='space-y-0.5'>
             {rows.map((row) => {
               const running = row.running || runningIds.has(row.id)
@@ -78,12 +78,12 @@ export function ConversationList({ sessions, selectedId, runningIds, disabled, o
                         <ContextMenuTrigger asChild disabled={disabled}>
                           <Button variant={row.id === selectedId ? 'secondary' : 'ghost'} size='sm'
                             aria-current={row.id === selectedId ? 'true' : undefined}
-                            aria-label={label} className='w-full min-w-0 max-w-full justify-start overflow-hidden px-2 text-start'
+                            aria-label={label} className='h-9 w-full min-w-0 max-w-full justify-start overflow-hidden rounded-lg px-2.5 text-start font-normal text-foreground hover:bg-sidebar-accent aria-[current=true]:bg-sidebar-selected aria-[current=true]:shadow-nav-edge aria-[current=true]:font-medium aria-[current=true]:hover:bg-sidebar-selected'
                             disabled={disabled} onClick={() => onSelect(row)}>
                             {running && <LoaderCircle aria-hidden='true' className='size-3.5 animate-spin text-primary motion-reduce:animate-none' />}
                             {unread && <span aria-hidden='true' className='size-2 shrink-0 rounded-full bg-primary' />}
                             <span className='min-w-0 flex-1 truncate'>{row.title}</span>
-                            <span className='min-w-0 max-w-[40%] shrink-0 truncate text-xs font-normal text-muted-foreground'>{row.agent_name}</span>
+                            <span className='min-w-0 max-w-[35%] shrink-0 truncate text-xs font-normal text-muted-foreground'>{row.agent_name}</span>
                           </Button>
                         </ContextMenuTrigger>
                       </TooltipTrigger>

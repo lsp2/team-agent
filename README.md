@@ -2,6 +2,10 @@
 
 面向 Ubuntu 内网服务与 Windows 7 / Chrome 109.0.5415.120 客户端。前端使用 React、TypeScript、Vite、Tailwind CSS 和 shadcn/ui，后端使用 FastAPI。前端资源随应用部署，运行时无需访问 CDN。
 
+## 前端开发必读
+
+开始页面、样式或组件更新前，先读 [蜂巢界面开发标准](docs/ui-standard.md) 和 [仓库开发约定](AGENTS.md)。公共组件的本地覆盖、页面例外、可访问性、Chrome 109 兼容和验收要求以该标准为准。更新上游组件时保留已记录的本地改造。
+
 ## 开发态
 
 准备 Node 20、pnpm 10.28.2、Python 3.11 和 uv。在工程根目录执行：

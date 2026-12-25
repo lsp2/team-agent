@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Field, FieldLabel } from '@/components/ui/field'
-import { Skeleton } from '@/components/ui/skeleton'
+import { LoadingIndicator } from '@/components/loading-indicator'
 import { TableEmptyState } from '@/components/table-empty-state'
 import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { folderPath } from '@/features/personal-files/api'
@@ -118,7 +118,7 @@ export function RunHistory({ task, canWrite, canDeleteFiles }: {
     {history.isError && <div className='flex items-center gap-2 text-sm text-muted-foreground'>
       无法加载运行日志<Button size='sm' variant='outline' onClick={() => void history.refetch()}>重试</Button>
     </div>}
-    {history.isPending ? <Skeleton className='h-12 w-full' /> : rows.length ? rows.map(run =>
+    {history.isPending ? <LoadingIndicator compact label='正在加载运行日志' /> : rows.length ? rows.map(run =>
       <div className='flex min-w-0 items-start gap-2' key={run.id}>
         {canWrite && <Checkbox className='mt-3' aria-label={'选择运行日志 ' + scheduleTime(run.started_at, task.timezone, true)}
           checked={selected.has(run.id)} disabled={blocked || run.status === 'running'}

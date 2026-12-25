@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 import { ChevronDown, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { TableLoadingRow } from '@/components/table-loading-row'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { RequiredMark } from '@/components/required-mark'
 import { UserDisplay } from '@/components/user-display'
@@ -137,10 +138,11 @@ export function DepartmentManagement({ sessionClient, canEdit }: { sessionClient
       <Button size='sm' onClick={() => setEditing('new')}><Plus /> 新建部门</Button>
     </div>}
     {departments.error && <Alert variant='destructive'><AlertDescription>{departments.error.message}</AlertDescription></Alert>}
-    {departments.isPending ? <p role='status' className='text-sm text-muted-foreground'>正在加载部门…</p> :
-      items.length ? <Table aria-label='部门管理'>
+    {departments.isPending || items.length ? <Table aria-label='部门管理'>
         <TableHeader><TableRow><TableHead>部门</TableHead><TableHead>部门编号</TableHead><TableHead>负责人</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
-        <TableBody>{items.map(item => <TableRow key={item.id}>
+        <TableBody>
+          {departments.isPending && <TableLoadingRow columns={4} label='正在加载部门' />}
+          {items.map(item => <TableRow key={item.id}>
           <TableCell className='font-medium'><span className='inline-block' style={{ paddingInlineStart: item.depth * 20 }}>{item.depth ? '└ ' : ''}{item.name}{item.parent_id === null && <Badge variant='outline' className='ms-2'>默认</Badge>}</span></TableCell>
           <TableCell>{item.code || '—'}</TableCell>
           <TableCell>{item.manager_name ? <UserDisplay user={{
@@ -272,7 +274,7 @@ function DepartmentManagerSelect({ sessionClient, value, onValueChange, initial,
     <ComboboxContent>
       <ComboboxEmpty>{query && (term !== query || managers.isFetching) ? '正在搜索…' : query && managers.isError ? '搜索失败' : '暂无结果'}</ComboboxEmpty>
       <ComboboxList>
-        {(manager: ManagerOption) => <ComboboxItem key={manager.id} value={manager}>
+        {(manager: ManagerOption) => <ComboboxItem key={manager.id} value={manager} highlight='neutral'>
           {managerLabel(manager)}
         </ComboboxItem>}
       </ComboboxList>

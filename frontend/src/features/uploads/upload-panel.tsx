@@ -3,6 +3,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { FileInput } from '@/components/ui/file-input'
 import {
   abortUpload,
   createRecord,
@@ -140,13 +141,12 @@ function UploadSession({ scope, onComplete }: UploadPanelProps) {
   return (
     <section aria-labelledby={inputId + '-label'} className='grid gap-3 rounded-md border p-4'>
       <label id={inputId + '-label'} htmlFor={inputId} className='text-sm font-medium'>上传文件</label>
-      <input
+      <FileInput
         id={inputId}
         ref={fileInput}
-        type='file'
+        file={file}
         disabled={busy}
         aria-describedby={inputId + '-help'}
-        className='min-w-0 text-sm file:mr-3 file:rounded-md file:border file:bg-background file:px-3 file:py-1.5 file:text-sm'
         onChange={(event) => {
           setFile(event.currentTarget.files?.[0])
           setError('')

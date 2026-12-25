@@ -10,7 +10,7 @@ export function Main({ fixed, className, ...props }: MainProps) {
     <main
       data-layout={fixed ? 'fixed' : 'auto'}
       className={cn(
-        'w-full min-w-0 px-4 py-2',
+        'w-full min-w-0 px-4 py-2 lg:px-6',
         fixed && 'flex grow flex-col overflow-hidden',
         className
       )}

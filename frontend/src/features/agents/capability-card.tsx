@@ -25,7 +25,7 @@ export function CapabilityCard({
   const id = useId()
 
   return (
-    <Card className={cn('min-w-0 gap-3 py-3 shadow-none', !disabled && 'cursor-pointer', checked && 'border-primary/60 bg-accent/30')}
+    <Card className={cn('min-w-0 gap-3 py-3 shadow-none border-border', !disabled && 'cursor-pointer', checked && 'border-primary/40 bg-accent/40')}
       onClick={(event) => {
         if (disabled || !(event.target instanceof Element) || event.target.closest('button, label, input, a')) return
         onCheckedChange(!checked)

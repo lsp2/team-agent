@@ -1,3 +1,5 @@
+import { LoadingIndicator } from '@/components/loading-indicator'
+import { TableLoadingRow } from '@/components/table-loading-row'
 import { TablePagination, useServerTablePage } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -110,14 +112,15 @@ export function ApprovalsPage({ scope, canReview }: { scope: string; canReview: 
         onChange={value => { setPage(0); setAction(value) }} />
       <TableRefresh busy={list.isFetching} refresh={() => void list.refetch()} />
     </div>
-    {list.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载审批记录…</p>}
-    {list.isSuccess && (list.data.items.length ? <>
+    {!list.isError && (list.isPending || list.data.items.length ? <>
       <Table aria-label='审批记录'>
         <TableHeader><TableRow>
           <TableHead>申请事项</TableHead><TableHead>申请人</TableHead><TableHead>状态</TableHead>
           <TableHead>申请时间</TableHead><TableHead>最后更新</TableHead><TableHead className='text-right'>操作</TableHead>
         </TableRow></TableHeader>
-        <TableBody>{list.data.items.map((row) => <TableRow key={row.id}>
+        <TableBody>
+          {list.isPending && <TableLoadingRow columns={6} label='正在加载审批记录' />}
+          {list.data?.items.map((row) => <TableRow key={row.id}>
           <TableCell><span className='font-medium'>{row.name}</span><div className='text-xs text-muted-foreground'>{kinds[row.kind]} · {actions[row.action]}</div></TableCell>
           <TableCell><UserDisplay user={row.applicant_user} fallbackUsername={row.applicant} /></TableCell>
           <TableCell><StatusBadge tone={statusTones[row.status]}>{statuses[row.status]}</StatusBadge></TableCell>
@@ -138,7 +141,7 @@ export function ApprovalsPage({ scope, canReview }: { scope: string; canReview: 
           <SheetTitle>{detail.data?.name ?? '审批详情'}</SheetTitle>
           <SheetDescription>{detail.data ? kinds[detail.data.kind] + ' · ' + actions[detail.data.action] : '查看申请和审核结果'}</SheetDescription>
         </SheetHeader>
-        {detail.isPending && <p role='status' className='px-4 py-3 text-sm text-muted-foreground'>正在加载申请…</p>}
+        {detail.isPending && <LoadingIndicator label='正在加载申请' />}
         {detail.isError && <div className='p-4'><Button variant='outline' onClick={() => void detail.refetch()}>重新加载</Button></div>}
         {detail.data && <ScrollArea className='min-h-0 flex-1 px-2 py-2' viewportClassName='p-2'>
           <div className='grid gap-4'>

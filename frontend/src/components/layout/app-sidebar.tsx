@@ -28,7 +28,7 @@ export function AppSidebar({ session, sessionClient }: { session: IdentitySessio
           <NavGroup key={group.title} {...group} />
         ))}
       </SidebarContent>
-      <SidebarFooter>
+      <SidebarFooter className='border-t border-sidebar-border'>
         <NavUser session={session} sessionClient={sessionClient} />
       </SidebarFooter>
       {!isMobile && (

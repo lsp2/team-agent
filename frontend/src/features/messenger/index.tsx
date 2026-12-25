@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { Bot, Hammer, ListTodo, FolderOpen, Check, Download, File, FolderInput, Loader2, MessageCircle, Plus, Send, Share2, UsersRound } from 'lucide-react'
+import { Bot, Hammer, ListTodo, FolderOpen, Check, Download, File, FolderInput, ContactRound, Loader2, MessageCircle, MessagesSquare, Plus, Send, Share2 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { readPrivateDataCatalog } from '@/features/data-extension/api'
@@ -132,7 +132,7 @@ function ConversationRow({ row, active, select }: { row: Conversation; active: b
   return <Button type='button' size='sm' variant={active ? 'secondary' : 'ghost'}
     className='h-auto w-full min-w-0 max-w-full items-start justify-start gap-2 overflow-hidden px-2 py-2 text-start'
     onClick={select} title={row.name}>
-    {row.kind === 'group' ? <span className='flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground'><UsersRound /></span>
+    {row.kind === 'group' ? <span className='flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground'><MessagesSquare /></span>
       : <span className='flex size-8 shrink-0 items-center justify-center'><UsernameAvatar username={row.name} /></span>}
     <span className='min-w-0 flex-1 overflow-hidden'>
       <span className='flex h-5 min-w-0 items-center justify-between gap-2'>
@@ -427,7 +427,7 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
         <Button variant='ghost' size='icon-sm' title='群技能' aria-label='群技能' onClick={() => setGroupPanel('agents')}><Hammer /></Button>
         <Button variant='ghost' size='icon-sm' title='群任务' aria-label='群任务' onClick={() => setGroupPanel('tasks')}><ListTodo /></Button>
         <Button variant='ghost' size='icon-sm' title='群文件' aria-label='群文件' onClick={() => setGroupPanel('files')}><FolderOpen /></Button>
-        <Button variant='ghost' size='icon-sm' title='群成员' aria-label='群成员' onClick={() => setShowMembers(true)}><UsersRound /></Button>
+        <Button variant='ghost' size='icon-sm' title='群成员' aria-label='群成员' onClick={() => setShowMembers(true)}><ContactRound /></Button>
       </div>}
     </header>
     <div ref={scrollRoot} className='min-h-0 min-w-0 flex-1' onScrollCapture={event => {

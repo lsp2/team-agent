@@ -1,3 +1,4 @@
+import { TableLoadingRow } from '@/components/table-loading-row'
 import { TablePagination, TABLE_PAGE_SIZE } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { UserDisplay, type UserIdentity } from '@/components/user-display'
@@ -120,16 +121,17 @@ export function AuditPage({ sessionClient }: { sessionClient: QueryClient }) {
       </div>
 
       {failure && <Alert variant='destructive' role='alert'><AlertDescription>{failure.message}</AlertDescription></Alert>}
-      {audit.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载审计记录…</p>}
       {!audit.isPending && !failure && entries.length === 0 && (
         <p className='text-sm text-muted-foreground'>暂无结果</p>
       )}
-      {entries.length > 0 && (
+      {(audit.isPending || entries.length > 0) && (
         <Table aria-label='安全审计'>
           <TableHeader><TableRow>
             {columns.map((column) => <TableHead key={column}>{column}</TableHead>)}
           </TableRow></TableHeader>
-          <TableBody>{entries.map((entry) => (
+          <TableBody>
+            {audit.isPending && <TableLoadingRow columns={columns.length} label='正在加载审计记录' />}
+            {entries.map((entry) => (
             <TableRow key={entry.id}>
               <TableCell className='whitespace-nowrap'>{formatTableDate(entry.created_at)}</TableCell>
               <TableCell>
