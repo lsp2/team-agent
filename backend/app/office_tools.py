@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .chat_attachments import MAX_WORKBOOK_BYTES, MAX_WORKBOOK_XML, open_attachment
 from .runtime import office_slot
+from .tool_trace import diagnostic
 from .uploads.service import object_storage_errors
 
 OFFICE_TOOLSET = "office.read"
@@ -130,8 +131,14 @@ class OfficeError(Exception):
 async def mcp_office_call(session, name, filename, *, error_message="Office 文件损坏、已加密或指定范围不可读取", **arguments):
     result = await session.call_tool(name, {"filename": filename, **arguments})
     if result.is_error or len(result.content) != 1 or result.content[0].type != "text":
-        raise OfficeError(error_message)
-    return json.loads(result.content[0].text)
+        cause = next((diagnostic(item.text) for item in result.content if result.is_error and
+                      item.type == "text" and item.text), "Office 服务返回了非预期的结果格式")
+        logger.warning("Office MCP %s: %s", name, cause)
+        raise OfficeError(f"{error_message} {cause}")
+    try:
+        return json.loads(result.content[0].text)
+    except ValueError as exc:
+        raise OfficeError(f"{error_message} {name} 返回的 JSON 无效") from exc
 
 
 def rows_text(rows):

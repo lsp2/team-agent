@@ -33,6 +33,7 @@
 | ui/input、textarea、input-group、select | 保持现有尺寸，文本输入和选择器白底细边，无内阴影，聚焦使用蓝边及 3px、20% 主色外环。复合输入只显示外层轮廓，错误与禁用优先 |
 | ui/dropdown-menu、ui/context-menu | 操作菜单、筛选菜单与右键菜单复用 SelectItem 的中性高亮。普通项、复选项、单选项和子菜单入口在鼠标悬停、键盘聚焦时均为 neutral-100 浅灰底和 neutral-900 深色字。子菜单展开期间保留高亮。危险操作保留 destructive 提示色，禁用项不高亮。 |
 | ui/select 的 SelectItem | 下拉选项悬停与键盘聚焦沿用 [shadcn 中性浅色主题](https://ui.shadcn.com/docs/theming)，浅灰底 neutral-100（#F5F5F5）、深色字 neutral-900（#171717）。使用 Tailwind 3 的兼容色值，保留选中勾和触发器焦点环。部门负责人选择器通过 ComboboxItem 的 highlight="neutral" 复用此配色，标签多选保持原样 |
+| ui/tool、features/chat/tool-step | 首页对话和协作步骤共用 [AI Elements Tool](https://elements.ai-sdk.dev/components/tool)。工具标题与状态在折叠触发器中，展开后分区显示工具标识、参数、结果或错误。使用项目 CodeBlock，长内容在代码块内换行滚动。失败记录默认展开，支持手动收起。推理、工具队列及无参数的系统事件沿用 Trace。群任务仅展示允许群成员查看的内容。 |
 | ui/attachment | 正文里的上传文件和生成结果统一用 Attachment 的 message 变体。焦点环画在卡片内部，最小宽度不超过消息容器，图标与文件名保持同一行，长文件名省略。不得通过取消消息绘制隔离或放开全局溢出来显示焦点环。输入框内的待上传附件保持默认样式 |
 | ui/file-input | 可见的单文件选择统一使用 FileInput，组合 InputGroup 和原生文件输入，显示「选择文件」「未选择文件」或所选文件名。保留键盘焦点和原生选择行为。已有独立按钮或拖放区的隐藏输入无需替换 |
 | ui/field、label | 表单组默认 24px，标签与内容 8px，标签 14px 中等字重，说明 13px。保留必填标识及错误提示 |

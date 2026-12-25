@@ -162,6 +162,26 @@ def test_team_board_schedules_parent_and_child_using_owned_permissions(tmp_path)
             assert finished["items"][0]["lane"] == "completed"
             assert "output" not in finished["items"][0]["steps"][1]
 
+            # A failed second delivery must not erase the step's first upload on manual retry.
+            retry = api.post(PATH, json={**payload, "auto_dispatch": False}).json()
+            retry_path = PATH + "/" + retry["id"]
+            asyncio.run(process(retry["id"]))
+            previous = {"id": "one", "entry_id": "entry-one", "name": "already.docx", "size": 100}
+            with app.state.db.session() as db, db.begin():
+                row = db.get(Board, retry["id"])
+                row.state = "failed"
+                row.steps = [{**row.steps[0], "state": "failed", "artifacts": [previous],
+                              "error": "第 99 节不存在", "tools": [{"name": "office_write_word", "status": "running"}]},
+                             row.steps[1]]
+                retry_version = row.version
+            assert api.post(retry_path + "/steps/0/actions", json={
+                "action": "run", "version": retry_version}).status_code == 200
+            asyncio.run(process(retry["id"]))
+            retried = api.get(retry_path).json()
+            assert retried["steps"][0]["artifacts"] == [previous]
+            assert retried["steps"][0]["state"] == "completed"
+            assert "already.docx" in calls[-1][1]["content"] and "第 99 节不存在" in calls[-1][1]["content"]
+
             manual = api.post(PATH, json={**payload, "auto_dispatch": False, "auto_triage": False}).json()
             manual_id = manual["id"]
             manual_path = PATH + "/" + manual_id

@@ -1,3 +1,4 @@
+import type { RunStep } from '@/features/chat/api'
 import type { UserIdentity } from '@/components/user-display'
 import type { AgentMemberCandidate } from '@/features/agents/member-picker'
 import { platformRequest } from '@/features/platform/api'
@@ -23,6 +24,7 @@ export type BoardStep = {
   agent_id: string
   parent: number | null
   state: 'pending' | 'queued' | 'running' | 'paused' | 'completed' | 'failed'
+  tools?: (Partial<RunStep> & Pick<RunStep, 'status'>)[]
   blocked?: boolean
   status_label?: string
   output?: string | null

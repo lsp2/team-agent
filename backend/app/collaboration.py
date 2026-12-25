@@ -180,7 +180,7 @@ def step(title, instruction, agent_id, parent=None):
 
 def view(row, actor, *, detail=True):
     steps = row.steps if detail else [
-        {key: value for key, value in item.items() if key not in ("output", "error", "artifacts", "tools")} for item in row.steps
+        {key: value for key, value in item.items() if key not in ("output", "error", "artifacts", "tools", "retry_error")} for item in row.steps
     ]
     return {"id": row.id, "definition": {key: value for key, value in row.definition.items() if key != "auto_triage"},
             "state": row.state, "version": row.version,
@@ -350,7 +350,8 @@ def queue_board_action(db, actor, row, action):
     if action == "advance":
         if not ready_steps(row.steps, ("pending", "failed")):
             raise HTTPException(409, "没有可以推进的步骤，请先处理暂停任务或完成父任务")
-        row.steps = [{**item, "state": "pending", "error": None} if item["state"] == "failed" else item for item in row.steps]
+        row.steps = [{**item, "state": "pending", "retry_error": item.get("error"), "error": None}
+                     if item["state"] == "failed" else item for item in row.steps]
     elif row.steps:
         raise HTTPException(409, "当前任务已存在执行计划")
     enqueue(row, "execute" if action == "advance" else "triage")
@@ -388,6 +389,8 @@ def operate_step(board_id: str, index: int, payload: StepAction, request: Reques
             if not dependencies_met(steps, item):
                 raise HTTPException(409, "父任务尚未完成")
             authorize_members(db, actor, row.definition)
+            if status == "failed":
+                item["retry_error"] = item.get("error")
             item["state"], item["error"] = "queued", None
         else:
             raise HTTPException(409, "当前步骤状态不支持此操作")

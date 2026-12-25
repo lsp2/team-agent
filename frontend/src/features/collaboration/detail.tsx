@@ -1,3 +1,4 @@
+import { RunTrace } from '@/features/chat/run-trace'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useState } from 'react'
 import { toast } from 'sonner'
@@ -157,6 +158,14 @@ function StepDetails({ step, blocked, parentName, agentName, editable, busy, pau
         <div className='flex flex-col gap-2 text-sm'>
           <p className='whitespace-pre-wrap [overflow-wrap:anywhere]'>{step.instruction}</p>
           {step.error && <Alert variant='destructive'><AlertDescription>{step.error}</AlertDescription></Alert>}
+          <RunTrace steps={(step.tools ?? []).map((tool, index) => {
+            const stale = tool.status === 'running' && step.state === 'failed'
+            return {
+              ...tool, kind: 'tool', id: tool.id ?? String(index), title: tool.title ?? tool.name ?? '工具调用',
+              status: stale ? 'failed' : tool.status,
+              detail: stale ? step.error : tool.detail,
+            }
+          })} />
           {step.output && <p className='whitespace-pre-wrap [overflow-wrap:anywhere]'>{step.output}</p>}
         </div>
       </ScrollArea>

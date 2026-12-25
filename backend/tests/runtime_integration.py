@@ -169,7 +169,11 @@ class Model(BaseHTTPRequestHandler):
                 if msgs[-1]["role"] == "tool":
                     result = json.loads(prompt)
                     replies.append(result)
-                    delta = {"content": "tool-ok" if "error" not in result else "tool-error"}
+                    if "error" in result and "WRITE_DOCX" in msgs[1]["content"] and "99" in result["error"]:
+                        delta = call("office_write_word", dict(name="report.docx", blocks=[
+                            dict(kind="paragraph", text="verified content", east_asian_font="宋体")]))
+                    else:
+                        delta = {"content": "tool-ok" if "error" not in result else "tool-error"}
                 elif "SAVE_REPORT" in prompt and "READ_REPORT" not in prompt:
                     delta = call("save_session_file", dict(name="summary.md", content="actual report"))
                 elif "READ_REPORT" in prompt:
@@ -181,7 +185,8 @@ class Model(BaseHTTPRequestHandler):
                     delta = call("run_skill_script", dict(skill_id=skill_id, path="scripts/sample.py"))
                 elif "WRITE_DOCX" in prompt:
                     delta = call(
-                        "office_write_word", dict(name="report.docx", paragraphs=["verified content"])
+                        "office_write_word", dict(name="report.docx", paragraphs=["verified content"],
+                                                  section_edits=[dict(section=99, start_page=1)])
                     )
                 elif "QUESTION_DEMO" in prompt:
                     delta = call("ask_user", dict(questions=[dict(prompt="Select?", options=["red", "blue"])]))
@@ -478,7 +483,14 @@ async def main():
         assert set(completed) == {bot, second}
     assert any(f.get("text") == "actual report" for f in replies)
     assert any(f.get("stdout", "").strip() == "sandbox-verified" and f["exit_code"] == 0 for f in replies)
-    assert all(step["tools"][0]["status"] == "completed" for step in board["steps"])
+    assert all(step["tools"][-1]["status"] == "completed" for step in board["steps"])
+    writer = board["steps"][2]
+    assert [t["status"] for t in writer["tools"]] == ["failed", "completed"]
+    assert "99" in writer["tools"][0]["detail"]
+    assert writer["tools"][0]["input"]["section_edits"][0]["section"] == 99
+    assert len(writer["artifacts"]) == 1
+    assert writer["tools"][1]["output"]["id"] == writer["artifacts"][0]["id"]
+    assert board["steps"][1]["tools"][0]["output"]["text"] == "actual report"
     doc = board["steps"][2]["artifacts"][0]["entry_id"]
     word = await users[0][0].get("/personal-files/entries/" + doc + "/download")
     assert Document(BytesIO(word.content)).paragraphs[0].text == "verified content"

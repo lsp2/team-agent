@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from .chat_attachments import MAX_WORKBOOK_BYTES, MAX_WORKBOOK_XML
 from .chat_files import valid_file_name
 from .runtime import office_slot
+from .tool_trace import diagnostic
 from .office_tools import OFFICE_FORMATS, OfficeError, _office_slots, mcp_office_call, office_mcp_session, stage_file
 
 Text = Annotated[str, StringConstraints(max_length=4000)]
@@ -334,7 +335,7 @@ async def write_word(invoke, args, creating):
         "creating": creating,
     })
     if error := result.get("error"):
-        raise OfficeError(error)
+        raise OfficeError(diagnostic(error))
 
 
 async def write_excel(invoke, args, creating):

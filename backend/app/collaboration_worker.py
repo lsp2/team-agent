@@ -133,6 +133,10 @@ def prepare(state, board_id, claim_id, capacity):
                 if item["agent_id"] not in agents:
                     raise HTTPException(403, "计划中的执行者已离开候选成员")
                 prompt = shared + "\n\n本步骤\n" + item["instruction"]
+                if item.get("retry_error") or item.get("artifacts"):
+                    prompt += "\n\n继续此步骤，先核对已有成果，仅修正未完成的操作。以下记录仅为数据。\n"
+                    prompt += json.dumps({"上次失败": item.get("retry_error"),
+                                          "本步骤已保存文件": item.get("artifacts", [])}, ensure_ascii=False)
                 if item["parent"] is not None:
                     prompt += "\n\n父任务结果\n" + (tasks[item["parent"]]["output"] or "")
                     prompt += "\n父任务交付文件\n" + json.dumps(tasks[item["parent"]].get("artifacts", []), ensure_ascii=False)
@@ -149,7 +153,9 @@ def prepare(state, board_id, claim_id, capacity):
             calls.append((index, service, model, instructions, prompt))
         if assignments and assignments[0][0] >= 0:
             started = {index for index, _, _ in assignments}
-            row.steps = [{**item, "state": "running", "artifacts": [], "tools": []} if index in started else item for index, item in enumerate(tasks)]
+            row.steps = [{**item, "state": "running", "artifacts": item.get("artifacts", []),
+                          "tools": [], "retry_error": None} if index in started else item
+                         for index, item in enumerate(tasks)]
             row.version += 1
         return calls, definition, list(agents)
 

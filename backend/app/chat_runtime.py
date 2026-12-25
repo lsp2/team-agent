@@ -24,6 +24,7 @@ from .office_writes import OFFICE_WRITE_INPUTS, office_write_definition
 from .personal_files.tools import PERSONAL_FILE_TITLES, PERSONAL_FILE_TOOLS
 from .providers import model_status_message
 from .runtime import model_slot
+from .tool_trace import TracePreview, browser_preview, redact_text
 from .skills_domain.execution import READ_SKILL, READ_SKILL_NAME, RUN_SKILL, RUN_SKILL_NAME, ReadSkillInput, RunSkillInput
 
 MAX_ANSWER = 96_000
@@ -351,17 +352,6 @@ def budget_timeout(remaining, reserve):
     return None if remaining is None else max(0, remaining() - reserve)
 
 
-def office_trace_preview(raw):
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except (ValueError, RecursionError) as exc:
-            position = getattr(exc, "pos", None)
-            return {"格式错误": f"JSON 字符位置 {position + 1}" if position is not None else "参数无法解析"}
-    text = json.dumps(raw, ensure_ascii=False)
-    return raw if len(text) <= 4096 else {"预览": text[:4096], "已截断": True}
-
-
 def office_validation_failure(exc):
     errors = [{"field": ".".join(map(str, error["loc"])) or "参数", "message": error["msg"]}
               for error in exc.errors(include_input=False, include_url=False)[:12]]
@@ -374,7 +364,8 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                     session_files=None, skill_names=None, ask_user=None,
                     office_tools=(), read_office=None, write_office=None, save_file=None, knowledge=None, browser=None,
                     mcp_tools=None, invoke_mcp=None, automation=None, personal_files=None, remember_rule=None, browser_tool=BROWSER_TOOL,
-                    get_supplements=None, skill_operation=None, run_skill_enabled=False, group_files=False, file_tools=None):
+                    get_supplements=None, skill_operation=None, run_skill_enabled=False, group_files=False, file_tools=None,
+                    on_file_result=None):
     tools = []
     file_aliases = {name.replace("personal", "group"): name for name in PERSONAL_FILE_TITLES} if group_files else {}
     usage_meter = getattr(service, 'usage_meter', None)
@@ -464,6 +455,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
     display_remaining = MAX_REASONING_DISPLAY
     excerpts_remaining = MAX_REASONING_EXCERPTS
     save_argument_budget = 256 * 1024
+    previews = TracePreview()
     seen_results = set()
     last_progress_step = 0
     completed_tools = dict()
@@ -675,8 +667,9 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             trace = {"id": f"tool-{step}-{index}", "kind": "tool", "title": titles.get(name, "未授权的工具调用")}
             if name in names:
                 trace["name"] = name
-                if name in OFFICE_INPUTS or name in OFFICE_WRITE_INPUTS:
-                    trace["input"] = office_trace_preview(call["function"]["arguments"])
+                # Group task traces are shared with all members. Keep personal connector data private.
+                if name != BROWSER_TOOL_NAME and (not group_files or name in OFFICE_INPUTS or name in OFFICE_WRITE_INPUTS):
+                    trace["input"] = previews.preview(call["function"]["arguments"])
             if len(ordered) > 1:
                 trace["batch"] = step
                 yield "trace", {**trace, "status": "pending"}
@@ -803,6 +796,10 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
             except TimeoutError:
                 final_reason = TIME_TO_FINALIZE
                 result = {"error": "已为最终答复保留时间，工具操作未能确认完成"}
+            except HTTPException as exc:
+                yield "trace", {**trace, "status": "failed", "detail": redact_text(exc.detail)[:1000],
+                                "output": {"status_code": exc.status_code}}
+                raise
             error = result.get("error")
             detail = error or ("临时文件验证通过" if result.get("validated") and not result.get("saved") else result.get("selection") or result.get("name"))
             if detail is None:
@@ -813,10 +810,15 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                         break
             if result.get("location"):
                 detail = f"{detail} · {result['location']}"
-            if name in names and (name in OFFICE_INPUTS or name in OFFICE_WRITE_INPUTS):
-                trace["output"] = office_trace_preview({key: value for key, value in result.items() if key != "error"})
+            if detail is not None:
+                detail = redact_text(detail)[:1200]
+            if name in names and (not group_files or name in OFFICE_INPUTS or name in OFFICE_WRITE_INPUTS):
+                visible = browser_preview(result) if name == BROWSER_TOOL_NAME else result
+                trace["output"] = previews.preview({key: value for key, value in visible.items() if key != "error"})
             yield "trace", {**trace, "status": "failed" if error else "completed",
                             "detail": detail, "duration_ms": round((monotonic() - started_at) * 1000)}
+            if on_file_result and name in names and (name in OFFICE_WRITE_INPUTS or name == SAVE_FILE_NAME):
+                on_file_result(name, call["function"]["arguments"], result)
             content = json.dumps(result, ensure_ascii=False)
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": content})
             if not error:

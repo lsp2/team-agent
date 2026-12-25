@@ -1,5 +1,6 @@
 import { TerminalIcon } from 'lucide-react'
-import { CodeBlock, CodeBlockContent } from '@/components/ui/code-block'
+import type { ToolUIPart } from 'ai'
+import { Tool, ToolContent, ToolHeader, ToolInput, ToolOutput } from '@/components/ui/tool'
 import {
   TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger,
   TraceIcon, TraceLine, TraceTitle,
@@ -14,7 +15,31 @@ const verbs: Record<RunStep['status'], string> = {
   interrupted: '已中断',
 }
 
+const states: Record<RunStep['status'], ToolUIPart['state']> = {
+  pending: 'input-streaming',
+  running: 'input-available',
+  completed: 'output-available',
+  failed: 'output-error',
+  interrupted: 'output-denied',
+}
+
 export function ToolStep({ step }: { step: RunStep }) {
+  if (step.input !== undefined || step.output !== undefined) {
+    const failed = step.status === 'failed'
+    const output = step.output && (Object.keys(step.output).length || !step.detail) ? step.output : undefined
+    const error = failed || step.status === 'interrupted'
+    return (
+      <Tool key={failed ? 'failed' : 'normal'} defaultOpen={failed}>
+        <ToolHeader title={step.title} type={`tool-${step.name ?? step.id}`} state={states[step.status]} />
+        <ToolContent>
+          {step.name && <p className='px-4 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]'>{step.name}</p>}
+          {step.input !== undefined && <ToolInput input={step.input} />}
+          <ToolOutput output={output ?? (error ? undefined : step.detail)} errorText={error ? step.detail ?? undefined : undefined} />
+        </ToolContent>
+      </Tool>
+    )
+  }
+
   const status = step.status === 'failed' ? 'error'
     : step.status === 'running' ? 'running' : step.status === 'pending' ? 'pending' : undefined
   const line = (
@@ -23,21 +48,12 @@ export function ToolStep({ step }: { step: RunStep }) {
       <TraceTitle>{verbs[step.status]} {step.title}</TraceTitle>
     </TraceLine>
   )
-  const detail = [
-    step.name,
-    step.input === undefined ? undefined : '参数\n' + JSON.stringify(step.input, null, 2),
-    step.detail || undefined,
-    step.output && Object.keys(step.output).length ? '结果\n' + JSON.stringify(step.output, null, 2) : undefined,
-  ].filter(Boolean).join('\n\n')
-  if (!detail) return <div>{line}</div>
-
+  if (!step.detail) return <div>{line}</div>
   return (
     <TraceCollapsible>
       <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
       <TraceCollapsibleContent>
-        <CodeBlock size='sm'>
-          <CodeBlockContent wrap className='max-h-64'>{detail}</CodeBlockContent>
-        </CodeBlock>
+        <p className='whitespace-pre-wrap [overflow-wrap:anywhere]'>{step.detail}</p>
       </TraceCollapsibleContent>
     </TraceCollapsible>
   )

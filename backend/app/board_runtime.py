@@ -1,6 +1,7 @@
 """Execute a board step as an Agent, scoped to its owner and explicit dependencies."""
 
 import asyncio
+import json
 import logging
 from contextlib import aclosing
 from functools import partial
@@ -65,9 +66,11 @@ from .skills_domain.execution import (
     script_io_slots,
 )
 from .skills_domain.package import attachment_manifest
+from .tool_trace import redact_text
 from .uploads.service import PERSONAL_UPLOAD_PREFIX, Upload
 
 logger = logging.getLogger(__name__)
+MAX_WRITE_FAILURES = 3
 
 
 class StepRuntime:
@@ -114,6 +117,7 @@ class StepRuntime:
             )
             instructions += (
                 "\n执行分配给你的协作步骤。只使用本步骤和直接前置步骤的交付文件。"
+                "文件操作失败时，根据工具错误修正参数后重试同一份文件。只重做失败的操作，不能把试写或失败当成交付。"
                 "通过工具实际生成用户要求的成果。后台任务无法等待人工答复，遇到需授权的操作请停止并说明。"
             )
             tools = set(agent.capabilities.get("tools", []))
@@ -270,11 +274,22 @@ class StepRuntime:
 
     async def write_office(self, name, args):
         source = await self.office_source(args.source_file_id) if args.source_file_id else None
-        data = await build_office_file(self.state.store, source, args)
+        # These failures precede publication. Only the model may choose a corrected call.
+        try:
+            data = await build_office_file(self.state.store, source, args)
+        except HTTPException as exc:
+            if exc.status_code not in (422, 502, 504):
+                raise
+            return {"error": str(exc.detail), "status_code": exc.status_code}
         return await anyio.to_thread.run_sync(self.publish, args, name, data)
 
     async def save(self, args):
-        return await anyio.to_thread.run_sync(self.publish, args, None, None)
+        try:
+            return await anyio.to_thread.run_sync(self.publish, args, None, None)
+        except HTTPException as exc:
+            if exc.status_code != 422:
+                raise
+            return {"error": str(exc.detail), "status_code": 422, "hint": "修正文件内容或参数后重新保存。"}
 
     def publish(self, args, tool, data):
         def authorize(db):
@@ -319,6 +334,34 @@ async def execute_step(state, board_id, claim_id, index, agent_id, prompt):
     loop = asyncio.get_running_loop()
     deadline = loop.time() + STEP_TIMEOUT
     tools, output = {}, ""
+    failures = {}
+
+    def record_write(name, raw, result):
+        # Track the actual target, independently of display redaction and truncation.
+        try:
+            args = json.loads(raw)
+        except (ValueError, RecursionError):
+            args = None
+        target = args.get("name") if isinstance(args, dict) else None
+        key = (name, target if isinstance(target, str) else None)
+        if reason := result.get("error"):
+            count = failures.get(key, (0, ""))[0] + 1
+            failures[key] = (count, str(reason))
+            if count >= MAX_WRITE_FAILURES:
+                raise HTTPException(422, f"{name} 连续失败 {count} 次。{reason}")
+        elif result.get("id") and not result.get("validated"):
+            failures.pop(key, None)
+            failures.pop((name, None), None)
+
+    def failed(reason):
+        reason = redact_text(reason)[:500]
+        for item in tools.values():
+            if item["status"] == "running":
+                item.update(status="failed", detail=reason)
+            elif item["status"] == "pending":
+                item.update(status="interrupted", detail="步骤已停止，未执行")
+        return index, None, reason, list(tools.values())
+
     try:
         service, model, instructions, connectors, options = await anyio.to_thread.run_sync(run.prepare, prompt)
         mcp = {}
@@ -335,6 +378,7 @@ async def execute_step(state, board_id, claim_id, index, agent_id, prompt):
                 mcp_tools=mcp,
                 remaining=lambda: deadline - loop.time(),
                 invoke_mcp=run.mcp if mcp else None,
+                on_file_result=record_write,
                 **options,
             )
         ) as updates:
@@ -344,13 +388,15 @@ async def execute_step(state, board_id, claim_id, index, agent_id, prompt):
                 if kind == "delta":
                     output += value[: max(0, 24000 - len(output))]
                 if kind == "trace" and value.get("kind") == "tool":
-                    tools[value["id"]] = {"name": value["name"], "status": value["status"]}
+                    tools[value["id"]] = dict(value)
+        if failures:
+            return failed(next(iter(failures.values()))[1])
         answer = output.strip()
         if not answer:
             raise HTTPException(502, "智能体未返回步骤结果")
         return index, answer, None, list(tools.values())
     except HTTPException as exc:
-        return index, None, str(exc.detail)[:500], list(tools.values())
+        return failed(str(exc.detail))
     except Exception:
         logger.exception("Board step execution failed: %s/%s", board_id, index)
-        return index, None, "智能体步骤执行失败", list(tools.values())
+        return failed("智能体步骤执行失败")

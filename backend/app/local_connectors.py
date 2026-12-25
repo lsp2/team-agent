@@ -14,6 +14,8 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.types import PaginatedRequestParams
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints, TypeAdapter, field_validator
 
+from .tool_trace import diagnostic
+
 BROWSER_CONNECTOR = "local.browser"
 BROWSER_TOOLSET = "browser.control"
 ToolName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,32}$")]
@@ -131,7 +133,8 @@ async def call_mcp_tool(tool, arguments):
         async with asyncio.timeout(12), _slots, mcp_session(tool.connector) as session:
             result = await session.call_tool(tool.name, arguments)
         if result.is_error:
-            return {"error": "MCP 服务未能完成工具调用"}
+            cause = next((diagnostic(block.text) for block in result.content if block.type == "text" and block.text), "")
+            return {"error": cause or f"MCP 工具 {tool.name} 未返回错误详情"}
         remaining = MCP_RESULT_LIMIT
         texts = []
         for block in result.content:

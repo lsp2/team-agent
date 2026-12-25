@@ -33,9 +33,9 @@ def field_element(tag, **attributes):
 def set_font(item, options):
     if family := options.get("font_family"):
         item.font.name = family
-        item._element.get_or_add_rPr().rFonts.set(qn("w:eastAsia"), family)
+        item._element.get_or_add_rPr().get_or_add_rFonts().set(qn("w:eastAsia"), family)
     if east_asian := options.get("east_asian_font"):
-        item._element.get_or_add_rPr().rFonts.set(qn("w:eastAsia"), east_asian)
+        item._element.get_or_add_rPr().get_or_add_rFonts().set(qn("w:eastAsia"), east_asian)
     if size := options.get("font_size_pt"):
         item.font.size = Pt(size)
 
@@ -410,8 +410,11 @@ def write_word_layout(filename, options):
         append_text(document, title, title_options, level=1, template_paragraphs=template_paragraphs)
     for paragraph in options["paragraphs"]:
         document.add_paragraph(paragraph)
-    for block in options["blocks"]:
-        add_block(document, block, template_paragraphs=template_paragraphs)
+    for index, block in enumerate(options["blocks"]):
+        try:
+            add_block(document, block, template_paragraphs=template_paragraphs)
+        except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError) as exc:
+            raise ValueError(f"blocks.{index} ({block['kind']}) {type(exc).__name__}: {exc}") from exc
 
     sections = list(document.sections)
     default_paper = "A4" if options["creating"] else None
