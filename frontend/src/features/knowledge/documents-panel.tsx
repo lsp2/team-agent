@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { TableEmptyRow } from '@/components/table-empty-row'
 import { TableLoadingRow } from '@/components/table-loading-row'
 import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
@@ -183,12 +184,13 @@ export function DocumentPanel({ library, scope, canUpload }: { library: Library;
         <TableRefresh busy={loading} refresh={refreshList} />
       </div>
       {loadFailed && <p className='text-sm text-muted-foreground'>无法加载文档列表。</p>}
-      {listing.isPending || filteredDocs.length ? <Table>
+      <Table aria-label='知识库文档'>
         <TableHeader><TableRow><TableHead>文件名</TableHead><TableHead>类型</TableHead><TableHead>检索索引</TableHead><TableHead>大小</TableHead><TableHead>上传时间</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
         <TableBody>
           {listing.isPending && <TableLoadingRow columns={6} label='正在加载文档' />}
+          {listing.isSuccess && !loadFailed && !filteredDocs.length && <TableEmptyRow columns={6} />}
           {filteredDocs.map((doc) => <TableRow key={doc.id}><TableCell className='max-w-[20rem] truncate font-medium'>{doc.name}</TableCell><TableCell>{doc.content_type}</TableCell><TableCell><StatusBadge tone={indexTones[doc.index_status ?? 'pending'] ?? 'neutral'}>{indexLabels[doc.index_status ?? 'pending'] ?? '未知状态'}</StatusBadge></TableCell><TableCell>{formatSize(doc.size)}</TableCell><TableCell><time dateTime={doc.created_at}>{formatTableDate(doc.created_at)}</time></TableCell><TableCell className='text-right'><div className='flex justify-end gap-1'><DocumentActions name={doc.name} url={documentUrl(library.id, doc.id)} onPreview={() => preview(doc)} />{library.access !== 'read' && <Button size='icon-sm' variant='destructive' aria-label={'删除 ' + doc.name} onClick={() => setDeleteDoc(doc)}><Trash2 className='size-4' /></Button>}</div></TableCell></TableRow>)}</TableBody>
-      </Table> : !loadFailed ? <p className='rounded-md border p-4 text-sm text-muted-foreground'>当前条件下没有文档</p> : null}
+      </Table>
       <TablePagination {...paging} pageCount={tablePageCount(listing.data?.total, paging.pageSize)} pending={listing.isFetching} />
 
     </section>

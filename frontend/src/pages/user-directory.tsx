@@ -1,3 +1,4 @@
+import { TableEmptyRow } from '@/components/table-empty-row'
 import { TableLoadingRow } from '@/components/table-loading-row'
 import { TablePagination, TABLE_PAGE_SIZE } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
@@ -162,13 +163,14 @@ export function UserDirectoryPage({ session, sessionClient }: {
       </div>
 
       {failure && <Alert variant='destructive'><AlertDescription>{failure.message}</AlertDescription></Alert>}
-      {!failure && (!ready || users.length > 0) && (
+      {!failure && (
         <Table aria-label='用户管理'>
           <TableHeader><TableRow>
             {columns.map((column) => <TableHead key={column} className={column === '操作' ? 'text-right' : undefined}>{column}</TableHead>)}
           </TableRow></TableHeader>
           <TableBody>
             {!ready && <TableLoadingRow columns={columns.length} label='正在加载用户管理' />}
+            {ready && !users.length && <TableEmptyRow columns={columns.length} />}
             {ready && users.map((user) => (
               <TableRow key={user.id}>
                 <TableCell className='min-w-28 font-medium'>
@@ -206,9 +208,6 @@ export function UserDirectoryPage({ session, sessionClient }: {
             ))}
           </TableBody>
         </Table>
-      )}
-      {ready && users.length === 0 && (
-        <p className='text-sm text-muted-foreground'>暂无结果</p>
       )}
       <TablePagination page={cursors.length - 1} pageSize={pageSize}
         onPageSizeChange={(size) => { setPageSize(size); setCursors(['']) }} hasNext={!!directory.data?.next_cursor} pending={directory.isFetching}

@@ -6,7 +6,7 @@ import { useOverviewLocalFiles, useOverviewUsage, useOverviewUsers, useOverviewW
 import { UserDisplay } from '@/components/user-display'
 import { ResourceCreator } from '@/components/username-avatar'
 import { StatusBadge, type StatusTone } from '@/components/status-badge'
-import { TableEmptyState } from '@/components/table-empty-state'
+import { TableEmptyRow } from '@/components/table-empty-row'
 import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
@@ -181,7 +181,7 @@ export function OverviewPage({ scope, data, loading, failed, onRetry }: {
                   <TableCell className='text-right tabular-nums'>{number.format(user.output_tokens)}</TableCell>
                   <TableCell className='text-right font-medium tabular-nums'>{number.format(user.total_tokens)}</TableCell>
                 </TableRow>
-              )) : <TableRow><TableCell colSpan={5}><TableEmptyState /></TableCell></TableRow>}
+              )) : users.isSuccess && <TableEmptyRow columns={5} />}
             </TableBody>
           </Table>
           <TablePagination {...paging}
@@ -215,7 +215,7 @@ export function OverviewPage({ scope, data, loading, failed, onRetry }: {
                 <TableCell className='tabular-nums'><time dateTime={run.at}>{formatTableDate(run.at)}</time></TableCell>
                 <TableCell className='text-right tabular-nums'>{run.duration_seconds == null ? '—' : run.duration_seconds.toFixed(2) + ' s'}</TableCell>
               </TableRow>
-            }) : <TableRow><TableCell colSpan={6}><TableEmptyState /></TableCell></TableRow>}
+            }) : workRecords.isSuccess && <TableEmptyRow columns={6} />}
           </TableBody>
         </Table>
         <TablePagination page={workPaging.page}
@@ -247,7 +247,7 @@ export function OverviewPage({ scope, data, loading, failed, onRetry }: {
                 <TableCell>{item.summary}</TableCell>
                 <TableCell><StatusBadge tone={state.tone}>{state.label}</StatusBadge></TableCell>
               </TableRow>
-            }) : <TableRow><TableCell colSpan={5}><TableEmptyState /></TableCell></TableRow>}
+            }) : localFiles.isSuccess && <TableEmptyRow columns={5} />}
           </TableBody>
         </Table>
         <TablePagination page={filePaging.page}

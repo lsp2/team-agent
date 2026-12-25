@@ -1,7 +1,7 @@
+import { TableEmptyRow } from '@/components/table-empty-row'
 import { TablePagination, useLocalTablePage } from '@/components/table-pagination'
 import { useState } from 'react'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { EmptyView } from '@/components/empty-view'
 import { ModuleTabs } from '@/components/module-tabs'
 import { resourceViews } from '@/config/resource-views'
 import type { WorkspaceModule } from '@/state/queries'
@@ -16,7 +16,7 @@ export function ResourceListPage({ item }: { item: WorkspaceModule }) {
   const page = useLocalTablePage(active.rows ?? [], active.name)
 
   return (
-    <div className='flex min-w-0 flex-col'>
+    <div className='flex min-w-0 flex-col gap-4'>
       {views.length > 1 ? (
         <ModuleTabs labels={views.map((view) => view.name)} value={active.name} onChange={setSelected} />
       ) : (
@@ -29,14 +29,14 @@ export function ResourceListPage({ item }: { item: WorkspaceModule }) {
         <TableHeader>
           <TableRow>{active.columns.map((column) => <TableHead key={column}>{column}</TableHead>)}</TableRow>
         </TableHeader>
-        {!!active.rows?.length && <TableBody>
+        <TableBody>
+          {!page.rows.length && <TableEmptyRow columns={active.columns.length} label={active.empty} />}
           {page.rows.map((row, index) => <TableRow key={index}>
             {row.map((value, column) => <TableCell key={column}>{value}</TableCell>)}
           </TableRow>)}
-        </TableBody>}
+        </TableBody>
       </Table>
       <TablePagination {...page.pagination} />
-      {!active.rows?.length && <EmptyView text={active.empty} />}
     </div>
   )
 }

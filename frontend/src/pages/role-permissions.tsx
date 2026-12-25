@@ -1,3 +1,4 @@
+import { TableEmptyRow } from '@/components/table-empty-row'
 import { TableLoadingRow } from '@/components/table-loading-row'
 import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
@@ -118,14 +119,14 @@ export function RolePermissionsPage({ session, sessionClient }: {
         </Button>
       </div>
       {failure && <Alert variant='destructive' role='alert'><AlertDescription>{failure.message}</AlertDescription></Alert>}
-      {!loading && !failure && !items.length && <p className='text-sm text-muted-foreground'>暂无结果</p>}
-      {!failure && (loading || items.length > 0) && (
+      {!failure && (
         <Table aria-label='角色目录'>
           <TableHeader><TableRow>
             <TableHead>角色</TableHead><TableHead>类型</TableHead><TableHead>权限</TableHead><TableHead className='text-right'>操作</TableHead>
           </TableRow></TableHeader>
           <TableBody>
             {loading && <TableLoadingRow columns={4} label='正在加载角色与权限' />}
+            {!loading && !items.length && <TableEmptyRow columns={4} />}
             {!loading && items.map((role) => (
             <TableRow key={role.slug}>
               <TableCell className='min-w-28 break-all font-medium'>{roleLabel(role.slug)}</TableCell>

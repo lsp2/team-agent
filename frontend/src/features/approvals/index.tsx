@@ -1,11 +1,11 @@
 import { LoadingIndicator } from '@/components/loading-indicator'
+import { TableEmptyRow } from '@/components/table-empty-row'
 import { TableLoadingRow } from '@/components/table-loading-row'
 import { TablePagination, useServerTablePage } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { EmptyView } from '@/components/empty-view'
 import { UserDisplay, type UserIdentity } from '@/components/user-display'
 import { StatusBadge, type StatusTone } from '@/components/status-badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -112,7 +112,7 @@ export function ApprovalsPage({ scope, canReview }: { scope: string; canReview: 
         onChange={value => { setPage(0); setAction(value) }} />
       <TableRefresh busy={list.isFetching} refresh={() => void list.refetch()} />
     </div>
-    {!list.isError && (list.isPending || list.data.items.length ? <>
+    {!list.isError && (
       <Table aria-label='审批记录'>
         <TableHeader><TableRow>
           <TableHead>申请事项</TableHead><TableHead>申请人</TableHead><TableHead>状态</TableHead>
@@ -120,6 +120,7 @@ export function ApprovalsPage({ scope, canReview }: { scope: string; canReview: 
         </TableRow></TableHeader>
         <TableBody>
           {list.isPending && <TableLoadingRow columns={6} label='正在加载审批记录' />}
+          {list.isSuccess && !list.data.items.length && <TableEmptyRow columns={6} />}
           {list.data?.items.map((row) => <TableRow key={row.id}>
           <TableCell><span className='font-medium'>{row.name}</span><div className='text-xs text-muted-foreground'>{kinds[row.kind]} · {actions[row.action]}</div></TableCell>
           <TableCell><UserDisplay user={row.applicant_user} fallbackUsername={row.applicant} /></TableCell>
@@ -133,7 +134,7 @@ export function ApprovalsPage({ scope, canReview }: { scope: string; canReview: 
           </TableCell>
         </TableRow>)}</TableBody>
       </Table>
-    </> : <EmptyView text='当前没有审批记录' />)}
+    )}
     <TablePagination {...paging} hasNext={!!list.data?.has_more} pending={list.isFetching} />
     {selected && <Sheet open onOpenChange={(open) => { if (!open && !decision.isPending) setSelected(undefined) }}>
       <SheetContent side='right' className='gap-0 sm:max-w-lg' showCloseButton={!decision.isPending}>

@@ -1,5 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
+import { TableEmptyRow } from '@/components/table-empty-row'
 import { TableLoadingRow } from '@/components/table-loading-row'
 import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -86,7 +87,7 @@ export function RuntimesPage({ scope }: { scope: string }) {
                 <TableCell>{formatTableDate(item.sampled_at)}</TableCell>
               </TableRow>
             ))}
-            {!query.isPending && !rows.length && <TableRow><TableCell colSpan={8} className='h-24 text-center'>暂无结果</TableCell></TableRow>}
+            {query.isSuccess && !rows.length && <TableEmptyRow columns={8} />}
           </TableBody>
         </Table>
         {query.data && <TablePagination {...paging} pageCount={tablePageCount(query.data.total, paging.pageSize)} pending={query.isFetching} />}

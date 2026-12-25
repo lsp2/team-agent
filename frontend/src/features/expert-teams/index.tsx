@@ -1,3 +1,4 @@
+import { TableEmptyRow } from '@/components/table-empty-row'
 import { TableLoadingRow } from '@/components/table-loading-row'
 import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { WithdrawApprovalConfirmation } from '@/features/approvals/withdraw-confirmation'
@@ -5,7 +6,6 @@ import { UserDisplay, type UserIdentity } from '@/components/user-display'
 import { publicationFilterOptions } from '@/features/agents/list-filters'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
 import { TableRowActions } from '@/components/table-row-actions'
-import { TableEmptyState } from '@/components/table-empty-state'
 import { StatusBadge } from '@/components/status-badge'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
@@ -117,7 +117,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
       {teams.isError && <Alert variant='destructive'><AlertDescription>
         {teams.error.message} <Button variant='outline' onClick={() => void teams.refetch()}>重新加载</Button>
       </AlertDescription></Alert>}
-      {!teams.isError && (teams.isPending || rows.length ? (
+      {!teams.isError && (
         <Table aria-label='专家团列表'>
           <TableHeader><TableRow>
             <TableHead>名称</TableHead><TableHead>创建者</TableHead><TableHead>可见性</TableHead><TableHead>状态</TableHead>
@@ -125,6 +125,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
           </TableRow></TableHeader>
           <TableBody>
             {teams.isPending && <TableLoadingRow columns={7} label='正在加载专家团' />}
+            {teams.isSuccess && !rows.length && <TableEmptyRow columns={7} />}
             {rows.map((team) => (
               <TableRow key={team.id}>
                 <TableCell>
@@ -153,7 +154,7 @@ export function ExpertTeamsPage({ scope, canWrite }: {
             ))}
           </TableBody>
         </Table>
-      ) : <TableEmptyState />)}
+      )}
       {selected && (
         <Sheet open onOpenChange={(open) => { if (!open) close() }}>
           <SheetContent side='right' className='w-full gap-0 overflow-hidden sm:max-w-3xl' showCloseButton={!mutation.isPending}>

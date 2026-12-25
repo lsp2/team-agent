@@ -2,6 +2,7 @@ import { Fragment, lazy, Suspense, useEffect, useId, useRef, useState } from 're
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { Bot, Ellipsis, Folder, FolderPlus, Inbox, Plus } from 'lucide-react'
 import { toast } from 'sonner'
+import { TableEmptyRow } from '@/components/table-empty-row'
 import { TableLoadingRow } from '@/components/table-loading-row'
 import { Badge } from '@/components/ui/badge'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
@@ -629,9 +630,13 @@ export function GroupFiles({ groupId, scope, canReadFiles, canWriteFiles, close 
         </div>
       </div>
       <ScrollArea className='min-h-0' viewportClassName='p-1.5'>
-        <Table><TableHeader><TableRow><TableHead>名称</TableHead><TableHead>大小</TableHead><TableHead>更新时间</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
+        <Table aria-label='群文件'><TableHeader><TableRow><TableHead>名称</TableHead><TableHead>大小</TableHead><TableHead>更新时间</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
           <TableBody>
             {files.isPending && <TableLoadingRow columns={4} label='正在加载群文件' />}
+            {files.isSuccess && !files.data.items.length && <TableEmptyRow columns={4} />}
+            {files.isError && !files.data?.items.length && <TableRow><TableCell colSpan={4} className='text-center'>
+              <Button variant='outline' size='sm' onClick={() => void files.refetch()}>重新加载群文件</Button>
+            </TableCell></TableRow>}
             {files.data?.items.map(file => <TableRow key={file.id}>
             <TableCell className='min-w-0 max-w-56'><div className='flex min-w-0 items-center gap-2'>
               {file.kind === 'folder' ? <Folder className='size-4 shrink-0 text-blue-500' /> : <FileTypeIcon file={file} />}
@@ -649,7 +654,6 @@ export function GroupFiles({ groupId, scope, canReadFiles, canWriteFiles, close 
                   <DropdownMenuItem variant='destructive' onSelect={() => setPendingDelete(file)}>删除</DropdownMenuItem></>}
               </DropdownMenuContent></DropdownMenu></TableCell>
           </TableRow>)}</TableBody></Table>
-        {!files.isPending && !files.data?.items.length && <EmptyView text='暂无结果' />}
       </ScrollArea>
       <div className='pt-2'><TablePagination {...paging} hasNext={files.data?.next_offset != null} pending={files.isFetching} /></div>
       {preview && <MessengerFilePreview source={{name: preview.name, size: preview.size ?? 0, url: path(groupId) + '/files/' + preview.id + '/download'}} close={() => setPreview(null)} />}

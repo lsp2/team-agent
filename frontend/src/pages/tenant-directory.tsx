@@ -1,6 +1,7 @@
 import { useQuery, type QueryClient } from '@tanstack/react-query'
 import { StatusBadge } from '@/components/status-badge'
-import { TableEmptyState } from '@/components/table-empty-state'
+import { TableEmptyRow } from '@/components/table-empty-row'
+import { TableLoadingRow } from '@/components/table-loading-row'
 import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -22,14 +23,15 @@ export function TenantDirectoryPage({ sessionClient }: { sessionClient: QueryCli
 
   return (
     <section className='flex min-w-0 flex-col gap-4' aria-label='租户列表'>
-      {directory.isPending && <p role='status' className='text-sm text-muted-foreground'>正在加载租户…</p>}
       {directory.isError && <Alert variant='destructive'><AlertDescription>{directory.error.message}</AlertDescription></Alert>}
-      {directory.isSuccess && (tenants.length ? (
+      {!directory.isError && (
         <Table aria-label='租户'>
           <TableHeader>
             <TableRow><TableHead>租户名称</TableHead><TableHead>租户标识</TableHead><TableHead>状态</TableHead></TableRow>
           </TableHeader>
           <TableBody>
+            {directory.isPending && <TableLoadingRow columns={3} label='正在加载租户' />}
+            {directory.isSuccess && !tenants.length && <TableEmptyRow columns={3} />}
             {tenants.map((tenant) => (
               <TableRow key={tenant.id}>
                 <TableCell className='font-medium'>{tenant.name}</TableCell>
@@ -41,7 +43,7 @@ export function TenantDirectoryPage({ sessionClient }: { sessionClient: QueryCli
             ))}
           </TableBody>
         </Table>
-      ) : <TableEmptyState />)}
+      )}
       {directory.isSuccess && <TablePagination {...paging}
         pageCount={tablePageCount(directory.data.total, paging.pageSize)} pending={directory.isFetching} />}
     </section>

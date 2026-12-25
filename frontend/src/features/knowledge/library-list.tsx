@@ -1,3 +1,4 @@
+import { TableEmptyRow } from '@/components/table-empty-row'
 import { TableLoadingRow } from '@/components/table-loading-row'
 import { TablePagination, tablePageCount, useServerTablePage } from '@/components/table-pagination'
 import { WithdrawApprovalConfirmation } from '@/features/approvals/withdraw-confirmation'
@@ -14,7 +15,6 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { EmptyView } from '@/components/empty-view'
 import { DocumentPreviewDialog, previewSearchHit, type PreviewSource } from './document-actions'
 import { SearchResults } from './document-search'
 import { createLibrary, getLibraries, libraryPermissionLabels, searchLibraries, type Library, type SearchHit, type Visibility } from './api'
@@ -98,11 +98,12 @@ export function LibraryList({ scope, onOpen, canWrite, canShare }: { scope: stri
         <TableRefresh busy={loading} refresh={() => void refresh()} />
         {canWrite && <Button size='sm' className='ms-auto' onClick={() => setCreateOpen(true)}><Plus />创建知识库</Button>}
       </div>
-      {loadFailed ? <div className='flex items-center gap-2 text-sm text-muted-foreground'><span>无法加载知识库。</span><Button variant='outline' size='sm' onClick={() => void refresh()}><RotateCw className='mr-2 size-4' />重试</Button></div> : libraries.isPending || items.length ? (
-        <Table>
+      {loadFailed ? <div className='flex items-center gap-2 text-sm text-muted-foreground'><span>无法加载知识库。</span><Button variant='outline' size='sm' onClick={() => void refresh()}><RotateCw className='mr-2 size-4' />重试</Button></div> : (
+        <Table aria-label='知识库列表'>
           <TableHeader><TableRow><TableHead>名称</TableHead><TableHead>描述</TableHead><TableHead>创建者</TableHead><TableHead>可见性</TableHead><TableHead>权限</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
           <TableBody>
             {libraries.isPending && <TableLoadingRow columns={6} label='正在加载知识库' />}
+            {libraries.isSuccess && !items.length && <TableEmptyRow columns={6} />}
             {items.map((item) => <TableRow key={item.id}>
             <TableCell className='font-medium'><div className='flex flex-wrap items-center gap-2'>
               {item.name}
@@ -117,7 +118,7 @@ export function LibraryList({ scope, onOpen, canWrite, canShare }: { scope: stri
             </div></TableCell>
           </TableRow>)}</TableBody>
         </Table>
-      ) : <EmptyView text='没有符合条件的知识库' />}
+      )}
       <TablePagination {...paging} pageCount={tablePageCount(total, paging.pageSize)} pending={loading} />
     </section>
 

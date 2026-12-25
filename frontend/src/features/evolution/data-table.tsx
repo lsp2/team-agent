@@ -1,8 +1,7 @@
 import { Children, type ReactNode } from 'react'
-import { Inbox } from 'lucide-react'
-import { LoadingIndicator } from '@/components/loading-indicator'
-import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { TableEmptyRow } from '@/components/table-empty-row'
+import { TableLoadingRow } from '@/components/table-loading-row'
+import { Table, TableBody, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 
 type Props = {
   label: string
@@ -13,6 +12,7 @@ type Props = {
 }
 
 export function DataTable({ label, columns, children, leading, pending }: Props) {
+  const count = columns.length + (leading ? 1 : 0)
   return <Table aria-label={label} aria-busy={pending}>
     <TableHeader>
       <TableRow>
@@ -21,22 +21,9 @@ export function DataTable({ label, columns, children, leading, pending }: Props)
       </TableRow>
     </TableHeader>
     <TableBody>
-      {Children.count(children) ? children : (
-        <TableRow>
-          <TableCell colSpan={columns.length + (leading ? 1 : 0)} className='h-32 p-0'>
-            {pending ? (
-              <LoadingIndicator compact label={'正在加载' + label} />
-            ) : (
-              <Empty role='status' className='p-4 md:p-4'>
-                <EmptyHeader>
-                  <EmptyMedia variant='icon'><Inbox /></EmptyMedia>
-                  <EmptyTitle className='text-sm'>暂无结果</EmptyTitle>
-                </EmptyHeader>
-              </Empty>
-            )}
-          </TableCell>
-        </TableRow>
-      )}
+      {Children.count(children) ? children : pending
+        ? <TableLoadingRow columns={count} label={'正在加载' + label} />
+        : <TableEmptyRow columns={count} />}
     </TableBody>
   </Table>
 }

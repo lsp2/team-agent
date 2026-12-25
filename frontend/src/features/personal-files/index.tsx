@@ -1,3 +1,4 @@
+import { TableEmptyRow } from '@/components/table-empty-row'
 import { TablePagination, useServerTablePage } from '@/components/table-pagination'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, ChevronRight, Download, Ellipsis, Folder, FolderInput, FolderPlus, Home, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react'
@@ -7,7 +8,6 @@ import { toast } from 'sonner'
 import { FilePreviewSkeleton } from '@/components/file-preview-feedback'
 import { FileTypeIcon } from '@/components/file-type-icon'
 import { personalUploadAccept } from '@/lib/file-formats'
-import { TableEmptyState } from '@/components/table-empty-state'
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb'
 import { Badge } from '@/components/ui/badge'
 import { Separator } from '@/components/ui/separator'
@@ -413,7 +413,7 @@ export function PersonalFilesPage({ selectedFolder, writable, canAddToKnowledge 
                   <TableCell><Skeleton className='size-7' /></TableCell>
                 </TableRow>
               )) : listing.isError && !items.length ? <TableRow><TableCell colSpan={5}><Button variant='outline' onClick={refresh}>重新加载目录</Button></TableCell></TableRow>
-                : !items.length ? <TableRow><TableCell colSpan={5}><TableEmptyState /></TableCell></TableRow> : items.map((item) => {
+                : !items.length ? <TableEmptyRow columns={5} /> : items.map((item) => {
                 const checked = selectedIds.has(item.id)
                 const isFolder = item.kind === 'folder'
                 const location = query && item.parent_id !== parent

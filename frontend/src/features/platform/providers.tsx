@@ -1,3 +1,4 @@
+import { TableEmptyRow } from '@/components/table-empty-row'
 import { LoadingIndicator } from '@/components/loading-indicator'
 import { TablePagination, useLocalTablePage } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
@@ -263,12 +264,14 @@ function ModelTable({ models, editable, busy, refreshing, refresh, edit, remove 
         <TableFilter label='模型默认状态' allLabel='全部默认状态' options={{ enabled: '默认启用', disabled: '未默认启用' }} value={defaultEnabled} onChange={setDefaultEnabled} />
         <TableRefresh busy={refreshing || busy} refresh={refresh} />
       </div>
-      {rows.length ? <Table aria-label='LLM 模型'>
+      <Table aria-label='LLM 模型'>
       <TableHeader><TableRow>
         <TableHead>显示名称</TableHead><TableHead>模型标识</TableHead><TableHead>上下文窗口</TableHead><TableHead>配置</TableHead>
         {editable && <TableHead className='text-right'>操作</TableHead>}
       </TableRow></TableHeader>
-      <TableBody>{page.rows.map(({ model, index }) => (
+      <TableBody>
+        {!page.rows.length && <TableEmptyRow columns={editable ? 5 : 4} />}
+        {page.rows.map(({ model, index }) => (
         <TableRow key={model.name}>
           <TableCell className='min-w-24 break-all font-medium'>{model.display_name}</TableCell>
           <TableCell className='min-w-24 break-all'>{model.name}</TableCell>
@@ -284,7 +287,7 @@ function ModelTable({ models, editable, busy, refreshing, refresh, edit, remove 
           </div></TableCell>}
         </TableRow>
       ))}</TableBody>
-    </Table> : <p className='rounded-md border px-3 py-6 text-center text-sm text-muted-foreground'>当前筛选下暂无 LLM 模型</p>}
+    </Table>
       <TablePagination {...page.pagination} />
     </div>
   )

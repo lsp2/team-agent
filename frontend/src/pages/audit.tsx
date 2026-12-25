@@ -1,3 +1,4 @@
+import { TableEmptyRow } from '@/components/table-empty-row'
 import { TableLoadingRow } from '@/components/table-loading-row'
 import { TablePagination, TABLE_PAGE_SIZE } from '@/components/table-pagination'
 import { TableFilter, TableRefresh } from '@/components/table-filter'
@@ -121,16 +122,14 @@ export function AuditPage({ sessionClient }: { sessionClient: QueryClient }) {
       </div>
 
       {failure && <Alert variant='destructive' role='alert'><AlertDescription>{failure.message}</AlertDescription></Alert>}
-      {!audit.isPending && !failure && entries.length === 0 && (
-        <p className='text-sm text-muted-foreground'>暂无结果</p>
-      )}
-      {(audit.isPending || entries.length > 0) && (
+      {(!failure || entries.length > 0) && (
         <Table aria-label='安全审计'>
           <TableHeader><TableRow>
             {columns.map((column) => <TableHead key={column}>{column}</TableHead>)}
           </TableRow></TableHeader>
           <TableBody>
             {audit.isPending && <TableLoadingRow columns={columns.length} label='正在加载审计记录' />}
+            {audit.isSuccess && !entries.length && <TableEmptyRow columns={columns.length} />}
             {entries.map((entry) => (
             <TableRow key={entry.id}>
               <TableCell className='whitespace-nowrap'>{formatTableDate(entry.created_at)}</TableCell>

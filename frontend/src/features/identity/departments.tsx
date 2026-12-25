@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 import { ChevronDown, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { TableEmptyRow } from '@/components/table-empty-row'
 import { TableLoadingRow } from '@/components/table-loading-row'
 import { DeleteConfirmation } from '@/components/delete-confirmation'
 import { RequiredMark } from '@/components/required-mark'
@@ -138,10 +139,12 @@ export function DepartmentManagement({ sessionClient, canEdit }: { sessionClient
       <Button size='sm' onClick={() => setEditing('new')}><Plus /> 新建部门</Button>
     </div>}
     {departments.error && <Alert variant='destructive'><AlertDescription>{departments.error.message}</AlertDescription></Alert>}
-    {departments.isPending || items.length ? <Table aria-label='部门管理'>
+    {(!departments.isError || items.length > 0) && (
+      <Table aria-label='部门管理'>
         <TableHeader><TableRow><TableHead>部门</TableHead><TableHead>部门编号</TableHead><TableHead>负责人</TableHead><TableHead className='text-right'>操作</TableHead></TableRow></TableHeader>
         <TableBody>
           {departments.isPending && <TableLoadingRow columns={4} label='正在加载部门' />}
+          {departments.isSuccess && !items.length && <TableEmptyRow columns={4} />}
           {items.map(item => <TableRow key={item.id}>
           <TableCell className='font-medium'><span className='inline-block' style={{ paddingInlineStart: item.depth * 20 }}>{item.depth ? '└ ' : ''}{item.name}{item.parent_id === null && <Badge variant='outline' className='ms-2'>默认</Badge>}</span></TableCell>
           <TableCell>{item.code || '—'}</TableCell>
@@ -156,7 +159,8 @@ export function DepartmentManagement({ sessionClient, canEdit }: { sessionClient
               disabled={!canEdit || (item.parent_id === null)} onClick={() => setRemoving(item)}><Trash2 /></Button>
           </div></TableCell>
         </TableRow>)}</TableBody>
-      </Table> : <p className='text-sm text-muted-foreground'>暂无结果</p>}
+      </Table>
+    )}
     {editing && <DepartmentDialog item={editing === 'new' ? undefined : editing} items={items}
       sessionClient={sessionClient} pending={save.isPending} close={() => setEditing(null)}
       save={payload => save.mutate(payload)} />}

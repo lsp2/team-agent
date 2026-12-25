@@ -1,3 +1,4 @@
+import { TableEmptyRow } from '@/components/table-empty-row'
 import { TablePagination, useLocalTablePage } from '@/components/table-pagination'
 import { endpointPath, platformBase, platformURL } from './platform-urls'
 import { ArrowLeft, Download, Plus, Trash2 } from 'lucide-react'
@@ -460,7 +461,7 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
                     }
                   }}><Trash2 /></Button></div></TableCell>
             </TableRow>)}
-            {!tools.length && <TableRow><TableCell colSpan={3}>暂无结果</TableCell></TableRow>}
+            {!tools.length && <TableEmptyRow columns={3} />}
           </TableBody>
         </Table>
       ) : (
@@ -487,7 +488,7 @@ export function DataExtensionConfiguration({ initial, local, scopeKey, version }
                 </TableCell>
               </TableRow>
             })}
-            {!draft.platforms.length && <TableRow><TableCell colSpan={6}>暂无结果</TableCell></TableRow>}
+            {!draft.platforms.length && <TableEmptyRow columns={6} />}
           </TableBody>
         </Table>
       )}
