@@ -18,7 +18,7 @@ from app.identity.http import get_principal
 from app.model_usage import ModelUsageEvent
 from app.uploads.service import Upload, expire_batch, now
 from app.skills_domain.builtins import connector_skill_id
-from app.skills_domain.models import SkillBinding, SkillRecord
+from app.skills_domain.models import SkillBinding, SkillFile, SkillRecord
 from test_platform_providers import make_client
 
 
@@ -51,7 +51,7 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
     app, _, engine = make_client(tmp_path)
     ChatSession.__table__.create(engine)
     ChatTurn.__table__.create(engine)
-    for table in (Direction, Experience, Revision, Term, Usage):
+    for table in (Direction, Experience, Revision, Term, Usage, SkillFile):
         table.__table__.create(engine)
     app.include_router(router, prefix="/api/v1")
     calls = []
@@ -236,7 +236,7 @@ def test_private_chat_streams_selected_model_and_rechecks_skill_binding(tmp_path
         assert "other user" not in instructions
         assert instructions.count("agent profile") == 1
         assert instructions.index("agent profile") < instructions.index("Analyze files")
-        assert '<skill name="连接器插件开发">' in instructions
+        assert f'<skill name="连接器插件开发" id="{system_id}">' in instructions
         assert instructions.index("agent profile") < instructions.index('<agent_context type="MEMORY">')
         assert "核对 &lt;报告&gt; 版本。" in instructions
         with app.state.db.session() as db:
@@ -832,6 +832,17 @@ def test_branch_reuses_fixed_history_and_survives_source_deletion(tmp_path):
                 db.flush()
                 local_id = local.id
             assert api.get(f"{path}/{bid}").json()["turns"][-1]["id"] == local_id
+            # Five-turn UI pages cross the local/branch boundary without repeating retries.
+            params = {"limit": 5}
+            expected = [turn["id"] for turn in all_turns] + [local_id]
+            while expected:
+                batch = api.get(f"{path}/{bid}", params=params).json()
+                assert [turn["id"] for turn in batch["turns"]] == expected[-5:]
+                del expected[-5:]
+                assert bool(batch["before"]) == bool(expected)
+                params["before"] = batch["before"]
+            for invalid in (0, 31):
+                assert api.get(f"{path}/{bid}", params={"limit": invalid}).status_code == 422
             nested = api.post(f"{path}/{bid}/turns/{local_id}/branch", json={"request_id": str(uuid4())})
             assert nested.status_code == 201, nested.text
             child = nested.json()["id"]

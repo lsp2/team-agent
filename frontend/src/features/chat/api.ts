@@ -174,7 +174,7 @@ export const chatApi = {
     await request('/' + id, { method: 'DELETE' })
   },
   history: (id: string, signal: AbortSignal, before?: string) =>
-    json<History>('/' + id + (before ? '?before=' + encodeURIComponent(before) : ''), { signal }),
+    json<History>('/' + id + '?' + new URLSearchParams({ limit: '5', ...(before ? { before } : {}) }), { signal }),
   async markRead(id: string, turn_id: string, signal: AbortSignal) {
     await request('/' + id + '/read', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ turn_id }), signal })
   },

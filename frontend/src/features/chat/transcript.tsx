@@ -1,7 +1,7 @@
 import { HiveMark } from '@/components/hive-mark'
 import { LoadingIndicator } from '@/components/loading-indicator'
-import { CircleAlert, CircleStop, FileText, GitFork, RefreshCcw } from 'lucide-react'
-import { Fragment, useState } from 'react'
+import { CircleAlert, CircleStop, FileText, GitFork, Loader2, RefreshCcw } from 'lucide-react'
+import { Fragment, useRef, useState } from 'react'
 import { Streamdown } from 'streamdown'
 import { code } from '@streamdown/code'
 import { Attachment, AttachmentContent, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from '@/components/ui/attachment'
@@ -32,7 +32,7 @@ type Props = {
   agentName?: string
   description?: string
   loading: boolean
-  loadingOlder: boolean
+  olderStatus: 'idle' | 'loading' | 'error'
   canLoadOlder: boolean
   retryDisabled: boolean
   branchDisabled: boolean
@@ -45,7 +45,12 @@ type Props = {
   onAnswer: (turnId: string, batchId: string, answers: QuestionnaireAnswers) => Promise<void>
 }
 
-export function ChatTranscript({ turns, agentName, description, loading, loadingOlder, canLoadOlder, retryDisabled, branchDisabled, onBranch, onLoadOlder, onRetry, onContinue, onFeedback, onPreview, onAnswer }: Props) {
+export function ChatTranscript({ turns, agentName, description, loading, olderStatus, canLoadOlder, retryDisabled, branchDisabled, onBranch, onLoadOlder, onRetry, onContinue, onFeedback, onPreview, onAnswer }: Props) {
+  const previousTop = useRef(0)
+  function loadAtTop(top: number) {
+    if (canLoadOlder && olderStatus === 'idle' && top <= 24) onLoadOlder()
+  }
+
   return (
     <div className='min-h-0 flex-1'>
       {loading ? (
@@ -81,11 +86,23 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
       ) : (
         <MessageScrollerProvider autoScroll>
           <MessageScroller aria-label='会话消息'>
-            <MessageScrollerViewport>
+            <MessageScrollerViewport
+              preserveScrollOnPrepend
+              onScroll={({ currentTarget }) => {
+                const top = currentTarget.scrollTop
+                if (top < previousTop.current) loadAtTop(top)
+                previousTop.current = top
+              }}
+              onWheel={({ currentTarget, deltaY }) => {
+                // A short page may already be at the top and emit no scroll event.
+                if (deltaY < 0 && currentTarget.scrollTop === 0) loadAtTop(0)
+              }}
+            >
               <MessageScrollerContent className='mx-auto w-full max-w-3xl gap-5 px-5 py-6'>
                 {canLoadOlder && (
-                  <Button size='sm' variant='ghost' disabled={loadingOlder} onClick={onLoadOlder} className='self-center'>
-                    {loadingOlder ? '正在加载' : '加载更早的消息'}
+                  <Button size='xs' variant='ghost' disabled={olderStatus === 'loading'} onClick={onLoadOlder}
+                    className={olderStatus === 'error' ? 'self-center' : 'sr-only focus:not-sr-only focus:self-center'}>
+                    {olderStatus === 'error' ? '重新加载历史消息' : '加载更早的消息'}
                   </Button>
                 )}
                 {turns.map((turn) => (
@@ -143,6 +160,12 @@ export function ChatTranscript({ turns, agentName, description, loading, loading
                 ))}
               </MessageScrollerContent>
             </MessageScrollerViewport>
+            {olderStatus === 'loading' && (
+              <div className='pointer-events-none absolute inset-x-0 top-1 flex justify-center'>
+                <Loader2 className='size-4 animate-spin text-muted-foreground motion-reduce:animate-none'
+                  role='status' aria-label='正在加载历史消息' />
+              </div>
+            )}
             <MessageScrollerButton className='rounded-full border' aria-label='滚动到最新消息' />
           </MessageScroller>
         </MessageScrollerProvider>

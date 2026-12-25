@@ -1,7 +1,7 @@
 import { readPrivateDataCatalog } from '@/features/data-extension/api'
 import { queryOptions, type InfiniteData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { PanelLeft, PanelRight, Plus, Search } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -77,7 +77,8 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
   const [visible, setVisible] = useState(() => !document.hidden)
   const [older, setOlder] = useState<Turn[]>([])
   const [cursor, setCursor] = useState<string | null>()
-  const [loadingOlder, setLoadingOlder] = useState(false)
+  const [olderStatus, setOlderStatus] = useState<'idle' | 'loading' | 'error'>('idle')
+  const previousPage = useRef<History | undefined>(undefined)
   const [previewDocks, setPreviewDocks] = useState<Record<string, DockState>>({})
   const dockKey = sessionId ?? 'new-conversation'
   const dock = previewDocks[dockKey] ?? emptyDock
@@ -116,6 +117,28 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
     },
     enabled: Boolean(sessionId),
   })
+  // When a new reply pushes an already visible turn off the latest page, keep
+  // that turn and the cursor preceding it until the user leaves this session.
+  useLayoutEffect(() => {
+    const previous = previousPage.current
+    const page = history.data
+    previousPage.current = page
+    if (!previous || !page || previous.id !== page.id || !previous.turns.length) return
+    const first = page.turns[0]
+    const overlap = first ? previous.turns.findIndex((turn) =>
+      (turn.root_id ?? turn.id) === (first.root_id ?? first.id)) : -1
+    if (overlap > 0) {
+      setOlder((items) => [...items, ...previous.turns.slice(0, overlap)])
+      setCursor((value) => value === undefined ? previous.before : value)
+    } else if (overlap < 0) {
+      // A different client advanced past the whole page. Never show a gap.
+      olderRequest.current?.abort()
+      olderRequest.current = null
+      setOlderStatus('idle')
+      setOlder([])
+      setCursor(undefined)
+    }
+  }, [history.data])
   const session = history.data ?? selected
   const agentId = session?.agent_id ?? (sessionId ? '' : agents.some((item) => item.id === newAgentId) ? newAgentId : agents[0]?.id ?? '')
   const agent = agents.find((item) => item.id === agentId)
@@ -326,7 +349,8 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
   function changeSession(next: ChatSession | null, nextAgent?: string) {
     if (newSessionRequest.current || (next && next.id === sessionId)) return
     olderRequest.current?.abort()
-    setLoadingOlder(false)
+    olderRequest.current = null
+    setOlderStatus('idle')
     setOlder([])
     setCursor(undefined)
     selectSession(next)
@@ -375,26 +399,24 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
   }
 
   async function loadOlder() {
-    if (!sessionId || !before || loadingOlder) return
+    if (!sessionId || !before || olderRequest.current) return
     const controller = new AbortController()
-    const loadingStartedAt = performance.now()
     olderRequest.current = controller
-    setLoadingOlder(true)
-    try {
-      const batch = await chatApi.history(sessionId, controller.signal, before)
-      if (controller.signal.aborted) return
-      setOlder((current) => [...batch.turns, ...current])
-      setCursor(batch.before)
-    } catch (error) {
-      if (!controller.signal.aborted) toast.error(error instanceof Error ? error.message : '无法加载更早的消息')
-    } finally {
-      const remaining = 200 - (performance.now() - loadingStartedAt)
-      if (remaining > 0) await new Promise((resolve) => window.setTimeout(resolve, remaining))
-      if (olderRequest.current === controller) {
-        olderRequest.current = null
-        setLoadingOlder(false)
-      }
+    setOlderStatus('loading')
+    const [result] = await Promise.allSettled([
+      chatApi.history(sessionId, controller.signal, before),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 200)),
+    ])
+    if (controller.signal.aborted || olderRequest.current !== controller) return
+    olderRequest.current = null
+    if (result.status === 'rejected') {
+      setOlderStatus('error')
+      return
     }
+    const batch = result.value
+    setOlder((current) => [...batch.turns, ...current])
+    setCursor(batch.before)
+    setOlderStatus('idle')
   }
 
   function updateLive(id: string, update: (turn: Turn | undefined) => Turn | undefined) {
@@ -682,9 +704,9 @@ export function ChatPage({ scope, browserClientId, customClientId, dataClientId,
         {agentList.isError && (
           <Button size='sm' variant='ghost' className='mt-2 self-center' onClick={() => void agentList.refetch()}>重新加载智能体</Button>
         )}
-        <ChatTranscript turns={turns} agentName={agent?.name ?? session?.agent_name}
+        <ChatTranscript key={sessionId} turns={turns} agentName={agent?.name ?? session?.agent_name}
           description={agent?.description || (agentList.isSuccess && !agents.length && !session ? '发布一个智能体后，即可在这里开始对话。' : undefined)}
-          loading={Boolean(sessionId && history.isPending && !live)} loadingOlder={loadingOlder}
+          loading={Boolean(sessionId && history.isPending && !live)} olderStatus={olderStatus}
           canLoadOlder={Boolean(before)} onLoadOlder={() => void loadOlder()} retryDisabled={busy || waiting || generating || !sessionId}
           branchDisabled={creating || branching || changingWorkspace || !sessionId} onBranch={(turn) => void branchConversation(turn)}
           onRetry={retryTurn} onContinue={continueTurn} onFeedback={canFeedback ? submitFeedback : undefined} onPreview={showFile} onAnswer={answer} />

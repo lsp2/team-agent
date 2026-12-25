@@ -556,25 +556,26 @@ def conversation_context(db, session_id, before=None):
 
 @router.get("/{session_id}")
 def conversation(session_id: str, request: Request, principal: Reader,
-                 before: Annotated[str | None, Query(max_length=32)] = None):
+                 before: Annotated[str | None, Query(max_length=32)] = None,
+                 limit: Annotated[int, Query(ge=1, le=30)] = 30):
     with _db(request).session() as db:
         row = owned_session(db, principal, session_id)
         cursor = visible_turn(db, row, before) if before else None
         if before and cursor is None:
             raise HTTPException(404, "会话消息不存在")
-        replies = history_page(db, row, cursor, limit=31)
+        replies = history_page(db, row, cursor, limit=limit + 1)
         active = bool(db.scalar(select(running_turns(row.id, now() - timedelta(seconds=LEASE_SECONDS)).exists())))
-        pending_ids = [turn.id for turn, inherited in replies[:30] if not inherited and turn.status == "running"]
+        pending_ids = [turn.id for turn, inherited in replies[:limit] if not inherited and turn.status == "running"]
         queued = set(db.scalars(select(ChatJob.turn_id).where(ChatJob.turn_id.in_(pending_ids)))) if (
             pending_ids and getattr(request.app.state, "chat_queue_enabled", False)
         ) else set()
         next_before = None
-        if len(replies) > 30:
-            last, inherited = replies[29]
+        if len(replies) > limit:
+            last, inherited = replies[limit - 1]
             next_before = last.id if inherited else last.retry_of or last.id
         return {**session_view(row, active),
                 "turns": [turn_view(turn, queued=turn.id in queued, inherited=inherited)
-                          for turn, inherited in reversed(replies[:30])],
+                          for turn, inherited in reversed(replies[:limit])],
                 "before": next_before}
 
 
