@@ -403,7 +403,7 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
                 assert "独立任务" not in str(messages) and "闲聊隔离标记" not in str(messages)
                 yield "delta", "根据答复"
                 partial = api.get(msg_path, headers=headers).json()["items"][-1]
-                assert partial["text"] == "根据答复"
+                assert partial["text"] != "根据答复"
                 seen.append(partial["id"])
                 yield "delta", "已完成"
             else:
@@ -458,7 +458,8 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         final = api.get(base + "/tasks/" + question_id, headers=headers).json()
         assert final["status"] == "completed" and "根据答复已完成" in final["answer"]
         page = api.get(msg_path, headers=headers).json()["items"]
-        assert page[-1]["text"] == "根据答复已完成" and seen == [page[-1]["id"]]
+        assert page[-1]["text"] == "根据答复已完成" and seen[0] < page[-1]["id"]
+        assert not any(m["text"] == "根据答复" for m in page)
         assert not next(row for row in page if row["id"] == prompt["id"]).get("question")
         assert group_worker.claim(app.state.db) is None
         with sessions.begin() as db:

@@ -24,6 +24,7 @@ import { ChatMessageAction } from '@/features/chat/message-actions'
 import { formatTableDate } from '@/lib/table-date'
 import { GroupMembers, ResourceIcon, SaveFileDialog, SharePicker, UserPicker } from './dialogs'
 import { GroupSkillManagement, GroupAgentPicker, GroupTasks, GroupFiles, useGroupAgents } from './group-agents'
+import { canAcknowledge, previewText, visibleUnread } from './conversation-list'
 import { messengerApi, type ChatMessage, type GroupQuestion, type MessagePage, type Conversation, type ConversationList, type ResourceKind, type ShareSelection } from './api'
 
 type Props = {
@@ -98,6 +99,13 @@ async function refreshMessages(conversationId: string, previous?: MessagePage): 
 export function Messenger(props: Props) {
   const [open, setOpen] = useState(false)
   const [selected, setSelected] = useState('')
+  const [visible, setVisible] = useState(() => !document.hidden)
+  const [following, setFollowing] = useState(true)
+  useEffect(() => {
+    const update = () => setVisible(!document.hidden)
+    document.addEventListener('visibilitychange', update)
+    return () => document.removeEventListener('visibilitychange', update)
+  }, [])
   const [live, setLive] = useState(false)
   const client = useQueryClient()
   useEffect(() => {
@@ -145,19 +153,24 @@ export function Messenger(props: Props) {
   })
   const items = conversations.data?.items ?? []
   const active = items.find(row => row.id === selected) ?? items[0]
+  useLayoutEffect(() => setFollowing(true), [active?.id, active?.joined_at, open])
+  const readingId = open && visible && following ? active?.id : undefined
+  const count = items.reduce((sum, row) => sum + visibleUnread(row, readingId), 0)
   async function selectDirect(id: string) {
     await client.invalidateQueries({ queryKey: key }, { cancelRefetch: false })
     setSelected(id)
   }
-  return <FloatingChat title='智能群聊' count={conversations.data?.unread ?? 0} width={960} height={640}
+  return <FloatingChat title='智能群聊' count={count} width={960} height={640}
     open={open} onOpenChange={setOpen} scrollable={false} clickThrough bodyClassName="-mx-3 -mb-3 -mt-2">
-    {open && <MessengerWorkspace {...props} live={live} items={items} active={active} error={conversations.error?.message}
+    {open && <MessengerWorkspace {...props} readingId={readingId} setFollowing={setFollowing} live={live} items={items} active={active} error={conversations.error?.message}
       loading={conversations.isPending} select={setSelected} onDirect={selectDirect} />}
   </FloatingChat>
 }
 
-function ConversationRow({ row, active, select }: { row: Conversation; active: boolean; select: () => void }) {
-  const preview = row.last?.share ? '分享：' + row.last.share.name : row.last?.text || ''
+function ConversationRow({ row, active, select, userId, unread }: {
+  row: Conversation; active: boolean; select: () => void; userId: string; unread: number
+}) {
+  const preview = previewText(row.last, userId)
   return <Button type='button' size='sm' variant={active ? 'secondary' : 'ghost'}
     className='h-auto w-full min-w-0 max-w-full items-start justify-start gap-2 overflow-hidden px-2 py-2 text-start'
     onClick={select} title={row.name}>
@@ -175,13 +188,15 @@ function ConversationRow({ row, active, select }: { row: Conversation; active: b
         <span className='min-w-0 flex-1 truncate text-xs font-normal leading-4 text-muted-foreground' title={preview || undefined}>
           {preview}
         </span>
-        {row.unread > 0 && <Badge variant='destructive'>{row.unread > 99 ? '99+' : row.unread}</Badge>}
+        {unread > 0 && <Badge variant='destructive'>{unread > 99 ? '99+' : unread}</Badge>}
       </span>
     </span>
   </Button>
 }
 
-function MessengerWorkspace({ items, active, error, loading, select, onDirect, ...props }: Props & {
+type ReadingState = { readingId?: string; setFollowing: (value: boolean) => void }
+
+function MessengerWorkspace({ items, active, error, loading, select, onDirect, ...props }: Props & ReadingState & {
   items: Conversation[]; active?: Conversation; error?: string; loading: boolean; live: boolean;
   select: (id: string) => void; onDirect: (id: string) => Promise<void>
 }) {
@@ -207,7 +222,7 @@ function MessengerWorkspace({ items, active, error, loading, select, onDirect, .
               : loading ? <p className='text-sm text-muted-foreground'>正在加载…</p>
               : !items.filter(match).length ? <EmptyView text='暂无结果' />
               : <div className='min-w-0 space-y-1'>
-                {items.filter(match).map(row => <ConversationRow key={row.id} row={row} active={active?.id === row.id} select={() => select(row.id)} />)}
+                {items.filter(match).map(row => <ConversationRow key={row.id} row={row} userId={props.userId} unread={visibleUnread(row, props.readingId)} active={active?.id === row.id} select={() => select(row.id)} />)}
               </div>}
           </ScrollArea>
         </aside>
@@ -223,7 +238,7 @@ function MessengerWorkspace({ items, active, error, loading, select, onDirect, .
   </div>
 }
 
-function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canReadFiles, canWriteFiles, browserClientId, dataClientId, localFileClientId, customClientId, conversation, onDirect, live }: Props & {
+function ConversationPanel({ scope, userId, readingId, setFollowing, canReadAgents, canWriteAgents, canReadFiles, canWriteFiles, browserClientId, dataClientId, localFileClientId, customClientId, conversation, onDirect, live }: Props & ReadingState & {
   conversation: Conversation; onDirect: (id: string) => Promise<void>; live: boolean
 }) {
   const client = useQueryClient()
@@ -297,7 +312,7 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
     // Preserve the in-flight request for this conversation across StrictMode remounts and rapid switches.
     queryKey, queryFn: () => refreshMessages(conversation.id, client.getQueryData<MessagePage>(queryKey)),
     staleTime: 1000,
-    refetchInterval: live ? 10000 : 3000, refetchOnWindowFocus: true,
+    refetchInterval: live ? false : 3000, refetchOnWindowFocus: true,
   })
   const items = useMemo(() => {
     const merged = new Map(history.map(row => [row.id, row]))
@@ -336,10 +351,8 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
   const { mutate: markRead } = useMutation({
     mutationFn: (messageId: number) => messengerApi.read(conversation.id, messageId),
     retry: 2,
-    onSuccess: async (_, messageId) => {
+    onSuccess: (_, messageId) => {
       const listKey = ['messenger', 'conversations', scope]
-      // A list request started before the commit can still contain the previous unread count.
-      await client.cancelQueries({ queryKey: listKey, exact: true })
       client.setQueryData<ConversationList>(listKey, current => {
         const row = current?.items.find(item => item.id === conversation.id && item.joined_at === conversation.joined_at)
         if (!current || !row?.unread || row.last_id > messageId) return current
@@ -348,7 +361,8 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
           unread: current.unread - row.unread,
         }
       })
-      void client.invalidateQueries({ queryKey: listKey, exact: true }, { cancelRefetch: false })
+      // Live read events reconcile all tabs after any in-flight list request finishes.
+      if (!live) void client.invalidateQueries({ queryKey: listKey, exact: true }, { cancelRefetch: false })
     },
     onError: (_, messageId) => {
       if (requestedRead.current === messageId) requestedRead.current = 0
@@ -358,10 +372,10 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
   useEffect(() => {
     const delivered = messages.data?.items
     const through = delivered?.[delivered.length - 1]?.id ?? 0
-    if (!conversation.unread || !through || through <= requestedRead.current) return
+    if (!canAcknowledge(conversation, readingId, through, requestedRead.current)) return
     requestedRead.current = through
     markRead(through)
-  }, [conversation.unread, markRead, messages.data, messages.dataUpdatedAt])
+  }, [conversation, readingId, markRead, messages.data, messages.dataUpdatedAt])
 
   async function loadOlder() {
     if (!nextBefore || olderRequest.current) return
@@ -430,6 +444,7 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
       setText(current => current === sentText ? '' : current)
       pendingRequest.current = null
       followLatest.current = true
+      setFollowing(true)
       setSharing(false)
       setReply(null)
       setSelectedAgents([])
@@ -486,6 +501,7 @@ function ConversationPanel({ scope, userId, canReadAgents, canWriteAgents, canRe
       const target = event.target as HTMLElement
       if (target.getAttribute('data-slot') === 'scroll-area-viewport') {
         followLatest.current = target.scrollHeight - target.scrollTop - target.clientHeight < 80
+        setFollowing(followLatest.current)
         if (target.scrollTop <= 24 && !followLatest.current) void loadOlder()
       }
     }}>

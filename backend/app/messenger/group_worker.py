@@ -230,32 +230,17 @@ def announce_assignment(db, parent, child):
         bot_message(db, parent, f"@{child.agent_name} {child.instruction.strip()}")
 
 
-def stage(database, task_id, text, message_ids=(), final=True):
-    """Flush public prose only, updating the last chunk in place while it grows."""
+def stage(database, task_id, text):
+    """Commit a complete stage atomically. Intermediate model deltas stay in this worker."""
     text = text.strip()
     if not text:
-        return message_ids
-    ids = list(message_ids)
+        return
     with database.session() as db, db.begin():
         db.get(GroupTask, task_id, with_for_update=True)
         task, _ = live(db, task_id)
-        for index in range(max(0, len(ids) - 1), (len(text) + 11999) // 12000):
-            chunk = text[index*12000:(index+1)*12000]
-            if index == len(ids):
-                ids.append(bot_message(db, task, chunk, kind="answer" if final else "stream").id)
-            else:
-                row = db.get(Message, ids[index])
-                if not row or not row.sender_is_agent or row.sender_id != task.agent_id or (
-                        row.tenant_id, row.conversation_id) != (task.tenant_id, "group:" + task.group_id):
-                    raise HTTPException(409, "智能体消息已失效")
-                row.text = chunk
-                publish(db, task.tenant_id, "message" if final else "progress",
-                        conversation_id=row.conversation_id, message_id=row.id)
-        if final:
-            db.execute(update(TaskMessage).where(TaskMessage.task_id == task_id,
-                TaskMessage.message_id.in_(ids), TaskMessage.kind == "stream").values(kind="answer"))
-            task.answer = (task.answer + "\n\n" + text).strip()[:MAX_ANSWER]
-    return ids
+        for start in range(0, len(text), 12000):
+            bot_message(db, task, text[start:start + 12000], kind="answer")
+        task.answer = (task.answer + "\n\n" + text).strip()[:MAX_ANSWER]
 
 
 def persist_trace(database, task_id, trace):
@@ -484,7 +469,6 @@ async def _execute(state, task_id, planning, trace):
     worker = asyncio.current_task()
     monitor = asyncio.create_task(heartbeat(database, task_id, worker))
     pending = ""
-    message_ids, next_flush = [], 0.0
     status, error = "failed", None
     suspended = False
     trace_prefix = uuid4().hex[:8] + "-" if trace else ""
@@ -735,20 +719,17 @@ async def _execute(state, task_id, planning, trace):
                     pending += value
                     if len(pending) > MAX_ANSWER:
                         raise HTTPException(502, "答复超出长度限制")
-                    if pending.strip() and monotonic() >= next_flush:
-                        message_ids = await anyio.to_thread.run_sync(stage, database, task_id, pending, message_ids, False)
-                        next_flush = monotonic() + 0.45
                 elif kind == "trace":
                     if value.get("kind") == "tool" and value.get("status") == "running" and pending.strip():
-                        await anyio.to_thread.run_sync(stage, database, task_id, pending, message_ids)
-                        pending, message_ids, next_flush = "", [], 0.0
+                        await anyio.to_thread.run_sync(stage, database, task_id, pending)
+                        pending = ""
                     value = {**value, "id": trace_prefix + value["id"]}
                     trace[value["id"]] = value
                     await anyio.to_thread.run_sync(persist_trace, database, task_id, trace)
                 elif kind == "failure":
                     raise HTTPException(502, str(value))
         if pending.strip():
-            await anyio.to_thread.run_sync(stage, database, task_id, pending, message_ids)
+            await anyio.to_thread.run_sync(stage, database, task_id, pending)
         await anyio.to_thread.run_sync(publish_artifacts, database, store, task_id)
         status = "completed"
     except GroupAwaitReply:
