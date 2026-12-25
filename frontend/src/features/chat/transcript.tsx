@@ -275,7 +275,7 @@ function MessageFiles({ files, onPreview }: { files: ChatFile[]; onPreview: (fil
   return (
     <div className='mt-2 flex flex-wrap gap-2'>
       {files.map((file) => (
-        <Attachment key={file.id} size='sm'>
+        <Attachment key={file.id} size='sm' variant='message'>
           <AttachmentMedia><FileText /></AttachmentMedia>
           <AttachmentContent><AttachmentTitle>{file.name}</AttachmentTitle></AttachmentContent>
           <AttachmentTrigger aria-label={'预览 ' + file.name} onClick={() => onPreview(file)} />

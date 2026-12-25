@@ -19,6 +19,9 @@ const attachmentVariants = cva(
         horizontal: "min-w-40 items-center",
         vertical: "w-24 flex-col has-[[data-slot=attachment-content]]:w-30",
       },
+      variant: {
+        message: "min-w-[min(10rem,100%)] flex-nowrap focus-within:ring-inset",
+      },
     },
   }
 )
@@ -26,6 +29,7 @@ const attachmentVariants = cva(
 function Attachment({
   className,
   state = "done",
+  variant,
   size = "default",
   orientation = "horizontal",
   ...props
@@ -39,7 +43,7 @@ function Attachment({
       data-state={state}
       data-size={size}
       data-orientation={orientation}
-      className={cn(attachmentVariants({ size, orientation }), className)}
+      className={cn(attachmentVariants({ size, orientation, variant }), className)}
       {...props}
     />
   )
