@@ -4,7 +4,7 @@ from uuid import uuid4
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import BeforeValidator, ConfigDict, Field, SecretStr, ValidationInfo, field_validator, model_validator
 from sqlalchemy import JSON, Integer, String, Text, delete, func, select, update, and_, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, mapped_column
@@ -41,9 +41,21 @@ class PlatformRecord(Base):
     secret: Mapped[str | None] = mapped_column(Text)
 
 
+def _default_display_name(value, info: ValidationInfo):
+    if value is None or (isinstance(value, str) and not value.strip()):
+        # The provider or model identifier is validated before its display name.
+        return info.data.get("provider") or info.data.get("name")
+    return value
+
+
+DisplayName = Annotated[Name, BeforeValidator(_default_display_name)]
+
+
 class ModelEntry(Payload):
+    model_config = ConfigDict(validate_default=True)
+
     name: Name
-    display_name: Name
+    display_name: DisplayName = ""
     kind: Literal["llm", "embedding"]
     context_window: int | None = Field(default=None, ge=1, le=100_000_000)
     multimodal: bool = False
@@ -59,8 +71,10 @@ class ModelEntry(Payload):
 
 
 class ProviderFields(Payload):
+    model_config = ConfigDict(validate_default=True)
+
     provider: Name
-    display_name: Name
+    display_name: DisplayName = ""
     url: HttpUrl
     models: list[ModelEntry] = Field(default_factory=list, max_length=1000)
 

@@ -12,7 +12,10 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { RequiredMark } from '@/components/required-mark'
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { NumberInput } from '@/components/ui/number-input'
 import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Switch } from '@/components/ui/switch'
@@ -358,28 +361,39 @@ function ProviderEditor({ provider, close, save }: {
   return (
     <EditorDialog title={provider ? '编辑供应商' : '新增供应商'} description='配置模型供应商的服务地址和访问凭证。' close={close}
       submit={(data) => {
+        const identifier = String(data.get('provider') ?? '').trim()
+        if (!identifier) throw new Error('请填写供应商标识')
         const secret = String(data.get('api_key') ?? '')
         const url = String(data.get('url') ?? '').trim()
         if (/\/(?:chat\/completions|embeddings)\/*$/u.test(new URL(url).pathname)) {
           return Promise.reject(new Error('请填写 API 基础 URL，去掉 /chat/completions 或 /embeddings'))
         }
         return save({
-          provider: String(data.get('provider') ?? '').trim(), display_name: String(data.get('display_name') ?? '').trim(),
+          provider: identifier, display_name: String(data.get('display_name') ?? '').trim() || identifier,
           url, models: provider?.models ?? [],
           ...(clear ? { api_key: null } : secret ? { api_key: secret } : {}),
         }, provider)
       }}>
-      <div className='grid gap-1.5'><Label htmlFor={id + '-provider'}>供应商标识</Label>
-        <Input id={id + '-provider'} name='provider' defaultValue={provider?.provider} maxLength={128} required /></div>
-      <div className='grid gap-1.5'><Label htmlFor={id + '-name'}>显示名称</Label>
-        <Input id={id + '-name'} name='display_name' defaultValue={provider?.display_name} maxLength={128} required /></div>
-      <div className='grid gap-1.5'><Label htmlFor={id + '-url'}>API 基础 URL</Label>
+      <Field>
+        <FieldLabel htmlFor={id + '-provider'} className='gap-0'>供应商标识<RequiredMark /></FieldLabel>
+        <Input id={id + '-provider'} name='provider' defaultValue={provider?.provider} maxLength={128} required />
+      </Field>
+      <Field>
+        <FieldLabel htmlFor={id + '-name'}>显示名称</FieldLabel>
+        <Input id={id + '-name'} name='display_name' defaultValue={provider?.display_name}
+          maxLength={128} placeholder='留空使用供应商标识' />
+      </Field>
+      <Field>
+        <FieldLabel htmlFor={id + '-url'} className='gap-0'>API 基础 URL<RequiredMark /></FieldLabel>
         <Input id={id + '-url'} name='url' type='url' defaultValue={provider?.url} placeholder='https://api.example.com/v1'
           aria-describedby={id + '-url-help'} required />
-        <p id={id + '-url-help'} className='text-xs text-muted-foreground'>填写供应商给出的基础地址，例如 /v1，省略 /chat/completions。</p></div>
-      <div className='grid gap-1.5'><Label htmlFor={id + '-key'}>API Key</Label>
+        <FieldDescription id={id + '-url-help'}>填写供应商给出的基础地址，例如 /v1，省略 /chat/completions。</FieldDescription>
+      </Field>
+      <Field>
+        <FieldLabel htmlFor={id + '-key'}>API Key</FieldLabel>
         <Input id={id + '-key'} name='api_key' type='password' autoComplete='new-password' maxLength={4096}
-          disabled={clear} placeholder={provider?.api_key_configured ? '已配置，留空保留' : undefined} /></div>
+          disabled={clear} placeholder={provider?.api_key_configured ? '已配置，留空保留' : undefined} />
+      </Field>
       {provider?.api_key_configured && <Label className='flex items-center gap-2'><Switch checked={clear} onCheckedChange={setClear} />清除已有密钥</Label>}
     </EditorDialog>
   )
@@ -402,18 +416,29 @@ function ModelEditor({ editor, close, save }: {
         await platformRequest(path + '/' + editor.provider.id + '/models/test', 'POST', { name, kind })
       }}
       submit={(data) => {
+        const name = String(data.get('name') ?? '').trim()
+        if (!name) throw new Error('请填写模型标识')
         const context = String(data.get('context') ?? '')
         return save({
-          name: String(data.get('name') ?? '').trim(), display_name: String(data.get('display_name') ?? '').trim(),
+          name, display_name: String(data.get('display_name') ?? '').trim() || name,
           kind, context_window: context ? Number(context) : null, multimodal, enabled_by_default: enabled,
         }, editor.provider, editor.index)
       }}>
-      <div className='grid gap-1.5'><Label htmlFor={id + '-name'}>模型标识</Label>
-        <Input id={id + '-name'} name='name' defaultValue={existing?.name} maxLength={128} required /></div>
-      <div className='grid gap-1.5'><Label htmlFor={id + '-display'}>显示名称</Label>
-        <Input id={id + '-display'} name='display_name' defaultValue={existing?.display_name} maxLength={128} required /></div>
-      <div className='grid gap-1.5'><Label htmlFor={id + '-context'}>上下文窗口</Label>
-        <Input id={id + '-context'} name='context' type='number' min={1} max={100000000} defaultValue={existing?.context_window ?? undefined} /></div>
+      <Field>
+        <FieldLabel htmlFor={id + '-name'} className='gap-0'>模型标识<RequiredMark /></FieldLabel>
+        <Input id={id + '-name'} name='name' defaultValue={existing?.name} maxLength={128} required />
+      </Field>
+      <Field>
+        <FieldLabel htmlFor={id + '-display'}>显示名称</FieldLabel>
+        <Input id={id + '-display'} name='display_name' defaultValue={existing?.display_name}
+          maxLength={128} placeholder='留空使用模型标识' />
+      </Field>
+      <Field>
+        <FieldLabel htmlFor={id + '-context'}>上下文窗口</FieldLabel>
+        <NumberInput id={id + '-context'} name='context' min={1} max={100_000_000}
+          step={1} smallStep={1} snapOnStep format={{ maximumFractionDigits: 0 }}
+          defaultValue={existing?.context_window ?? undefined} />
+      </Field>
       <div className='flex flex-wrap gap-4'>
         <Label className='flex items-center gap-2'><Switch checked={multimodal} onCheckedChange={setMultimodal} />多模态</Label>
         <Label className='flex items-center gap-2'><Switch checked={enabled} onCheckedChange={setEnabled} />默认启用</Label>

@@ -87,6 +87,35 @@ def test_provider_list_redacts_api_key_and_is_tenant_scoped(tmp_path):
     finally:
         engine.dispose()
 
+def test_provider_and_model_display_names_are_saved_from_identifiers(tmp_path):
+    app, _, engine = make_client(tmp_path)
+    path = "/api/v1/platform/providers"
+    model = {"name": "  model-a  ", "kind": "llm", "context_window": 128000}
+    payload = {"provider": "  gateway  ", "url": "https://models.example/v1", "models": [model]}
+    try:
+        with TestClient(app) as api:
+            for invalid in ({**payload, "provider": "  "}, {**payload, "models": [{**model, "name": ""}]}):
+                assert api.post(path, json=invalid).status_code == 422
+            response = api.post(path, json=payload)
+            assert response.status_code == 201, response.text
+            created = response.json()
+            assert created["display_name"] == "gateway"
+            assert created["models"][0]["display_name"] == "model-a"
+            assert created["models"][0]["context_window"] == 128000
+            update = {**payload, "version": created["version"], "provider": "updated", "display_name": "",
+                      "models": [{**model, "name": "model-b", "display_name": "   ", "context_window": None},
+                                 {"name": "model-c", "kind": "llm", "display_name": "自定义名称"}]}
+            saved = api.put(f"{path}/{created['id']}", json=update)
+            assert saved.status_code == 200, saved.text
+            with app.state.db.session() as db:
+                data = db.get(PlatformRecord, ("tenant-a", "provider", created["id"])).data
+                assert data["display_name"] == "updated"
+                assert [item["display_name"] for item in data["models"]] == ["model-b", "自定义名称"]
+                assert data["models"][0]["context_window"] is None
+    finally:
+        engine.dispose()
+
+
 def test_provider_discovery_never_follows_redirect(tmp_path):
     app, requests, engine = make_client(tmp_path)
     try:
