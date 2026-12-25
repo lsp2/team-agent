@@ -55,7 +55,12 @@ def submit_group_experience(db, actor, task, agent, content):
 
 
 def queue_group_learning(db, task, agent):
-    if not agent_memory_source_enabled(db, agent, group_memory_source(task)):
+    # Explicit requests need a fallback only when the tool did not save or reuse a rule.
+    # Ordinary collaborative tasks can still yield additional, independent lessons.
+    if (task.run_input or {}).get("explicit_memory_submitted"):
+        return
+    source = group_memory_source(task)
+    if not agent_memory_source_enabled(db, agent, source):
         return
     request_key = "group-learning:" + task.id
     if db.scalar(select(LearningJob.id).where(LearningJob.tenant_id == task.tenant_id,
@@ -63,7 +68,7 @@ def queue_group_learning(db, task, agent):
         return
     db.add(LearningJob(id=uuid4().hex, tenant_id=task.tenant_id, owner_id=task.initiator,
         agent_id=agent.id, request_key=request_key,
-        source={"kind": "group_feedback", "name": "群任务反馈", "memory_source": group_memory_source(task), "group_id": task.group_id, "task_id": task.id}))
+        source={"kind": "group_feedback", "name": "群任务反馈", "memory_source": source, "group_id": task.group_id, "task_id": task.id}))
 
 
 def group_material(db, actor, source, *, include_text=False):

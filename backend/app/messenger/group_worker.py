@@ -658,11 +658,17 @@ async def _execute(state, task_id, planning, trace):
                 suspended = True
                 raise GroupAwaitReply()
             if tool_.definition["function"]["name"] == "submit_group_experience":
-                def remember(db, scope, task, agent):
-                    actor = principal_for_account(db, task.tenant_id, task.initiator)
-                    row = submit_group_experience(db, actor, task, agent, args)
-                    return {"id": row.id, "status": row.status}
-                return await guarded(with_group_file, remember)
+                def remember():
+                    with database.session() as db, db.begin():
+                        # Serialize the submission with finish() and persist its outcome across resumes.
+                        db.get(GroupTask, task_id, with_for_update=True)
+                        task, agent = live(db, task_id)
+                        actor = principal_for_account(db, task.tenant_id, task.initiator)
+                        row = submit_group_experience(db, actor, task, agent, args)
+                        if group_memory_source(task) == "explicit":
+                            task.run_input = {**(task.run_input or {}), "explicit_memory_submitted": True}
+                        return {"id": row.id, "status": row.status}
+                return await guarded(remember)
             def create_skill(db, scope, task, agent):
                 if "skills.manage" not in agent.capabilities.get("tools", []):
                     raise HTTPException(403, "技能管理已停用")

@@ -589,6 +589,60 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
     engine.dispose()
 
 
+def test_explicit_group_memory_only_uses_background_learning_as_fallback(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'group-memory.db'}")
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(engine, expire_on_commit=False)
+    state = SimpleNamespace(db=SimpleNamespace(available=True, session=sessions), store=None)
+    with sessions.begin() as db:
+        create_tenant(db, "workspace", "Workspace")
+        group = db.scalar(select(Department).where(Department.tenant_id == "workspace"))
+        user = create_user(db, "workspace", "admin", "Admin", "password123", "admin", group.id)
+        group.manager_user_id = user.id
+        sync_memberships(db, "workspace")
+        agent = AgentRecord(id=uuid4().hex, tenant_id="workspace", owner_id=group.id, visibility="group",
+            name="协调者", description="", runtime="agent", tags=[], status="published",
+            model={"long_term_memory": True}, capabilities={}, profiles={})
+        db.add(agent)
+
+    monkeypatch.setattr(group_worker, "resolve_agent_model_for_state", lambda *_: (SimpleNamespace(), "fake"))
+
+    def run_request(proposal):
+        async def run_model(*args, **kwargs):
+            if proposal is not None:
+                tool = kwargs["mcp_tools"]["submit_group_experience"]
+                result = await kwargs["invoke_mcp"](tool, proposal)
+                assert ("error" in result) == (not proposal)
+            yield "delta", "已处理"
+
+        monkeypatch.setattr(group_worker, "run_agent", run_model)
+        task_id = uuid4().hex
+        with sessions.begin() as db:
+            instruction = "记住，子智能体已经在群里回复时，不要重复转述。"
+            msg = Message(tenant_id="workspace", conversation_id="group:" + group.id, sender_id=user.id,
+                sender_name="Admin", client_id=str(uuid4()), text=instruction)
+            db.add(msg)
+            db.flush()
+            db.add(GroupTask(id=task_id, root_id=task_id, tenant_id="workspace", group_id=group.id,
+                agent_id=agent.id, agent_name=agent.name, initiator=user.id, initiator_name="Admin",
+                message_id=msg.id, instruction=instruction))
+        assert group_worker.claim(state.db)[0] == task_id
+        asyncio.run(group_worker.execute(state, task_id))
+        with sessions() as db:
+            task = db.get(GroupTask, task_id)
+            assert task.status == "completed", task.error
+            return db.scalar(select(LearningJob).where(LearningJob.source["task_id"].as_string() == task_id))
+
+    rule = {"title": "避免重复回复", "trigger": "子智能体已回复", "guidance": "不要再次转述"}
+    assert run_request(rule) is None
+    assert run_request(rule) is None  # Reusing an existing candidate also satisfies the request.
+    with sessions() as db:
+        pending = db.scalars(select(Experience).where(Experience.scope == "group")).all()
+        assert len(pending) == 1 and pending[0].status == "pending"
+    assert run_request({}).status == "queued"
+    assert run_request(None).status == "queued"
+
+
 def test_provider_group_references_follow_membership(tmp_path):
     from app.messenger.models import DepartmentGuest
 
