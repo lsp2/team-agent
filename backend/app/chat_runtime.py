@@ -416,7 +416,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                     office_tools=(), read_office=None, write_office=None, save_file=None, knowledge=None, browser=None,
                     mcp_tools=None, invoke_mcp=None, automation=None, personal_files=None, remember_rule=None, browser_tool=BROWSER_TOOL,
                     get_supplements=None, skill_operation=None, run_skill_enabled=False, group_files=False, file_tools=None,
-                    on_file_result=None):
+                    on_file_result=None, trace_previews=None):
     tools = []
     file_aliases = {name.replace("personal", "group"): name for name in PERSONAL_FILE_TITLES} if group_files else {}
     usage_meter = getattr(service, 'usage_meter', None)
@@ -508,7 +508,7 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
     display_remaining = MAX_REASONING_DISPLAY
     excerpts_remaining = MAX_REASONING_EXCERPTS
     save_argument_budget = 256 * 1024
-    previews = TracePreview()
+    previews = trace_previews or TracePreview()
     seen_results = set()
     last_progress_step = 0
     completed_tools = dict()
@@ -856,6 +856,9 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                                 "output": {"status_code": exc.status_code}}
                 raise
             error = result.get("error")
+            script = name == RUN_SKILL_NAME
+            if script and result.get("exit_code") and not error:
+                error = f"脚本退出码 {result['exit_code']}"
             detail = error or ("临时文件验证通过" if result.get("validated") and not result.get("saved") else result.get("selection") or result.get("name"))
             if detail is None:
                 for key, label in (("skills", "项技能"), ("attachments", "个附件"),
@@ -869,7 +872,8 @@ async def run_agent(service, model, messages, attachments, tools_enabled, max_st
                 detail = redact_text(detail)[:1200]
             if name in names and (not group_files or name in OFFICE_INPUTS or name in OFFICE_WRITE_INPUTS):
                 visible = browser_preview(result) if name == BROWSER_TOOL_NAME else result
-                trace["output"] = previews.preview({key: value for key, value in visible.items() if key != "error"})
+                output = {key: value for key, value in visible.items() if key != "error"}
+                trace["output"] = previews.terminal(output) if script else previews.preview(output)
             yield "trace", {**trace, "status": "failed" if error else "completed",
                             "detail": detail, "duration_ms": round((monotonic() - started_at) * 1000)}
             if on_file_result and name in names and (name in OFFICE_WRITE_INPUTS or name == SAVE_FILE_NAME):

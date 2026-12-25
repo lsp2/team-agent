@@ -31,6 +31,7 @@ from .custom_connectors import CustomTool, call_tool as call_custom_tool, config
 from .data_extension.jobs import DataTool, PrivateDataCatalog, call_data_tool, configured_data_tools
 from .chat_attachments import AttachmentContent, MAX_ATTACHMENT_TEXT, MAX_IMAGE_BYTES, attachment_text, open_attachment, prepare_attachment
 from .chat_files import SAVE_FILE_TOOLSET, publish_session_file, replace_current_session_file, save_session_file, saved_file_view, validated_file_view
+from .tool_trace import TracePreview, redact_text
 from .chat_runtime import MAX_ANSWER, MAX_HISTORY, RUN_BUDGETS, RunDifficulty, initial_rounds, run_agent, system_prompt
 from .chat_tool_markup import BLOCKED_TOOL_NOTE, strip_tool_markup
 from .db import Base
@@ -842,11 +843,17 @@ async def library_context(database, digest, session_id, libraries, question, fee
     blocks = []
     for index, library in enumerate(libraries):
         item = {"id": f"library-{index}", "kind": "tool", "title": "检索引用的知识库", "name": library["name"]}
+        item["input"] = feed.previews.preview({"library": library["name"], "question": question})
         feed.publish("trace", step={**item, "status": "running"})
         try:
             result = await anyio.to_thread.run_sync(lambda: live_knowledge(
                 database, digest, session_id, (library["id"],), library_id=library["id"], question=question,
             ))
+            item["output"] = feed.previews.preview({
+                "partial": result.get("partial", False),
+                "items": [{"document_name": hit.get("document_name"), "excerpt": (hit.get("text") or "")[:280]}
+                          for hit in result["items"]],
+            })
             excerpts = []
             for hit in result["items"]:
                 if isinstance(hit.get("text"), str):
@@ -1327,6 +1334,7 @@ class TurnFeed:
         self.pieces = []
         self.answer_offset = 0
         self.trace = {}
+        self.previews = TracePreview()
         self.context_usage = None
         self.revision = 0
         self.pending = deque()
@@ -1593,6 +1601,9 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
             if rule is not None:
                 trace = {"id": "memory-request", "kind": "tool", "title": "提交个人经验", "name": "submit_memory_rule"}
                 result = await remember_rule(rule)
+                trace["input"] = feed.previews.preview(rule.model_dump())
+                if not memory_error:
+                    trace["output"] = feed.previews.preview(result)
                 feed.publish("trace", step={**trace, "status": "failed" if memory_error else "completed",
                                             "detail": memory_error or "已记录到进化中心 · " + result["name"]})
                 if memory_error:
@@ -1770,6 +1781,7 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
             text_budget, image_budget = MAX_ATTACHMENT_TEXT * 2, MAX_IMAGE_BYTES * 2
             for index, file in enumerate(files):
                 item = {"id": f"attachment-{index}", "kind": "tool", "title": "准备附件", "name": file["name"]}
+                item["input"] = feed.previews.preview({"name": file["name"], "id": file["id"]})
                 feed.publish("trace", step={**item, "status": "running"})
                 if file["id"] in office_files:
                     tool, _, _ = OFFICE_FORMATS[PurePath(file["name"]).suffix.lower()]
@@ -1810,7 +1822,10 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
                 image_budget -= attachment.image_bytes
                 feed.publish("trace", step={
                     **item, "status": "completed" if attachment.text or attachment.image else "failed",
-                    "detail": attachment.detail,
+                    "detail": redact_text(attachment.detail),
+                    "output": feed.previews.preview({"characters": len(attachment.text),
+                        "image_bytes": attachment.image_bytes, "truncated": attachment.truncated,
+                        **({"excerpt": attachment.text[:600]} if attachment.text else {})}),
                 })
             source = attachment_text(payload.text, history_attachments)
             send_text = attachment_text(
@@ -1843,6 +1858,7 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
                     feed.publish("trace", step={
                         "id": connector.key, "kind": "tool", "title": "发现 MCP 工具", "name": connector.name,
                         "status": "completed" if listing else "failed",
+                        "output": feed.previews.preview({"tools": list(listing)}),
                         "detail": f"发现 {len(listing)} 项已授权工具" if listing else "暂未发现已授权的工具",
                     })
             async def supplements(cursor, seal):
@@ -1850,7 +1866,7 @@ async def generate_turn(database, store, payload, reservation, feed, *, managed_
 
             size = 0
             async with aclosing(run_agent(
-                service, model, messages, history_attachments, tools_enabled, payload.max_steps,
+                service, model, messages, history_attachments, tools_enabled, payload.max_steps, trace_previews=feed.previews,
                 difficulty=payload.difficulty, remaining=lambda: deadline.when() - asyncio.get_running_loop().time(),
                 track_context=True, get_supplements=supplements,
                 session_files=session_files, skill_names=skill_names, ask_user=ask_user,

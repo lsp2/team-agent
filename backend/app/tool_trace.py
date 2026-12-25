@@ -21,11 +21,28 @@ def diagnostic(value):
     return " ".join(text.split())[:360]
 
 
+def _clean_args(args, depth):
+    # Protect both --key=value and the separate --key value form in script arguments.
+    result, hide = [], False
+    for arg in args:
+        flag = arg.partition("=")[0] if isinstance(arg, str) else ""
+        sensitive = flag.startswith("-") and _SECRET.search(flag)
+        if hide:
+            result.append(_MASK)
+        elif sensitive and "=" in arg:
+            result.append(flag + "=" + _MASK)
+        else:
+            result.append(_clean(arg, depth + 1))
+        hide = bool(sensitive and "=" not in arg)
+    return result
+
+
 def _clean(value, depth=0):
     if depth >= 10:
         return "[层级已截断]"
     if isinstance(value, dict):
         return {redact_text(k): _MASK if _SECRET.search(str(k)) or k in ("stdin", "headers", "copied")
+                else _clean_args(v, depth) if k == "args" and isinstance(v, list)
                 else _clean(v, depth + 1) for k, v in value.items()}
     if isinstance(value, list):
         return [_clean(item, depth + 1) for item in value]
@@ -43,6 +60,31 @@ def _clean(value, depth=0):
 class TracePreview:
     def __init__(self):
         self.remaining = 64 * 1024
+
+    def terminal(self, result):
+        """Keep both streams and the exit code even when stdout alone fills the budget."""
+        view = dict(result)
+        for key in ("stdout", "stderr"):
+            value = view.get(key)
+            if not isinstance(value, str):
+                continue
+            # Sanitize first, so a cut cannot separate a credential from its key.
+            cleaned = _clean(value)
+            if not isinstance(cleaned, str):
+                cleaned = json.dumps(cleaned, ensure_ascii=False)
+            # Escaped line breaks, quotes and control characters consume preview space too.
+            budget = max(0, (min(self.remaining, 4096) - 160) // 2)
+            if len(json.dumps(cleaned, ensure_ascii=False)) > budget:
+                half = min(len(cleaned) // 2, budget // 2)
+                while half:
+                    excerpt = cleaned[:half] + "\n…\n" + cleaned[-half:]
+                    if len(json.dumps(excerpt, ensure_ascii=False)) <= budget:
+                        break
+                    half = half * 3 // 4
+                cleaned = excerpt if half else ""
+                view["truncated"] = True
+            view[key] = cleaned
+        return self.preview(view)
 
     def preview(self, raw):
         if self.remaining <= 0:

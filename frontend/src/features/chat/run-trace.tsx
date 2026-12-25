@@ -1,11 +1,12 @@
 import { Brain, ListTodo, LoaderCircle } from 'lucide-react'
-import { lazy, Suspense, useState } from 'react'
+import { useState } from 'react'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import {
   Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger,
   TraceDescription, TraceIcon, TraceLine, TraceTitle,
 } from '@/components/ui/trace'
 import { type RunStep } from './api'
+import { ToolStep } from './tool-step'
 
 function ReasoningStep({ step }: { step: RunStep }) {
   const [open, setOpen] = useState<boolean>()
@@ -34,8 +35,6 @@ function ReasoningStep({ step }: { step: RunStep }) {
   )
 }
 
-const ToolStep = lazy(() => import('./tool-step').then((module) => ({ default: module.ToolStep })))
-
 export function RunTrace({ steps }: { steps: RunStep[] }) {
   if (!steps.length) return null
   const groups: RunStep[][] = []
@@ -50,7 +49,7 @@ export function RunTrace({ steps }: { steps: RunStep[] }) {
       {groups.map((group) => {
         const first = group[0]
         if (first.kind === 'reasoning') return <ReasoningStep key={first.id} step={first} />
-        if (group.length === 1) return <Suspense key={first.id} fallback={null}><ToolStep step={first} /></Suspense>
+        if (group.length === 1) return <ToolStep key={first.id} step={first} />
         const finished = group.filter((step) => step.status !== 'pending' && step.status !== 'running').length
         return (
           <TraceCollapsible key={first.id} defaultOpen>
@@ -62,7 +61,7 @@ export function RunTrace({ steps }: { steps: RunStep[] }) {
               </TraceLine>
             </TraceCollapsibleTrigger>
             <TraceCollapsibleContent>
-              <Trace>{group.map((step) => <Suspense key={step.id} fallback={null}><ToolStep step={step} /></Suspense>)}</Trace>
+              <Trace>{group.map((step) => <ToolStep key={step.id} step={step} />)}</Trace>
             </TraceCollapsibleContent>
           </TraceCollapsible>
         )

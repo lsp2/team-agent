@@ -155,3 +155,31 @@ def test_previews_are_bounded_and_browser_snapshot_is_not_retained():
         "id": 8, "title": "首页", "path": "/private", "text": "private", "targets": [{"label": "private"}]}})
     assert result["page"]["target_count"] == 1 and result["outcome"] == "changed"
     assert "private" not in json.dumps(result)
+
+
+def test_script_failure_keeps_exit_and_stderr_and_redacts_args(monkeypatch):
+    args = {"path": "scripts/demo.py", "skill_id": "demo", "args": ["--token", "private-abc"], "stdin": "private-text"}
+    result = {"exit_code": 1, "stdout": "a" * 12000, "stderr": "ValueError: invalid", "truncated": False}
+
+    async def model(_, __, messages, options):
+        if messages[-1]["role"] == "tool":
+            assert json.loads(messages[-1]["content"]) == result
+            yield {"content": "failed"}, "stop"
+        else:
+            yield call("run_skill_script", args), "tool_calls"
+
+    async def skill(name, inputs):
+        assert inputs.args == args["args"]
+        return result
+
+    async def run():
+        return [v async for k, v in chat_runtime.run_agent(None, "test", [{"role": "user", "content": "run"}],
+                [], False, skill_operation=skill, run_skill_enabled=True) if k == "trace"]
+
+    monkeypatch.setattr(chat_runtime, "model_deltas", model)
+    trace = asyncio.run(run())
+    assert trace[-1]["status"] == "failed"
+    assert "private" not in json.dumps(trace)
+    assert trace[-1]["output"]["exit_code"] == 1
+    assert trace[-1]["output"]["stderr"] == "ValueError: invalid"
+    assert trace[-1]["output"]["truncated"]
