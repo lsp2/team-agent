@@ -434,7 +434,6 @@ function AgentTaskQueue({ groupId, agents, selected, choose }: {
             {running.map(task => <TaskRow key={task.id} task={task} selected={selected === task.id} choose={choose} />)}
             {waiting.length > 0 && <div className='px-2 text-xs font-medium text-muted-foreground'>待执行及等待</div>}
             {waiting.map(task => <TaskRow key={task.id} task={task} selected={selected === task.id} choose={choose} />)}
-            {!agent.tasks.length && !showFinished && <TaskQueueEmpty label='暂无任务' />}
             <div className='flex items-center gap-2 px-2 py-2'>
               <Switch id={switchId} checked={showFinished} onCheckedChange={checked => toggleHistory(agent.id, checked)} />
               <Label htmlFor={switchId}>显示已结束任务</Label>
