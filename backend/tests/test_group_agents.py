@@ -32,7 +32,7 @@ from app.identity.http import principal_for_account
 from app.personal_files.entries import Entry, create_entry
 from app.uploads.service import Upload, UPLOAD_TTL
 from app.messenger.group_agents import group_scope
-from app.platform_domain import PlatformRecord
+from app.platform_domain import PlatformRecord, router as platform_routes
 from app.skills_domain.models import SkillRecord, SkillFile
 
 
@@ -126,7 +126,11 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
         assert available["items"][0]["status"] == "published"
         assert available["items"][0]["creator"] is None and "owner_id" not in available["items"][0]
         assert api.get(base + "/skills/" + skill_id + "/agents?hub=true", headers=member_headers).status_code == 403
+        assert available["items"][0]["group_name"] == root.name
         assert api.get(base + "/skills/" + skill_id + "/agents?hub=true").json()["total"] == 0
+        assert api.get(base + "/skills?hub=true&limit=12").json()["items"][0]["bound_agents"] == 0
+        assert api.get("/api/v1/skills/" + skill_id + "/agents").json()["total"] == 0
+        assert api.get("/api/v1/skills?library=hub").json()["items"][0]["bound_agents"] == 0
         assert api.get(base + "/skills/" + skill_id + "/agents").status_code == 404
         initial = api.get(base + "/agents/" + lead).json()
         assert initial["tags"] == ["协调"]
@@ -464,6 +468,61 @@ def test_group_agent_queue_collaboration_and_resources(tmp_path, monkeypatch):
             with pytest.raises(HTTPException, match="当前记忆来源"):
                 submit_group_experience(db, member_actor, group_task, lead_agent, {
                     "title": "停用测试", "trigger": "测试", "guidance": "不应写入"})
+        with sessions.begin() as db:
+            db.get(SkillRecord, skill_id).content = "updated in SkillHub"
+            db.get(SkillFile, (skill_id, "scripts/test.py")).data = b"print(2)"
+        assert api.get(base + "/skills/" + copied).json()["content"] == "skill"
+        assert api.delete("/api/v1/skills/" + skill_id).status_code == 204
+        assert api.get(base + "/skills/" + copied).json()["content"] == "skill"
+        with sessions() as db:
+            assert db.get(SkillFile, (copied, "scripts/test.py")).data == b"print(1)"
         assert api.delete(base + "/skills/" + copied).status_code == 204
         assert api.get(base + "/skills").json()["items"] == []
+    engine.dispose()
+
+
+def test_provider_group_references_follow_membership(tmp_path):
+    from app.messenger.models import DepartmentGuest
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'references.db'}")
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(engine, expire_on_commit=False)
+    app = FastAPI()
+    app.state.db = SimpleNamespace(available=True, session=sessions)
+    app.include_router(platform_routes, prefix="/api/v1")
+    with sessions.begin() as db:
+        create_tenant(db, "t", "Test")
+        root = db.scalar(select(Department).where(Department.tenant_id == "t"))
+        member = create_user(db, "t", "member", "Member", "password123", "owner", root.id)
+        db.add(Department(id="guest", tenant_id="t", name="研发部", code="dev", parent_id=root.id))
+        db.add(PlatformRecord(tenant_id="t", kind="provider", id="model", data={
+            "provider": "compatible", "display_name": "Provider", "url": "https://example.com", "changes": [],
+        }))
+        for key, owner, visibility, status in [
+            ("direct", member.id, "private", "published"), ("bot", "guest", "group", "published"),
+            ("inactive", "guest", "group", "draft"),
+        ]:
+            db.add(AgentRecord(id=key, tenant_id="t", owner_id=owner, name="Same", visibility=visibility,
+                               description="", status=status, runtime="agent", tags=[], capabilities={},
+                               model={"provider_id": "model"}, profiles={}))
+    app.dependency_overrides[get_principal] = lambda: Principal(
+        tenant_id="t", user_id=member.id, role="owner", display_name="Member", session_id="fixture",
+        permissions=frozenset({"agents.read", "platform.read"}))
+    with TestClient(app) as api:
+        def check(visible):
+            expected = {"direct", "bot"} if visible else {"direct"}
+            providers = api.get("/api/v1/platform/providers").json()["items"][0]["agents"]
+            assert {item["id"] for item in providers} == expected
+            if visible:
+                bot = next(item for item in providers if item["id"] == "bot")
+                assert bot["group_name"] == "研发部" and bot["creator"] is None
+        check(False)
+        with sessions.begin() as db:
+            db.add(DepartmentGuest(tenant_id="t", department_id="guest", user_id=member.id))
+            sync_memberships(db, "t", [member.id])
+        check(True)
+        with sessions.begin() as db:
+            db.delete(db.get(DepartmentGuest, ("guest", member.id)))
+            sync_memberships(db, "t", [member.id])
+        check(False)
     engine.dispose()

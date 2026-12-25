@@ -23,6 +23,7 @@ type SkillCardProps = {
   onAdd: () => void
   onShare?: (button: HTMLButtonElement) => void
   addLabel?: string
+  skillHubLabel?: string
   usageLabel?: string
   downloadUrl?: string
   loadAgents?: LoadSkillAgents
@@ -31,7 +32,8 @@ type SkillCardProps = {
 }
 
 export function SkillCard({ queryPrefix, skill, hub, showAdded, busy, canAdd, canShare, canDelete,
-  onAdd, onShare, onRemove, addLabel = '添加到个人库', usageLabel = '绑定智能体', downloadUrl = '/api/v1/skills/' + encodeURIComponent(skill.id) + '/download', loadDetail, loadAgents }: SkillCardProps) {
+  onAdd, onShare, onRemove, addLabel = '添加到个人库', skillHubLabel = '来自 SkillHub',
+  usageLabel = '绑定智能体', downloadUrl = '/api/v1/skills/' + encodeURIComponent(skill.id) + '/download', loadDetail, loadAgents }: SkillCardProps) {
   const [open, setOpen] = useState(false)
   const [initialTab, setInitialTab] = useState<'body' | 'agents'>('body')
   const usageRef = useRef<HTMLButtonElement>(null)
@@ -60,7 +62,7 @@ export function SkillCard({ queryPrefix, skill, hub, showAdded, busy, canAdd, ca
           {((!hub && (skill.is_builtin || skill.from_skillhub || skill.from_share)) || (showAdded && skill.is_added)) && (
             <div className='flex min-w-0 items-center gap-1.5'>
               {!hub && skill.is_builtin && <Badge variant='secondary'>内置</Badge>}
-              {!hub && skill.from_skillhub && <Badge variant='secondary'>来自 SkillHub</Badge>}
+              {!hub && skill.from_skillhub && <Badge variant='secondary'>{skillHubLabel}</Badge>}
               {!hub && skill.from_share && <Badge variant='secondary'>来自分享</Badge>}
               {showAdded && skill.is_added && <Badge variant='secondary'>已在库中</Badge>}
             </div>

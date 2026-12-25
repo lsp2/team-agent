@@ -39,6 +39,7 @@ export type AgentSummary = Omit<AgentFields, 'status'> & {
 
 export type AgentReference = Pick<AgentSummary, 'id' | 'name' | 'creator' | 'creator_username'> & {
   visibility: Visibility | 'group'
+  group_name?: string | null
   status?: AgentSummary['status']
 }
 

@@ -40,8 +40,9 @@ export function AgentReferenceItem({ agent, compact = false, notice, actions }: 
           {draft && <Badge variant='outline'>草稿</Badge>}
           {showStatus && <StatusBadge tone={publicationTones[status]}>{publicationLabels[status]}</StatusBadge>}
           {notice}
-          {(scope !== 'group' || agent.creator || agent.creator_username) &&
-            <ResourceCreator user={agent.creator} username={agent.creator_username} />}
+          {scope === 'group'
+            ? agent.group_name && <span className='min-w-0 truncate text-sm' title={agent.group_name}>{agent.group_name}</span>
+            : <ResourceCreator user={agent.creator} username={agent.creator_username} />}
         </div>
       </ItemContent>
       {actions && <ItemActions>{actions}</ItemActions>}

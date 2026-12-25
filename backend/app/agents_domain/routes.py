@@ -7,6 +7,8 @@ from sqlalchemy import String, cast, and_, or_, select
 
 from app.identity import Principal, require
 from app.identity.audit import record
+from app.identity.models import Department
+from app.messenger.models import GroupMembership
 from app.pagination import Page
 from app.identity.creator_names import UserIdentity, identities_by_id, identity_from_principal
 from app.knowledge.agent_bindings import prune_knowledge_bindings, selectable_libraries
@@ -89,11 +91,24 @@ def _published_template(row):
     return row.visibility == "template" and row.status not in ("pending", "rejected")
 
 
+def visible_group_agent(principal: Principal):
+    """Group references are limited to current memberships, including temporary guests."""
+    memberships = select(GroupMembership.department_id).where(
+        GroupMembership.tenant_id == principal.tenant_id, GroupMembership.user_id == principal.user_id,
+    )
+    return and_(AgentRecord.tenant_id == principal.tenant_id, AgentRecord.visibility == "group",
+                AgentRecord.status == "published", AgentRecord.owner_id.in_(memberships))
+
+
 def agent_references(session, principal, agents, *, include_provider_fields=False):
     """Return display fields for already authorized agents, resolving creators in one batch."""
     creators = identities_by_id(session, principal.tenant_id, (
         agent.owner_id for agent in agents if agent.visibility != "group"
     ))
+    group_ids = {agent.owner_id for agent in agents if agent.visibility == "group"}
+    groups = dict(session.execute(select(Department.id, Department.name).where(
+        Department.tenant_id == principal.tenant_id, Department.id.in_(group_ids),
+    )).all()) if group_ids else {}
     items = []
     for agent in agents:
         # A group agent's owner is a department, never a user.
@@ -108,6 +123,8 @@ def agent_references(session, principal, agents, *, include_provider_fields=Fals
             "status": None if agent.visibility == "private_template" or _published_template(agent) else agent.status,
             "creator": creator, "creator_username": (creator.username or None) if creator else None,
         }
+        if agent.visibility == "group":
+            item["group_name"] = groups.get(agent.owner_id)
         if include_provider_fields:
             item.update(runtime=agent.runtime, tags=agent.tags)
         items.append(item)

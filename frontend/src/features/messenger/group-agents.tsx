@@ -1,5 +1,5 @@
 import { Fragment, lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { Bot, Ellipsis, Folder, FolderPlus, Inbox, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { TableLoadingRow } from '@/components/table-loading-row'
@@ -71,6 +71,12 @@ async function request<T>(id: string, suffix: string, method = 'GET', body?: unk
   }
   return response.status === 204 ? undefined as T : response.json()
 }
+function refreshGroupAgents(client: QueryClient) {
+  for (const key of ['messenger-group', 'platform-providers']) {
+    void client.invalidateQueries({queryKey: [key]})
+  }
+}
+
 export function useGroupAgents(id: string, enabled = true) {
   return useQuery({queryKey: ['messenger-group', id, 'agents'], queryFn: () => request<{items: GroupAgent[]; can_manage: boolean}>(id, '/agents'), enabled, staleTime: 1000})
 }
@@ -90,7 +96,7 @@ function GroupAgentEditor({ groupId, agent, scope, tagOptions, close }: {groupId
       memory_enabled: input.model.long_term_memory, provider_id: input.model.provider_id, tools: input.capabilities.tools,
       mcp: input.capabilities.mcp, knowledge_bases: input.capabilities.knowledge_bases, version: current?.version,
     }),
-    onSuccess: () => { void client.invalidateQueries({queryKey: ['messenger-group']}); toast.success('已保存'); close() },
+    onSuccess: () => { refreshGroupAgents(client); toast.success('已保存'); close() },
   })
   async function reload() {
     mutation.reset()
@@ -203,14 +209,14 @@ export function GroupAgentsSection({scope}: {scope: string}) {
     mutationFn: ({groupId, agentId, targetGroupId}: {groupId: string; agentId: string; targetGroupId: string}) =>
       request<{agent: GroupAgent; removed_knowledge: number}>(groupId, '/agents/' + agentId + '/copy', 'POST', {target_group_id: targetGroupId}),
     onSuccess: data => {
-      void client.invalidateQueries({queryKey: ['messenger-group']})
+      refreshGroupAgents(client)
       setSearch('')
       toast.success('已创建' + data.agent.name, {description: data.removed_knowledge ? '已移除 ' + data.removed_knowledge + ' 个不可用的知识库绑定' : undefined})
     },
     onError: error => toast.error(error.message),
   })
   const deletion = useMutation({mutationFn: () => request(remove!.groupId, '/agents/' + remove!.agent.id, 'DELETE'),
-    onSuccess: () => {setRemove(null); void client.invalidateQueries({queryKey: ['messenger-group']}); toast.success('已删除')}, onError: e => toast.error(e.message)})
+    onSuccess: () => {setRemove(null); refreshGroupAgents(client); toast.success('已删除')}, onError: e => toast.error(e.message)})
   return <>
     <div className='flex items-center gap-2'><Input className='h-8 w-44' value={search} onChange={e => setSearch(e.target.value)} placeholder='搜索名称' /><TableRefresh busy={groups.isFetching} refresh={() => void groups.refetch()} /></div>
     {groups.data?.groups.map(group => {
@@ -258,7 +264,7 @@ export function GroupSkillManagement({ groupId, scope, close }: { groupId: strin
     onSuccess: (_, variables) => {
       setRemove(null)
       void client.invalidateQueries({queryKey: ['messenger-group', groupId, 'skills']})
-      toast.success(variables.method === 'POST' ? '已添加到群技能库' : '已删除技能')
+      toast.success(variables.method === 'POST' ? '已复制到群技能库' : '已删除技能')
     },
     onError: error => toast.error(error.message),
   })
@@ -271,12 +277,18 @@ export function GroupSkillManagement({ groupId, scope, close }: { groupId: strin
   return (
     <Dialog open onOpenChange={open => { if (!open) close() }}>
       <DialogContent expandable className='sm:max-w-5xl h-[75dvh] grid-rows-[auto_auto_minmax(0,1fr)_auto]'>
-        <DialogHeader><DialogTitle>群技能</DialogTitle><DialogDescription className='sr-only'>群智能体共享技能库</DialogDescription></DialogHeader>
+        <DialogHeader className='pe-14'>
+          <DialogTitle>群技能</DialogTitle>
+          <DialogDescription>
+            {hub ? '复制时会一并保存技能正文和附件。原技能更新或删除，不影响群内副本。'
+              : '本群智能体共用这些技能。来自 SkillHub 的副本独立保存，不随原技能更新或删除。'}
+          </DialogDescription>
+        </DialogHeader>
         <div className='flex flex-wrap items-center gap-2'>
           <Input className='h-8 w-64' value={search} onChange={event => setSearch(event.target.value)} placeholder='搜索技能' aria-label='搜索技能' />
           <TableRefresh busy={skills.isFetching} refresh={() => void skills.refetch()} />
           {canManage && <Button className='ml-auto' variant='outline' size='sm' onClick={() => {setHub(!hub); setSearch('')}}>
-            {hub ? '返回群技能库' : <><Plus />从 SkillHub 添加</>}
+            {hub ? '返回群技能库' : <><Plus />从 SkillHub 复制</>}
           </Button>}
         </div>
         <ScrollArea className='min-h-0' viewportClassName='p-1.5 [&>div]:!block'>
@@ -284,7 +296,7 @@ export function GroupSkillManagement({ groupId, scope, close }: { groupId: strin
           {skills.isError && <Button size='sm' variant='outline' onClick={() => void skills.refetch()}>重新加载</Button>}
           {skills.isSuccess && (rows.length ? <CardGrid label={hub ? 'SkillHub' : '群技能库'}>
             {rows.map(skill => <SkillCard key={skill.id} queryPrefix={['messenger-group', groupId, 'skills', hub, scope]} skill={skill} hub={hub} showAdded={hub}
-              busy={change.isPending} canAdd={hub && canManage && !skill.is_added} addLabel='添加到群技能库'
+              busy={change.isPending} canAdd={hub && canManage && !skill.is_added} addLabel='复制到群技能库' skillHubLabel='SkillHub 副本'
               canShare={false} canDelete={!hub && skill.can_delete && canManage}
               usageLabel={hub ? '绑定智能体' : '可用智能体'} loadDetail={loadDetail} loadAgents={loadAgents}
               downloadUrl={path(groupId) + '/skills/' + encodeURIComponent(skill.id) + '/download?' + new URLSearchParams({hub: String(hub)})}

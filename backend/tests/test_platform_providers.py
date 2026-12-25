@@ -14,6 +14,7 @@ from app.agents_domain.routes import router as agents
 from app.sharing import Approval
 from app.identity import Principal, get_principal
 from app.identity.models import Department, Role, Tenant, User
+from app.messenger.models import GroupMembership
 from app.skills_domain.models import SkillBinding, SkillRecord
 from app.model_usage import ModelUsageEvent
 from app.platform_domain import DEFAULT_SOUL, GLOBAL_SOUL_KEY, PlatformRecord, initialize_shared_soul, resolve_agent_model, router
@@ -32,6 +33,7 @@ def make_client(tmp_path):
     User.metadata.create_all(engine, tables=[Tenant.__table__, Department.__table__, Role.__table__, User.__table__])
     SkillRecord.__table__.create(engine, checkfirst=True)
     SkillBinding.__table__.create(engine, checkfirst=True)
+    GroupMembership.__table__.create(engine, checkfirst=True)
     sessions = sessionmaker(engine, expire_on_commit=False)
     @contextmanager
     def session():

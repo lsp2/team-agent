@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.agents_domain.models import AgentRecord, TEMPLATE_VISIBILITIES, now
-from app.agents_domain.routes import _db, _detail, _record, _visible, agent_references
+from app.agents_domain.routes import _db, _detail, _record, _visible, agent_references, visible_group_agent
 from app.agents_domain.schemas import Detail, HttpUrl, ModelConfig, Name, Payload, Profile, Runtime, Version, Visibility
 from app.agents_domain.secrets import seal, unseal
 from app.db import Base
@@ -112,7 +112,8 @@ class ProviderAgentReference(Payload):
     id: str
     name: str
     description: str
-    visibility: Visibility
+    visibility: Visibility | Literal["group"]
+    group_name: str | None = Field(default=None, exclude_if=lambda name: name is None)
     status: Literal["draft", "published", "pending", "rejected"] | None
     runtime: Runtime
     tags: list[str]
@@ -205,7 +206,7 @@ def _change(principal, action, previous=()):
 
 def _provider_view(row, principal, session):
     agents = session.scalars(select(AgentRecord).where(
-        *_visible(principal),
+        or_(and_(AgentRecord.visibility != "group", *_visible(principal)), visible_group_agent(principal)),
         or_(
             AgentRecord.model["provider_id"].as_string() == row.id,
             and_(
