@@ -111,7 +111,7 @@ export function AuditPage({ sessionClient }: { sessionClient: QueryClient }) {
   }
 
   return (
-    <section className='flex min-w-0 flex-col gap-4' aria-label='安全审计'>
+    <section className='flex min-w-0 flex-col gap-4' aria-label='日志审计'>
       <div className='flex flex-wrap items-center gap-2'>
         <TableFilter label='变更类型' allLabel='全部类型' options={kinds} value={kind}
           onChange={value => changeFilter(() => setKind(value))} />
@@ -123,7 +123,7 @@ export function AuditPage({ sessionClient }: { sessionClient: QueryClient }) {
 
       {failure && <Alert variant='destructive' role='alert'><AlertDescription>{failure.message}</AlertDescription></Alert>}
       {(!failure || entries.length > 0) && (
-        <Table aria-label='安全审计'>
+        <Table aria-label='日志审计'>
           <TableHeader><TableRow>
             {columns.map((column) => <TableHead key={column}>{column}</TableHead>)}
           </TableRow></TableHeader>

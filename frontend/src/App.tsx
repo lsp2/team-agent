@@ -222,7 +222,7 @@ function Workspace({ scope, session, sessionClient }: WorkspaceProps) {
     }
     if (route === 'audit') {
       return can('identity.audit') ? <AuditPage sessionClient={sessionClient} />
-        : <Alert><AlertDescription>当前角色无法查看安全审计</AlertDescription></Alert>
+        : <Alert><AlertDescription>当前角色无法查看日志审计</AlertDescription></Alert>
     }
     if (route === 'platform')
       return <PlatformSettingsPage scope={scope}

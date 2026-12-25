@@ -71,7 +71,7 @@ export const navGroups: NavGroup[] = [
       { title: '角色权限', url: '/roles', icon: ShieldCheck },
       // { title: '外部服务接入', url: '/external', icon: Network },
       { title: '审批治理', url: '/approvals', icon: ClipboardCheck },
-      { title: '安全审计', url: '/audit', icon: ScrollText },
+      { title: '日志审计', url: '/audit', icon: ScrollText },
       // { title: '链路监控', url: '/traces', icon: Activity },
       // { title: '服务账号', url: '/accounts', icon: KeyRound },
       { title: '运行时实例', url: '/runtimes', icon: Server },

@@ -12,7 +12,7 @@ const ROUTES = [
   ['collaboration', '任务看板'], ['automation', '自动化'], ['workflow', '工作流'],
   ['business', '业务中心'], ['tasks', '任务中心'], ['evolution', '进化中心'],
   ['platform', '平台配置'], ['tenants', '租户'], ['users', '用户权限'], ['roles', '角色权限'],
-  ['external', '外部服务接入'], ['approvals', '审批治理'], ['audit', '安全审计'],
+  ['external', '外部服务接入'], ['approvals', '审批治理'], ['audit', '日志审计'],
   ['traces', '链路监控'], ['accounts', '服务账号'], ['runtimes', '运行时实例'],
 ]
 
