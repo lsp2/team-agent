@@ -64,7 +64,7 @@ function EntryMenuItems({ item, writable, onEdit, onAddToKnowledge, MenuItem }: 
       {writable && <>
         <MenuItem onSelect={() => onEdit({ kind: 'rename', item })}>重命名</MenuItem>
         <MenuItem onSelect={() => onEdit({ kind: 'move', ids: [item.id] })}>移动</MenuItem>
-        <MenuItem onSelect={() => onEdit({ kind: 'delete', ids: [item.id] })} className='text-destructive'>删除</MenuItem>
+        <MenuItem onSelect={() => onEdit({ kind: 'delete', ids: [item.id] })} className='text-destructive focus:text-destructive'>删除</MenuItem>
       </>}
     </>
   )

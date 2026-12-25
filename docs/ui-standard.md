@@ -31,6 +31,7 @@
 | tailwind.config.cjs | 语义色与下表定义的拟态阴影。新增命名阴影需同时登记到 src/lib/utils.ts 的 tailwind-merge 配置 |
 | src/components/ui/button.tsx | 主按钮使用主题蓝 #345AC8，悬停略浅，outline 白底细边，ghost 默认平面。危险操作继续用 destructive。参考 shadcn Radix Nova，普通按钮按下时下移 1px 并加深底色，带 aria-haspopup 的触发器、禁用项和减少动态效果模式不位移 |
 | ui/input、textarea、input-group、select | 保持现有尺寸，文本输入和选择器白底细边，无内阴影，聚焦使用蓝边及 3px、20% 主色外环。复合输入只显示外层轮廓，错误与禁用优先 |
+| ui/dropdown-menu、ui/context-menu | 操作菜单、筛选菜单与右键菜单复用 SelectItem 的中性高亮。普通项、复选项、单选项和子菜单入口在鼠标悬停、键盘聚焦时均为 neutral-100 浅灰底和 neutral-900 深色字。子菜单展开期间保留高亮。危险操作保留 destructive 提示色，禁用项不高亮。 |
 | ui/select 的 SelectItem | 下拉选项悬停与键盘聚焦沿用 [shadcn 中性浅色主题](https://ui.shadcn.com/docs/theming)，浅灰底 neutral-100（#F5F5F5）、深色字 neutral-900（#171717）。使用 Tailwind 3 的兼容色值，保留选中勾和触发器焦点环。部门负责人选择器通过 ComboboxItem 的 highlight="neutral" 复用此配色，标签多选保持原样 |
 | ui/attachment | 正文里的上传文件和生成结果统一用 Attachment 的 message 变体。焦点环画在卡片内部，最小宽度不超过消息容器，图标与文件名保持同一行，长文件名省略。不得通过取消消息绘制隔离或放开全局溢出来显示焦点环。输入框内的待上传附件保持默认样式 |
 | ui/file-input | 可见的单文件选择统一使用 FileInput，组合 InputGroup 和原生文件输入，显示「选择文件」「未选择文件」或所选文件名。保留键盘焦点和原生选择行为。已有独立按钮或拖放区的隐藏输入无需替换 |
